@@ -368,8 +368,8 @@ async function main() {
       }
     }
 
-    async function screenshot(name) {
-      await evaluate("window.scrollTo(0, 0)");
+    async function screenshot(name, scrollExpression = "window.scrollTo(0, 0)") {
+      await evaluate(scrollExpression);
       await delay(300);
       const shot = await cdp.send("Page.captureScreenshot", { format: "png", fromSurface: true });
       const file = path.join(outDir, `docker-${name}.png`);
@@ -452,6 +452,190 @@ async function main() {
     assertClean("tree.html");
     console.log(
       `PASS  tree.html    ${tree.cards} cards · RP ${tree.rp} · SL ${tree.sl} · ${tree.trees} trees · Stand ${tree.dataDateTop} · ${tree.updateText}`
+    );
+
+    // 2a) live re-solve after owned/researched, gate, objective and crew changes
+    resetPhase("tree.html live update");
+    const readLiveTree = () =>
+      evaluate(`(() => {
+        const text = (sel) => {
+          const el = document.querySelector(sel);
+          return el ? el.textContent.trim().replace(/\\s+/g, " ") : "";
+        };
+        const card = (id) => document.querySelector('.node[data-id="' + id + '"]');
+        const cardInfo = (id) => {
+          const el = card(id);
+          return el
+            ? {
+                cls: el.className,
+                badge: el.querySelector(".plan-badge") ? el.querySelector(".plan-badge").textContent.trim() : "",
+                rest: el.querySelector(".node-plan-rest") ? el.querySelector(".node-plan-rest").textContent.trim().replace(/\\s+/g, " ") : ""
+              }
+            : null;
+        };
+        return {
+          rp: text("#sumRp"),
+          rpNote: text("#sumRpNote"),
+          sl: text("#sumSl"),
+          slNote: text("#sumSlNote"),
+          count: text("#sumCount"),
+          countNote: text("#sumCountNote"),
+          planInfo: text("#planInfo"),
+          planRows: document.querySelectorAll("#plan .plan-row").length,
+          planNames: [...document.querySelectorAll("#plan .plan-name b")].map((el) => el.textContent.trim()),
+          planFooter: text("#plan .plan-offplan-note"),
+          targetChips: document.querySelectorAll("#targetBar .target-chip").length,
+          jas39a: cardInfo("saab_jas39a"),
+          fokker: cardInfo("fokker_d21_serie3_finland"),
+          j21a2: cardInfo("saab_j21a_2")
+        };
+      })()`);
+
+    const liveInitial = await readLiveTree();
+    check(liveInitial.rp === "3.641.000" && liveInitial.sl === "10.836.200", `live initial costs are ${liveInitial.rp}/${liveInitial.sl}`);
+    check(liveInitial.planRows === 39, `live initial plan has ${liveInitial.planRows} rows instead of 39`);
+
+    await evaluate(`document.querySelector('.node[data-id="saab_jas39a"]').click()`);
+    await waitFor(
+      `document.querySelector('#sumRp').textContent.trim() === '1.952.900'`,
+      "JAS39A researched summary"
+    );
+    await evaluate(`document.querySelector('.node[data-id="saab_jas39a"]').click()`);
+    await waitFor(
+      `document.querySelector('#sumCount').textContent.trim() === '27' && document.querySelector('#sumSl').textContent.trim() === '6.178.200'`,
+      "JAS39A bought summary"
+    );
+    const afterPath = await readLiveTree();
+    check(afterPath.planRows === 27, `after JAS39A bought the plan has ${afterPath.planRows} rows instead of 27`);
+    check(!afterPath.planNames.includes("JAS39A"), "JAS39A is still in the remaining plan after it was bought");
+    check(
+      afterPath.jas39a && /plan-path/.test(afterPath.jas39a.cls) && /plan-done/.test(afterPath.jas39a.cls),
+      `JAS39A card is not a done path: ${JSON.stringify(afterPath.jas39a)}`
+    );
+    check(afterPath.jas39a.badge === "Pfad ✓", `JAS39A badge is '${afterPath.jas39a.badge}'`);
+    check(/Besitz/.test(afterPath.jas39a.rest), `JAS39A rest line is '${afterPath.jas39a.rest}'`);
+
+    await evaluate(`document.querySelector('.node[data-id="fokker_d21_serie3_finland"]').click()`);
+    await evaluate(`document.querySelector('.node[data-id="fokker_d21_serie3_finland"]').click()`);
+    await waitFor(
+      `document.querySelector('#sumCount').textContent.trim() === '26' && document.querySelector('#sumRp').textContent.trim() === '1.948.900' && document.querySelector('#sumSl').textContent.trim() === '6.176.100'`,
+      "Fokker bought summary"
+    );
+    const afterAltGate = await readLiveTree();
+    check(afterAltGate.planRows === 26, `after Fokker bought the plan has ${afterAltGate.planRows} rows instead of 26`);
+    check(!afterAltGate.planNames.includes("B17B"), "B17B is still in the plan although Fokker covers the rank-I gate");
+    check(
+      afterAltGate.fokker && /plan-offplan-gate/.test(afterAltGate.fokker.cls) && afterAltGate.fokker.badge === "Gate ✓",
+      `Fokker is not marked as a bought gate: ${JSON.stringify(afterAltGate.fokker)}`
+    );
+    check(
+      /zählt/.test(afterAltGate.fokker.rest) && /Besitz/.test(afterAltGate.fokker.rest),
+      `Fokker rest line is '${afterAltGate.fokker.rest}'`
+    );
+    check(
+      /Zählt für Gates \(Besitz\): .*Fokker/.test(afterAltGate.planFooter),
+      `plan footer does not mention Fokker as gate: '${afterAltGate.planFooter}'`
+    );
+
+    await evaluate(`document.querySelector('[data-obj="sl"]').click()`);
+    await waitFor(
+      `document.querySelector('#sumRp').textContent.trim() === '1.957.900' && document.querySelector('#sumSl').textContent.trim() === '6.147.100'`,
+      "SL objective summary"
+    );
+    const afterSl = await readLiveTree();
+    check(/SL-optimiert/.test(afterSl.rpNote), `SL objective note is '${afterSl.rpNote}'`);
+    check(afterSl.planRows === 26, `SL objective plan has ${afterSl.planRows} rows instead of 26`);
+    await evaluate(`document.querySelector('[data-obj="rp"]').click()`);
+    await waitFor(
+      `document.querySelector('#sumRp').textContent.trim() === '1.948.900' && document.querySelector('#sumSl').textContent.trim() === '6.176.100'`,
+      "RP objective restored"
+    );
+
+    await evaluate(`document.querySelector('#crew').click()`);
+    await waitFor(
+      `document.querySelector('#sumSl').textContent.trim() === '7.944.700'`,
+      "crew summary"
+    );
+    const crewOn = await readLiveTree();
+    check(/inkl\. Crew 1\.768\.600/.test(crewOn.slNote), `crew note is '${crewOn.slNote}'`);
+    await evaluate(`document.querySelector('#crew').click()`);
+    await waitFor(
+      `document.querySelector('#sumSl').textContent.trim() === '6.176.100'`,
+      "crew summary restored"
+    );
+
+    await evaluate(`document.querySelector('.node[data-id="saab_j21a_2"]').click()`);
+    await waitFor(
+      `document.querySelector('#sumCountNote').textContent.includes('außerhalb des Plans')`,
+      "irrelevant research off-plan marker"
+    );
+    const afterNoop = await readLiveTree();
+    check(afterNoop.planRows === 26, `irrelevant research changed the plan to ${afterNoop.planRows} rows`);
+    check(afterNoop.rp === "1.948.900" && afterNoop.sl === "6.176.100", `irrelevant research changed costs to ${afterNoop.rp}/${afterNoop.sl}`);
+    check(
+      afterNoop.j21a2 && /plan-offplan/.test(afterNoop.j21a2.cls) && afterNoop.j21a2.badge === "nicht im Plan",
+      `J21A-2 is not marked as off-plan: ${JSON.stringify(afterNoop.j21a2)}`
+    );
+    check(/nicht im Plan/.test(afterNoop.j21a2.rest), `J21A-2 rest line is '${afterNoop.j21a2.rest}'`);
+    check(/Nicht im Restplan \(Besitz\/Forschung\): .*J21A-2/.test(afterNoop.planFooter), `plan footer does not mention J21A-2: '${afterNoop.planFooter}'`);
+
+    await evaluate(`document.querySelector('[data-nation="usa"]').click()`);
+    await waitFor(
+      `document.querySelector('#boardTitle').textContent.includes('USA') && document.querySelectorAll('#treeGrid .node-wrap').length === 134`,
+      "USA tree after nation switch"
+    );
+    const usaTree = await readLiveTree();
+    check(usaTree.planRows > 0 && usaTree.rp !== "–", `USA tree has no plan: ${JSON.stringify(usaTree)}`);
+    await evaluate(`document.querySelector('[data-nation="sweden"]').click()`);
+    await waitFor(
+      `document.querySelector('#boardTitle').textContent.includes('Schweden') && document.querySelectorAll('#treeGrid .node-wrap').length === 56 && document.querySelector('#sumCount').textContent.trim() === '26'`,
+      "Sweden tree restored after nation switch"
+    );
+    const restored = await readLiveTree();
+    check(
+      restored.rp === afterNoop.rp && restored.sl === afterNoop.sl && restored.planRows === 26,
+      `Sweden plan was not restored after tree switch: ${JSON.stringify(restored)}`
+    );
+
+    await evaluate(`document.querySelector('[data-pin="saab_105g"]').click()`);
+    await waitFor(
+      `document.querySelectorAll('#targetBar .target-chip').length === 2 && document.querySelector('#sumCount').textContent.trim() !== '26'`,
+      "second target added"
+    );
+    const withSecondTarget = await readLiveTree();
+    check(
+      withSecondTarget.targetChips === 2 && withSecondTarget.planRows !== restored.planRows,
+      `second target did not re-solve the plan: ${JSON.stringify(withSecondTarget)}`
+    );
+    await evaluate(`document.querySelector('[data-remove-target="saab_105g"]').click()`);
+    await waitFor(
+      `document.querySelectorAll('#targetBar .target-chip').length === 1 && document.querySelector('#sumCount').textContent.trim() === '26'`,
+      "second target removed"
+    );
+    const withoutSecondTarget = await readLiveTree();
+    check(
+      withoutSecondTarget.targetChips === 1 &&
+        withoutSecondTarget.planRows === restored.planRows &&
+        withoutSecondTarget.rp === restored.rp &&
+        withoutSecondTarget.sl === restored.sl,
+      `plan was not restored after target removal: ${JSON.stringify(withoutSecondTarget)}`
+    );
+    assertClean("tree.html live update");
+    shots.push(await screenshot("tree-live-update"));
+    shots.push(
+      await screenshot(
+        "tree-live-plan",
+        "document.querySelector('#plan').scrollIntoView({ block: 'start' })"
+      )
+    );
+    shots.push(
+      await screenshot(
+        "tree-live-offplan",
+        "document.querySelector('.node[data-id=\"saab_j21a_2\"]').scrollIntoView({ block: 'center' })"
+      )
+    );
+    console.log(
+      `PASS  tree.html live ${afterNoop.count} vehicles · RP ${afterNoop.rp} · SL ${afterNoop.sl} · off-plan ${afterNoop.j21a2.badge}`
     );
 
     // 2b) localStorage survives a reload (progress stays in the browser)

@@ -224,6 +224,10 @@
    *           "no target". When omitted, result.targets/result.target is used.
    * states:   status map id -> 0/1/2 (open/researched/bought). When omitted,
    *           result.status is used, then the plan entry's was value.
+   * nodeLookup: optional Map (or plain object) id -> node. When given, owned
+   *           and researched vehicles that are not part of the remaining plan
+   *           are reported in offPlan with their rank and gate relevance.
+   *           Without it, offPlan stays empty (the UI always passes core.byId).
    *
    * Roles: "target" (one of the selected targets), "path" (vehicle on one of
    * the target predecessor chains) and "gate" (vehicle only in the plan
@@ -232,15 +236,23 @@
    * step=null. A bought target is not emitted as a done path; the tree card
    * still gets its gold target styling.
    *
+   * offPlan entries describe already owned/researched vehicles outside the
+   * remaining plan, so a correct no-op stays visibly distinct from a stale
+   * plan. gateUseful is true for an owned vehicle that is provably needed for
+   * a rank gate: removing one bought vehicle at that rank would break the
+   * gate. Redundant bought vehicles stay "not in plan".
+   *
    * Remaining costs per vehicle: open = rp + sl; researched = 0 RP + sl
    * (purchase still open); bought = 0 RP / 0 SL (owned).
    *
    * Returns { active, targetId, targetIds, targetOwned, reason, total,
-   * counts, nodes }. nodes is a plain object keyed by vehicle id; each entry
-   * has { role, step, restRp, restSl, state, owned, done }. step is the
-   * plan-order index; the tree cards render only role and remaining costs.
+   * counts, nodes, offPlan }. nodes is a plain object keyed by vehicle id;
+   * each entry has { role, step, restRp, restSl, state, owned, done }. step
+   * is the plan-order index; the tree cards render only role and remaining
+   * costs. offPlan is keyed by vehicle id and has { id, state, owned,
+   * researched, rank, gateRank, gateUseful, reason }.
    */
-  function planCardInfo(result, targetId, states) {
+  function planCardInfo(result, targetId, states, nodeLookup) {
     const clampLevel = (value) => {
       const n = Number(value);
       return n >= 2 ? 2 : n >= 1 ? 1 : 0;
@@ -252,8 +264,9 @@
       targetOwned: false,
       reason: null,
       total: { rp: 0, sl: 0, train: 0 },
-      counts: { target: 0, path: 0, gate: 0, donePath: 0 },
+      counts: { target: 0, path: 0, gate: 0, donePath: 0, offPlan: 0 },
       nodes: {},
+      offPlan: {},
     };
 
     if (!result || typeof result !== "object") {
@@ -376,6 +389,53 @@
         done: true,
       };
       info.counts.donePath += 1;
+    }
+
+    /* Owned/researched vehicles outside the remaining plan are not failures
+     * of the solver; they are already paid for and either cover a gate or are
+     * irrelevant to it. Marking them explicitly keeps a correct no-op from
+     * looking like a stale plan. */
+    const lookupNode = (id) => {
+      if (!nodeLookup) return null;
+      if (typeof nodeLookup.get === "function") return nodeLookup.get(id) || null;
+      if (typeof nodeLookup === "object") return nodeLookup[id] || null;
+      return null;
+    };
+    const gateForRank = (rank) => {
+      if (!Number.isFinite(rank) || !Array.isArray(result.gates)) return null;
+      return result.gates.find((gate) => gate && gate.rank === rank) || null;
+    };
+    const statusEntries =
+      status && typeof status.entries === "function"
+        ? [...status.entries()]
+        : Object.entries(status || {});
+    for (const [id, rawLevel] of statusEntries) {
+      const state = clampLevel(rawLevel);
+      if (state < 1 || targetSet.has(id) || info.nodes[id]) continue;
+      const node = lookupNode(id);
+      if (!node) continue;
+      const gate = gateForRank(node.rank);
+      /* A bought off-plan vehicle is only provably needed for a gate when
+       * removing one bought vehicle at that rank would break it. If the
+       * bought count already exceeds what the gate needs, the vehicle may be
+       * redundant, so it is reported as "not in plan" instead of claiming a
+       * gate slot it might not hold. */
+      const gateUseful =
+        state === 2 &&
+        !!gate &&
+        gate.required > 0 &&
+        gate.current - 1 + gate.added < gate.required;
+      info.offPlan[id] = {
+        id,
+        state,
+        owned: state === 2,
+        researched: state === 1,
+        rank: node.rank,
+        gateRank: gateUseful ? node.rank : null,
+        gateUseful,
+        reason: gateUseful ? "owned-gate" : state === 2 ? "owned" : "researched",
+      };
+      info.counts.offPlan += 1;
     }
 
     info.active = true;

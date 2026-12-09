@@ -979,6 +979,159 @@ planOk(
   `${num(infoFallback.total.rp)} RP / ${num(infoFallback.total.sl)} SL`
 );
 
+/* ---------- live re-solve after deviations ---------- */
+console.log("\nPlan-Aktualisierung bei Abweichungen");
+{
+  const basePlan = a;
+  const pathBoughtStatus = core.applyStatus({}, "saab_jas39a", 2).status;
+  const pathBought = core.solve(pathBoughtStatus, "saab_jas39e", "rp");
+  planOk(
+    "Zielpfad-Kauf: Plan wird kürzer",
+    pathBought.plan.length < basePlan.plan.length,
+    `${pathBought.plan.length} < ${basePlan.plan.length}`
+  );
+  planEqNum("Zielpfad-Kauf: Rest-RP", pathBought.total.rp, 1952900);
+  planEqNum("Zielpfad-Kauf: Rest-SL", pathBought.total.sl, 6178200);
+  planEq("Zielpfad-Kauf: Gates erfüllt", pathBought.gatesMet, 8);
+  planOk(
+    "Zielpfad-Kauf: Ziel bleibt im Restplan",
+    pathBought.plan.some((entry) => entry.isTarget && entry.id === "saab_jas39e"),
+    "JAS39E weiterhin Ziel"
+  );
+  planOk(
+    "Zielpfad-Kauf: JAS39A nicht mehr im Restplan",
+    !planIds(pathBought).includes("saab_jas39a"),
+    "bereits gekauft"
+  );
+  const pathInfo = planCardInfo(pathBought, "saab_jas39e", pathBoughtStatus, core.byId);
+  planEqNum("Zielpfad-Kauf: Karten-RP = Solver", pathInfo.total.rp, pathBought.total.rp);
+  planEqNum("Zielpfad-Kauf: Karten-SL = Solver", pathInfo.total.sl, pathBought.total.sl);
+  planOk(
+    "Zielpfad-Kauf: JAS39A als erledigter Pfad",
+    pathInfo.nodes.saab_jas39a &&
+      pathInfo.nodes.saab_jas39a.done === true &&
+      pathInfo.nodes.saab_jas39a.step === null,
+    JSON.stringify(pathInfo.nodes.saab_jas39a)
+  );
+  planEq("Zielpfad-Kauf: keine Off-Plan-Einträge", Object.keys(pathInfo.offPlan).length, 0);
+
+  const pathResearchedStatus = core.applyStatus({}, "saab_jas39a", 1).status;
+  const pathResearched = core.solve(pathResearchedStatus, "saab_jas39e", "rp");
+  planEq("Zielpfad-Forschung: Plan-Länge unverändert", pathResearched.plan.length, 39);
+  planEqNum("Zielpfad-Forschung: Rest-RP", pathResearched.total.rp, 1952900);
+  planEqNum("Zielpfad-Forschung: Rest-SL", pathResearched.total.sl, 10836200);
+  const researchedEntry = pathResearched.plan.find((entry) => entry.id === "saab_jas39a");
+  planOk(
+    "Zielpfad-Forschung: JAS39A bleibt als Kauf im Plan",
+    !!researchedEntry && researchedEntry.was === 1 && researchedEntry.rp === 0,
+    JSON.stringify(researchedEntry)
+  );
+
+  const plannedGateStatus = core.applyStatus({}, "saab_b17b", 2).status;
+  const plannedGate = core.solve(plannedGateStatus, "saab_jas39e", "rp");
+  planOk(
+    "Geplantes Gate gekauft: Gate verschwindet aus dem Plan",
+    !planIds(plannedGate).includes("saab_b17b"),
+    "B17B bereits gekauft"
+  );
+  planEqNum("Geplantes Gate gekauft: Rest-RP", plannedGate.total.rp, 3634100);
+  planEqNum("Geplantes Gate gekauft: Rest-SL", plannedGate.total.sl, 10833400);
+  planEq("Geplantes Gate gekauft: Gates erfüllt", plannedGate.gatesMet, 8);
+  planEq("Geplantes Gate gekauft: Gate I zählt Besitz", plannedGate.gates[0].current, 2);
+  planEq("Geplantes Gate gekauft: Gate I Plan-Zuwachs", plannedGate.gates[0].added, 4);
+  const plannedGateInfo = planCardInfo(plannedGate, "saab_jas39e", plannedGateStatus, core.byId);
+  planOk(
+    "Geplantes Gate gekauft: als Off-Plan mit Gate-Wirkung markiert",
+    plannedGateInfo.offPlan.saab_b17b &&
+      plannedGateInfo.offPlan.saab_b17b.state === 2 &&
+      plannedGateInfo.offPlan.saab_b17b.gateUseful === true &&
+      plannedGateInfo.offPlan.saab_b17b.reason === "owned-gate",
+    JSON.stringify(plannedGateInfo.offPlan.saab_b17b)
+  );
+  planOk(
+    "Geplantes Gate gekauft: keine Plan-Rolle mehr",
+    plannedGateInfo.nodes.saab_b17b === undefined,
+    "nur offPlan, nicht nodes"
+  );
+
+  const altGateStatus = core.applyStatus(pathBoughtStatus, "fokker_d21_serie3_finland", 2).status;
+  const altGate = core.solve(altGateStatus, "saab_jas39e", "rp");
+  planOk(
+    "Alternatives Gate gekauft: Plan wird kürzer",
+    altGate.plan.length < pathBought.plan.length,
+    `${altGate.plan.length} < ${pathBought.plan.length}`
+  );
+  planOk(
+    "Alternatives Gate gekauft: altes Gate B17B entfällt",
+    !planIds(altGate).includes("saab_b17b"),
+    "B17B nicht mehr nötig"
+  );
+  planOk(
+    "Alternatives Gate gekauft: Fokker nicht im Restplan",
+    !planIds(altGate).includes("fokker_d21_serie3_finland"),
+    "bereits gekauft"
+  );
+  planEqNum("Alternatives Gate gekauft: Rest-RP", altGate.total.rp, 1948900);
+  planEqNum("Alternatives Gate gekauft: Rest-SL", altGate.total.sl, 6176100);
+  planEq("Alternatives Gate gekauft: Gates erfüllt", altGate.gatesMet, 8);
+  planEq("Alternatives Gate gekauft: Gate I zählt Besitz", altGate.gates[0].current, 1);
+  planEq("Alternatives Gate gekauft: Gate I Plan-Zuwachs", altGate.gates[0].added, 5);
+  const altGateInfo = planCardInfo(altGate, "saab_jas39e", altGateStatus, core.byId);
+  planOk(
+    "Alternatives Gate gekauft: Off-Plan als Gate gezählt",
+    altGateInfo.offPlan.fokker_d21_serie3_finland &&
+      altGateInfo.offPlan.fokker_d21_serie3_finland.gateUseful === true &&
+      altGateInfo.offPlan.fokker_d21_serie3_finland.gateRank === 1,
+    JSON.stringify(altGateInfo.offPlan.fokker_d21_serie3_finland)
+  );
+
+  const noopStatus = core.applyStatus(altGateStatus, "saab_j21a_2", 1).status;
+  const noop = core.solve(noopStatus, "saab_jas39e", "rp");
+  deepEq("Irrelevante Forschung: Plan bleibt gleich", planIds(noop), planIds(altGate));
+  planEqNum("Irrelevante Forschung: Rest-RP unverändert", noop.total.rp, altGate.total.rp);
+  planEqNum("Irrelevante Forschung: Rest-SL unverändert", noop.total.sl, altGate.total.sl);
+  const noopInfo = planCardInfo(noop, "saab_jas39e", noopStatus, core.byId);
+  planOk(
+    "Irrelevante Forschung: als Off-Plan markiert",
+    noopInfo.offPlan.saab_j21a_2 &&
+      noopInfo.offPlan.saab_j21a_2.state === 1 &&
+      noopInfo.offPlan.saab_j21a_2.gateUseful === false &&
+      noopInfo.offPlan.saab_j21a_2.reason === "researched",
+    JSON.stringify(noopInfo.offPlan.saab_j21a_2)
+  );
+  planEq("Irrelevante Forschung: Off-Plan-Zähler", noopInfo.counts.offPlan, 2);
+
+  const noopBoughtStatus = core.applyStatus(altGateStatus, "saab_j21a_2", 2).status;
+  const noopBought = core.solve(noopBoughtStatus, "saab_jas39e", "rp");
+  deepEq("Irrelevanter Kauf: Plan bleibt gleich", planIds(noopBought), planIds(altGate));
+  const noopBoughtInfo = planCardInfo(noopBought, "saab_jas39e", noopBoughtStatus, core.byId);
+  planOk(
+    "Irrelevanter Kauf: als Off-Plan ohne Gate-Wirkung markiert",
+    noopBoughtInfo.offPlan.saab_j21a_2 &&
+      noopBoughtInfo.offPlan.saab_j21a_2.state === 2 &&
+      noopBoughtInfo.offPlan.saab_j21a_2.gateUseful === false &&
+      noopBoughtInfo.offPlan.saab_j21a_2.reason === "owned",
+    JSON.stringify(noopBoughtInfo.offPlan.saab_j21a_2)
+  );
+
+  const infoWithoutLookup = planCardInfo(altGate, "saab_jas39e", altGateStatus);
+  planEq(
+    "Off-Plan ohne Knoten-Lookup bleibt leer (API-kompatibel)",
+    Object.keys(infoWithoutLookup.offPlan).length,
+    0
+  );
+
+  const slPlan = core.solve({}, "saab_jas39e", "sl");
+  planOk(
+    "Objective-Wechsel: Min. RP und Min. SL wählen andere Pläne",
+    planIds(slPlan).join(",") !== planIds(basePlan).join(","),
+    "Plan unterscheidet sich"
+  );
+  planEqNum("Objective-Wechsel: Min. SL Rest-RP", slPlan.total.rp, 3650000);
+  planEqNum("Objective-Wechsel: Min. SL Rest-SL", slPlan.total.sl, 10807200);
+  planEq("Objective-Wechsel: Min. SL Gates erfüllt", slPlan.gatesMet, 8);
+}
+
 /* ---------- multi-target union ---------- */
 console.log("\nMehrere Ziele (solveMany)");
 let multiChecks = 0;

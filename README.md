@@ -136,9 +136,13 @@ die übrigen Bäume werden erst beim Wechsel als Kern erzeugt.
   **Rank-Gate** orange markiert. Jede Plan-Karte zeigt ihre Restkosten
   (offen = RP + SL, erforscht = 0 RP + Kauf-SL, gekauft = „Besitz“ 0/0); bei
   genau einem Ziel zeigt die Zielkarte zusätzlich den Gesamtrest. Bereits
-  erledigte Vorgänger bleiben dezent als Pfad markiert. Die Reihenfolge zeigt
-  ausschließlich die Planliste. Die Zusammenfassung nennt für alle Ziele den
-  kombinierten Rest-RP/SL, die Fahrzeugzahl, Gates und den Status je Ziel
+  erledigte Vorgänger bleiben dezent als Pfad markiert. Gekaufte oder
+  erforschte Fahrzeuge außerhalb des Restplans werden als **Gate ✓** (zählt
+  für ein Rank-Gate) oder **nicht im Plan** markiert; die Planliste nennt sie
+  zusätzlich in einer Fußnote. So bleibt ein korrektes No-op von einem
+  veralteten Plan unterscheidbar. Die Reihenfolge zeigt ausschließlich die
+  Planliste. Die Zusammenfassung nennt für alle Ziele den kombinierten
+  Rest-RP/SL, die Fahrzeugzahl, Gates und den Status je Ziel
   (offen/erforscht/gekauft). Alles aktualisiert sich live bei Klick-Zyklus,
   Ziel-Toggle, Zielwechsel, Min. RP/Min. SL, Crew-Toggle, Nation/Typ-Wechsel,
   Reset und Reload. Sind alle Ziele gekauft, sind die Restkosten 0; sind nur
@@ -190,11 +194,13 @@ die übrigen Bäume werden erst beim Wechsel als Kern erzeugt.
   Reserve-/Ground-Stichproben). Die Ausgaben-Ableitung wird mit 37 Checks
   geprüft: leer, owned vs. researched, mehrere Bäume, Gesamtsumme,
   Doppelzählung, Schweden-Beispiel (JAS39E-Pfad) und alle owned = `fullTree`.
-  Die Plan-Kartenlogik (`planCardInfo`) läuft mit 43 Checks: Ziel/Pfad/Gate,
+  Die Plan-Kartenlogik (`planCardInfo`) läuft mit 84 Checks: Ziel/Pfad/Gate,
   Planreihenfolge, offen/erforscht/gekauft, Min. RP vs. Min. SL, Ziel gekauft,
-  kein Ziel, Schweden-Beispiel und Live-Änderung. Weitere 71 Checks decken
-  Multi-Ziel-Union, Gate-Deduplizierung, alle/teils gekauft, Min. RP/Min. SL,
-  per-Ziel-Status sowie alte und neue Share-Link-Payloads ab.
+  kein Ziel, Schweden-Beispiel, Live-Änderung sowie Neuberechnung nach
+  Zielpfad-Kauf, geplantem Gate, alternativem Gate, irrelevanter Forschung
+  und Off-Plan-Markierung. Weitere 71 Checks decken Multi-Ziel-Union,
+  Gate-Deduplizierung, alle/teils gekauft, Min. RP/Min. SL, per-Ziel-Status
+  sowie alte und neue Share-Link-Payloads ab.
 
 ### Researchable Fahrzeuge pro Nation/Typ
 
@@ -636,7 +642,7 @@ weitergegeben).
 
 ```bash
 python3 tools/test_update_data.py   # 36 Tests: Parser, Filter, Gates, alle 20 Bäume, Serialisierung/Diff, Backup/Atomic/Retention, Netzwerk-Mocks
-node tools/test-tree.js             # 129 Snapshot-Checks + 11 Live-Checks + 423 Baum-Checks + 37 Ausgaben-Checks + 43 Plan-Karten-Checks + 71 Multi-Ziel-/Share-Checks
+node tools/test-tree.js             # 131 Snapshot-Checks + 11 Live-Checks + 423 Baum-Checks + 37 Ausgaben-Checks + 84 Plan-Karten-Checks + 71 Multi-Ziel-/Share-Checks
 tools/test_docker.sh                # Container: Build, HTTP, /api-404, Header, gzip, Healthcheck, Auto-Update/Scheduler/Fehlerpfad, Browser-Smoke
 ```
 

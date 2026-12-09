@@ -11,7 +11,7 @@
 
 ## Commands
 
-- `node tools/test-tree.js` — 714 checks: frozen snapshot, live `grind-data.js` invariants, all 20 trees, solver/plans, spent overview, share links.
+- `node tools/test-tree.js` — 757 checks: frozen snapshot, live `grind-data.js` invariants, all 20 trees, solver/plans, re-solve after deviations, off-plan markers, spent overview, share links.
 - `python3 tools/test_update_data.py` — 36 stdlib tests for parser, filters, gates, validation, serialization, backup/retention and network mocks; no network.
 - `tools/test_docker.sh` — builds and tests the container (auto-detects Docker/Podman). It runs both suites above plus a Chromium smoke test when Chromium is available, using a local update fixture with no network. The container is always removed; the image stays unless `CLEAN_IMAGE=1`. Useful options: `SKIP_UNIT_TESTS=1`, `SKIP_BROWSER=1`, `CONTAINER_ENGINE=podman`.
 - No `package.json`/npm, no lint, typecheck, codegen or CI config. Python tools are stdlib-only; Node scripts use built-ins. Do not invent a build step.

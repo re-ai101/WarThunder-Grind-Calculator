@@ -843,23 +843,31 @@
     const targetIds = activeTargetIds();
     const isTarget = targetIds.includes(n.id);
     const plan = planInfo && planInfo.nodes ? planInfo.nodes[n.id] : null;
+    const offPlan = planInfo && planInfo.offPlan ? planInfo.offPlan[n.id] : null;
     const role = plan ? plan.role : "";
+    const offClass = offPlan ? (offPlan.gateUseful ? "plan-offplan-gate" : "plan-offplan") : "";
     const cls = ["node", STATUS_CLASS[lvl]];
     if (n._kind === "optional") cls.push("optional");
     if (isTarget) cls.push("target");
     if (role) cls.push(`plan-${role}`);
     if (plan && plan.done) cls.push("plan-done");
+    if (offClass) cls.push(offClass);
     const reserve = n.rank === 1 && n.rp === 0 && n.sl === 0;
     if (reserve) cls.push("reserve");
+    const planTitle = role
+      ? ` · ${role === "target" ? "Plan-Ziel" : role === "path" ? "Zielpfad" : "Rank-Gate"}${
+          plan.done ? ", bereits erledigt" : ""
+        }`
+      : offPlan
+        ? ` · ${
+            offPlan.gateUseful
+              ? `zählt für Rank-Gate ${core.roman(offPlan.rank)} (Besitz)`
+              : "nicht im Plan"
+          }`
+        : "";
     const title = `${n.name} · Rang ${core.roman(n.rank)} · BR ${n.br} · ${STATUS[lvl]}${
       reserve ? " · Reserve" : ""
-    }${isTarget ? " · Ziel" : ""}${
-      role
-        ? ` · ${role === "target" ? "Plan-Ziel" : role === "path" ? "Zielpfad" : "Rank-Gate"}${
-            plan.done ? ", bereits erledigt" : ""
-          }`
-        : ""
-    }`;
+    }${isTarget ? " · Ziel" : ""}${planTitle}`;
     const cost =
       lvl === 2
         ? "im Besitz"
@@ -875,7 +883,15 @@
       ? `<span class="plan-badge ${role}${plan.done ? " done" : ""}" title="${
           plan.done ? "Bereits erledigter Zielpfad" : role === "gate" ? "Rank-Gate" : "Zielpfad"
         }">${roleLabel}${plan.done ? " ✓" : ""}</span>`
-      : "";
+      : offPlan
+        ? `<span class="plan-badge ${offPlan.gateUseful ? "gate-owned" : "offplan"}" title="${
+            offPlan.gateUseful
+              ? `Bereits im Besitz · zählt für Rank-Gate ${core.roman(offPlan.rank)}`
+              : offPlan.state === 1
+                ? "Erforscht · Kauf nicht im aktuellen Restplan"
+                : "Im Besitz · für den aktuellen Restplan nicht nötig"
+          }">${offPlan.gateUseful ? "Gate ✓" : "nicht im Plan"}</span>`
+        : "";
 
     let planLine = "";
     if (plan) {
@@ -894,9 +910,17 @@
           planInfo.total.rp
         )}</b> RP · <b>${fmt(totalSl)}</b> SL${ui.crew ? " · inkl. Crew" : ""}</div>`;
       }
+    } else if (offPlan) {
+      planLine = offPlan.gateUseful
+        ? `<div class="node-plan-rest is-owned"><span class="plan-rest-label">Gate</span><b>zählt</b><span class="plan-rest-zero">Besitz</span></div>`
+        : `<div class="node-plan-rest is-offplan"><span class="plan-rest-label">Plan</span><b>nicht im Plan</b><span class="plan-rest-zero">${
+            offPlan.state === 1 ? "Kauf nicht geplant" : "Besitz, nicht nötig"
+          }</span></div>`;
     }
 
-    return `<div class="node-wrap${isTarget ? " is-target" : ""}${role ? ` plan-${role}` : ""}" data-id="${esc(n.id)}">
+    return `<div class="node-wrap${isTarget ? " is-target" : ""}${role ? ` plan-${role}` : ""}${
+      offClass ? ` ${offClass}` : ""
+    }" data-id="${esc(n.id)}">
       <article class="${cls.join(" ")}" data-id="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(title)}">
         <div class="node-head">
           <span class="node-name">${esc(n.name)}</span>
@@ -915,11 +939,10 @@
     </div>`;
   }
 
-  function renderTree(res) {
+  function renderTree(res, planInfo) {
     const grid = $("#treeGrid");
     const core = activeCore();
     if (!grid || !core) return;
-    const planInfo = window.WTTreeCore.planCardInfo(res, activeTargetIds(), treeStatus(core));
     const focusId = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.id;
     const lines = [...new Set(core.segments.map((s) => s.line))].sort((a, b) => a - b);
     const cellMap = new Map();
@@ -995,10 +1018,11 @@
     if (count) count.textContent = q ? `${hits}/${core.nodes.length} Treffer` : "";
   }
 
-  function renderSummary(res) {
+  function renderSummary(res, planInfo) {
     const core = activeCore();
     if (!core) return;
     const now = core.stats(treeStatus(core));
+    const offPlanCount = planInfo && planInfo.offPlan ? Object.keys(planInfo.offPlan).length : 0;
     const targetIds = activeTargetIds();
     const targets = targetIds.map((id) => core.byId.get(id)).filter(Boolean);
     const levels = targets.map((target) => ui.status[target.id] || 0);
@@ -1079,7 +1103,7 @@
     $("#sumCount").textContent = res.plan.length;
     $("#sumCountNote").textContent = `${pathCount} Zielpfad · ${gateCount} Gates${
       ownedTargets ? ` · ${ownedTargets} Ziel${ownedTargets === 1 ? "" : "e"} erledigt` : ""
-    }`;
+    }${offPlanCount ? ` · ${offPlanCount} außerhalb des Plans` : ""}`;
     $("#sumGates").textContent = `${res.gatesMet}/${res.gatesRequired}`;
     $("#sumGatesNote").textContent = res.gatesMet === res.gatesRequired ? "nach Plan erfüllt" : "Plan unvollständig";
   }
@@ -1402,13 +1426,14 @@
     </div>`;
   }
 
-  function renderPlan(res) {
+  function renderPlan(res, planInfo) {
     const planEl = $("#plan");
     const info = $("#planInfo");
     const core = activeCore();
     if (!planEl || !info || !core) return;
     const targetIds = activeTargetIds();
     const targets = targetIds.map((id) => core.byId.get(id)).filter(Boolean);
+    const offPlan = planInfo && planInfo.offPlan ? Object.values(planInfo.offPlan) : [];
 
     if (!targets.length) {
       info.textContent = "keine Ziele";
@@ -1442,7 +1467,9 @@
     const sl = res.total.sl + (ui.crew ? res.total.train : 0);
     info.textContent = `${res.plan.length} Fahrzeuge · ${fmt(res.total.rp)} RP · ${fmt(sl)} SL · ${
       targets.length
-    } Ziel${targets.length === 1 ? "" : "e"}`;
+    } Ziel${targets.length === 1 ? "" : "e"}${
+      offPlan.length ? ` · ${offPlan.length} außerhalb des Plans` : ""
+    }`;
 
     const lines = [...new Set(core.segments.map((s) => s.line))].sort((a, b) => a - b);
     const groups = [];
@@ -1471,21 +1498,44 @@
         ${rankParts}
       </div>`);
     }
-    planEl.innerHTML = groups.join("") || '<p class="plan-empty">Kein Restplan.</p>';
+    const offPlanGate = offPlan
+      .filter((entry) => entry.gateUseful)
+      .sort((a, b) => a.rank - b.rank || String(a.id).localeCompare(String(b.id)));
+    const offPlanOther = offPlan
+      .filter((entry) => !entry.gateUseful)
+      .sort((a, b) => a.rank - b.rank || String(a.id).localeCompare(String(b.id)));
+    const names = (list) =>
+      list
+        .slice(0, 8)
+        .map((entry) => esc(core.byId.get(entry.id)?.name || entry.id))
+        .join(", ") + (list.length > 8 ? ` … +${list.length - 8}` : "");
+    const notes = [];
+    if (offPlanGate.length) {
+      notes.push(`Zählt für Gates (Besitz): ${names(offPlanGate)}`);
+    }
+    if (offPlanOther.length) {
+      notes.push(`Nicht im Restplan (Besitz/Forschung): ${names(offPlanOther)}`);
+    }
+    const footer = notes.length
+      ? `<p class="plan-offplan-note">${notes.join("<br>")}</p>`
+      : "";
+    planEl.innerHTML = (groups.join("") || '<p class="plan-empty">Kein Restplan.</p>') + footer;
   }
 
   function renderAll() {
     const core = activeCore();
     if (!core) return;
     const targetIds = activeTargetIds();
-    const res = core.solveMany(treeStatus(core), targetIds, activeObjective());
+    const status = treeStatus(core);
+    const res = core.solveMany(status, targetIds, activeObjective());
+    const planInfo = window.WTTreeCore.planCardInfo(res, targetIds, status, core.byId);
     ui.lastResult = res;
-    renderTree(res);
-    renderSummary(res);
+    renderTree(res, planInfo);
+    renderSummary(res, planInfo);
     renderEstimate(res);
     renderTargetBar(res);
     renderGates(res);
-    renderPlan(res);
+    renderPlan(res, planInfo);
     applySearch();
     updateObjectiveButtons();
     const crew = $("#crew");
