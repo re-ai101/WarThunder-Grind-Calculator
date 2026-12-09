@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='M24 3 45 14v20L24 45 3 34V14Z' fill='none' stroke='%23dcb05e' stroke-width='2.2'/%3E%3Cpath d='M24 12v24M14 19l10 5 10-5' fill='none' stroke='%23dcb05e' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E">
+<title>Forschungsbaum — Alle Nationen | War Thunder</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="tree.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-inner">
+    <div class="brand">
+      <div class="mark" aria-hidden="true">
+        <svg viewBox="0 0 48 48" width="34" height="34"><path d="M24 3 45 14v20L24 45 3 34V14Z" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M24 12v24M14 19l10 5 10-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </div>
+      <div>
+        <h1>Forschungsbaum</h1>
+        <p id="pageSubtitle">Schweden · Aviation · Besitz, Forschung &amp; Zielplan</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <label class="profile-field" title="Aktives Profil">
+        <span>Profil</span>
+        <select id="profileSelect" aria-label="Aktives Profil"></select>
+      </label>
+      <button class="btn ghost profile-manage" id="profileManage" type="button" title="Profile anlegen, umbenennen, löschen, importieren und exportieren">Profile…</button>
+      <span class="data-badge" id="updateBadge" data-status="unknown" title="Datenstand und letztes automatisches Update">
+        <i class="data-dot" aria-hidden="true"></i><span>Stand <b id="dataDateTop">–</b> · <span id="updateBadgeText">Update –</span></span>
+      </span>
+      <span class="store-badge" id="storeBadge" data-mode="local" title="Fortschritt bleibt in diesem Browser; regelmäßig exportieren." role="status">
+        <i class="store-dot" aria-hidden="true"></i><span id="storeBadgeText">Lokal gespeichert</span>
+      </span>
+      <a class="btn" href="index.html">← Wiki-Filter</a>
+      <a class="btn" href="grind.html">Grind-Rechner</a>
+    </div>
+  </div>
+</header>
+
+<main class="wrap tree-main">
+  <div class="local-hint" id="localHint" role="note">
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    <span>Fortschritt bleibt in diesem Browser; regelmäßig exportieren. Backup über <b>Profile… → Aktives Profil exportieren</b> oder <b>Alle Profile exportieren</b>.</span>
+  </div>
+
+  <section class="panel tree-toolbar" aria-label="Baum-Steuerung">
+    <div class="nation-tabs" id="nationTabs" role="tablist" aria-label="Nation"></div>
+
+    <div class="tree-toolbar-row">
+      <label class="search tree-search">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m16 16 5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <input id="search" type="search" placeholder="Suchen: Name, BR, Rang …" autocomplete="off">
+      </label>
+      <label class="field tree-target-field">Ziel hinzufügen
+        <select id="targetSelect" aria-label="Ziel hinzufügen"></select>
+      </label>
+      <div class="field tree-objective-field">Optimierung
+        <div class="segmented" id="objective" role="group" aria-label="Optimierung">
+          <button type="button" data-obj="rp" class="active" aria-pressed="true">Min. RP</button>
+          <button type="button" data-obj="sl" aria-pressed="false">Min. SL</button>
+        </div>
+      </div>
+      <label class="checkfield tree-crew">
+        <input type="checkbox" id="crew">
+        <span>Crew-Training</span>
+      </label>
+      <button class="btn" id="share" type="button">Link kopieren</button>
+      <button class="btn ghost" id="reset" type="button">Reset</button>
+    </div>
+  </section>
+
+  <div class="tree-layout">
+    <aside class="panel tree-sidebar" aria-label="Typen und Legende">
+      <div class="sidebar-block">
+        <div class="sidebar-title">Typ</div>
+        <div id="typeButtons"></div>
+        <button class="type" type="button" disabled title="Noch nicht im Scope">Helicopters</button>
+        <button class="type" type="button" disabled title="Noch nicht im Scope">Naval</button>
+      </div>
+      <div class="sidebar-block">
+        <div class="sidebar-title">Legende</div>
+        <div class="legend">
+          <span><i class="sw open"></i>offen</span>
+          <span><i class="sw researched"></i>erforscht</span>
+          <span><i class="sw bought"></i>gekauft</span>
+          <span><i class="sw target"></i>Ziel</span>
+        </div>
+      </div>
+      <div class="sidebar-block">
+        <div class="sidebar-title">Plan</div>
+        <div class="legend">
+          <span><i class="sw plan-target"></i>Ziel</span>
+          <span><i class="sw plan-path"></i>Zielpfad</span>
+          <span><i class="sw plan-gate"></i>Rank-Gate</span>
+        </div>
+      </div>
+      <div class="sidebar-block log-block">
+        <div class="sidebar-title">Aktivität</div>
+        <div class="log-list" id="logList"></div>
+      </div>
+    </aside>
+
+    <section class="panel tree-board" aria-label="Forschungsbaum">
+      <div class="tree-board-head">
+        <div>
+          <h2 id="boardTitle">Forschungsbaum · Schweden · Aviation</h2>
+          <p class="muted" id="treeBoardMeta">56 researchable Fahrzeuge · Ränge I–IX · 4 Linien</p>
+        </div>
+        <div class="target-bar" id="targetBar"></div>
+      </div>
+      <div class="tree-scroll">
+        <div class="tree-grid" id="treeGrid"></div>
+      </div>
+      <div class="tree-board-foot">
+        <span class="muted">Klick: offen → erforscht → gekauft · Rechtsklick oder Pin: Ziel hinzufügen/entfernen · Plan: Gold Ziel, Blau Pfad, Orange Gate</span>
+        <span class="muted" id="searchCount"></span>
+      </div>
+    </section>
+  </div>
+
+  <section class="tree-summary" aria-live="polite" aria-label="Zusammenfassung">
+    <div class="tcard"><span>Rest-RP</span><b id="sumRp">–</b><small id="sumRpNote"></small></div>
+    <div class="tcard"><span>Rest-SL</span><b id="sumSl">–</b><small id="sumSlNote"></small></div>
+    <div class="tcard"><span>Fahrzeuge</span><b id="sumCount">–</b><small id="sumCountNote"></small></div>
+    <div class="tcard"><span>Besitz</span><b id="sumOwned">–</b><small id="sumOwnedNote"></small></div>
+    <div class="tcard target-card"><span>Ziele</span><b id="sumTarget">–</b><small id="sumTargetNote"></small></div>
+    <div class="tcard"><span>Rank-Gates</span><b id="sumGates">–</b><small id="sumGatesNote"></small></div>
+    <div class="tree-spent-line">
+      <span class="spent-label">Ausgegeben: <b id="spentRp">0</b> RP / <b id="spentSl">0</b> SL</span>
+      <span class="spent-note" id="spentNote"></span>
+      <button class="btn ghost spent-open" id="spentOpen" type="button">Ausgaben</button>
+    </div>
+  </section>
+
+  <section class="panel tree-estimate" aria-label="Spiele-Schätzung">
+    <div class="estimate-copy">
+      <h2>Spiele-Schätzung</h2>
+      <p class="muted">Ø pro Spiel – leer oder 0 lassen, wenn unbekannt.</p>
+    </div>
+    <div class="estimate-fields">
+      <label class="field estimate-field">Ø RP pro Spiel
+        <input id="avgRp" type="number" inputmode="numeric" min="0" step="1" placeholder="z. B. 12000" autocomplete="off">
+      </label>
+      <label class="field estimate-field">Ø SL pro Spiel
+        <input id="avgSl" type="number" inputmode="numeric" min="0" step="1" placeholder="z. B. 40000" autocomplete="off">
+      </label>
+    </div>
+    <div class="estimate-result" id="estimateResult" aria-live="polite">
+      <b id="estimateGames">–</b>
+      <span id="estimateNote">Ø RP/SL pro Spiel eingeben</span>
+      <small id="estimateDetail">Beide Ressourcen werden pro Spiel gleichzeitig verdient.</small>
+    </div>
+  </section>
+
+  <div class="tree-bottom">
+    <section class="panel tree-gates" aria-label="Rank-Gates">
+      <div class="section-head">
+        <h2>Rank-Gates</h2>
+        <span class="muted" id="gateInfo"></span>
+      </div>
+      <div class="gate-grid" id="gateGrid"></div>
+      <p class="gate-note muted">Gates zählen nur <b>gekaufte</b> Fahrzeuge. Erforschte Fahrzeuge kosten 0 RP, aber der Kauf-SL bleibt und sie zählen erst nach dem Kauf.</p>
+    </section>
+
+    <section class="panel tree-plan-panel" aria-label="Forschungsplan">
+      <div class="section-head">
+        <h2>Forschungsplan</h2>
+        <span class="muted" id="planInfo"></span>
+      </div>
+      <div id="plan" class="plan"></div>
+    </section>
+  </div>
+
+  <section class="panel tree-notes">
+    <div class="section-head"><h2>Verhalten &amp; Hinweise</h2><span class="muted">Alle Nationen · Datenstand <span id="dataDate">–</span> · <span id="updateStatus">Letztes Update: –</span></span></div>
+    <div class="notes-grid">
+      <div>
+        <h3>Status</h3>
+        <p class="muted">Klick auf eine Karte wechselt <b>offen → erforscht → gekauft → offen</b>. Ein Ziel fügst du per Pin-Button, Rechtsklick oder Auswahl hinzu; erneutes Auslösen entfernt es. Mehrere Ziele pro Baum sind erlaubt und erscheinen als goldene Karten und Queue-Chips mit Entfernen-Button.</p>
+        <p class="muted"><b>Vorgänger-Normalisierung:</b> Wird ein Knoten erforscht oder gekauft, markiert der Rechner automatisch alle Vorgänger (Hauptkette und optionaler Elternknoten) mindestens im selben Status. Ein Toast und das Aktivitätslog nennen die ergänzten Knoten.</p>
+        <p class="muted"><b>Zurücknehmen:</b> Wird ein Knoten auf offen gesetzt, entfernt der Rechner ihn und alle transitiv abhängigen Knoten (spätere Hauptknoten und deren optionale Kinder), damit kein ungültiger Zustand bleibt. Toast/Log melden die Anzahl; der Zielpfad wird danach neu berechnet. Vorgänger bleiben dabei erhalten.</p>
+        <p class="muted">Ein Segmentanfang hat keine Voraussetzung. Folder-Gruppen erscheinen als optionale Kinder; Reserve-Fahrzeuge sind kostenlos und als <b>Reserve</b> markiert.</p>
+      </div>
+      <div>
+        <h3>Kosten &amp; Gates</h3>
+        <p class="muted"><b>Gekauft</b> = 0 RP / 0 SL und zählt für Rank-Gates. <b>Erforscht</b> = 0 RP, Kauf-SL bleibt offen, zählt noch nicht für Gates. <b>Offen</b> = RP + SL.</p>
+        <p class="muted"><b>Plan im Baum:</b> Ziele gold (auch mehrere), Zielpfad blau, Rank-Gate orange. Die Restzeile nennt RP/SL bzw. „Besitz“; bei genau einem Ziel zeigt die Zielkarte zusätzlich den Gesamtrest des Plans. Die Summary nennt den kombinierten Rest aller Ziele, Fahrzeugzahl, Gates und den Status je Ziel. Die Reihenfolge zeigt ausschließlich die Planliste.</p>
+        <p class="muted">Ein gekauftes Fahrzeug setzt den Kauf aller Vorgänger voraus; die SL-Summe enthält daher alle Vorfahren. Der Optimierer füllt die Gates (<span id="gateNoteValues">6/6/6/3/5/4/5/3</span>) mit den günstigsten Fahrzeugen und plant die Zielpfade. Bei mehreren Zielen werden die optimalen Einzelpläne vereinigt, jeder Knoten zählt einmal. Min. RP und Min. SL sind umschaltbar; Crew-Training ist optional.</p>
+        <p class="muted">Premium-, Event-, Staffel- und Modifikationskosten sind nicht enthalten. Die Gates zählen keine Premium-/Staffelfahrzeuge. Folder-RP-Rabatte sind in den wpcost-Werten bereits enthalten. Quelle: Datamine <span id="sourceDate">–</span>.</p>
+      </div>
+      <div>
+        <h3>Persistenz &amp; Teilen</h3>
+        <p class="muted">Fortschritt, Ziele, Profile und Einstellungen werden ausschließlich im Browser (<b>localStorage</b>) gespeichert. Es gibt keinen Server, kein Login und keine Datenbank; das funktioniert identisch per <code>file://</code> und auf statischem Hosting. Das Badge oben zeigt <b>Lokal gespeichert</b>. Browserdaten löschen, ein anderer Browser oder ein anderes Gerät bedeuten einen leeren Stand – deshalb regelmäßig über <b>Profile…</b> als JSON exportieren.</p>
+        <p class="muted"><b>Ziele pro Baum:</b> Jede Nation und jeder Typ speichert eine eigene Zielliste und Optimierung. Ein Wechsel verliert keine Ziele. <b>Reset</b> leert Status und Zielliste des aktiven Baums. <b>Link kopieren</b> schreibt den aktuellen Zustand inklusive aller Ziellisten in die Adresszeile; alte Links mit einem Ziel bleiben gültig.</p>
+        <p class="muted"><b>Profile:</b> Der Selector oben und <b>Profile…</b> verwalten mehrere lokale Spielstände. Anlegen, Umbenennen, Löschen und Wechseln isolieren Besitz, Forschung, Ziele und Optimierung; das aktive Profil bleibt in localStorage. <b>default</b> bleibt erhalten. Export/Import schreibt bzw. liest JSON des aktiven Profils oder aller Profile; Import legt ein neues Profil an und validiert die Datei, ohne Code auszuführen.</p>
+      </div>
+      <div>
+        <h3>Umfang &amp; Validierung</h3>
+        <p class="muted">20 researchable Bäume: 10 Nationen × Aviation und Ground (Army). Premium-, Event- und Staffelfahrzeuge sind ausgeschlossen; Helikopter, Marine und Cross-Links folgen später.</p>
+        <p class="muted">Tests: <code>node tools/test-tree.js</code> prüft den eingefrorenen 55-Knoten-Snapshot (JAS39E = 3.641.000 RP / 10.836.200 SL / 39 Fahrzeuge / 8/8 Gates), die Live-Invarianten der aktuellen <code>grind-data.js</code>, Stichproben für alle 20 Bäume, die Plan-Kartenrollen und Restkosten sowie Multi-Ziel-Union und alte/neue Share-Links. <code>python3 tools/test_update_data.py</code> deckt den Updater mit 35 Tests ab. Server-Tests entfallen, weil die öffentliche Seite ohne Server läuft.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<dialog class="spent-modal" id="spentModal" aria-labelledby="spentTitle">
+  <div class="spent-modal-head">
+    <div>
+      <h2 id="spentTitle">Ausgaben</h2>
+      <p class="spent-note">RP = erforscht + gekauft; SL = gekauft; ohne Crew/Mods; keine Teil-Forschung; Listenpreise.</p>
+    </div>
+    <button class="spent-close" id="spentClose" type="button" aria-label="Ausgaben schließen">×</button>
+  </div>
+  <div class="spent-table-wrap">
+    <table class="spent-table">
+      <thead>
+        <tr>
+          <th scope="col">Nation</th>
+          <th scope="col">Typ</th>
+          <th scope="col" class="num">Besitz</th>
+          <th scope="col" class="num">Erforscht</th>
+          <th scope="col" class="num">RP ausgegeben</th>
+          <th scope="col" class="num">SL ausgegeben</th>
+        </tr>
+      </thead>
+      <tbody id="spentBody"></tbody>
+      <tfoot id="spentFoot"></tfoot>
+    </table>
+  </div>
+  <div class="spent-modal-foot">
+    <span class="muted" id="spentMeta"></span>
+    <button class="btn" id="spentClose2" type="button">Schließen</button>
+  </div>
+</dialog>
+
+<dialog class="profile-modal" id="profileModal" aria-labelledby="profileTitle">
+  <div class="profile-modal-head">
+    <div>
+      <h2 id="profileTitle">Profile</h2>
+      <p class="profile-note">Jedes Profil speichert Besitz, Forschung, Ziele und Optimierung getrennt. <b>default</b> bleibt erhalten; Import legt ein neues Profil an.</p>
+    </div>
+    <button class="spent-close" id="profileClose" type="button" aria-label="Profile schließen">×</button>
+  </div>
+  <div class="profile-modal-body">
+    <div class="profile-list" id="profileList" aria-live="polite"></div>
+    <div class="profile-form">
+      <label class="field">Profilname
+        <input id="profileNameInput" type="text" maxlength="64" placeholder="z. B. Hauptaccount" autocomplete="off">
+      </label>
+      <div class="profile-form-actions">
+        <button class="btn" id="profileCreate" type="button">Profil anlegen</button>
+        <button class="btn ghost" id="profileRename" type="button">Aktives umbenennen</button>
+      </div>
+    </div>
+    <div class="profile-transfer">
+      <button class="btn" id="profileExport" type="button">Aktives Profil exportieren</button>
+      <button class="btn ghost" id="profileExportAll" type="button">Alle Profile exportieren</button>
+      <label class="btn ghost file-btn" for="profileImport">Profil importieren
+        <input id="profileImport" type="file" accept="application/json,.json">
+      </label>
+    </div>
+    <p class="profile-message" id="profileMessage" role="status"></p>
+  </div>
+  <div class="profile-modal-foot">
+    <span class="muted">JSON-Import wird validiert; es wird kein Code ausgeführt. Bei Namenskonflikten wird ein Suffix ergänzt.</span>
+    <button class="btn" id="profileClose2" type="button">Schließen</button>
+  </div>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="grind-data.js"></script>
+<script src="tree-core.js"></script>
+<script src="tree.js"></script>
+</body>
+</html>

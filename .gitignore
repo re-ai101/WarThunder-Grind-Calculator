@@ -1,0 +1,12 @@
+.cache/
+.cache_sensors/
+.cache_weapons/
+.cache_datamine/
+.cache_ground/
+.openchamber/
+__pycache__/
+*.pyc
+data/proof/
+data/datamine/
+data/backups/
+*.bak

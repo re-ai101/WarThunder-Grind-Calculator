@@ -1,0 +1,32 @@
+services:
+  wiki:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: warthunder-wiki:latest
+    container_name: warthunder-wiki
+    ports:
+      - "8080:80"
+    restart: unless-stopped
+    # The webroot must be writable: the updater publishes grind-data.js with
+    # an atomic rename and writes update-status.json.  Do not add read_only.
+    environment:
+      UPDATE_INTERVAL: "${UPDATE_INTERVAL:-86400}"
+      UPDATE_BACKUP_RETENTION: "${UPDATE_BACKUP_RETENTION:-10}"
+      # Optional: raises the GitHub API rate limit for the datamine lookup.
+      GITHUB_TOKEN: "${GITHUB_TOKEN:-}"
+    volumes:
+      # Keep the datamine cache and backups across container recreation.
+      # units.json / ground_units.json stay in the image, not in these mounts.
+      - warthunder-datamine:/opt/warthunder/data/datamine
+      - warthunder-backups:/opt/warthunder/data/backups
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthz"]
+      interval: 30s
+      timeout: 3s
+      start_period: 5s
+      retries: 3
+
+volumes:
+  warthunder-datamine:
+  warthunder-backups:

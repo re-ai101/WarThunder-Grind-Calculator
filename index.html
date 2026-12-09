@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='M24 3 45 14v20L24 45 3 34V14Z' fill='none' stroke='%23dcb05e' stroke-width='2.2'/%3E%3Cpath d='M24 12v24M14 19l10 5 10-5' fill='none' stroke='%23dcb05e' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E">
+<title>War Thunder Wiki-Filter — Flugzeuge &amp; Helikopter</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-inner">
+    <div class="brand">
+      <div class="mark" aria-hidden="true">
+        <svg viewBox="0 0 48 48" width="34" height="34"><path d="M24 3 45 14v20L24 45 3 34V14Z" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M24 12v24M14 19l10 5 10-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </div>
+      <div>
+        <h1>Wiki-Filter</h1>
+        <p>Flugzeuge &amp; Helikopter nach Ausstattung durchsuchen</p>
+      </div>
+    </div>
+    <div class="stats" id="stats">
+      <button class="stat" data-preset="maws"><b id="statMaws">–</b><span>mit MAWS</span></button>
+      <button class="stat" data-preset="esa"><b id="statEsa">–</b><span>mit ESA-Radar</span></button>
+      <button class="stat" data-preset="sarh"><b id="statSarh">–</b><span>mit SARH</span></button>
+      <button class="stat" data-preset="maws-or-esa"><b id="statEither">–</b><span>MAWS oder ESA</span></button>
+      <button class="stat" data-preset="all"><b id="statAll">–</b><span>Fahrzeuge gesamt</span></button>
+    </div>
+    <div class="top-actions">
+      <a class="btn" href="tree.html">Forschungsbaum</a>
+      <a class="btn" href="grind.html">Grind-Rechner</a>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="panel toolbar" aria-label="Filter">
+    <div class="searchrow">
+      <label class="search">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m16 16 5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <input id="search" type="search" placeholder="Suchen: Name, Radar, RWR, Rolle …" autocomplete="off">
+      </label>
+      <div class="presets">
+        <button class="btn accent" data-preset="maws-or-esa">MAWS oder ESA</button>
+        <button class="btn accent" data-preset="sarh">SARH (BR ↑)</button>
+        <button class="btn" data-preset="maws">MAWS</button>
+        <button class="btn" data-preset="esa">ESA-Radar</button>
+        <button class="btn" data-preset="maws-esa">MAWS + ESA</button>
+        <button class="btn ghost" id="reset">Zurücksetzen</button>
+      </div>
+    </div>
+
+    <div class="filtergrid">
+      <div class="fgroup">
+        <div class="flabel">Nation</div>
+        <div class="chips" id="nations"></div>
+      </div>
+
+      <div class="fgroup">
+        <div class="flabel">Typ &amp; Einordnung</div>
+        <div class="chips" id="category">
+          <button class="chip" data-cat="all" aria-pressed="true">Alle</button>
+          <button class="chip" data-cat="aviation" aria-pressed="false">Flugzeuge</button>
+          <button class="chip" data-cat="helicopter" aria-pressed="false">Helikopter</button>
+        </div>
+        <div class="inline">
+          <label class="field">Rang
+            <select id="rankMin"></select>
+          </label>
+          <label class="field">bis
+            <select id="rankMax"></select>
+          </label>
+          <label class="field">BR
+            <span class="brpair">
+              <input id="brMin" type="number" min="0" max="15" step="0.3" value="0" inputmode="decimal">
+              <span>–</span>
+              <input id="brMax" type="number" min="0" max="15" step="0.3" value="15" inputmode="decimal">
+            </span>
+          </label>
+        </div>
+        <div class="inline">
+          <label class="field grow">Rolle
+            <select id="role"></select>
+          </label>
+          <label class="field grow">Status
+            <select id="status">
+              <option value="all">Alle</option>
+              <option value="0">Forschungsbaum</option>
+              <option value="1">Premium</option>
+              <option value="2">Staffel / Squadron</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div class="fgroup wide">
+        <div class="flabel">Ausstattung <span class="hint">Mehrere Filter werden kombiniert (UND)</span></div>
+        <div id="features">
+          <div class="chipgroup">
+            <span class="grouplabel">Sensoren</span>
+            <div class="chips">
+              <button class="chip feat" data-feat="radar">Radar</button>
+              <button class="chip feat" data-feat="tws">TWS</button>
+              <button class="chip feat" data-feat="iff">IFF</button>
+              <button class="chip feat" data-feat="irst">IRST</button>
+              <button class="chip feat" data-feat="tv">TV</button>
+              <button class="chip feat" data-feat="rwr">RWR</button>
+              <button class="chip feat" data-feat="rwrLaunch">RWR Launch</button>
+              <button class="chip feat" data-feat="rwrTrack">RWR Track</button>
+              <button class="chip feat" data-feat="maws">MAWS</button>
+              <button class="chip feat" data-feat="esa">ESA-Radar</button>
+              <button class="chip feat sub" data-feat="aesa">AESA</button>
+              <button class="chip feat sub" data-feat="pesa">PESA</button>
+            </div>
+          </div>
+          <div class="chipgroup">
+            <span class="grouplabel">Schutz</span>
+            <div class="chips">
+              <button class="chip feat" data-feat="lws">LWS</button>
+              <button class="chip feat" data-feat="ircm">IRCM</button>
+              <button class="chip feat" data-feat="hmd">HMD</button>
+              <button class="chip feat" data-feat="thermal">Thermal</button>
+              <button class="chip feat" data-feat="nvd">Nachtsicht</button>
+              <button class="chip feat" data-feat="flares">Flares/Chaff</button>
+              <button class="chip feat" data-feat="chaffOnly">nur Chaff</button>
+              <button class="chip feat" data-feat="ballistic">Ballistic Computer</button>
+            </div>
+          </div>
+          <div class="chipgroup">
+            <span class="grouplabel">Waffen</span>
+            <div class="chips">
+              <button class="chip feat" data-feat="sarh">SARH</button>
+              <button class="chip feat" data-feat="arh">ARH</button>
+              <button class="chip feat" data-feat="ir">IR</button>
+              <button class="chip feat" data-feat="tvGuided">TV</button>
+              <button class="chip feat" data-feat="laser">Laser</button>
+              <button class="chip feat" data-feat="gps">GPS</button>
+              <button class="chip feat" data-feat="arm">ARM</button>
+            </div>
+          </div>
+          <div class="chipgroup">
+            <span class="grouplabel">Flugzeug</span>
+            <div class="chips">
+              <button class="chip feat" data-feat="vtol">VTOL</button>
+              <button class="chip feat" data-feat="arrestor">Landehaken</button>
+              <button class="chip feat" data-feat="drogue">Bremsschirm</button>
+              <button class="chip feat" data-feat="fuel">Fuel Dumping</button>
+              <button class="chip feat" data-feat="swing">Schwenkflügel</button>
+              <button class="chip feat" data-feat="voice">Sprachwarnung</button>
+              <button class="chip feat" data-feat="boosters">Boosters</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="resultbar">
+    <div><b id="count">–</b> <span id="countLabel">Fahrzeuge</span></div>
+    <div class="resultright">
+      <div class="active" id="active"></div>
+      <button class="btn" id="export">CSV exportieren</button>
+    </div>
+  </div>
+
+  <div class="tablewrap panel">
+    <table id="table">
+      <thead>
+        <tr>
+          <th class="sortable" data-sort="name">Fahrzeug</th>
+          <th class="sortable" data-sort="nation">Nation</th>
+          <th class="sortable num" data-sort="rank">Rang</th>
+          <th class="sortable num" data-sort="br">BR (RB)</th>
+          <th>Rolle</th>
+          <th>Radar</th>
+          <th class="flagcol">MAWS</th>
+          <th class="flagcol">ESA</th>
+          <th class="flagcol">RWR</th>
+          <th>Systeme</th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="empty" id="empty" hidden>
+      <p>Keine Fahrzeuge passen zu diesen Filtern.</p>
+      <button class="btn" id="emptyReset">Filter zurücksetzen</button>
+    </div>
+  </div>
+
+  <footer class="foot">
+    <span>Datenstand: <b id="dataDate">–</b> · Quelle: wiki.warthunder.com (Fahrzeugseiten)</span>
+    <span>Offline nutzbar · <a href="README.md">Hinweise</a></span>
+  </footer>
+</main>
+
+<div class="drawer-backdrop" id="backdrop" hidden></div>
+<aside class="drawer" id="drawer" aria-hidden="true" inert aria-label="Fahrzeugdetails">
+  <div class="drawer-head">
+    <div>
+      <div class="eyebrow" id="dEyebrow"></div>
+      <h2 id="dName"></h2>
+    </div>
+    <button class="iconbtn" id="dClose" aria-label="Schließen">✕</button>
+  </div>
+  <div class="drawer-body" id="dBody"></div>
+</aside>
+
+<script src="units.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

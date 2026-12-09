@@ -1,0 +1,93 @@
+Name;Nation;Typ;Rang;BR (RB);Rolle;MAWS;ESA;Radar;RWR;Wiki
+J-10C;China;Flugzeug;IX;14.7;Fighter;ja;ja;KLJ-10A, ESM, Auto tracker;K/RKZ;https://wiki.warthunder.com/unit/j_10c
+J-11A;China;Flugzeug;VIII;13.7;Fighter;ja;;N001;SPO-15LM;https://wiki.warthunder.com/unit/j_11a
+J-11B;China;Flugzeug;VIII;14.0;Fighter;ja;;Type 1493, ESM, Auto tracker;KJ8602A;https://wiki.warthunder.com/unit/j_11b
+J-15T;China;Flugzeug;IX;15.0;Fighter;ja;ja;KLJ-10A, ESM, Auto tracker;K/RKZ;https://wiki.warthunder.com/unit/j_15t
+J-16;China;Flugzeug;IX;15.0;Fighter;ja;ja;KLJ-16, ESM, Auto tracker;K/RKZ;https://wiki.warthunder.com/unit/j_16
+JF-17;China;Flugzeug;VIII;13.3;Strike aircraft;ja;;KLJ-7, ESM, Auto tracker;ALR-400;https://wiki.warthunder.com/unit/jf_17
+␗F-16V;China;Flugzeug;IX;14.3;Fighter;ja;ja;AN/APG-83, AN/ASQ-213, Auto tracker;AN/ALR-56M;https://wiki.warthunder.com/unit/f_16a_block_72v_china
+␗Mirage 2000-5Ei;China;Flugzeug;VIII;14.3;Fighter;ja;;Thales RDY;SERVAL;https://wiki.warthunder.com/unit/mirage_2000_5ei
+Mirage 2000-5F;France;Flugzeug;VIII;14.3;Fighter;ja;;Thales RDY, AS-37 ARMAT ESM, Auto tracker;SERVAL;https://wiki.warthunder.com/unit/mirage_2000_5f
+Mirage 2000C-S5;France;Flugzeug;VIII;12.3;Fighter;ja;;Thomson-CSF RDI, AS-37 ARMAT ESM;SERVAL;https://wiki.warthunder.com/unit/mirage_2000c_s5
+Mirage 2000D-R1;France;Flugzeug;VIII;12.3;Strike aircraft;ja;;ANTILOPE-5, AS-37 ARMAT ESM, Auto tracker;SERVAL;https://wiki.warthunder.com/unit/mirage_2000d_r1
+Mirage 2000D-RMV;France;Flugzeug;VIII;12.7;Strike aircraft;ja;;ANTILOPE-5, AS-37 ARMAT ESM, Auto tracker;SERVAL;https://wiki.warthunder.com/unit/mirage_2000d_rmv
+Rafale C F3;France;Flugzeug;IX;15.0;Fighter;ja;ja;Thales RBE2 AESA, Auto tracker;Thales SPECTRA DAR;https://wiki.warthunder.com/unit/rafale_c_f3
+Rafale M F3-R;France;Flugzeug;IX;15.0;Fighter;ja;ja;Thales RBE2 AESA, Auto tracker;Thales SPECTRA DAR;https://wiki.warthunder.com/unit/rafale_m_f3r
+▄F-16AM;France;Flugzeug;VIII;13.7;Fighter;ja;;AN/APG-66, Auto tracker;CARAPACE;https://wiki.warthunder.com/unit/f_16am_block_15_mlu_belgium
+◘F-16AM;France;Flugzeug;VIII;13.7;Fighter;ja;;AN/APG-66(V)2, Auto tracker;AN/ALR-56M;https://wiki.warthunder.com/unit/f_16am_block_20_mlu_netherlands
+◄EF-2000;Germany;Flugzeug;IX;14.7;Fighter;ja;;CAPTOR-M, AGM-88 HAS, Auto tracker;Praetorian DASS;https://wiki.warthunder.com/unit/ef_2000_block_10
+◄EF-2000 (AESA);Germany;Flugzeug;IX;15.0;Fighter;ja;ja;CAPTOR ECRS Mk.1, AGM-88 HAS, Auto tracker;Praetorian DASS;https://wiki.warthunder.com/unit/ef_2000_aesa
+◄Tornado IDS SLE;Germany;Flugzeug;VIII;12.3;Strike aircraft;ja;;ARI 23274, AGM-88 HAS, Auto tracker;BOW-21;https://wiki.warthunder.com/unit/tornado_ids_de_assta3_sle
+Harrier GR.7;Great Britain;Flugzeug;VIII;12.3;Strike aircraft;ja;;;ARI 23333/1;https://wiki.warthunder.com/unit/harrier_gr7
+Harrier T.10;Great Britain;Flugzeug;VII;11.3;Strike aircraft;ja;;;ARI 23333/1;https://wiki.warthunder.com/unit/harrier_t10
+Tornado GR.4;Great Britain;Flugzeug;VIII;12.3;Strike aircraft;ja;;ARI 23274, ALARM ESM, Auto tracker;ARI 23284;https://wiki.warthunder.com/unit/tornado_gr4
+Typhoon (AESA);Great Britain;Flugzeug;IX;15.0;Fighter;ja;ja;CAPTOR ECRS Mk.2, AGM-88 HAS, Auto tracker;Praetorian DASS;https://wiki.warthunder.com/unit/ef_2000_typhoon_aesa
+Typhoon FGR.4;Great Britain;Flugzeug;IX;14.7;Fighter;ja;;CAPTOR-M, AGM-88 HAS, Auto tracker;Praetorian DASS;https://wiki.warthunder.com/unit/ef_2000_fgr4
+▄F-111C;Great Britain;Flugzeug;VII;11.7;Strike aircraft;ja;;AN/APQ-159, Auto tracker;AN/ALR-2002;https://wiki.warthunder.com/unit/f_111c_raaf
+▄F/A-18F;Great Britain;Flugzeug;IX;14.7;Fighter;;ja;AN/APG-79, AGM-88 HAS, Auto tracker;AN/ALR-67(V)3;https://wiki.warthunder.com/unit/fa_18f_block_2_raaf
+F-15IA Ra’am II;Israel;Flugzeug;IX;15.0;Strike aircraft;;ja;AN/APG-82(V)1, AGM-88 HAS, Auto tracker;UEWS;https://wiki.warthunder.com/unit/f_15ia
+F-16I Sufa;Israel;Flugzeug;VIII;14.0;Fighter;ja;;AN/APG-68(V)9, Auto tracker;SPS-3000;https://wiki.warthunder.com/unit/f_16i_sufa
+▄Mirage 2000-5EG;Israel;Flugzeug;VIII;14.3;Fighter;ja;;Thales RDY, Thales RDY-2, AS-37 ARMAT ESM;SERVAL;https://wiki.warthunder.com/unit/mirage_2000_5eg_mk2_greece
+▄Rafale EG;Israel;Flugzeug;IX;15.0;Fighter;ja;ja;Thales RBE2 AESA, Auto tracker;Thales SPECTRA DAR;https://wiki.warthunder.com/unit/rafale_eg_greece
+◡Kfir C.10;Israel;Flugzeug;VIII;13.7;Fighter;;ja;ELTA EL/M-2052, Auto tracker;SPS-200;https://wiki.warthunder.com/unit/kfir_c10_colombia
+F-2000A;Italy;Flugzeug;IX;14.7;Fighter;ja;;CAPTOR-M, AGM-88 HAS, Auto tracker;Praetorian DASS;https://wiki.warthunder.com/unit/ef_2000a
+F-2000A (AESA);Italy;Flugzeug;IX;15.0;Fighter;ja;ja;CAPTOR ECRS Mk.2, AGM-88 HAS, Auto tracker;Praetorian DASS;https://wiki.warthunder.com/unit/ef_2000a_aesa
+M-346FA;Italy;Flugzeug;VIII;13.0;Strike aircraft;ja;;GRIFO 346, Auto tracker;Praetorian DASS;https://wiki.warthunder.com/unit/m_346fa
+▄Tornado IDS MLU (RET.8);Italy;Flugzeug;VII;11.7;Strike aircraft;ja;;ARI 23274, AGM-88 HAS, Auto tracker;ARI 23284;https://wiki.warthunder.com/unit/tornado_ids_it_ret8
+F-2A;Japan;Flugzeug;VIII;14.0;Fighter;;ja;J/APG-2, Auto tracker;J/ASQ-2;https://wiki.warthunder.com/unit/f_2a
+F-2A ADTW;Japan;Flugzeug;VIII;13.0;Fighter;;ja;J/APG-2, Auto tracker;J/ASQ-2;https://wiki.warthunder.com/unit/f_2a_adtw
+▄Su-30MKM;Japan;Flugzeug;IX;14.7;Fighter;ja;ja;N011M, ESM L-150, Auto tracker;SPO-150-30;https://wiki.warthunder.com/unit/su_30mkm
+JAS39E;Sweden;Flugzeug;IX;14.7;Fighter;ja;ja;ES-05, Auto tracker;BOW-21;https://wiki.warthunder.com/unit/saab_jas39e
+◢F-16AM;Sweden;Flugzeug;VIII;13.7;Fighter;ja;;AN/APG-66(V)2, Auto tracker;AN/ALR-56M;https://wiki.warthunder.com/unit/f_16am_block_20_mlu_norway
+A-10C;USA;Flugzeug;VII;11.7;Strike aircraft;ja;;;AN/ALR-69;https://wiki.warthunder.com/unit/a_10c
+F-111A;USA;Flugzeug;VII;10.7;Strike aircraft;ja;;AN/APQ-113;AN/APS-109;https://wiki.warthunder.com/unit/f_111a
+F-111F;USA;Flugzeug;VII;11.7;Strike aircraft;ja;;AN/APQ-159, Auto tracker;AN/ALR-2002;https://wiki.warthunder.com/unit/f_111f
+F-15C Golden Eagle;USA;Flugzeug;IX;15.0;Fighter;;ja;AN/APG-63(V)3, Auto tracker;AN/ALR-56C;https://wiki.warthunder.com/unit/f_15c_golden_eagle
+F-15EX;USA;Flugzeug;IX;15.0;Strike aircraft;;ja;AN/APG-82(V)1, AGM-88 HAS, Auto tracker;AN/ALQ-250 EPAWSS;https://wiki.warthunder.com/unit/f_15ex
+F-16CM PoBIT;USA;Flugzeug;IX;14.3;Fighter;ja;ja;AN/APG-83, AN/ASQ-213, Auto tracker;AN/ALR-69A(V);https://wiki.warthunder.com/unit/f_16c_block_52_aesa
+F/A-18E;USA;Flugzeug;IX;14.7;Fighter;;ja;AN/APG-79, AGM-88 HAS, Auto tracker;AN/ALR-67(V)3;https://wiki.warthunder.com/unit/fa_18e_block_2
+MiG-35;USSR;Flugzeug;IX;14.3;Fighter;ja;ja;N010AE Zhuk-AE, ESM L-150, Auto tracker;L-150M-02;https://wiki.warthunder.com/unit/mig_35
+Su-24M;USSR;Flugzeug;VII;11.3;Strike aircraft;ja;;Orion, Auto tracker, Phantasmagoria A ESM, Phantasmagoria B ESM, Phantasmagoria C ESM;SPO-15S;https://wiki.warthunder.com/unit/su_24m
+Su-25SM3;USSR;Flugzeug;VIII;10.7;Strike aircraft;ja;;ESM L-150, Auto tracker;L-150-16M;https://wiki.warthunder.com/unit/su_25sm3
+Su-30SM;USSR;Flugzeug;IX;14.7;Fighter;;ja;N011R, ESM L-150, Auto tracker;L-150-30SM;https://wiki.warthunder.com/unit/su_30sm
+Su-30SM2;USSR;Flugzeug;IX;15.0;Fighter;;ja;N035E, ESM L-150, Auto tracker;L-150-30M;https://wiki.warthunder.com/unit/su_30sm2
+Su-34;USSR;Flugzeug;VIII;14.0;Strike aircraft;;ja;V004, ESM L-150, Platan low-light TV pod;L-150-30M1;https://wiki.warthunder.com/unit/su_34
+Z-10;China;Helikopter;VII;12.3;Attack helicopter;ja;;;RWR;https://wiki.warthunder.com/unit/z_10
+Z-10A;China;Helikopter;VII;12.3;Attack helicopter;ja;;;RWR;https://wiki.warthunder.com/unit/z_10a
+Z-10ME;China;Helikopter;VII;13.3;Attack helicopter;ja;;Z-10 FCR, Auto tracker;RWR;https://wiki.warthunder.com/unit/z_10me
+Z-19;China;Helikopter;VI;11.0;Attack helicopter;ja;;RN-01-II, Auto tracker;RWR;https://wiki.warthunder.com/unit/z_19
+Z-19E;China;Helikopter;VI;11.0;Attack helicopter;ja;;;RWR;https://wiki.warthunder.com/unit/z_19e
+Z-9WA;China;Helikopter;VI;10.3;Attack helicopter;ja;;;RWR;https://wiki.warthunder.com/unit/z_9wa
+␗AH-1W;China;Helikopter;VI;10.3;Attack helicopter;ja;;;AN/APR-39A(V)2;https://wiki.warthunder.com/unit/ah_1w_china
+␗AH-64E;China;Helikopter;VII;13.3;Attack helicopter;ja;;AN/APG-78(V6), Auto tracker;AN/APR-39A(V)4;https://wiki.warthunder.com/unit/ah_64e_china
+EC-665 Tiger HAC;France;Helikopter;VII;10.7;Attack helicopter;ja;;;ALR-400;https://wiki.warthunder.com/unit/tiger_hac_france
+EC-665 Tiger HAD;France;Helikopter;VII;10.7;Attack helicopter;ja;;;ALR-400;https://wiki.warthunder.com/unit/tiger_had_france
+EC-665 Tiger HAP;France;Helikopter;VI;10.7;Attack helicopter;ja;;;ALR-400;https://wiki.warthunder.com/unit/tiger_hap_france
+Tiger HAD Block 2;France;Helikopter;VII;13.0;Attack helicopter;ja;;;ALR-400;https://wiki.warthunder.com/unit/tiger_had_block2_france
+◘AH-64D;France;Helikopter;VII;11.7;Attack helicopter;ja;;;AN/APR-39A(V)4;https://wiki.warthunder.com/unit/ah_64d_netherlands
+◘AH-64E;France;Helikopter;VII;13.3;Attack helicopter;ja;;AN/APG-78(V6), Auto tracker;AN/APR-39A(V)4;https://wiki.warthunder.com/unit/ah_64e_netherlands
+EC-665 Tiger UHT;Germany;Helikopter;VII;10.7;Attack helicopter;ja;;;ALR-400;https://wiki.warthunder.com/unit/tiger_uht
+H145M;Germany;Helikopter;VII;13.0;Utility helicopter;ja;;;AN/APR-39B(V)2;https://wiki.warthunder.com/unit/h145m
+▄Tigre HAD-E;Germany;Helikopter;VII;11.3;Attack helicopter;ja;;;ALR-400;https://wiki.warthunder.com/unit/tiger_had_spain
+AH Mk.1 Apache;Great Britain;Helikopter;VII;12.3;Attack helicopter;ja;;AN/APG-78, Auto tracker;AN/APR-39A(V)4;https://wiki.warthunder.com/unit/ah_mk1
+AH Mk.2 Apache;Great Britain;Helikopter;VII;13.3;Attack helicopter;ja;;AN/APG-78(V6), Auto tracker;AN/APR-39A(V)4;https://wiki.warthunder.com/unit/ah_64e_britain
+Rooivalk Mk1F CSH;Great Britain;Helikopter;VI;12.3;Attack helicopter;ja;;;AN/APR-39A(V)1;https://wiki.warthunder.com/unit/ah_2_rooivalk
+Wildcat HMA2;Great Britain;Helikopter;VII;12.0;Utility helicopter;ja;;Seaspray 7400E, Auto tracker;AN/APR-39A(V)4;https://wiki.warthunder.com/unit/aw_159
+Peten;Israel;Helikopter;VI;11.7;Attack helicopter;ja;;;AN/APR-39A(V)1;https://wiki.warthunder.com/unit/ah_64a_iaf
+Saraph;Israel;Helikopter;VII;13.0;Attack helicopter;ja;;AN/APG-78, Auto tracker;AN/APR-39A(V)4;https://wiki.warthunder.com/unit/ah_64d_i_saraph
+Tzefa D/E;Israel;Helikopter;VI;10.0;Attack helicopter;ja;;;AN/APR-39(V)1;https://wiki.warthunder.com/unit/ah_1f_iaf
+AH-60;Israel;Helikopter;VII;11.3;Attack helicopter;ja;;;AN/APR-39A(V)1;https://wiki.warthunder.com/unit/ah_60_iaf
+AH-129D;Italy;Helikopter;VII;11.3;Attack helicopter;ja;;;ELT/156;https://wiki.warthunder.com/unit/a_129_d
+AW249 Fenice;Italy;Helikopter;VII;13.3;Attack helicopter;ja;;;ELT/162;https://wiki.warthunder.com/unit/aw_249_pre_serie
+T129;Italy;Helikopter;VI;11.0;Attack helicopter;ja;;;;https://wiki.warthunder.com/unit/t_129_atak
+◥AH-64E;Japan;Helikopter;VII;13.3;Attack helicopter;ja;;AN/APG-78, Auto tracker, AN/APG-78(V6);AN/APR-39A(V)4;https://wiki.warthunder.com/unit/ah_64e_indonesia
+AH-1W;USA;Helikopter;VI;10.3;Attack helicopter;ja;;;AN/APR-39A(V)2;https://wiki.warthunder.com/unit/ah_1w
+AH-1Z;USA;Helikopter;VII;12.3;Attack helicopter;ja;;;AN/APR-39B(V)2;https://wiki.warthunder.com/unit/ah_1z
+AH-64D;USA;Helikopter;VII;12.0;Attack helicopter;ja;;AN/APG-78, Auto tracker;AN/APR-39A(V)4;https://wiki.warthunder.com/unit/ah_64d
+AH-64E;USA;Helikopter;VII;13.3;Attack helicopter;ja;;AN/APG-78(V6), Auto tracker;AN/APR-39A(V)4;https://wiki.warthunder.com/unit/ah_64e
+MH-60L DAP;USA;Helikopter;VII;11.3;Attack helicopter;ja;;;AN/APR-39A(V)1;https://wiki.warthunder.com/unit/mh_60l_dap
+Ka-50;USSR;Helikopter;VI;11.7;Attack helicopter;ja;;;SPO-15;https://wiki.warthunder.com/unit/ka_50
+Ka-52;USSR;Helikopter;VII;12.3;Attack helicopter;ja;;RN-01 Crossbow, Auto tracker;SPO L-150;https://wiki.warthunder.com/unit/ka_52
+Mi-28NM;USSR;Helikopter;VII;13.3;Attack helicopter;ja;;N-025, Auto tracker;SPO L-150;https://wiki.warthunder.com/unit/mi_28nm
+Mi-35P;USSR;Helikopter;VII;11.3;Attack helicopter;ja;;;SPO L-150;https://wiki.warthunder.com/unit/mi_35p
+Mi-8AMTSh-VN;USSR;Helikopter;VII;11.3;Attack helicopter;ja;;VN001, Auto tracker;L-150-28M;https://wiki.warthunder.com/unit/mi_8amtsh_vn

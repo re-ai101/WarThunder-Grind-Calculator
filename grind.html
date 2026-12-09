@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='M24 3 45 14v20L24 45 3 34V14Z' fill='none' stroke='%23dcb05e' stroke-width='2.2'/%3E%3Cpath d='M24 12v24M14 19l10 5 10-5' fill='none' stroke='%23dcb05e' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E">
+<title>Grind-Rechner — Schweden Luftwaffe | War Thunder</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="grind.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-inner">
+    <div class="brand">
+      <div class="mark" aria-hidden="true">
+        <svg viewBox="0 0 48 48" width="34" height="34"><path d="M24 3 45 14v20L24 45 3 34V14Z" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M24 12v24M14 19l10 5 10-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </div>
+      <div>
+        <h1>Grind-Rechner</h1>
+        <p>Schweden · Luftwaffe · RP &amp; SL bis zum Zielfahrzeug</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <a class="btn" href="index.html">← Wiki-Filter</a>
+      <a class="btn" href="tree.html">Forschungsbaum</a>
+    </div>
+  </div>
+</header>
+
+<main class="wrap grind-main">
+  <section class="panel grind-controls">
+    <div class="grind-control-grid">
+      <label class="field">Ziel-Fahrzeug
+        <select id="target"></select>
+      </label>
+      <label class="field">Start
+        <select id="start">
+          <option value="rank1">Rank I (ab BR 1.0, inkl. Rank-I-Gate)</option>
+          <option value="rank2">Rank II (Rank I bereits erledigt)</option>
+        </select>
+      </label>
+      <label class="field">Optimierung
+        <select id="objective">
+          <option value="rp">Minimale RP</option>
+          <option value="sl">Minimale SL</option>
+        </select>
+      </label>
+      <label class="field checkfield">
+        <input type="checkbox" id="crew">
+        <span>Crew-Training zusätzlich anzeigen</span>
+      </label>
+    </div>
+    <div class="grind-presets">
+      <button class="btn accent" data-preset="jas-rank1">JAS39E ab Rank I</button>
+      <button class="btn" data-preset="jas-rank2">JAS39E ab Rank II</button>
+      <button class="btn" data-preset="jas-sl">JAS39E · min. SL</button>
+      <button class="btn ghost" data-preset="reset">Standard</button>
+    </div>
+  </section>
+
+  <section class="grind-summary" aria-live="polite">
+    <div class="gcard"><span>Research Points</span><b id="sumRp">–</b><small id="sumRpNote"></small></div>
+    <div class="gcard"><span>Silver Lions</span><b id="sumSl">–</b><small id="sumSlNote"></small></div>
+    <div class="gcard"><span>Fahrzeuge</span><b id="sumCount">–</b><small id="sumCountNote"></small></div>
+    <div class="gcard"><span>Rank-Gates</span><b id="sumGates">–</b><small id="sumGatesNote"></small></div>
+  </section>
+
+  <section class="panel">
+    <div class="section-head">
+      <h2>Nach Rang</h2>
+      <span class="muted" id="targetInfo"></span>
+    </div>
+    <div class="tablewrap grind-tablewrap">
+      <table class="grind-table">
+        <thead>
+          <tr><th>Rang</th><th class="num">Benötigt</th><th class="num">Ausgewählt</th><th class="num">RP</th><th class="num">SL</th><th>Fahrzeuge</th></tr>
+        </thead>
+        <tbody id="rankRows"></tbody>
+        <tfoot id="rankFoot"></tfoot>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="section-head">
+      <h2>Forschungsplan</h2>
+      <span class="muted">Zielpfad + günstigste Fahrzeuge für die Rank-Gates</span>
+    </div>
+    <div id="plan" class="plan"></div>
+  </section>
+
+  <section class="panel grind-notes">
+    <h2>Hinweise &amp; Vergleich</h2>
+    <div class="notes-grid">
+      <div>
+        <h3>Rank-Gates</h3>
+        <p id="gateList" class="muted"></p>
+        <p class="muted">Die Gates zählen <b>gekaufte</b> Fahrzeuge, nicht nur erforschte. Deshalb sind die SL-Kaufkosten Teil der Rechnung.</p>
+      </div>
+      <div>
+        <h3>Vergleich</h3>
+        <p id="compare" class="muted"></p>
+        <p class="muted">Der reine Zielpfad reicht nicht: Erst die zusätzlichen Gate-Fahrzeuge schalten die nächsten Ränge frei.</p>
+      </div>
+      <div>
+        <h3>Nicht enthalten</h3>
+        <p class="muted">Premium-, Event- und Staffelfahrzeuge (kosten GE bzw. Staffel-RP), Modifikationen und optionale Crew-Training-SL. Crew-Training lässt sich oben einrechnen.</p>
+      </div>
+      <div>
+        <h3>Quelle</h3>
+        <p class="muted" id="source"></p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script src="grind-data.js"></script>
+<script src="grind.js"></script>
+</body>
+</html>

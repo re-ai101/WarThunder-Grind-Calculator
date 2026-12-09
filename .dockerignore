@@ -1,0 +1,35 @@
+# Version control, agent state and local caches
+.git
+.gitignore
+.openchamber
+.cache/
+.cache_*/
+.cache_ground/
+
+# Python/tooling and tests: only the two updater modules are runtime.
+# The container scripts live in docker/ and are not excluded.
+tools/*
+!tools/update_grind_data.py
+!tools/grind_build.py
+__pycache__/
+*.pyc
+*.pyo
+*.bak
+
+# Raw data, datamine cache, backups and proof screenshots: not runtime.
+# The updater needs exactly these two JSON inputs; everything else in data/
+# (datamine cache, backups, proofs, CSV exports) stays out of the image.
+data/*
+!data/units.json
+!data/ground_units.json
+
+# Container/dev files are read by the engine, not needed inside the image.
+Dockerfile
+docker-compose.yml
+.dockerignore
+
+# Editor/OS noise
+.DS_Store
+Thumbs.db
+*.swp
+*~

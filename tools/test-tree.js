@@ -1,0 +1,1202 @@
+#!/usr/bin/env node
+"use strict";
+
+/* Node test for tree-core.js: exact validation scenarios and state rules.
+ * Run: node tools/test-tree.js
+ */
+
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+
+const ROOT = path.resolve(__dirname, "..");
+
+function loadWindow(file) {
+  const context = { window: {} };
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(file, "utf8"), context);
+  return context.window;
+}
+
+function loadData(file) {
+  return loadWindow(file).WT_GRIND;
+}
+
+// Exact regression values are frozen in this snapshot.  The live
+// grind-data.js is checked separately with invariants below, so a datamine
+// update (new vehicles/costs) does not silently rewrite the expected numbers.
+const DATA = loadData(path.join(ROOT, "tools", "fixtures", "grind-data-snapshot.js"));
+const core = require(path.join(ROOT, "tree-core.js")).create(DATA);
+const LIVE_WINDOW = loadWindow(path.join(ROOT, "grind-data.js"));
+const LIVE = LIVE_WINDOW.WT_GRIND;
+const TREES = LIVE_WINDOW.WT_TREES;
+
+let checks = 0;
+let failures = 0;
+
+function num(n) {
+  return Number(n).toLocaleString("de-DE");
+}
+
+function ok(name, condition, detail) {
+  checks += 1;
+  if (condition) {
+    console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
+  } else {
+    failures += 1;
+    console.error(`FAIL  ${name}${detail ? ` — ${detail}` : ""}`);
+  }
+}
+
+function eq(name, actual, expected) {
+  ok(name, actual === expected, `${actual} === ${expected}`);
+}
+
+function eqNum(name, actual, expected) {
+  ok(name, actual === expected, `${num(actual)} === ${num(expected)}`);
+}
+
+function deepEq(name, actual, expected) {
+  const a = JSON.stringify(actual);
+  const b = JSON.stringify(expected);
+  ok(name, a === b, `${a} === ${b}`);
+}
+
+function statusFor(ids, level) {
+  const status = {};
+  for (const id of ids) status[id] = level;
+  return core.normalizeStatus(status);
+}
+
+function planIds(result) {
+  return result.plan.map((entry) => entry.id);
+}
+
+function planSum(result, key) {
+  return result.plan.reduce((sum, entry) => sum + entry[key], 0);
+}
+
+function assertClosed(name, status) {
+  let bad = null;
+  for (const node of core.nodes) {
+    const lvl = status[node.id] || 0;
+    if (lvl === 0) continue;
+    for (const parentId of node.prereq) {
+      const parentLvl = status[parentId] || 0;
+      if (parentLvl < lvl) {
+        bad = `${node.name} (${lvl}) requires ${parentId} (${parentLvl})`;
+        break;
+      }
+    }
+    if (bad) break;
+  }
+  ok(name, !bad, bad || "alle Vorgänger mindestens im selben Status");
+}
+
+function assertPlanPrefixClosed(name, result, initialStatus) {
+  const planSet = new Set(planIds(result));
+  let bad = null;
+  for (const entry of result.plan) {
+    for (const parentId of entry.node.prereq) {
+      const lvl = initialStatus[parentId] || 0;
+      if (lvl !== 2 && !planSet.has(parentId)) {
+        bad = `${entry.node.name} requires ${parentId} (status ${lvl}, not in plan)`;
+        break;
+      }
+    }
+    if (bad) break;
+  }
+  ok(name, !bad, bad || "jeder Plan-Knoten hat gekaufte oder mitgeplante Vorgänger");
+}
+
+console.log("Forschungsbaum-Tests · Schweden Luftwaffe");
+console.log(`Daten: ${DATA.dataDate} · ${DATA.segments.length} Segmente · ${core.nodes.length} Knoten\n`);
+
+/* ---------- data sanity ---------- */
+console.log("Daten & Normalisierung");
+eq("55 researchable Knoten", core.nodes.length, 55);
+eq("55 eindeutige IDs", new Set(core.nodes.map((n) => n.id)).size, 55);
+eq("fullTree.count = 55", DATA.fullTree.count, 55);
+eq("8 Segmente", core.segments.length, 8);
+deepEq("Rank-Gates 6/6/6/3/5/4/5/3", core.rankRequirements, [6, 6, 6, 3, 5, 4, 5, 3]);
+eq("10 optionale Folder-Kinder", core.nodes.filter((n) => n._kind === "optional").length, 10);
+ok(
+  "alle optionalen Eltern existieren",
+  core.nodes
+    .filter((n) => n._kind === "optional")
+    .every((n) => n._parentIndex != null && n._parentIndex >= 0 && n._parentIndex < core.segments[n._seg].main.length),
+  "parent-Indizes gültig"
+);
+ok(
+  "alle Ränge I–IX belegt",
+  Array.from({ length: 9 }, (_, i) => i + 1).every((r) => core.nodes.some((n) => n.rank === r)),
+  "Rang 1..9"
+);
+
+{
+  const result = core.applyStatus({}, "ffvs_j22_b", 1);
+  deepEq(
+    "J22-B erforscht markiert J20/J22-A/J22-B",
+    Object.keys(result.status).sort(),
+    ["ffvs_j22_a", "ffvs_j22_b", "re_2000_j20"].sort()
+  );
+  eq("J22-B: 2 Vorgänger automatisch", result.raised.length, 2);
+  assertClosed("Normalisierung: Forschung ist präfix-geschlossen", result.status);
+}
+
+{
+  const result = core.applyStatus({}, "saab_jas39e", 2);
+  eq("JAS39E gekauft markiert 13 Knoten", Object.keys(result.status).length, 13);
+  eq("JAS39E: 12 Vorgänger automatisch", result.raised.length, 12);
+  eq("JAS39E: alle 13 gekauft", core.stats(result.status).owned, 13);
+  assertClosed("Normalisierung: Kauf ist präfix-geschlossen", result.status);
+}
+
+{
+  const result = core.applyStatus({}, "saab_j35j", 2);
+  eq("J35J (optional, Parent J35D) kauft 10 Knoten", Object.keys(result.status).length, 10);
+  ok("J35J-Kauf enthält J35D", !!result.status.saab_j35d, "Parent enthalten");
+  ok("J35J-Kauf enthält nicht JAS39E", !result.status.saab_jas39e, "kein Knoten hinter dem Parent");
+}
+
+{
+  const result = core.applyStatus({}, "j6b", 2);
+  deepEq("J6B kauft nur J8A + J6B (Parent = Index 0)", Object.keys(result.status).sort(), ["gladiator_j8a", "j6b"].sort());
+}
+
+{
+  const bought = core.applyStatus({}, "saab_jas39e", 2).status;
+  const result = core.applyStatus(bought, "ffvs_j22_a", 0);
+  deepEq("J22-A offen entfernt J22-A..JAS39E", Object.keys(result.status), ["re_2000_j20"]);
+  eq("J22-A offen entfernt 12 abhängige Knoten", result.removed.length, 12);
+  ok("J22-A offen lässt J20 gekauft", result.status.re_2000_j20 === 2, "Vorgänger bleibt erhalten");
+  assertClosed("Normalisierung nach Abwählen", result.status);
+}
+
+/* ---------- (a) empty tree ---------- */
+console.log("\nSzenario (a) — nichts besessen, Ziel JAS39E, Min. RP");
+const a = core.solve({}, "saab_jas39e", "rp");
+eq("(a) Ziel ist JAS39E", a.target.id, "saab_jas39e");
+eqNum("(a) Rest-RP", a.total.rp, 3641000);
+eqNum("(a) Rest-SL", a.total.sl, 10836200);
+eq("(a) Fahrzeuge im Plan", a.plan.length, 39);
+eq("(a) Gates erfüllt", a.gatesMet, 8);
+eq("(a) Gates benötigt", a.gatesRequired, 8);
+deepEq(
+  "(a) Plan pro Rang (inkl. Ziel Rang IX)",
+  a.byRank.map((r) => r.count),
+  [6, 6, 6, 3, 5, 4, 5, 3, 1]
+);
+eq("(a) genau ein Ziel im Plan", a.plan.filter((p) => p.isTarget).length, 1);
+eq("(a) keine doppelten Plan-Knoten", new Set(planIds(a)).size, a.plan.length);
+eqNum("(a) Plan-RP = Summe der Knoten", planSum(a, "rp"), a.total.rp);
+eqNum("(a) Plan-SL = Summe der Knoten", planSum(a, "sl"), a.total.sl);
+eq("(a) Zielpfad vollständig im Plan", [...a.targetPath].filter((id) => !planIds(a).includes(id)).length, 0);
+assertPlanPrefixClosed("(a) Plan-Vorgänger geschlossen", a, {});
+ok(
+  "(a) alle Plan-Kosten konsistent",
+  a.plan.every((p) => p.sl === p.node.sl && p.rp === (p.was === 1 ? 0 : p.node.rp)),
+  "offen = RP+SL, erforscht = 0 RP + SL"
+);
+
+/* ---------- (b) rank I–II bought ---------- */
+console.log("\nSzenario (b) — Rank I–II (12 Knoten) gekauft, Ziel JAS39E");
+const bought12 = a.plan.filter((p) => p.rank <= 2).map((p) => p.id);
+eq("(b) 12 gekaufte Rank-I–II-Knoten", bought12.length, 12);
+console.log(`  gekauft: ${bought12.map((id) => core.byId.get(id).name).join(", ")}`);
+const bStatus = statusFor(bought12, 2);
+assertClosed("(b) Ausgangszustand präfix-geschlossen", bStatus);
+const b = core.solve(bStatus, "saab_jas39e", "rp");
+eqNum("(b) Rest-RP", b.total.rp, 3577000);
+eqNum("(b) Rest-SL", b.total.sl, 10754000);
+eq("(b) Fahrzeuge im Plan", b.plan.length, 27);
+eq("(b) Gates erfüllt", b.gatesMet, 8);
+eq("(b) Gates benötigt", b.gatesRequired, 8);
+deepEq("(b) fest gekauft pro Rang", b.fixed.slice(0, 2), [6, 6]);
+deepEq(
+  "(b) Plan pro Rang",
+  b.byRank.map((r) => r.count),
+  [0, 0, 6, 3, 5, 4, 5, 3, 1]
+);
+ok("(b) kein Rank-I–II-Knoten mehr im Plan", b.plan.every((p) => p.rank >= 3), "alle 12 bereits gekauft");
+eqNum("(b) Plan-RP = Summe", planSum(b, "rp"), b.total.rp);
+eqNum("(b) Plan-SL = Summe", planSum(b, "sl"), b.total.sl);
+assertPlanPrefixClosed("(b) Plan-Vorgänger geschlossen", b, bStatus);
+
+/* ---------- (c) target already bought ---------- */
+console.log("\nSzenario (c) — Ziel bereits gekauft");
+const cStatus = core.applyStatus({}, "saab_jas39e", 2).status;
+const c = core.solve(cStatus, "saab_jas39e", "rp");
+eq("(c) alreadyOwned", c.alreadyOwned, true);
+eqNum("(c) Rest-RP", c.total.rp, 0);
+eqNum("(c) Rest-SL", c.total.sl, 0);
+eq("(c) Plan-Länge", c.plan.length, 0);
+eq("(c) Gates erfüllt (nur Zielpfad gekauft)", c.gatesMet, 0);
+eq("(c) Gates benötigt", c.gatesRequired, 8);
+
+/* ---------- (d) researched, not bought ---------- */
+console.log("\nSzenario (d) — ein Knoten erforscht, nicht gekauft (Fokker D.XXI-3)");
+const dStatus = core.applyStatus({}, "fokker_d21_serie3_finland", 1).status;
+const d = core.solve(dStatus, "saab_jas39e", "rp");
+eq("(d) Fokker ist erforscht", dStatus.fokker_d21_serie3_finland, 1);
+eq("(d) Fokker zählt nicht als gekauft", core.stats(dStatus).bought[0], 0);
+eq("(d) Fokker zählt als erforscht", core.stats(dStatus).researched[0], 1);
+eqNum("(d) Rest-RP (Fokker-RP entfällt)", d.total.rp, 3637000);
+eqNum("(d) Rest-SL (Kauf-SL bleibt)", d.total.sl, 10836200);
+eq("(d) Fahrzeuge im Plan", d.plan.length, 39);
+eq("(d) Gates erfüllt", d.gatesMet, 8);
+eq("(d) Gate I aktuell gekauft", d.gates[0].current, 0);
+eq("(d) Gate I Plan-Zuwachs", d.gates[0].added, 6);
+eq("(d) Gate I nach Plan", d.gates[0].after, 6);
+const fokker = d.plan.find((p) => p.id === "fokker_d21_serie3_finland");
+ok("(d) Fokker ist im Plan", !!fokker, "wird nach dem Kauf für Gate I gezählt");
+eq("(d) Fokker Plan-Status war erforscht", fokker.was, 1);
+eqNum("(d) Fokker Plan-RP", fokker.rp, 0);
+eqNum("(d) Fokker Plan-SL", fokker.sl, 2100);
+eqNum("(d) RP-Differenz zu (a) = Fokker-RP", a.total.rp - d.total.rp, 4000);
+eqNum("(d) SL-Differenz zu (a)", a.total.sl - d.total.sl, 0);
+
+console.log("\nZusatz — Ziel selbst erforscht (JAS39E)");
+const d2Status = core.applyStatus({}, "saab_jas39e", 1).status;
+const d2 = core.solve(d2Status, "saab_jas39e", "rp");
+eq("(d2) Ziel ist erforscht", d2Status.saab_jas39e, 1);
+eq("(d2) kein Knoten gekauft", core.stats(d2Status).owned, 0);
+eqNum("(d2) Rest-RP", d2.total.rp, 1552900);
+eqNum("(d2) Rest-SL", d2.total.sl, 10836200);
+eq("(d2) Fahrzeuge im Plan", d2.plan.length, 39);
+const targetEntry = d2.plan.find((p) => p.isTarget);
+ok("(d2) Ziel ist im Plan", !!targetEntry, "Kauf bleibt offen");
+eq("(d2) Ziel Plan-Status war erforscht", targetEntry.was, 1);
+eqNum("(d2) Ziel Plan-RP", targetEntry.rp, 0);
+eqNum("(d2) Ziel Plan-SL", targetEntry.sl, 1080000);
+eq("(d2) Gates erfüllt", d2.gatesMet, 8);
+eq("(d2) Gate I aktuell", d2.gates[0].current, 0);
+
+/* ---------- optional targets ---------- */
+console.log("\nZusatz — optionale Ziele");
+const optTarget = core.solve({}, "saab_jas39c", "rp");
+eq("optionales Ziel JAS39C im Plan", optTarget.plan.filter((p) => p.isTarget).length, 1);
+eq("JAS39C Ziel-Rang-Gates benötigt", optTarget.gatesRequired, 7);
+eqNum("JAS39C Plan-RP", optTarget.plan.find((p) => p.isTarget).rp, 175000);
+eqNum("JAS39C Plan-SL", optTarget.plan.find((p) => p.isTarget).sl, 940000);
+ok(
+  "JAS39C Parent JAS39A im Plan",
+  optTarget.plan.some((p) => p.id === "saab_jas39a"),
+  "optionaler Parent enthalten"
+);
+assertPlanPrefixClosed("JAS39C Plan-Vorgänger geschlossen", optTarget, {});
+
+const j6bTarget = core.solve({}, "j6b", "rp");
+eq("Ziel J6B: Plan-Länge 2", j6bTarget.plan.length, 2);
+eqNum("Ziel J6B: RP", j6bTarget.total.rp, 0);
+eqNum("Ziel J6B: SL", j6bTarget.total.sl, 0);
+eq("Ziel J6B: Gates benötigt", j6bTarget.gatesRequired, 0);
+deepEq("Ziel J6B: Plan-IDs", planIds(j6bTarget).sort(), ["gladiator_j8a", "j6b"].sort());
+
+/* ---------- objective SL ---------- */
+console.log("\nZusatz — Min. SL ist Pareto-zulässig");
+const aSl = core.solve({}, "saab_jas39e", "sl");
+ok("Min. SL kostet nicht mehr SL als Min. RP", aSl.total.sl <= a.total.sl, `${num(aSl.total.sl)} <= ${num(a.total.sl)}`);
+ok("Min. SL braucht nicht weniger RP als Min. RP", aSl.total.rp >= a.total.rp, `${num(aSl.total.rp)} >= ${num(a.total.rp)}`);
+eq("Min. SL Gates erfüllt", aSl.gatesMet, 8);
+assertPlanPrefixClosed("Min.-SL-Plan-Vorgänger geschlossen", aSl, {});
+
+/* ---------- games estimate ---------- */
+console.log("\nSpiele-Schätzung");
+const estBoth = core.estimateGames(3641000, 10836200, 12000, 40000);
+eq("Schätzung beide Werte: RP-Spiele", estBoth.rpGames, 304);
+eq("Schätzung beide Werte: SL-Spiele", estBoth.slGames, 271);
+eq("Schätzung beide Werte: Gesamt", estBoth.games, 304);
+eq("Schätzung beide Werte: RP-limitierend", estBoth.limiting, "rp");
+eq("Schätzung beide Werte: Averages erkannt", estBoth.hasAverages, true);
+eq("Schätzung beide Werte: RP aufgerundet", estBoth.rpGames, Math.ceil(3641000 / 12000));
+
+const estRp = core.estimateGames(3641000, 10836200, 12000, "");
+eq("Schätzung nur RP: Gesamt", estRp.games, 304);
+eq("Schätzung nur RP: SL bleibt null", estRp.slGames, null);
+eq("Schätzung nur RP: limiting rp", estRp.limiting, "rp");
+
+const estSl = core.estimateGames(3641000, 10836200, 0, 40000);
+eq("Schätzung nur SL: Gesamt", estSl.games, 271);
+eq("Schätzung nur SL: RP bleibt null", estSl.rpGames, null);
+eq("Schätzung nur SL: limiting sl", estSl.limiting, "sl");
+
+const estOwned = core.estimateGames(0, 0, 12000, 40000);
+eq("Schätzung 0 Rest: RP-Spiele", estOwned.rpGames, 0);
+eq("Schätzung 0 Rest: SL-Spiele", estOwned.slGames, 0);
+eq("Schätzung 0 Rest: Gesamt 0", estOwned.games, 0);
+
+const estRound = core.estimateGames(2500, 1000, 1000, 3000);
+eq("Schätzung Aufrundung: 2,5 → 3 RP-Spiele", estRound.rpGames, 3);
+eq("Schätzung Aufrundung: 0,33 → 1 SL-Spiel", estRound.slGames, 1);
+eq("Schätzung Aufrundung: Gesamt 3", estRound.games, 3);
+
+const estTie = core.estimateGames(10000, 20000, 1000, 2000);
+eq("Schätzung Gleichstand: Gesamt 10", estTie.games, 10);
+eq("Schätzung Gleichstand: limiting both", estTie.limiting, "both");
+
+const estInvalid = core.estimateGames(3641000, 10836200, 0, -5);
+eq("Schätzung ungültig: keine Averages", estInvalid.hasAverages, false);
+eq("Schätzung ungültig: Gesamt null", estInvalid.games, null);
+eq("Schätzung ungültig: limiting null", estInvalid.limiting, null);
+
+const estNan = core.estimateGames(3641000, 10836200, NaN, Infinity);
+eq("Schätzung NaN/Infinity: keine Averages", estNan.hasAverages, false);
+eq("Schätzung NaN/Infinity: Gesamt null", estNan.games, null);
+
+const estNegRest = core.estimateGames(-5000, -1000, 1000, 1000);
+eq("Schätzung negative Restkosten: RP 0", estNegRest.rpGames, 0);
+eq("Schätzung negative Restkosten: SL 0", estNegRest.slGames, 0);
+eq("Schätzung negative Restkosten: Gesamt 0", estNegRest.games, 0);
+
+const estOverflow = core.estimateGames(1e308, 0, 1e-308, 0);
+eq("Schätzung Overflow: Gesamt null", estOverflow.games, null);
+ok("Schätzung Overflow: kein Infinity", estOverflow.games === null, "null statt Infinity");
+
+const estTargetOwned = core.estimateGames(c.total.rp, c.total.sl, 12000, 40000);
+eq("Schätzung Ziel gekauft: 0 Spiele", estTargetOwned.games, 0);
+
+/* ---------- live data invariants ---------- */
+console.log("\nLive-Daten-Invarianten (grind-data.js)");
+let liveChecks = 0;
+let liveFailures = 0;
+
+function liveOk(name, condition, detail) {
+  liveChecks += 1;
+  if (condition) {
+    console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
+  } else {
+    liveFailures += 1;
+    console.error(`FAIL  ${name}${detail ? ` — ${detail}` : ""}`);
+  }
+}
+
+const liveCore = require(path.join(ROOT, "tree-core.js")).create(LIVE);
+const liveNodes = liveCore.nodes;
+liveOk("Live: Ziel JAS39E vorhanden", liveCore.byId.has("saab_jas39e"));
+liveOk("Live: mindestens 55 Knoten", liveNodes.length >= 55, `${liveNodes.length} Knoten`);
+liveOk(
+  "Live: keine doppelten IDs",
+  new Set(liveNodes.map((n) => n.id)).size === liveNodes.length,
+  `${liveNodes.length} eindeutige IDs`
+);
+liveOk(
+  "Live: alle Knoten haben id/name/rank/br/rp/sl/train",
+  liveNodes.every(
+    (n) =>
+      typeof n.id === "string" &&
+      n.id &&
+      typeof n.name === "string" &&
+      n.name &&
+      Number.isInteger(n.rank) &&
+      n.rank >= 1 &&
+      typeof n.br === "string" &&
+      n.br &&
+      Number.isInteger(n.rp) &&
+      n.rp >= 0 &&
+      Number.isInteger(n.sl) &&
+      n.sl >= 0 &&
+      Number.isInteger(n.train) &&
+      n.train >= 0
+  ),
+  "Feldtypen und Wertebereiche"
+);
+liveOk(
+  "Live: fullTree.count passt",
+  LIVE.fullTree.count === liveNodes.length,
+  `${LIVE.fullTree.count} === ${liveNodes.length}`
+);
+liveOk(
+  "Live: fullTree.rp passt",
+  LIVE.fullTree.rp === liveNodes.reduce((sum, n) => sum + n.rp, 0),
+  `${LIVE.fullTree.rp}`
+);
+liveOk(
+  "Live: fullTree.sl passt",
+  LIVE.fullTree.sl === liveNodes.reduce((sum, n) => sum + n.sl, 0),
+  `${LIVE.fullTree.sl}`
+);
+liveOk(
+  "Live: Rank-Gates plausibel",
+  liveCore.rankRequirements.every((required, i) => {
+    const available = liveNodes.filter((n) => n.rank === i + 1).length;
+    return Number.isInteger(required) && required >= 0 && required <= available;
+  }),
+  liveCore.rankRequirements.join("/")
+);
+liveOk(
+  "Live: Ziel JAS39E lösbar",
+  (() => {
+    const result = liveCore.solve({}, "saab_jas39e", "rp");
+    return !result.error && result.gatesMet === result.gatesRequired && result.plan.length > 0;
+  })(),
+  "Plan und Gates"
+);
+liveOk(
+  "Live: maxRank deckt alle Knoten",
+  liveNodes.every((n) => n.rank <= liveCore.maxRank),
+  `maxRank ${liveCore.maxRank}`
+);
+liveOk(
+  "Live: Segmente/Vorgänger konsistent",
+  liveCore.segments.every((seg) => {
+    if (!seg.main.length) return false;
+    if (seg.main.some((n, i) => n.prereq.length !== (i > 0 ? 1 : 0))) return false;
+    return seg.optional.every(
+      (n) => n._parentIndex >= 0 && n._parentIndex < seg.main.length && n.prereq[0] === seg.main[n._parentIndex].id
+    );
+  }),
+  "Hauptkette + optionale Eltern"
+);
+
+/* ---------- all 20 trees ---------- */
+console.log("\nAlle 20 Bäume (WT_TREES)");
+let allChecks = 0;
+let allFailures = 0;
+
+function allOk(name, condition, detail) {
+  allChecks += 1;
+  if (condition) {
+    console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
+  } else {
+    allFailures += 1;
+    console.error(`FAIL  ${name}${detail ? ` — ${detail}` : ""}`);
+  }
+}
+
+function treeNodes(tree) {
+  const out = [];
+  for (const segment of tree.segments) {
+    out.push(...segment.main, ...segment.optional);
+  }
+  return out;
+}
+
+function treeKey(nation, type) {
+  return `${nation}:${type}`;
+}
+
+function planPrefixClosed(treeCore, result) {
+  const selected = new Set(result.plan.map((entry) => entry.id));
+  for (const entry of result.plan) {
+    for (const parentId of entry.node.prereq) {
+      const level = result.status[parentId] || 0;
+      if (level !== 2 && !selected.has(parentId)) return `${entry.id} -> ${parentId}`;
+    }
+  }
+  return null;
+}
+
+allOk("WT_TREES vorhanden", !!TREES && typeof TREES === "object");
+allOk("10 Nationen", TREES && Object.keys(TREES).length === 10, TREES ? Object.keys(TREES).join(", ") : "–");
+const EXPECTED_NATIONS = ["usa", "germany", "ussr", "britain", "japan", "china", "italy", "france", "sweden", "israel"];
+const EXPECTED_TYPES = ["aviation", "army"];
+const allIds = new Set();
+const counts = {};
+
+for (const nation of EXPECTED_NATIONS) {
+  allOk(`Nation ${nation} vorhanden`, !!(TREES && TREES[nation]));
+  for (const type of EXPECTED_TYPES) {
+    const tree = TREES && TREES[nation] && TREES[nation][type];
+    const key = treeKey(nation, type);
+    allOk(`${key} vorhanden`, !!tree);
+    if (!tree) continue;
+    const nodes = treeNodes(tree);
+    counts[key] = nodes.length;
+    allOk(`${key}: key/nationKey/typeKey`, tree.key === key && tree.nationKey === nation && tree.typeKey === type);
+    allOk(`${key}: Knoten > 0`, nodes.length > 0, `${nodes.length}`);
+    allOk(
+      `${key}: keine doppelten IDs`,
+      new Set(nodes.map((n) => n.id)).size === nodes.length
+    );
+    for (const node of nodes) allIds.add(node.id);
+    allOk(
+      `${key}: Felder plausibel`,
+      nodes.every(
+        (n) =>
+          typeof n.id === "string" &&
+          n.id &&
+          typeof n.name === "string" &&
+          n.name &&
+          n.name !== n.id &&
+          Number.isInteger(n.rank) &&
+          n.rank >= 1 &&
+          typeof n.br === "string" &&
+          /^(\d+\.\d|—)$/.test(n.br) &&
+          Number.isInteger(n.rp) &&
+          n.rp >= 0 &&
+          Number.isInteger(n.sl) &&
+          n.sl >= 0 &&
+          Number.isInteger(n.train) &&
+          n.train >= 0
+      ),
+      "id/name/rank/br/rp/sl/train"
+    );
+    const full = tree.fullTree;
+    allOk(
+      `${key}: fullTree`,
+      full &&
+        full.count === nodes.length &&
+        full.rp === nodes.reduce((sum, n) => sum + n.rp, 0) &&
+        full.sl === nodes.reduce((sum, n) => sum + n.sl, 0),
+      JSON.stringify(full)
+    );
+    const treeCore = require(path.join(ROOT, "tree-core.js")).create(tree);
+    allOk(`${key}: targetDefault vorhanden`, treeCore.byId.has(tree.targetDefault), tree.targetDefault);
+    const targetNode = treeCore.byId.get(tree.targetDefault);
+    allOk(
+      `${key}: Ziel auf höchstem Rang`,
+      !!targetNode && targetNode.rank === treeCore.maxRank,
+      targetNode ? `Rang ${targetNode.rank} / max ${treeCore.maxRank}` : "fehlt"
+    );
+    allOk(
+      `${key}: Rank-Gates plausibel`,
+      treeCore.rankRequirements.every((required, i) => {
+        const available = nodes.filter((n) => n.rank === i + 1).length;
+        return Number.isInteger(required) && required >= 0 && required <= available;
+      }),
+      treeCore.rankRequirements.join("/")
+    );
+    allOk(
+      `${key}: optionale Eltern gültig`,
+      tree.segments.every((segment) =>
+        segment.optional.every(
+          (n) => Number.isInteger(n.parent) && n.parent >= 0 && n.parent < segment.main.length
+        )
+      )
+    );
+    if (tree.lineNames) {
+      const maxLine = Math.max(...tree.segments.map((s) => s.line));
+      allOk(`${key}: lineNames`, tree.lineNames.length >= maxLine + 1, tree.lineNames.join(", "));
+    }
+    for (const objective of ["rp", "sl"]) {
+      const result = treeCore.solve({}, tree.targetDefault, objective);
+      allOk(`${key}: Solve ${objective}`, !result.error, result.error || "");
+      if (result.error) continue;
+      allOk(
+        `${key}: Plan ${objective} enthält Ziel`,
+        result.alreadyOwned || result.plan.some((entry) => entry.isTarget),
+        `${result.plan.length} Fahrzeuge`
+      );
+      allOk(
+        `${key}: Gates ${objective} erfüllt`,
+        result.gatesMet === result.gatesRequired,
+        `${result.gatesMet}/${result.gatesRequired}`
+      );
+      allOk(
+        `${key}: Plan ${objective} präfix-geschlossen`,
+        !planPrefixClosed(treeCore, result),
+        planPrefixClosed(treeCore, result) || "ok"
+      );
+      allOk(
+        `${key}: Plan ${objective} ohne Duplikate`,
+        new Set(result.plan.map((entry) => entry.id)).size === result.plan.length
+      );
+    }
+  }
+}
+
+allOk(
+  "IDs global eindeutig",
+  allIds.size === Object.values(counts).reduce((sum, count) => sum + count, 0),
+  `${allIds.size} IDs`
+);
+allOk(
+  "WT_GRIND ist Schweden Aviation",
+  !!LIVE && LIVE === TREES.sweden.aviation,
+  LIVE === TREES.sweden.aviation ? "identisch" : "abweichend"
+);
+allOk("Schweden Aviation 56 Knoten", counts["sweden:aviation"] === 56, `${counts["sweden:aviation"]}`);
+allOk("Schweden Aviation Ziel JAS39E", LIVE.targetDefault === "saab_jas39e");
+allOk(
+  "Schweden Aviation FullTree",
+  LIVE.fullTree.count === 56 && LIVE.fullTree.rp === 6142000 && LIVE.fullTree.sl === 18507700,
+  JSON.stringify(LIVE.fullTree)
+);
+
+// Ground names/BR source sanity: reserve M2A4 and a classic Tiger.
+{
+  const ground = TREES.usa.army;
+  const groundCore = require(path.join(ROOT, "tree-core.js")).create(ground);
+  const m2a4 = groundCore.byId.get("us_m2a4");
+  allOk("Ground: M2A4 vorhanden", !!m2a4, m2a4 ? `${m2a4.name} / ${m2a4.br}` : "fehlt");
+  allOk("Ground: M2A4 ist Reserve", m2a4 && m2a4.rp === 0 && m2a4.sl === 0 && m2a4.rank === 1);
+  allOk("Ground: M2A4 BR 1.0", m2a4 && m2a4.br === "1.0");
+  const german = require(path.join(ROOT, "tree-core.js")).create(TREES.germany.army);
+  const tiger = german.byId.get("germ_pzkpfw_VI_ausf_h1_tiger");
+  allOk("Ground: Tiger H1 vorhanden", !!tiger, tiger ? `${tiger.name} / ${tiger.br}` : "fehlt");
+  allOk("Ground: Tiger H1 hat Namen/BR", tiger && tiger.name !== tiger.id && tiger.br !== "—");
+}
+
+console.log("\nCounts pro Nation/Typ");
+for (const key of Object.keys(counts)) {
+  console.log(`  ${key.padEnd(18)} ${String(counts[key]).padStart(4)} researchable`);
+}
+
+/* ---------- spent overview ---------- */
+console.log("\nAusgaben-Übersicht (computeSpent)");
+let spentChecks = 0;
+let spentFailures = 0;
+
+function spentOk(name, condition, detail) {
+  spentChecks += 1;
+  if (condition) {
+    console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
+  } else {
+    spentFailures += 1;
+    console.error(`FAIL  ${name}${detail ? ` — ${detail}` : ""}`);
+  }
+}
+
+const coreLib = require(path.join(ROOT, "tree-core.js"));
+const SNAPSHOT_TREES = { sweden: { aviation: DATA } };
+const snapshotCore = coreLib.create(DATA);
+
+{
+  const empty = coreLib.computeSpent(SNAPSHOT_TREES, [], []);
+  spentOk("leer: RP 0", empty.total.rp === 0, `${empty.total.rp}`);
+  spentOk("leer: SL 0", empty.total.sl === 0, `${empty.total.sl}`);
+  spentOk(
+    "leer: ein Baum mit 0/0",
+    empty.total.trees === 1 &&
+      empty.perTree["sweden:aviation"] &&
+      empty.perTree["sweden:aviation"].owned === 0 &&
+      empty.perTree["sweden:aviation"].researched === 0,
+    JSON.stringify(empty.total)
+  );
+}
+
+{
+  const sep = coreLib.computeSpent(SNAPSHOT_TREES, ["re_2000_j20"], ["ffvs_j22_a"]);
+  const entry = sep.perTree["sweden:aviation"];
+  spentOk("owned vs researched: RP summiert beide", entry.rp === 7900 + 9200, `${num(entry.rp)}`);
+  spentOk("owned vs researched: SL nur gekauft", entry.sl === 10000, `${num(entry.sl)}`);
+  spentOk("owned vs researched: Zähler getrennt", entry.owned === 1 && entry.researched === 1, `${entry.owned}/${entry.researched}`);
+  spentOk("owned vs researched: Gesamt", sep.total.rp === 17100 && sep.total.sl === 10000, `${num(sep.total.rp)} RP / ${num(sep.total.sl)} SL`);
+}
+
+{
+  const multi = coreLib.computeSpent(
+    { sweden: { aviation: DATA }, usa: { aviation: TREES.usa.aviation } },
+    ["re_2000_j20", "p-26a_33"],
+    ["ffvs_j22_a"]
+  );
+  spentOk("mehrere Bäume: zwei Einträge", Object.keys(multi.perTree).length === 2, Object.keys(multi.perTree).join(", "));
+  spentOk(
+    "mehrere Bäume: Schweden getrennt",
+    multi.perTree["sweden:aviation"].rp === 17100 && multi.perTree["sweden:aviation"].sl === 10000,
+    JSON.stringify(multi.perTree["sweden:aviation"])
+  );
+  spentOk(
+    "mehrere Bäume: USA getrennt",
+    multi.perTree["usa:aviation"].rp === 2900 && multi.perTree["usa:aviation"].sl === 700,
+    JSON.stringify(multi.perTree["usa:aviation"])
+  );
+  spentOk("mehrere Bäume: Gesamtsumme", multi.total.rp === 20000 && multi.total.sl === 10700, `${num(multi.total.rp)} RP / ${num(multi.total.sl)} SL`);
+}
+
+{
+  const dup = coreLib.computeSpent(SNAPSHOT_TREES, ["re_2000_j20", "re_2000_j20"], ["re_2000_j20"]);
+  spentOk(
+    "keine Doppelzählung: owned gewinnt",
+    dup.perTree["sweden:aviation"].owned === 1 &&
+      dup.perTree["sweden:aviation"].researched === 0 &&
+      dup.total.rp === 7900 &&
+      dup.total.sl === 10000,
+    JSON.stringify(dup.total)
+  );
+  const dupResearch = coreLib.computeSpent(SNAPSHOT_TREES, [], ["ffvs_j22_a", "ffvs_j22_a"]);
+  spentOk(
+    "keine Doppelzählung: researched einmal",
+    dupResearch.perTree["sweden:aviation"].researched === 1 &&
+      dupResearch.total.rp === 9200 &&
+      dupResearch.total.sl === 0,
+    JSON.stringify(dupResearch.total)
+  );
+  const unknown = coreLib.computeSpent(SNAPSHOT_TREES, ["does_not_exist"], ["nope"]);
+  spentOk("unbekannte IDs zählen 0", unknown.total.rp === 0 && unknown.total.sl === 0, JSON.stringify(unknown.total));
+}
+
+{
+  const jasOwnedIds = Object.keys(snapshotCore.applyStatus({}, "saab_jas39e", 2).status);
+  const jasOwned = coreLib.computeSpent(SNAPSHOT_TREES, jasOwnedIds, []);
+  spentOk(
+    "Schweden: JAS39E-Pfad gekauft (13)",
+    jasOwned.perTree["sweden:aviation"].owned === 13 &&
+      jasOwned.total.rp === 2088100 &&
+      jasOwned.total.sl === 5738000,
+    `${num(jasOwned.total.rp)} RP / ${num(jasOwned.total.sl)} SL / ${jasOwned.total.owned}`
+  );
+  const jasResearchedIds = Object.keys(snapshotCore.applyStatus({}, "saab_jas39e", 1).status);
+  const jasResearched = coreLib.computeSpent(SNAPSHOT_TREES, [], jasResearchedIds);
+  spentOk(
+    "Schweden: JAS39E-Pfad erforscht (13, 0 SL)",
+    jasResearched.perTree["sweden:aviation"].researched === 13 &&
+      jasResearched.total.rp === 2088100 &&
+      jasResearched.total.sl === 0,
+    `${num(jasResearched.total.rp)} RP / ${num(jasResearched.total.sl)} SL / ${jasResearched.total.researched}`
+  );
+}
+
+{
+  let expectedRp = 0;
+  let expectedSl = 0;
+  let expectedCount = 0;
+  for (const key of Object.keys(counts)) {
+    const [nation, type] = key.split(":");
+    const tree = TREES[nation][type];
+    const ids = treeNodes(tree).map((n) => n.id);
+    const spent = coreLib.computeSpent(TREES, ids, []).perTree[key];
+    spentOk(
+      `${key}: alle owned = fullTree`,
+      spent.rp === tree.fullTree.rp && spent.sl === tree.fullTree.sl && spent.owned === tree.fullTree.count,
+      `${num(spent.rp)} RP / ${num(spent.sl)} SL / ${spent.owned}`
+    );
+    expectedRp += tree.fullTree.rp;
+    expectedSl += tree.fullTree.sl;
+    expectedCount += tree.fullTree.count;
+  }
+  const allOwned = coreLib.computeSpent(
+    TREES,
+    Object.values(TREES)
+      .flatMap((group) => Object.values(group))
+      .flatMap((tree) => treeNodes(tree).map((n) => n.id)),
+    []
+  );
+  spentOk(
+    "alle 20 Bäume owned: Gesamt = Summe fullTree",
+    allOwned.total.rp === expectedRp &&
+      allOwned.total.sl === expectedSl &&
+      allOwned.total.owned === expectedCount &&
+      allOwned.total.trees === 20,
+    `${num(allOwned.total.rp)} RP / ${num(allOwned.total.sl)} SL / ${allOwned.total.owned}`
+  );
+}
+
+
+/* ---------- plan card roles / remaining costs ---------- */
+console.log("\nPlan-Karten (planCardInfo)");
+let planChecks = 0;
+let planFailures = 0;
+
+function planOk(name, condition, detail) {
+  planChecks += 1;
+  if (condition) {
+    console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
+  } else {
+    planFailures += 1;
+    console.error(`FAIL  ${name}${detail ? ` — ${detail}` : ""}`);
+  }
+}
+
+function planEq(name, actual, expected) {
+  planOk(name, actual === expected, `${actual} === ${expected}`);
+}
+
+function planEqNum(name, actual, expected) {
+  planOk(name, actual === expected, `${num(actual)} === ${num(expected)}`);
+}
+
+const planCardInfo = coreLib.planCardInfo;
+const infoA = planCardInfo(a, "saab_jas39e", {});
+planOk("aktiv mit Ziel", infoA.active === true && infoA.reason === null, infoA.reason || "aktiv");
+planEqNum("Gesamt-RP = Solver", infoA.total.rp, a.total.rp);
+planEqNum("Gesamt-SL = Solver", infoA.total.sl, a.total.sl);
+planEqNum("Gesamt-Crew = Solver", infoA.total.train, a.total.train);
+planEq("Rollen: genau ein Ziel", infoA.counts.target, 1);
+planEq("Rollen: 12 Zielpfad-Knoten", infoA.counts.path, 12);
+planEq("Rollen: 26 Gate-Knoten", infoA.counts.gate, 26);
+planEq("Rollen: keine erledigten Vorgänger", infoA.counts.donePath, 0);
+planOk(
+  "Zielkarte: Rolle/Planreihenfolge/Rest",
+  infoA.nodes.saab_jas39e &&
+    infoA.nodes.saab_jas39e.role === "target" &&
+    infoA.nodes.saab_jas39e.step > 0 &&
+    infoA.nodes.saab_jas39e.restRp === 400000 &&
+    infoA.nodes.saab_jas39e.restSl === 1080000,
+  JSON.stringify(infoA.nodes.saab_jas39e)
+);
+planOk(
+  "Zielpfad-Karte: JAS39A blau",
+  infoA.nodes.saab_jas39a && infoA.nodes.saab_jas39a.role === "path",
+  JSON.stringify(infoA.nodes.saab_jas39a)
+);
+{
+  const gate = a.plan.find((entry) => !entry.onPath);
+  planOk(
+    "Gate-Karte: Rolle gate",
+    !!gate && infoA.nodes[gate.id] && infoA.nodes[gate.id].role === "gate",
+    gate ? `${gate.node.name} (${gate.id})` : "kein Gate"
+  );
+}
+{
+  const steps = Object.values(infoA.nodes)
+    .filter((node) => node.step != null)
+    .map((node) => node.step)
+    .sort((x, y) => x - y);
+  planOk(
+    "Planreihenfolge lückenlos 1..n",
+    steps.length === a.plan.length && steps.every((step, index) => step === index + 1),
+    `${steps.length} Schritte für ${a.plan.length} Plan-Knoten`
+  );
+}
+{
+  const sumRp = Object.values(infoA.nodes).reduce((sum, node) => sum + node.restRp, 0);
+  const sumSl = Object.values(infoA.nodes).reduce((sum, node) => sum + node.restSl, 0);
+  planEqNum("Summe Karten-RP = Plan-RP", sumRp, a.total.rp);
+  planEqNum("Summe Karten-SL = Plan-SL", sumSl, a.total.sl);
+}
+{
+  const nonPlan = core.nodes.find((node) => !infoA.nodes[node.id]);
+  planOk("Nicht-Plan-Karte: keine Rolle", !!nonPlan && infoA.nodes[nonPlan.id] === undefined, nonPlan ? nonPlan.name : "keiner");
+}
+const infoDOpen = planCardInfo(d, "saab_jas39e", {});
+planOk(
+  "Offene Fokker-Karte: 4.000 RP + 2.100 SL",
+  infoDOpen.nodes.fokker_d21_serie3_finland &&
+    infoDOpen.nodes.fokker_d21_serie3_finland.role === "gate" &&
+    infoDOpen.nodes.fokker_d21_serie3_finland.restRp === 4000 &&
+    infoDOpen.nodes.fokker_d21_serie3_finland.restSl === 2100,
+  JSON.stringify(infoDOpen.nodes.fokker_d21_serie3_finland)
+);
+
+const infoD = planCardInfo(d, "saab_jas39e", dStatus);
+planOk(
+  "Erforschte Karte: 0 RP + Kauf-SL",
+  infoD.nodes.fokker_d21_serie3_finland &&
+    infoD.nodes.fokker_d21_serie3_finland.state === 1 &&
+    infoD.nodes.fokker_d21_serie3_finland.restRp === 0 &&
+    infoD.nodes.fokker_d21_serie3_finland.restSl === 2100,
+  JSON.stringify(infoD.nodes.fokker_d21_serie3_finland)
+);
+planEqNum("Erforscht: Gesamt-RP = Solver", infoD.total.rp, d.total.rp);
+planEqNum("Erforscht: Gesamt-SL = Solver", infoD.total.sl, d.total.sl);
+
+const infoD2 = planCardInfo(d2, "saab_jas39e", d2Status);
+planOk(
+  "Erforschtes Ziel: Zielkarte 0 RP + Kauf-SL",
+  infoD2.nodes.saab_jas39e &&
+    infoD2.nodes.saab_jas39e.role === "target" &&
+    infoD2.nodes.saab_jas39e.state === 1 &&
+    infoD2.nodes.saab_jas39e.restRp === 0 &&
+    infoD2.nodes.saab_jas39e.restSl === 1080000,
+  JSON.stringify(infoD2.nodes.saab_jas39e)
+);
+planEqNum("Erforschtes Ziel: Gesamt-RP = Solver", infoD2.total.rp, d2.total.rp);
+planEqNum("Erforschtes Ziel: Gesamt-SL = Solver", infoD2.total.sl, d2.total.sl);
+
+const infoC = planCardInfo(c, "saab_jas39e", cStatus);
+planOk(
+  "Gekauftes Ziel: keine Rollen",
+  infoC.active === false &&
+    infoC.targetOwned === true &&
+    infoC.reason === "target-owned" &&
+    Object.keys(infoC.nodes).length === 0 &&
+    infoC.total.rp === 0 &&
+    infoC.total.sl === 0,
+  JSON.stringify({ active: infoC.active, reason: infoC.reason, nodes: Object.keys(infoC.nodes).length })
+);
+planOk(
+  "Ziel-Status gekauft schlägt veralteten Plan",
+  planCardInfo(a, "saab_jas39e", cStatus).targetOwned === true,
+  "states haben Vorrang"
+);
+
+const infoNoTarget = planCardInfo(a, "", {});
+planOk(
+  "Kein Ziel: keine Rollen",
+  infoNoTarget.active === false &&
+    infoNoTarget.reason === "no-target" &&
+    Object.keys(infoNoTarget.nodes).length === 0,
+  infoNoTarget.reason
+);
+const unknown = core.solve({}, "does_not_exist", "rp");
+const infoUnknown = planCardInfo(unknown, "does_not_exist", {});
+planOk("Unbekanntes Ziel: no-target", infoUnknown.active === false && infoUnknown.reason === "no-target", infoUnknown.reason);
+
+const infoSl = planCardInfo(aSl, "saab_jas39e", {});
+planEqNum("Min. SL: Gesamt-RP = Solver", infoSl.total.rp, aSl.total.rp);
+planEqNum("Min. SL: Gesamt-SL = Solver", infoSl.total.sl, aSl.total.sl);
+planEq("Min. SL: genau ein Ziel", infoSl.counts.target, 1);
+planEq("Min. SL: 12 Zielpfad-Knoten", infoSl.counts.path, 12);
+planEq("Min. SL: 26 Gate-Knoten", infoSl.counts.gate, 26);
+{
+  const rpGates = a.plan.filter((entry) => !entry.onPath).map((entry) => entry.id).sort();
+  const slGates = aSl.plan.filter((entry) => !entry.onPath).map((entry) => entry.id).sort();
+  const same = rpGates.length === slGates.length && rpGates.every((id, index) => id === slGates[index]);
+  planOk("Min. RP und Min. SL wählen andere Gates", !same, same ? "identisch" : "Gate-Sets unterscheiden sich");
+}
+
+const infoB = planCardInfo(b, "saab_jas39e", bStatus);
+planEqNum("Live-Änderung: Gesamt-RP", infoB.total.rp, b.total.rp);
+planEqNum("Live-Änderung: Gesamt-SL", infoB.total.sl, b.total.sl);
+planEq("Live-Änderung: Ziel bleibt Ziel", infoB.counts.target, 1);
+planEq("Live-Änderung: 10 offene Zielpfad-Knoten", infoB.counts.path, 10);
+planEq("Live-Änderung: 16 Gates", infoB.counts.gate, 16);
+planEq("Live-Änderung: 2 erledigte Vorgänger", infoB.counts.donePath, 2);
+planOk(
+  "Live-Änderung: J20/J22-A dezent als Pfad, 0/0",
+  infoB.nodes.re_2000_j20 &&
+    infoB.nodes.re_2000_j20.role === "path" &&
+    infoB.nodes.re_2000_j20.done === true &&
+    infoB.nodes.re_2000_j20.step === null &&
+    infoB.nodes.re_2000_j20.restRp === 0 &&
+    infoB.nodes.re_2000_j20.restSl === 0 &&
+    infoB.nodes.ffvs_j22_a &&
+    infoB.nodes.ffvs_j22_a.done === true,
+  JSON.stringify({ j20: infoB.nodes.re_2000_j20, j22a: infoB.nodes.ffvs_j22_a })
+);
+planOk(
+  "Live-Änderung: J22-B rückt als Pfad nach",
+  infoB.nodes.ffvs_j22_b &&
+    infoB.nodes.ffvs_j22_b.role === "path" &&
+    infoB.nodes.ffvs_j22_b.step > 0 &&
+    infoB.nodes.ffvs_j22_b.restRp === 18000 &&
+    infoB.nodes.ffvs_j22_b.restSl === 47000,
+  JSON.stringify(infoB.nodes.ffvs_j22_b)
+);
+planOk(
+  "Live-Änderung: Zielkarte unverändert",
+  infoB.nodes.saab_jas39e.role === "target" &&
+    infoB.nodes.saab_jas39e.restRp === 400000 &&
+    infoB.nodes.saab_jas39e.restSl === 1080000,
+  JSON.stringify(infoB.nodes.saab_jas39e)
+);
+
+const gStatus = core.applyStatus({}, "gladiator_j8a", 2).status;
+const g = core.solve(gStatus, "saab_jas39e", "rp");
+const infoG = planCardInfo(g, "saab_jas39e", gStatus);
+planOk(
+  "Gekaufter Nicht-Pfad-Knoten: keine Plan-Rolle",
+  infoG.nodes.gladiator_j8a === undefined && infoG.active === true,
+  "Gladiator J8A ist erledigt und nicht mehr im Restplan"
+);
+
+const infoFallback = planCardInfo(a, "saab_jas39e");
+planOk(
+  "Ohne states: result.status als Fallback",
+  infoFallback.active === true && infoFallback.total.rp === a.total.rp && infoFallback.total.sl === a.total.sl,
+  `${num(infoFallback.total.rp)} RP / ${num(infoFallback.total.sl)} SL`
+);
+
+/* ---------- multi-target union ---------- */
+console.log("\nMehrere Ziele (solveMany)");
+let multiChecks = 0;
+let multiFailures = 0;
+
+function multiOk(name, condition, detail) {
+  multiChecks += 1;
+  if (condition) {
+    console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
+  } else {
+    multiFailures += 1;
+    console.error(`FAIL  ${name}${detail ? ` — ${detail}` : ""}`);
+  }
+}
+
+function multiEq(name, actual, expected) {
+  multiOk(name, actual === expected, `${actual} === ${expected}`);
+}
+
+function multiEqNum(name, actual, expected) {
+  multiOk(name, actual === expected, `${num(actual)} === ${num(expected)}`);
+}
+
+function assertMultiPlanPrefixClosed(name, result, initialStatus) {
+  const planSet = new Set(planIds(result));
+  let bad = null;
+  for (const entry of result.plan) {
+    for (const parentId of entry.node.prereq) {
+      const lvl = initialStatus[parentId] || 0;
+      if (lvl !== 2 && !planSet.has(parentId)) {
+        bad = `${entry.node.name} requires ${parentId} (status ${lvl}, not in plan)`;
+        break;
+      }
+    }
+    if (bad) break;
+  }
+  multiOk(name, !bad, bad || "jeder Plan-Knoten hat gekaufte oder mitgeplante Vorgänger");
+}
+
+const multiIds = ["saab_jas39e", "saab_105g"];
+const singleMany = core.solveMany({}, ["saab_jas39e"], "rp");
+multiEq("Ein Ziel: Plan-Länge = solve()", singleMany.plan.length, a.plan.length);
+multiEqNum("Ein Ziel: RP = solve()", singleMany.total.rp, a.total.rp);
+multiEqNum("Ein Ziel: SL = solve()", singleMany.total.sl, a.total.sl);
+multiEq("Ein Ziel: Gates = solve()", singleMany.gatesMet, a.gatesMet);
+multiEq("Ein Ziel: kein someOwned", singleMany.someOwned, false);
+
+const multiA = core.solve({}, "saab_jas39e", "rp");
+const multiB = core.solve({}, "saab_105g", "rp");
+const unionMap = new Map();
+for (const entry of [...multiA.plan, ...multiB.plan]) {
+  if (!unionMap.has(entry.id)) unionMap.set(entry.id, entry);
+}
+const unionEntries = [...unionMap.values()];
+const unionRp = unionEntries.reduce((sum, entry) => sum + entry.rp, 0);
+const unionSl = unionEntries.reduce((sum, entry) => sum + entry.sl, 0);
+const multi = core.solveMany({}, multiIds, "rp");
+multiEq("Zwei Ziele: beide erkannt", multi.targets.length, 2);
+multiEq("Zwei Ziele: Plan-Länge = Union", multi.plan.length, unionEntries.length);
+multiEq("Zwei Ziele: keine doppelten Plan-Knoten", new Set(planIds(multi)).size, multi.plan.length);
+multiEqNum("Zwei Ziele: RP = Union ohne Doppelzählung", multi.total.rp, unionRp);
+multiEqNum("Zwei Ziele: SL = Union ohne Doppelzählung", multi.total.sl, unionSl);
+multiOk(
+  "Zwei Ziele: kombiniert günstiger als Einzelpläne addiert",
+  multi.total.rp < multiA.total.rp + multiB.total.rp,
+  `${num(multi.total.rp)} < ${num(multiA.total.rp + multiB.total.rp)}`
+);
+multiEq("Zwei Ziele: Gates erfüllt", multi.gatesMet, multi.gatesRequired);
+multiEq("Zwei Ziele: 8 Gates benötigt", multi.gatesRequired, 8);
+multiEq("Zwei Ziele: beide Ziele im Plan", multi.plan.filter((entry) => entry.isTarget).length, 2);
+multiEq("Zwei Ziele: per-Ziel-Ergebnisse", multi.targetResults.length, 2);
+multiEqNum("Zwei Ziele: Ziel 1 Einzel-RP", multi.targetResults[0].total.rp, multiA.total.rp);
+multiEqNum("Zwei Ziele: Ziel 2 Einzel-RP", multi.targetResults[1].total.rp, multiB.total.rp);
+multiEq("Zwei Ziele: Zielpfad ist Union", multi.targetPath.size, new Set([...multiA.targetPath, ...multiB.targetPath]).size);
+multiEq("Zwei Ziele: kein Ziel gekauft", multi.someOwned, false);
+multiEq("Zwei Ziele: nicht alles gekauft", multi.alreadyOwned, false);
+multiEq(
+  "Zwei Ziele: Rang-Summen = Plan-Länge",
+  multi.byRank.reduce((sum, rank) => sum + rank.count, 0),
+  multi.plan.length
+);
+multiOk(
+  "Zwei Ziele: Gates zählen jeden Knoten einmal",
+  multi.byRank.every((rank) => rank.count <= multi.plan.length) &&
+    new Set(planIds(multi)).size === multi.plan.length,
+  "eindeutige Plan-IDs"
+);
+assertMultiPlanPrefixClosed("Zwei Ziele: Plan präfix-geschlossen", multi, {});
+multiOk(
+  "Zwei Ziele: Union-RP = Summe der Plan-Karten",
+  multi.plan.reduce((sum, entry) => sum + entry.rp, 0) === multi.total.rp &&
+    multi.plan.reduce((sum, entry) => sum + entry.sl, 0) === multi.total.sl,
+  `${num(multi.total.rp)} RP / ${num(multi.total.sl)} SL`
+);
+
+const multiInfo = planCardInfo(multi, multiIds, {});
+multiOk("Karten: aktiv mit zwei Zielen", multiInfo.active && multiInfo.targetIds.length === 2, multiInfo.reason || "aktiv");
+multiEq("Karten: genau zwei Ziel-Rollen", multiInfo.counts.target, 2);
+multiEqNum("Karten: Gesamt-RP = Solver", multiInfo.total.rp, multi.total.rp);
+multiEqNum("Karten: Gesamt-SL = Solver", multiInfo.total.sl, multi.total.sl);
+multiOk(
+  "Karten: Summe der Restkosten = Plan",
+  Object.values(multiInfo.nodes).reduce((sum, node) => sum + node.restRp, 0) === multi.total.rp &&
+    Object.values(multiInfo.nodes).reduce((sum, node) => sum + node.restSl, 0) === multi.total.sl,
+  "keine Doppelzählung auf Karten"
+);
+
+const jasBoughtStatus = core.applyStatus({}, "saab_jas39e", 2).status;
+const someOwned = core.solveMany(jasBoughtStatus, multiIds, "rp");
+multiEq("Teils gekauft: nicht alreadyOwned", someOwned.alreadyOwned, false);
+multiEq("Teils gekauft: someOwned", someOwned.someOwned, true);
+multiEq("Teils gekauft: Ziel 1 im Besitz", someOwned.targetResults[0].alreadyOwned, true);
+multiEq("Teils gekauft: Ziel 2 offen", someOwned.targetResults[1].alreadyOwned, false);
+multiEq("Teils gekauft: Gates nur für offenes Ziel erfüllt", someOwned.gatesMet, someOwned.gatesRequired);
+multiEq("Teils gekauft: 4 Gates für Rang V", someOwned.gatesRequired, 4);
+multiOk(
+  "Teils gekauft: Restplan nur für offenes Ziel",
+  someOwned.plan.some((entry) => entry.isTarget && entry.id === "saab_105g") &&
+    !someOwned.plan.some((entry) => entry.id === "saab_jas39e"),
+  `${someOwned.plan.length} Fahrzeuge`
+);
+multiOk(
+  "Teils gekauft: Restkosten kleiner als frischer Plan",
+  someOwned.total.rp > 0 && someOwned.total.rp < multi.total.rp,
+  `${num(someOwned.total.rp)} < ${num(multi.total.rp)}`
+);
+const someInfo = planCardInfo(someOwned, multiIds, jasBoughtStatus);
+multiEq("Teils gekauft: Karten aktiv", someInfo.active, true);
+multiEq("Teils gekauft: nicht targetOwned", someInfo.targetOwned, false);
+multiEq("Teils gekauft: nur offenes Ziel als Zielrolle", someInfo.counts.target, 1);
+multiOk(
+  "Teils gekauft: gekauftes Ziel ohne Restknoten",
+  someInfo.nodes.saab_jas39e === undefined && someInfo.nodes.saab_105g?.role === "target",
+  JSON.stringify(someInfo.nodes.saab_105g)
+);
+multiEqNum("Teils gekauft: Karten-RP = Solver", someInfo.total.rp, someOwned.total.rp);
+
+const allBoughtStatus = core.applyStatus(jasBoughtStatus, "saab_105g", 2).status;
+const allBought = core.solveMany(allBoughtStatus, multiIds, "rp");
+multiEq("Alle gekauft: alreadyOwned", allBought.alreadyOwned, true);
+multiEq("Alle gekauft: Plan-Länge 0", allBought.plan.length, 0);
+multiEqNum("Alle gekauft: RP 0", allBought.total.rp, 0);
+multiEqNum("Alle gekauft: SL 0", allBought.total.sl, 0);
+multiEq("Alle gekauft: keine Gates nötig", allBought.gatesRequired, 0);
+multiEq("Alle gekauft: Gates erfüllt", allBought.gatesMet, 0);
+multiEq("Alle gekauft: beide Ziel-Ergebnisse im Besitz", allBought.targetResults.filter((r) => r.alreadyOwned).length, 2);
+const allInfo = planCardInfo(allBought, multiIds, allBoughtStatus);
+multiOk(
+  "Alle gekauft: keine Kartenrollen",
+  allInfo.active === false && allInfo.targetOwned === true && Object.keys(allInfo.nodes).length === 0,
+  allInfo.reason || "keine"
+);
+
+const multiSl = core.solveMany({}, multiIds, "sl");
+multiEq("Min. SL: Gates erfüllt", multiSl.gatesMet, multiSl.gatesRequired);
+multiOk("Min. SL: nicht mehr SL als Min. RP", multiSl.total.sl <= multi.total.sl, `${num(multiSl.total.sl)} <= ${num(multi.total.sl)}`);
+multiEq("Min. SL: keine doppelten Plan-Knoten", new Set(planIds(multiSl)).size, multiSl.plan.length);
+multiEq("Min. SL: beide Ziele im Plan", multiSl.plan.filter((entry) => entry.isTarget).length, 2);
+assertMultiPlanPrefixClosed("Min. SL: Plan präfix-geschlossen", multiSl, {});
+
+const noTargetMany = core.solveMany({}, [], "rp");
+multiEq("Keine Ziele: unknown-target", noTargetMany.error, "unknown-target");
+multiEq("Keine Ziele: leerer Plan", noTargetMany.plan.length, 0);
+
+/* ---------- share link payloads (old and new) ---------- */
+console.log("\nShare-Link alt/neu");
+const shareV3 = {
+  v: 3,
+  tree: "sweden:aviation",
+  t: "saab_jas39e",
+  o: "sl",
+  trees: {
+    "sweden:aviation": { ids: ["saab_jas39e", "saab_105g"], t: "saab_jas39e", o: "sl" },
+  },
+  c: 1,
+  s: { gladiator_j8a: 2 },
+};
+const decodedV3 = coreLib.decodeShare(coreLib.encodeShare(shareV3));
+const shareTargetsV3 = coreLib.payloadTargets(decodedV3);
+multiEq("Share v3: beide Ziele", shareTargetsV3["sweden:aviation"].ids.join(","), "saab_jas39e,saab_105g");
+multiEq("Share v3: Optimierung", shareTargetsV3["sweden:aviation"].objective, "sl");
+multiEq("Share v3: Crew", decodedV3.c, 1);
+multiEq("Share v3: Status", decodedV3.s.gladiator_j8a, 2);
+const shareV2 = { v: 2, tree: "sweden:aviation", t: "saab_j35d", o: "rp", trees: { "sweden:aviation": { t: "saab_j35d", o: "rp" } } };
+const shareTargetsV2 = coreLib.payloadTargets(coreLib.decodeShare(coreLib.encodeShare(shareV2)));
+multiEq("Share v2: altes Einzelziel", shareTargetsV2["sweden:aviation"].ids.join(","), "saab_j35d");
+const shareV1 = coreLib.payloadTargets({ v: 1, t: "j6b", o: "sl" });
+multiEq("Share v1: Schweden-Ziel", shareV1["sweden:aviation"].ids.join(","), "j6b");
+multiEq("Share v1: Optimierung", shareV1["sweden:aviation"].objective, "sl");
+const apiTargets = coreLib.payloadTargets({
+  targets: {
+    "sweden:aviation": { targetId: "saab_jas39e", targetIds: ["saab_jas39e", "saab_105g"], objective: "rp" },
+  },
+  targetId: "saab_jas39e",
+  targetIds: ["saab_jas39e", "saab_105g"],
+});
+multiEq("API: Zielliste hat Vorrang", apiTargets["sweden:aviation"].ids.join(","), "saab_jas39e,saab_105g");
+const emptyTargets = coreLib.payloadTargets({ targets: { "sweden:aviation": { targetIds: [], objective: "rp" } } });
+multiEq("API: explizit leere Zielliste bleibt leer", emptyTargets["sweden:aviation"].ids.length, 0);
+multiEq("API: leere top-level targetIds erzeugt keinen Eintrag", Object.keys(coreLib.payloadTargets({ targets: {}, targetIds: [] })).length, 0);
+multiEq("targetIdsFromValue: ids", coreLib.targetIdsFromValue({ ids: ["a", "b"] }).join(","), "a,b");
+multiEq("targetIdsFromValue: targetIds", coreLib.targetIdsFromValue({ targetIds: ["a"] }).join(","), "a");
+multiEq("targetIdsFromValue: t", coreLib.targetIdsFromValue({ t: "a" }).join(","), "a");
+multiEq("targetIdsFromValue: targetId", coreLib.targetIdsFromValue({ targetId: "a" }).join(","), "a");
+
+/* ---------- summary ---------- */
+console.log("\nValidierungs-Übersicht");
+console.log(`  (a) leer + JAS39E:        ${num(a.total.rp)} RP / ${num(a.total.sl)} SL / ${a.plan.length} Fahrzeuge / ${a.gatesMet}/${a.gatesRequired} Gates`);
+console.log(`  (b) Rank I–II gekauft:    ${num(b.total.rp)} RP / ${num(b.total.sl)} SL / ${b.plan.length} Fahrzeuge / ${b.gatesMet}/${b.gatesRequired} Gates`);
+console.log(`  (c) Ziel gekauft:         ${num(c.total.rp)} RP / ${num(c.total.sl)} SL / ${c.plan.length} Fahrzeuge (alreadyOwned=${c.alreadyOwned})`);
+console.log(`  (d) Fokker erforscht:     ${num(d.total.rp)} RP / ${num(d.total.sl)} SL / ${d.plan.length} Fahrzeuge; Fokker ${num(fokker.rp)} RP + ${num(fokker.sl)} SL; Gate I ${d.gates[0].current}/${d.gates[0].required} → +${d.gates[0].added}`);
+console.log(`\n${checks} Snapshot-Checks · ${failures} Fehler`);
+console.log(`${liveChecks} Live-Checks · ${liveFailures} Fehler`);
+console.log(`${allChecks} Baum-Checks · ${allFailures} Fehler`);
+console.log(`${spentChecks} Ausgaben-Checks · ${spentFailures} Fehler`);
+console.log(`${planChecks} Plan-Karten-Checks · ${planFailures} Fehler`);
+console.log(`${multiChecks} Multi-Ziel-/Share-Checks · ${multiFailures} Fehler`);
+if (failures || liveFailures || allFailures || spentFailures || planFailures || multiFailures) {
+  process.exit(1);
+}
+console.log("Alle Tests bestanden.");

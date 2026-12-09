@@ -1,0 +1,948 @@
+#!/usr/bin/env python3
+"""Tests for tools/update_grind_data.py and tools/grind_build.py (stdlib only).
+
+Run: python3 tools/test_update_data.py
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+import urllib.error
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+TOOLS = ROOT / "tools"
+sys.path.insert(0, str(TOOLS))
+
+import grind_build as gb  # noqa: E402
+import update_grind_data as updater  # noqa: E402
+
+
+def wiki_unit(unit_id: str, name: str, rank: int, br: str = "1.0", premium: int = 0) -> dict:
+    return {
+        "slug": unit_id,
+        "name": name,
+        "rank_num": rank,
+        "br": {"RB": br},
+        "premium": premium,
+    }
+
+
+def base_units() -> list[dict]:
+    return [
+        wiki_unit("a_main", "A Main", 1, "1.0"),
+        wiki_unit("a_opt", "A Optional", 1, "1.3"),
+        wiki_unit("b_start", "B Start", 2, "2.0"),
+        wiki_unit("saab_jas39e", "JAS39E", 3, "14.7"),
+        wiki_unit("prem", "Premium", 1, "1.0", premium=1),
+        wiki_unit("squad", "Squadron", 2, "2.0"),
+        wiki_unit("event", "Event", 2, "2.0"),
+        wiki_unit("prem_opt", "Premium Optional", 1, "1.0", premium=1),
+    ]
+
+
+def base_costs() -> dict:
+    return {
+        "a_main": {"reqExp": 100, "value": 10, "trainCost": 1},
+        "a_opt": {"reqExp": 200, "value": 20, "trainCost": 2},
+        "b_start": {"reqExp": 300, "value": 30, "trainCost": 3},
+        "saab_jas39e": {"reqExp": 400, "value": 40, "trainCost": 4},
+        "prem": {"reqExp": 500, "value": 50, "trainCost": 5},
+        "squad": {"reqExp": 600, "value": 60, "trainCost": 6},
+        "event": {"reqExp": 700, "value": 70, "trainCost": 7},
+        "prem_opt": {"reqExp": 800, "value": 80, "trainCost": 8},
+    }
+
+
+def base_shop() -> dict:
+    return {
+        "country_sweden": {
+            "aviation": {
+                "range": [
+                    {
+                        "a_group": {
+                            "image": "#ui/unitskin#a_group",
+                            "a_main": {"rank": 1},
+                            "a_opt": {"rank": 1},
+                        },
+                        "b_start": {"rank": 2, "reqAir": ""},
+                        "saab_jas39e": {"rank": 3},
+                    },
+                    {
+                        "prem": {"rank": 1, "reqAir": ""},
+                        "squad": {"rank": 2, "reqAir": "", "isClanVehicle": True},
+                        "event": {"rank": 2, "reqAir": "", "event": "summer_2020"},
+                    },
+                ]
+            }
+        }
+    }
+
+
+def base_rank() -> dict:
+    return {
+        "needBuyToOpenNextInEra": {
+            "country_sweden": {
+                "needBuyToOpenNextInEraAircraft1": 2,
+                "needBuyToOpenNextInEraAircraft2": 1,
+                "needBuyToOpenNextInEraTank1": 6,
+            }
+        }
+    }
+
+
+def multi_vehicle_id(nation_slug: str, type_key: str, index: int) -> str:
+    if nation_slug == "sweden" and type_key == "aviation" and index == 3:
+        return "saab_jas39e"
+    return f"{nation_slug}_{type_key}_{index}"
+
+
+def multi_shop() -> dict:
+    shop = {}
+    for _nation_key, slug, _label in gb.NATIONS:
+        aviation = {
+            "range": [
+                {multi_vehicle_id(slug, "aviation", 1): {"rank": 1}},
+                {multi_vehicle_id(slug, "aviation", 2): {"rank": 2, "reqAir": ""}},
+                {multi_vehicle_id(slug, "aviation", 3): {"rank": 3}},
+            ]
+        }
+        army = {
+            "range": [
+                {multi_vehicle_id(slug, "army", 1): {"rank": 1}},
+                {multi_vehicle_id(slug, "army", 2): {"rank": 2, "reqAir": ""}},
+                {multi_vehicle_id(slug, "army", 3): {"rank": 3}},
+            ]
+        }
+        shop[_nation_key] = {"aviation": aviation, "army": army}
+    return shop
+
+
+def multi_costs() -> dict:
+    costs = {}
+    for _nation_key, slug, _label in gb.NATIONS:
+        for type_key in ("aviation", "army"):
+            for index in (1, 2, 3):
+                unit_id = multi_vehicle_id(slug, type_key, index)
+                costs[unit_id] = {
+                    "reqExp": 100 * index,
+                    "value": 10 * index,
+                    "trainCost": index,
+                }
+    return costs
+
+
+def multi_rank() -> dict:
+    block = {}
+    for _nation_key, _slug, _label in gb.NATIONS:
+        block.update(
+            {
+                "needBuyToOpenNextInEraAircraft1": 1,
+                "needBuyToOpenNextInEraAircraft2": 1,
+                "needBuyToOpenNextInEraTank1": 1,
+                "needBuyToOpenNextInEraTank2": 1,
+            }
+        )
+    return {
+        "needBuyToOpenNextInEra": {
+            nation_key: dict(block) for nation_key, _slug, _label in gb.NATIONS
+        }
+    }
+
+
+def multi_units() -> tuple[list[dict], list[dict]]:
+    aviation: list[dict] = []
+    army: list[dict] = []
+    for _nation_key, slug, label in gb.NATIONS:
+        for index in (1, 2, 3):
+            unit_id = multi_vehicle_id(slug, "aviation", index)
+            aviation.append(
+                {
+                    "slug": unit_id,
+                    "name": "JAS39E" if unit_id == "saab_jas39e" else f"{label} Air {index}",
+                    "nation": label,
+                    "rank": "I" if index == 1 else "II" if index == 2 else "III",
+                    "rank_num": index,
+                    "category": "aviation",
+                    "role": "Fighter",
+                    "premium": 0,
+                    "br": {"RB": "14.7" if unit_id == "saab_jas39e" else f"{index}.0"},
+                    "br_fallback": {"RB": "14.7" if unit_id == "saab_jas39e" else f"{index}.0"},
+                }
+            )
+            unit_id = multi_vehicle_id(slug, "army", index)
+            army.append(
+                {
+                    "slug": unit_id,
+                    "name": f"{label} Ground {index}",
+                    "nation": label,
+                    "rank": "I" if index == 1 else "II" if index == 2 else "III",
+                    "rank_num": index,
+                    "category": "army",
+                    "role": "Medium tank",
+                    "premium": 0,
+                    "br": {"RB": f"{index}.0"},
+                    "br_fallback": {"RB": f"{index}.0"},
+                }
+            )
+    return aviation, army
+
+
+def build_fixture(
+    shop: dict | None = None,
+    costs: dict | None = None,
+    rank: dict | None = None,
+    units: list[dict] | None = None,
+):
+    shop = shop if shop is not None else base_shop()
+    costs = costs if costs is not None else base_costs()
+    rank = rank if rank is not None else base_rank()
+    units = units if units is not None else base_units()
+    wiki = {u["slug"]: u for u in units}
+    payload, warnings = gb.build_payload(
+        shop,
+        costs,
+        rank,
+        wiki,
+        source_commit="deadbeef",
+        source_hashes={name: "0" * 64 for name in gb.REQUIRED_FILES},
+        data_date="2026-12-09",
+        source_label="test",
+    )
+    return payload, warnings
+
+
+def write_source_dir(
+    tmp: Path,
+    shop: dict,
+    costs: dict,
+    rank: dict,
+    units: list[dict],
+    ground_units: list[dict] | None = None,
+    loc_rows: list[tuple[str, str]] | None = None,
+) -> Path:
+    source = tmp / "source"
+    source.mkdir(parents=True, exist_ok=True)
+    for name, data in (
+        ("shop.blkx", shop),
+        ("wpcost.blkx", costs),
+        ("rank.blkx", rank),
+    ):
+        (source / name).write_text(json.dumps(data), encoding="utf-8")
+    (tmp / "units.json").write_text(json.dumps(units), encoding="utf-8")
+    (tmp / "ground_units.json").write_text(
+        json.dumps(ground_units if ground_units is not None else []), encoding="utf-8"
+    )
+    if loc_rows is not None:
+        lines = ['"<ID|readonly|noverify>";"<English>"']
+        for key, value in loc_rows:
+            lines.append(f'"{key}_shop";"{value}"')
+        (source / "units.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return source
+
+
+def run_cli(tmp: Path, source: Path, mode: str, *, output: Path | None = None, extra=None) -> int:
+    output = output or (tmp / "grind-data.js")
+    args = [
+        "--source-dir",
+        str(source),
+        mode,
+        "--output",
+        str(output),
+        "--backup-dir",
+        str(tmp / "backups"),
+        "--cache-dir",
+        str(tmp / "cache"),
+        "--units",
+        str(tmp / "units.json"),
+        "--ground-units",
+        str(tmp / "ground_units.json"),
+    ]
+    if extra:
+        args.extend(extra)
+    return updater.main(args)
+
+
+def multi_source(tmp: Path, *, with_localization: bool = True) -> Path:
+    aviation, army = multi_units()
+    loc_rows = [("usa_aviation_3", "USA Top Loc")] if with_localization else None
+    return write_source_dir(
+        tmp,
+        multi_shop(),
+        multi_costs(),
+        multi_rank(),
+        aviation,
+        army,
+        loc_rows=loc_rows,
+    )
+
+
+class ParserAndFilterTest(unittest.TestCase):
+    def test_build_parses_folder_optional_and_segments(self):
+        payload, warnings = build_fixture()
+        self.assertEqual(payload["fullTree"]["count"], 4)
+        self.assertEqual(len(payload["segments"]), 2)
+        first = payload["segments"][0]
+        self.assertEqual([n["id"] for n in first["main"]], ["a_main"])
+        self.assertEqual([n["id"] for n in first["optional"]], ["a_opt"])
+        self.assertEqual(first["optional"][0]["parent"], 0)
+        self.assertEqual([n["id"] for n in payload["segments"][1]["main"]], ["b_start", "saab_jas39e"])
+        self.assertEqual(payload["rankRequirements"], [2, 1])
+        self.assertEqual(payload["targetDefault"], "saab_jas39e")
+        self.assertTrue(any("3 Premium-/Event-/Staffel-Fahrzeuge" in w for w in warnings))
+        self.assertTrue(any("1 reine Premium-Linie" in w for w in warnings))
+
+    def test_premium_event_squadron_are_excluded(self):
+        payload, warnings = build_fixture()
+        ids = {n["id"] for segment in payload["segments"] for n in segment["main"] + segment["optional"]}
+        self.assertEqual(ids, {"a_main", "a_opt", "b_start", "saab_jas39e"})
+        self.assertTrue(any("Premium-/Event-/Staffel-Fahrzeuge übersprungen" in w for w in warnings))
+        self.assertTrue(any("Premium-Linie" in w for w in warnings))
+
+    def test_premium_optional_child_is_excluded(self):
+        shop = base_shop()
+        shop["country_sweden"]["aviation"]["range"][0]["a_group"]["prem_opt"] = {"rank": 1}
+        units = base_units() + [wiki_unit("prem_opt", "Premium Optional", 1, premium=1)]
+        payload, _ = build_fixture(shop=shop, units=units)
+        first = payload["segments"][0]
+        self.assertEqual([n["id"] for n in first["optional"]], ["a_opt"])
+
+    def test_new_unknown_vehicle_gets_fallback_name_and_warning(self):
+        shop = base_shop()
+        shop["country_sweden"]["aviation"]["range"][0]["f_35a_finland"] = {"rank": 3}
+        costs = base_costs()
+        costs["f_35a_finland"] = {"reqExp": 999, "value": 888, "trainCost": 777}
+        payload, warnings = build_fixture(shop=shop, costs=costs)
+        node = [
+            n
+            for segment in payload["segments"]
+            for n in segment["main"] + segment["optional"]
+            if n["id"] == "f_35a_finland"
+        ][0]
+        self.assertEqual(node["name"], "F-35A")
+        self.assertEqual(node["br"], "—")
+        self.assertTrue(any("Kein Wiki-Eintrag" in w and "f_35a_finland" in w for w in warnings))
+
+    def test_missing_costs_fall_back_to_zero_with_warning(self):
+        costs = base_costs()
+        del costs["b_start"]
+        payload, warnings = build_fixture(costs=costs)
+        node = [
+            n
+            for segment in payload["segments"]
+            for n in segment["main"] + segment["optional"]
+            if n["id"] == "b_start"
+        ][0]
+        self.assertEqual((node["rp"], node["sl"], node["train"]), (0, 0, 0))
+        self.assertTrue(any("Keine wpcost-Daten" in w and "b_start" in w for w in warnings))
+
+
+class ValidationTest(unittest.TestCase):
+    def test_duplicate_id_is_rejected(self):
+        shop = base_shop()
+        shop["country_sweden"]["aviation"]["range"].append({"b_start": {"rank": 2, "reqAir": ""}})
+        payload, _ = build_fixture(shop=shop)
+        with self.assertRaises(gb.ValidationError) as ctx:
+            gb.validate_payload(payload)
+        self.assertIn("Doppelte Fahrzeug-ID", str(ctx.exception))
+
+    def test_missing_target_is_rejected(self):
+        shop = base_shop()
+        del shop["country_sweden"]["aviation"]["range"][0]["saab_jas39e"]
+        payload, _ = build_fixture(shop=shop)
+        with self.assertRaises(gb.ValidationError) as ctx:
+            gb.validate_payload(payload)
+        self.assertIn("saab_jas39e", str(ctx.exception))
+
+    def test_gate_gap_is_rejected(self):
+        rank = {
+            "needBuyToOpenNextInEra": {
+                "country_sweden": {
+                    "needBuyToOpenNextInEraAircraft1": 2,
+                    "needBuyToOpenNextInEraAircraft3": 1,
+                }
+            }
+        }
+        with self.assertRaises(gb.ValidationError) as ctx:
+            build_fixture(rank=rank)
+        self.assertIn("Lücke", str(ctx.exception))
+
+    def test_gate_above_available_count_is_rejected(self):
+        rank = base_rank()
+        rank["needBuyToOpenNextInEra"]["country_sweden"]["needBuyToOpenNextInEraAircraft1"] = 3
+        payload, _ = build_fixture(rank=rank)
+        with self.assertRaises(gb.ValidationError) as ctx:
+            gb.validate_payload(payload)
+        self.assertIn("Rank-Gate 1", str(ctx.exception))
+
+    def test_incompatible_shop_schema_is_rejected(self):
+        shop = {"country_sweden": {"aviation": {}}}
+        with self.assertRaises(gb.ValidationError) as ctx:
+            build_fixture(shop=shop)
+        self.assertIn("range", str(ctx.exception))
+
+    def test_new_rank_and_line_are_supported(self):
+        shop = base_shop()
+        shop["country_sweden"]["aviation"]["range"].append(
+            {"c_rank10": {"rank": 10, "reqAir": ""}}
+        )
+        costs = base_costs()
+        costs["c_rank10"] = {"reqExp": 1, "value": 2, "trainCost": 3}
+        units = base_units() + [wiki_unit("c_rank10", "C Rank 10", 10, "15.0")]
+        payload, _ = build_fixture(shop=shop, costs=costs, units=units)
+        gb.validate_payload(payload)
+        self.assertEqual(payload["fullTree"]["count"], 5)
+        self.assertEqual(len(payload["segments"]), 3)
+        self.assertEqual(
+            max(n["rank"] for segment in payload["segments"] for n in segment["main"] + segment["optional"]),
+            10,
+        )
+
+
+class SerializationAndDiffTest(unittest.TestCase):
+    def test_roundtrip_and_semantic_noop(self):
+        payload, _ = build_fixture()
+        text = gb.serialize_payload(payload)
+        self.assertTrue(text.startswith("/* generated"))
+        parsed = gb.parse_grind_text(text)
+        gb.validate_payload(parsed)
+        self.assertEqual(gb.semantic_hash(parsed), gb.semantic_hash(payload))
+
+        changed_meta = json.loads(json.dumps(payload))
+        changed_meta["sourceCommit"] = "other"
+        changed_meta["dataDate"] = "2099-01-01"
+        self.assertEqual(gb.semantic_hash(changed_meta), gb.semantic_hash(payload))
+
+    def test_diff_reports_added_changed_and_gates(self):
+        old, _ = build_fixture()
+        new = json.loads(json.dumps(old))
+        new["sourceCommit"] = "new"
+        new["segments"][0]["main"][0]["rp"] = 12345
+        new["segments"][0]["optional"][0]["br"] = "9.9"
+        new["segments"][1]["main"].append(
+            {"id": "new_vehicle", "name": "New", "rank": 3, "br": "1.0", "rp": 1, "sl": 2, "train": 3}
+        )
+        new["fullTree"] = {"count": 5, "rp": 0, "sl": 0}
+        new["rankRequirements"] = [2, 2]
+        diff = gb.diff_payloads(old, new)
+        self.assertTrue(diff["has_changes"])
+        self.assertIn("new_vehicle", diff["added"])
+        self.assertTrue(any(item["id"] == "a_main" for item in diff["changed"]))
+        lines = "\n".join(gb.format_diff(diff))
+        self.assertIn("new_vehicle", lines)
+        self.assertIn("Gates", lines)
+
+    def test_parse_rejects_non_grind_file(self):
+        with self.assertRaises(gb.ValidationError):
+            gb.parse_grind_text("window.NOT_GRIND = {};\n")
+
+
+class AllTreesTest(unittest.TestCase):
+    def _build(self):
+        aviation, army = multi_units()
+        trees, warnings = gb.build_trees(
+            multi_shop(),
+            multi_costs(),
+            multi_rank(),
+            {u["slug"]: u for u in aviation},
+            {u["slug"]: u for u in army},
+            source_commit="deadbeef",
+            source_hashes={name: "0" * 64 for name in gb.REQUIRED_FILES},
+            data_date="2026-12-09",
+            source_label="test",
+        )
+        return trees, warnings
+
+    def test_build_all_20_trees(self):
+        trees, warnings = self._build()
+        gb.validate_trees(trees)
+        self.assertEqual(len(trees), 10)
+        for nation in ("usa", "germany", "ussr", "britain", "japan", "china", "italy", "france", "sweden", "israel"):
+            self.assertIn(nation, trees)
+            self.assertEqual(set(trees[nation]), {"aviation", "army"})
+            for type_key in ("aviation", "army"):
+                tree = trees[nation][type_key]
+                self.assertEqual(tree["fullTree"]["count"], 3)
+                self.assertEqual(tree["key"], f"{nation}:{type_key}")
+                expected_target = (
+                    "saab_jas39e"
+                    if nation == "sweden" and type_key == "aviation"
+                    else f"{nation}_{type_key}_3"
+                )
+                self.assertEqual(tree["targetDefault"], expected_target)
+                self.assertEqual(tree["rankRequirements"], [1, 1])
+        self.assertFalse(any("Premium-/Event-/Staffel" in w for w in warnings))
+
+    def test_serialize_trees_roundtrip_and_alias(self):
+        trees, _ = self._build()
+        text = gb.serialize_trees(trees)
+        self.assertTrue(text.startswith("/* generated"))
+        self.assertIn("window.WT_TREES = ", text)
+        self.assertIn("window.WT_GRIND = window.WT_TREES.sweden.aviation;", text)
+        parsed = gb.validate_trees_text(text)
+        self.assertEqual(parsed, trees)
+        grind = gb.parse_grind_text(text)
+        self.assertEqual(grind, trees["sweden"]["aviation"])
+
+    def test_diff_trees_reports_per_tree(self):
+        trees, _ = self._build()
+        changed = json.loads(json.dumps(trees))
+        changed["usa"]["aviation"]["segments"][0]["main"][0]["rp"] = 999
+        diff = gb.diff_trees(trees, changed)
+        self.assertTrue(diff["has_changes"])
+        self.assertEqual(diff["changed_trees"], ["usa:aviation"])
+        lines = "\n".join(gb.format_trees_diff(diff))
+        self.assertIn("[usa:aviation]", lines)
+        self.assertIn("rp 100 -> 999", lines)
+        self.assertIn("[germany:aviation] keine inhaltlichen Änderungen", lines)
+
+    def test_localization_fallback_name(self):
+        units = {u["slug"]: u for u in base_units()}
+        del units["b_start"]
+        payload, warnings = gb.build_payload(
+            base_shop(),
+            base_costs(),
+            base_rank(),
+            units,
+            source_commit="deadbeef",
+            source_hashes={name: "0" * 64 for name in gb.REQUIRED_FILES},
+            data_date="2026-12-09",
+            source_label="test",
+            loc_names={"b_start": "B Start Loc"},
+        )
+        node = [
+            n
+            for segment in payload["segments"]
+            for n in segment["main"] + segment["optional"]
+            if n["id"] == "b_start"
+        ][0]
+        self.assertEqual(node["name"], "B Start Loc")
+        self.assertTrue(any("Datamine-Lokalisierung" in w and "b_start" in w for w in warnings))
+
+    def test_ground_units_are_matched_case_insensitively(self):
+        shop = {
+            "country_usa": {
+                "army": {
+                    "range": [
+                        {"us_M2A4": {"rank": 1}},
+                        {"us_M3": {"rank": 2, "reqAir": ""}},
+                        {"us_Top": {"rank": 3}},
+                    ]
+                }
+            }
+        }
+        costs = {
+            "us_M2A4": {"reqExp": 0, "value": 0, "trainCost": 0},
+            "us_M3": {"reqExp": 100, "value": 10, "trainCost": 1},
+            "us_Top": {"reqExp": 200, "value": 20, "trainCost": 2},
+        }
+        rank = {
+            "needBuyToOpenNextInEra": {
+                "country_usa": {
+                    "needBuyToOpenNextInEraTank1": 1,
+                    "needBuyToOpenNextInEraTank2": 1,
+                }
+            }
+        }
+        ground = {
+            u["slug"].lower(): u
+            for u in [
+                {"slug": "us_m2a4", "name": "M2A4", "rank_num": 1, "br": {"RB": "1.0"}, "premium": 0},
+                {"slug": "us_m3", "name": "M3 Stuart", "rank_num": 2, "br": {"RB": "1.7"}, "premium": 0},
+                {"slug": "us_top", "name": "US Top", "rank_num": 3, "br": {"RB": "3.0"}, "premium": 0},
+            ]
+        }
+        payload, _ = gb.build_payload(
+            shop,
+            costs,
+            rank,
+            ground,
+            source_commit="deadbeef",
+            source_hashes={name: "0" * 64 for name in gb.REQUIRED_FILES},
+            data_date="2026-12-09",
+            source_label="test",
+            nation_key="country_usa",
+            type_key="army",
+            nation_label="USA",
+            tree_label="Ground",
+            gate_prefix="Tank",
+            casefold_units=True,
+        )
+        node = payload["segments"][0]["main"][0]
+        self.assertEqual(node["id"], "us_M2A4")
+        self.assertEqual(node["name"], "M2A4")
+        self.assertEqual(node["br"], "1.0")
+        self.assertEqual(payload["nationKey"], "usa")
+        self.assertEqual(payload["typeKey"], "army")
+        self.assertEqual(payload["key"], "usa:army")
+
+
+class SourceSafetyTest(unittest.TestCase):
+    def test_path_traversal_is_rejected(self):
+        for path in ("../shop.blkx", "/shop.blkx", "a/../../shop.blkx", "a\\shop.blkx"):
+            with self.assertRaises(gb.GrindError):
+                updater.safe_repo_path(path, "shop.blkx")
+        with self.assertRaises(gb.SourceError):
+            updater.validate_repo("../x")
+
+    def test_non_https_is_rejected(self):
+        client = updater.HttpClient()
+        with self.assertRaises(gb.SourceError):
+            client._open("http://example.com/x", "application/json")
+
+    def test_rate_limit_error_is_clear(self):
+        headers = {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1796819517"}
+        error = urllib.error.HTTPError(
+            "https://api.github.com/x",
+            403,
+            "Forbidden",
+            headers,
+            io.BytesIO(b'{"message":"API rate limit exceeded"}'),
+        )
+        with self.assertRaises(gb.SourceError) as ctx:
+            updater.HttpClient._raise_http_error(error, "https://api.github.com/x")
+        self.assertIn("Rate-Limit", str(ctx.exception))
+
+    def test_size_limit_is_enforced(self):
+        class Response:
+            headers = {"Content-Length": str(updater.MAX_FILE_BYTES + 1)}
+
+        client = updater.HttpClient()
+        with self.assertRaises(gb.SourceError) as ctx:
+            client._read_limited(Response(), updater.MAX_FILE_BYTES, "big.blkx")
+        self.assertIn("zu groß", str(ctx.exception))
+
+    def test_invalid_json_is_reported(self):
+        with self.assertRaises(gb.SourceError) as ctx:
+            gb.parse_json_bytes(b"{not json", "shop.blkx")
+        self.assertIn("kein gültiges JSON", str(ctx.exception))
+
+    def test_local_source_rejects_symlink_escape(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "source"
+            root.mkdir()
+            outside = Path(tmp) / "outside.blkx"
+            outside.write_text("{}", encoding="utf-8")
+            for name in gb.REQUIRED_FILES:
+                target = root / name
+                if name == "shop.blkx":
+                    target.symlink_to(outside)
+                else:
+                    target.write_text("{}", encoding="utf-8")
+            with self.assertRaises(gb.SourceError):
+                updater.load_local_source(str(root))
+
+
+class CliTest(unittest.TestCase):
+    def test_check_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source = multi_source(tmp)
+            output = tmp / "grind-data.js"
+            output.write_text("/* sentinel */\n", encoding="utf-8")
+            before = output.read_bytes()
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                code = run_cli(tmp, source, "--check")
+            self.assertEqual(code, 1)
+            self.assertEqual(output.read_bytes(), before)
+            self.assertFalse((tmp / "backups").exists())
+            self.assertFalse((tmp / "cache").exists())
+
+    def test_dry_run_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source = multi_source(tmp)
+            output = tmp / "grind-data.js"
+            output.write_text("/* sentinel */\n", encoding="utf-8")
+            before = output.read_bytes()
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                code = run_cli(tmp, source, "--dry-run")
+            self.assertEqual(code, 0)
+            self.assertEqual(output.read_bytes(), before)
+            self.assertFalse((tmp / "backups").exists())
+            self.assertFalse((tmp / "cache").exists())
+
+    def test_apply_backs_up_and_replaces_atomically(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source = multi_source(tmp)
+            output = tmp / "grind-data.js"
+            output.write_text("/* old */\n", encoding="utf-8")
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                code = run_cli(tmp, source, "--apply")
+            self.assertEqual(code, 0)
+            backups = sorted((tmp / "backups").glob("grind-data-*.js"))
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(backups[0].read_text(encoding="utf-8"), "/* old */\n")
+            text = output.read_text(encoding="utf-8")
+            trees = gb.validate_trees_text(text)
+            self.assertEqual(len(trees), 10)
+            self.assertEqual(trees["sweden"]["aviation"]["fullTree"]["count"], 3)
+            self.assertEqual(trees["usa"]["army"]["fullTree"]["count"], 3)
+            self.assertFalse(list(output.parent.glob(".grind-data-*.tmp")))
+            self.assertEqual(output.stat().st_mode & 0o777, 0o644)
+
+    def test_apply_noop_same_hash_does_not_write_or_backup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source = multi_source(tmp)
+            output = tmp / "grind-data.js"
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(run_cli(tmp, source, "--apply"), 0)
+            first_bytes = output.read_bytes()
+            first_backups = len(list((tmp / "backups").glob("grind-data-*.js")))
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(run_cli(tmp, source, "--apply"), 0)
+            self.assertEqual(output.read_bytes(), first_bytes)
+            self.assertEqual(len(list((tmp / "backups").glob("grind-data-*.js"))), first_backups)
+
+    def test_validation_failure_leaves_old_file_untouched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            shop = multi_shop()
+            del shop["country_sweden"]["aviation"]["range"][2]
+            aviation, army = multi_units()
+            source = write_source_dir(
+                tmp,
+                shop,
+                multi_costs(),
+                multi_rank(),
+                aviation,
+                army,
+            )
+            output = tmp / "grind-data.js"
+            output.write_text("/* old */\n", encoding="utf-8")
+            before = output.read_bytes()
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                code = run_cli(tmp, source, "--apply")
+            self.assertEqual(code, 4)
+            self.assertEqual(output.read_bytes(), before)
+            self.assertFalse((tmp / "backups").exists())
+
+    def test_atomic_replace_failure_leaves_old_file_and_no_temp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source = multi_source(tmp)
+            output = tmp / "grind-data.js"
+            output.write_text("/* old */\n", encoding="utf-8")
+            before = output.read_bytes()
+            with mock.patch.object(updater.os, "replace", side_effect=OSError("boom")):
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    code = run_cli(tmp, source, "--apply")
+            self.assertEqual(code, 5)
+            self.assertEqual(output.read_bytes(), before)
+            self.assertTrue((tmp / "backups").exists())
+            self.assertFalse(list(output.parent.glob(".grind-data-*.tmp")))
+
+    def test_force_rewrites_even_without_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source = multi_source(tmp)
+            output = tmp / "grind-data.js"
+            output.write_text("/* old */\n", encoding="utf-8")
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(run_cli(tmp, source, "--apply"), 0)
+                self.assertEqual(run_cli(tmp, source, "--apply", extra=["--force"]), 0)
+            self.assertEqual(len(list((tmp / "backups").glob("grind-data-*.js"))), 2)
+
+    def test_backup_retention_keeps_newest_backups(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source = multi_source(tmp)
+            output = tmp / "grind-data.js"
+            output.write_text("/* old */\n", encoding="utf-8")
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                for _ in range(5):
+                    self.assertEqual(
+                        run_cli(
+                            tmp,
+                            source,
+                            "--apply",
+                            extra=["--force", "--backup-retention", "3"],
+                        ),
+                        0,
+                    )
+            backups = sorted((tmp / "backups").glob("grind-data-*.js"))
+            self.assertEqual(len(backups), 3)
+            self.assertTrue(all(path.stat().st_size > 0 for path in backups))
+
+
+class NetworkTest(unittest.TestCase):
+    def _files(self):
+        loc = (
+            '"<ID|readonly|noverify>";"<English>"\n'
+            '"usa_aviation_3_shop";"USA Top Loc"\n'
+        )
+        return {
+            "shop.blkx": json.dumps(multi_shop()).encode("utf-8"),
+            "wpcost.blkx": json.dumps(multi_costs()).encode("utf-8"),
+            "rank.blkx": json.dumps(multi_rank()).encode("utf-8"),
+            "units.csv": loc.encode("utf-8"),
+        }
+
+    def _write_units(self, tmp: Path) -> None:
+        aviation, army = multi_units()
+        (tmp / "units.json").write_text(json.dumps(aviation), encoding="utf-8")
+        (tmp / "ground_units.json").write_text(json.dumps(army), encoding="utf-8")
+
+    def _fake_client_class(self, files):
+        class FakeClient:
+            def __init__(self, timeout=30.0, token=None):
+                self.timeout = timeout
+                self.token = token
+                self.downloads = []
+
+            def get_json(self, url):
+                if url.endswith("/repos/gszabi99/War-Thunder-Datamine"):
+                    return {"default_branch": "master"}
+                if "/branches/" in url:
+                    return {
+                        "commit": {
+                            "sha": "a" * 40,
+                            "commit": {
+                                "committer": {"date": "2026-12-09T10:00:00Z"},
+                                "tree": {"sha": "b" * 40},
+                            },
+                        }
+                    }
+                if "git/trees" in url:
+                    tree = [
+                        {
+                            "path": f"char.vromfs.bin_u/config/{name}",
+                            "type": "blob",
+                            "sha": gb.git_blob_sha(files[name]),
+                            "size": len(files[name]),
+                        }
+                        for name in gb.REQUIRED_FILES
+                    ]
+                    tree.append(
+                        {
+                            "path": "lang.vromfs.bin_u/lang/units.csv",
+                            "type": "blob",
+                            "sha": gb.git_blob_sha(files["units.csv"]),
+                            "size": len(files["units.csv"]),
+                        }
+                    )
+                    return {"truncated": False, "tree": tree}
+                raise AssertionError(f"unexpected URL {url}")
+
+            def download(self, url, *, label):
+                self.downloads.append(label)
+                return files[label]
+
+        return FakeClient
+
+    def test_check_with_mocked_network_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            self._write_units(tmp)
+            output = tmp / "grind-data.js"
+            output.write_text("/* old */\n", encoding="utf-8")
+            before = output.read_bytes()
+            files = self._files()
+            fake = self._fake_client_class(files)
+            with mock.patch.object(updater, "HttpClient", fake):
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    code = updater.main(
+                        [
+                            "--check",
+                            "--output",
+                            str(output),
+                            "--backup-dir",
+                            str(tmp / "backups"),
+                            "--cache-dir",
+                            str(tmp / "cache"),
+                            "--units",
+                            str(tmp / "units.json"),
+                            "--ground-units",
+                            str(tmp / "ground_units.json"),
+                        ]
+                    )
+            self.assertEqual(code, 1)
+            self.assertEqual(output.read_bytes(), before)
+            self.assertFalse((tmp / "cache").exists())
+            self.assertFalse((tmp / "backups").exists())
+
+    def test_apply_with_mocked_network_uses_cache_and_noops(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            self._write_units(tmp)
+            output = tmp / "grind-data.js"
+            files = self._files()
+            fake = self._fake_client_class(files)
+            args = [
+                "--apply",
+                "--output",
+                str(output),
+                "--backup-dir",
+                str(tmp / "backups"),
+                "--cache-dir",
+                str(tmp / "cache"),
+                "--units",
+                str(tmp / "units.json"),
+                "--ground-units",
+                str(tmp / "ground_units.json"),
+            ]
+            with mock.patch.object(updater, "HttpClient", fake):
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    self.assertEqual(updater.main(args), 0)
+            self.assertTrue((tmp / "cache" / "state.json").exists())
+            state = json.loads((tmp / "cache" / "state.json").read_text(encoding="utf-8"))
+            self.assertEqual(state["commit"], "a" * 40)
+            first_bytes = output.read_bytes()
+
+            class FailingClient(fake):
+                def download(self, url, *, label):
+                    raise AssertionError("cache should have been used")
+
+            with mock.patch.object(updater, "HttpClient", FailingClient):
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    self.assertEqual(updater.main(args), 0)
+            self.assertEqual(output.read_bytes(), first_bytes)
+
+
+    def test_network_error_leaves_output_unchanged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            self._write_units(tmp)
+            output = tmp / "grind-data.js"
+            output.write_text("/* old */\n", encoding="utf-8")
+            before = output.read_bytes()
+
+            class FailingClient:
+                def __init__(self, timeout=30.0, token=None):
+                    pass
+
+                def get_json(self, url):
+                    raise gb.SourceError("simulierter Netzwerkfehler")
+
+            with mock.patch.object(updater, "HttpClient", FailingClient):
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    code = updater.main(
+                        [
+                            "--apply",
+                            "--output",
+                            str(output),
+                            "--backup-dir",
+                            str(tmp / "backups"),
+                            "--cache-dir",
+                            str(tmp / "cache"),
+                            "--units",
+                            str(tmp / "units.json"),
+                            "--ground-units",
+                            str(tmp / "ground_units.json"),
+                        ]
+                    )
+            self.assertEqual(code, 3)
+            self.assertEqual(output.read_bytes(), before)
+            self.assertFalse((tmp / "backups").exists())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
