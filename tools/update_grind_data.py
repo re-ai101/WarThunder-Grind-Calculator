@@ -50,7 +50,7 @@ try:
         diff_trees,
         format_trees_diff,
         git_blob_sha,
-        load_units,
+        load_name_cache,
         parse_json_bytes,
         parse_localization_csv,
         parse_trees_text,
@@ -73,7 +73,7 @@ except ImportError:  # imported via importlib from another working directory
         diff_trees,
         format_trees_diff,
         git_blob_sha,
-        load_units,
+        load_name_cache,
         parse_json_bytes,
         parse_localization_csv,
         parse_trees_text,
@@ -97,8 +97,7 @@ MAX_TREE_FETCHES = 200
 DEFAULT_CACHE_DIR = os.path.join(ROOT, "data", "datamine")
 DEFAULT_BACKUP_DIR = os.path.join(ROOT, "data", "backups")
 DEFAULT_OUTPUT = os.path.join(ROOT, "grind-data.js")
-DEFAULT_UNITS = os.path.join(ROOT, "data", "units.json")
-DEFAULT_GROUND_UNITS = os.path.join(ROOT, "data", "ground_units.json")
+DEFAULT_NAME_CACHE = os.path.join(ROOT, "data", "name_cache.json")
 
 EXIT_OK = 0
 EXIT_CHANGES = 1
@@ -109,7 +108,7 @@ EXIT_WRITE = 5
 
 # Bump when the generated file shape or builder semantics change, so the
 # commit-based fast path rebuilds instead of trusting an old output hash.
-FORMAT_VERSION = 6
+FORMAT_VERSION = 7
 
 
 def warn(message: str) -> None:
@@ -716,8 +715,8 @@ def download_files(
     for name in OPTIONAL_FILES:
         if name not in files:
             warnings.append(
-                f"{name} ist in der Quelle nicht vorhanden; Namen fallen auf "
-                "Fallback/Lokalisierung zurück."
+                f"{name} ist in der Quelle nicht vorhanden; neue IDs ohne "
+                "Name-Cache nutzen die ID als Namen."
             )
 
     if allow_write:
@@ -834,28 +833,25 @@ def _save_state(path: str, state: dict) -> None:
 def _build(
     files: dict[str, bytes],
     source: dict,
-    units_path: str,
-    ground_units_path: str,
+    name_cache_path: str,
 ) -> tuple[dict, str, list[str]]:
     shop = parse_json_bytes(files["shop.blkx"], "shop.blkx")
     costs = parse_json_bytes(files["wpcost.blkx"], "wpcost.blkx")
     rank = parse_json_bytes(files["rank.blkx"], "rank.blkx")
-    units = load_units(units_path)
-    ground_units = load_units(ground_units_path)
+    catalog = load_name_cache(name_cache_path)
     warnings: list[str] = []
     loc_names: dict[str, str] = {}
     if "units.csv" in files:
         loc_names = parse_localization_csv(files["units.csv"])
     else:
         warnings.append(
-            "units.csv fehlt; Namen ohne Wiki-Eintrag nutzen den lesbaren Fallback."
+            "units.csv fehlt; neue IDs ohne Name-Cache nutzen die ID als Namen."
         )
     trees, build_warnings = build_trees(
         shop,
         costs,
         rank,
-        units,
-        ground_units,
+        catalog,
         source_commit=source["commit"],
         source_hashes={
             name: sha256_bytes(files[name]) for name in files if name in REQUIRED_FILES or name in OPTIONAL_FILES
@@ -880,13 +876,19 @@ def _print_header(source: dict, files: dict[str, bytes], mode: str) -> None:
         print(f"  {name}: {format_size(len(files[name]))}  sha256 {sha256_bytes(files[name])}")
 
 
-def _state_for(source: dict, file_state: dict[str, dict], output_info: dict | None) -> dict:
+def _state_for(
+    source: dict,
+    file_state: dict[str, dict],
+    output_info: dict | None,
+    name_cache_sha256: str,
+) -> dict:
     state = {
         "repo": source["repo"],
         "branch": source.get("branch"),
         "commit": source["commit"],
         "commitDate": source.get("commitDate"),
         "formatVersion": FORMAT_VERSION,
+        "nameCacheSha256": name_cache_sha256,
         "files": file_state,
         "checkedAt": utc_now(),
     }
@@ -900,17 +902,19 @@ def run(args: argparse.Namespace) -> int:
     cache_dir = os.path.abspath(args.cache_dir)
     backup_dir = os.path.abspath(args.backup_dir)
     output = os.path.abspath(args.output)
-    units_path = os.path.abspath(args.units)
-    ground_units_path = os.path.abspath(args.ground_units)
+    name_cache_path = os.path.abspath(args.name_cache)
     state_path = os.path.join(cache_dir, "state.json")
 
-    if not os.path.isfile(units_path):
-        raise SourceError(f"Fahrzeugdaten nicht gefunden: {units_path}")
-    if not os.path.isfile(ground_units_path):
-        raise SourceError(
-            f"Bodendaten nicht gefunden: {ground_units_path} "
-            "(python3 tools/scrape_ground_units.py ausführen)"
-        )
+    if not os.path.isfile(name_cache_path):
+        raise SourceError(f"Name-Cache nicht gefunden: {name_cache_path}")
+    try:
+        with open(name_cache_path, "rb") as fh:
+            name_cache_bytes = fh.read()
+    except OSError as exc:
+        raise SourceError(f"Name-Cache nicht lesbar: {name_cache_path}: {exc}") from exc
+    name_cache_sha256 = sha256_bytes(name_cache_bytes)
+    # Validate the cache before any network access.
+    load_name_cache(name_cache_path)
 
     token = os.environ.get("GITHUB_TOKEN") or None
     client = HttpClient(timeout=args.timeout, token=token)
@@ -930,6 +934,7 @@ def run(args: argparse.Namespace) -> int:
             not args.force
             and state.get("commit") == remote["commit"]
             and state.get("formatVersion") == FORMAT_VERSION
+            and state.get("nameCacheSha256") == name_cache_sha256
             and all(
                 name in (state.get("files") or {})
                 for name in (remote.get("optionalFiles") or {})
@@ -967,8 +972,7 @@ def run(args: argparse.Namespace) -> int:
     trees, text, warnings = _build(
         files,
         source if args.source_dir else remote,
-        units_path,
-        ground_units_path,
+        name_cache_path,
     )
     for message in warnings:
         warn(message)
@@ -1012,7 +1016,7 @@ def run(args: argparse.Namespace) -> int:
                 "sourceCommit": _first_source_commit(trees) or trees.get("sweden", {}).get("aviation", {}).get("sourceCommit"),
                 "size": len(existing_bytes),
             }
-            new_state = _state_for(remote, file_state, existing_info)
+            new_state = _state_for(remote, file_state, existing_info, name_cache_sha256)
             try:
                 _save_state(state_path, new_state)
             except WriteError as exc:
@@ -1030,7 +1034,7 @@ def run(args: argparse.Namespace) -> int:
     }
     if remote is not None:
         try:
-            _save_state(state_path, _state_for(remote, file_state, output_info))
+            _save_state(state_path, _state_for(remote, file_state, output_info, name_cache_sha256))
         except WriteError as exc:
             warn(exc.message)
     print(f"Backup: {backup}" if backup else "Backup: keins (Datei war noch nicht vorhanden)")
@@ -1077,11 +1081,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="nur die neuesten N Backups behalten (0 = alle behalten; Container: 10)",
     )
     parser.add_argument("--output", default=DEFAULT_OUTPUT, help="Zieldatei (Standard: grind-data.js)")
-    parser.add_argument("--units", default=DEFAULT_UNITS, help="Wiki-Luftfahrtdaten (Standard: data/units.json)")
     parser.add_argument(
-        "--ground-units",
-        default=DEFAULT_GROUND_UNITS,
-        help="Wiki-Bodendaten (Standard: data/ground_units.json)",
+        "--name-cache",
+        default=DEFAULT_NAME_CACHE,
+        help="Name/BR-Cache (Standard: data/name_cache.json)",
     )
     parser.add_argument("--timeout", type=float, default=30.0, help="Netzwerk-Timeout in Sekunden (Standard: 30)")
     return parser

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Build and test the static War Thunder Wiki container with Docker or Podman.
+# Build and test the static War Thunder planner container with Docker or Podman.
 #
 #   tools/test_docker.sh
 #   CONTAINER_ENGINE=podman tools/test_docker.sh
@@ -318,8 +318,8 @@ log "Pages and runtime assets"
 for path in \
   / /index.html /tree.html /grind.html \
   /style.css /tree.css /grind.css \
-  /app.js /tree.js /tree-core.js /grind.js \
-  /units.js /grind-data.js /README.md /healthz /update-status.json; do
+  /tree.js /tree-core.js /grind.js \
+  /grind-data.js /README.md /healthz /update-status.json; do
   assert_status "$path" 200
 done
 
@@ -331,7 +331,7 @@ done
 [[ "$(curl -fsS --max-time 10 "http://127.0.0.1:$PORT/healthz")" == "ok" ]] \
   || fail "/healthz body is not 'ok'"
 curl -fsS --max-time 10 "http://127.0.0.1:$PORT/index.html" -o "$TMP/index.html"
-grep -q 'War Thunder Wiki-Filter' "$TMP/index.html" \
+grep -q 'War Thunder Planer' "$TMP/index.html" \
   || fail "index.html content check failed"
 curl -fsS --max-time 10 "http://127.0.0.1:$PORT/tree.html" -o "$TMP/tree.html"
 grep -q 'Forschungsbaum' "$TMP/tree.html" \
@@ -349,7 +349,7 @@ header_has() {
   pass "$path  $pattern"
 }
 
-for path in /index.html /tree.html /grind.html /app.js /tree.js /units.js /grind-data.js /style.css /README.md /update-status.json; do
+for path in /index.html /tree.html /grind.html /tree.js /grind-data.js /style.css /README.md /update-status.json; do
   header_has "$path" '^cache-control:.*no-cache'
 done
 header_has /README.md '^content-type: *text/plain'
@@ -371,11 +371,11 @@ if grep -Eiq '^server:.*nginx/[0-9]' <<<"$SERVER_HEADER"; then
 fi
 pass "Server header does not expose a version"
 
-curl -sS -D "$TMP/units.headers" -o /dev/null --max-time 10 \
-  -H 'Accept-Encoding: gzip' "http://127.0.0.1:$PORT/units.js"
-ENCODING="$(tr -d '\r' < "$TMP/units.headers" | awk 'tolower($1) == "content-encoding:" { print $2 }')"
-[[ "$ENCODING" == "gzip" ]] || fail "units.js was not gzip-compressed (got '$ENCODING')"
-pass "gzip  /units.js  content-encoding: gzip"
+curl -sS -D "$TMP/grind-data.headers" -o /dev/null --max-time 10 \
+  -H 'Accept-Encoding: gzip' "http://127.0.0.1:$PORT/grind-data.js"
+ENCODING="$(tr -d '\r' < "$TMP/grind-data.headers" | awk 'tolower($1) == "content-encoding:" { print $2 }')"
+[[ "$ENCODING" == "gzip" ]] || fail "grind-data.js was not gzip-compressed (got '$ENCODING')"
+pass "gzip  /grind-data.js  content-encoding: gzip"
 
 # ---------------------------------------------------------------------------
 # Runtime-only image content and nginx config
@@ -383,16 +383,20 @@ pass "gzip  /units.js  content-encoding: gzip"
 log "Image content"
 if "$ENGINE" exec "$CONTAINER" sh -c '
   test -f /usr/share/nginx/html/index.html &&
-  test -f /usr/share/nginx/html/units.js &&
+  test -f /usr/share/nginx/html/tree.html &&
+  test -f /usr/share/nginx/html/grind.html &&
   test -f /usr/share/nginx/html/grind-data.js &&
   test -f /usr/share/nginx/html/README.md &&
+  test ! -e /usr/share/nginx/html/units.js &&
+  test ! -e /usr/share/nginx/html/app.js &&
   test ! -e /usr/share/nginx/html/data &&
   test ! -e /usr/share/nginx/html/tools &&
   test ! -e /usr/share/nginx/html/.openchamber &&
   test -f /opt/warthunder/tools/update_grind_data.py &&
   test -f /opt/warthunder/tools/grind_build.py &&
-  test -f /opt/warthunder/data/units.json &&
-  test -f /opt/warthunder/data/ground_units.json &&
+  test -f /opt/warthunder/data/name_cache.json &&
+  test ! -e /opt/warthunder/data/units.json &&
+  test ! -e /opt/warthunder/data/ground_units.json &&
   test -f /opt/warthunder/entrypoint.sh &&
   test -f /opt/warthunder/update_loop.sh &&
   test -f /opt/warthunder/update_once.sh &&
@@ -426,8 +430,7 @@ if [[ "$DATAMINE_SOURCE" == "1" ]]; then
       --output /tmp/wt-updater-test/grind-data.js \
       --cache-dir /tmp/wt-updater-test/cache \
       --backup-dir /tmp/wt-updater-test/backups \
-      --units /opt/warthunder/data/units.json \
-      --ground-units /opt/warthunder/data/ground_units.json \
+      --name-cache /opt/warthunder/data/name_cache.json \
       --backup-retention 3
   ' > "$TMP/container-updater.log" 2>&1; then
     pass "update_grind_data.py ran inside the container"

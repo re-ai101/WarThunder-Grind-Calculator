@@ -1,26 +1,28 @@
-# War Thunder Wiki-Filter
+# War Thunder Planer
 
-Ein kleiner, komplett offline nutzbarer Filter für Fahrzeuge aus der
-[War Thunder Wiki](https://wiki.warthunder.com). Statt nur nach Nation, Rang und
-BR zu suchen, lassen sich Flugzeuge und Helikopter nach ihren Systemen filtern:
-**MAWS**, **ESA-Radar (AESA/PESA)**, Radar, TWS, IFF, IRST/TV, RWR (inkl.
-Launch/Track), HMD, LWS, IRCM, Thermal, Nachtsicht, Ballistic Computer,
-Flares/Chaff, VTOL, Landehaken, Bremsschirm, Fuel Dumping, Schwenkflügel,
-Sprachwarnung, Boosters sowie **SARH, ARH, IR, TV, Laser, GPS und ARM** bei
-gelenkten Waffen.
+Ein kleiner, komplett offline nutzbarer Planer für Forschungsbäume und
+Grind-Kosten in War Thunder. Die Seite zeigt alle **20 researchable Bäume**
+(10 Nationen × Aviation und Ground/Army), verwaltet Besitz, Forschung und
+Ziele im Browser und berechnet für Schweden Aviation die RP-/SL-Kosten bis zum
+Zielfahrzeug.
+
+Die frühere Wiki-Feature-Filter-Seite (MAWS, ESA, SARH usw.) und die
+Wiki-Scraper sind entfernt. Es gibt nur noch den Tree-/Grind-Planer. Datenquelle
+ist ausschließlich das [War-Thunder-Datamine](https://github.com/gszabi99/War-Thunder-Datamine);
+Fahrzeugnamen und BRs kommen aus einem mitgelieferten Name-Cache.
 
 ## Öffnen
 
 `index.html` doppelklicken. Es wird kein Webserver, kein Login und keine
-Internetverbindung benötigt – die Daten liegen in `units.js`, die Oberfläche in
-`app.js` und `style.css`.
+Internetverbindung benötigt. Die Landingpage verlinkt:
 
-Der Forschungsbaum (`tree.html`) läuft genauso per Doppelklick über `file://`
-oder auf einem beliebigen statischen Host. Fortschritt, Profile und Ziele
-bleiben ausschließlich im Browser (`localStorage`); es gibt keinen Server und
-keine Datenbank. Backup und Umzug laufen über JSON-Export/Import im
-Profil-Dialog. Details unter
-[Fortschritt im Browser](#fortschritt-im-browser-forschungsbaum).
+- `tree.html` — Forschungsbaum aller Nationen
+- `grind.html` — Schweden-Aviation-Grind-Rechner
+
+Fortschritt, Profile und Ziele bleiben ausschließlich im Browser
+(`localStorage`); es gibt keinen Server und keine Datenbank. Backup und Umzug
+laufen über JSON-Export/Import im Profil-Dialog. Details unter
+[Fortschritt im Browser](#fortschritt-im-browser).
 
 Für eine lokale Vorschau über HTTP genügt ein statischer Server:
 
@@ -28,73 +30,16 @@ Für eine lokale Vorschau über HTTP genügt ein statischer Server:
 python3 -m http.server 8765
 ```
 
-und <http://127.0.0.1:8765> öffnen. Der Forschungsbaum deckt alle 10 Nationen
-mit Aviation und Ground (Army) ab. Für ein fertiges nginx-Image siehe
+und <http://127.0.0.1:8765> öffnen. Für ein fertiges nginx-Image siehe
 [Docker / Podman](#docker--podman-container).
-
-## Bedienung
-
-- **Suche** filtert nach Name, Nation, Rolle, Radar- und RWR-Modell.
-- **Nation**, **Typ**, **Rang**, **BR**, **Rolle** und **Status** lassen sich
-  kombinieren.
-- Die **Ausstattungs-Chips** sind in Sensoren, Schutz und Flugzeug gruppiert
-  und werden mit UND verknüpft: „MAWS“ + „ESA-Radar“ zeigt nur Fahrzeuge mit
-  beidem.
-- **MAWS oder ESA** oben ist der Schnellfilter für die ursprüngliche Frage;
-  daneben gibt es „MAWS“, „ESA-Radar“ und „MAWS + ESA“.
-- **SARH (BR ↑)** filtert auf Flugzeuge mit SARH-Lenkwaffen und sortiert nach
-  BR aufsteigend – ganz oben steht damit das aktuell niedrigste SARH-Flugzeug.
-- Ein Klick auf eine Zeile öffnet die Details (Radarmodell, Frequenzband,
-  TWS/IFF/IRST, RWR-Modell und -Reichweite, gelenkte Bewaffnung, alle
-  erfassten Systeme, Link zur Wiki-Seite).
-- **CSV exportieren** schreibt genau die aktuell gefilterten Fahrzeuge mit
-  allen Merkmalen als Semikolon-CSV (Excel-freundlich).
-- Spaltenköpfe sortieren die Tabelle.
-
-## Grind-Rechner
-
-`grind.html` ist ein eigener Rechner für den **schwedischen Luftwaffen-Baum**:
-Ziel wählen (Standard: JAS39E), Start ab Rank I oder Rank II, Optimierung auf
-minimale RP oder minimale SL. Er berücksichtigt die Rank-Gates
-(`6/6/6/3/5/4/5/3` für Schweden, dynamisch aus `rank.blkx`) und zeigt die
-günstigste Fahrzeugkombination pro Rang sowie den Forschungsplan nach Linien.
-`grind-data.js` enthält inzwischen alle 20 Bäume als `window.WT_TREES`;
-`window.WT_GRIND` bleibt als Alias auf Schweden Aviation erhalten, damit
-`grind.html` unverändert funktioniert.
-
-Die Gates zählen **gekaufte** Fahrzeuge, nicht nur erforschte. Deshalb enthält
-die SL-Summe die Kaufpreise der Gate-Fahrzeuge. Premium-, Event- und
-Staffelfahrzeuge sind ausgeschlossen (sie kosten GE bzw. Staffel-RP),
-Modifikationen ebenfalls. Crew-Training lässt sich optional einrechnen.
-
-Beispiel JAS39E (Datamine-Commit `cf2ddfb1`, Stand 09.12.2026):
-
-| Szenario | RP | SL | Fahrzeuge |
-| --- | ---: | ---: | ---: |
-| ab Rank I (BR 1.0, inkl. Rank-I-Gate) | 3.641.000 | 10.836.200 | 39 |
-| ab Rank II (Rank I erledigt) | 3.628.300 | 10.832.000 | 33 |
-| ab Rank II, minimale SL | 3.637.300 | 10.803.000 | 33 |
-| ganzer Baum (56 researchable) | 6.142.000 | 18.507.700 | 56 |
-
-Neu gegenüber dem eingefrorenen 55-Knoten-Snapshot ist die researchable
-**F-35A (Finnland)** auf Rang IX: 410.000 RP / 1.100.000 SL. Für sie fehlt in
-`data/units.json` noch ein Wiki-Eintrag; der Updater übernimmt deshalb den
-Namen aus der Datamine-Lokalisierung (`units.csv`, `f_35a_finland_shop` →
-`F-35A`) und BR `—` und warnt. Die JAS39E-Zahlen ändern sich dadurch nicht,
-weil die F-35A nicht auf dem Zielpfad oder in einem benötigten Gate liegt.
-
-Datenquelle: War-Thunder-Datamine (`shop.blkx`, `wpcost.blkx`, `rank.blkx`),
-Namen/BR aus den vorhandenen Wiki-Daten (`data/units.json`). Der Rechner wird
-mit `python3 tools/update_grind_data.py --apply` aktualisiert; der alte Aufruf
-`python3 tools/build_grind.py` ist ein Alias darauf.
 
 ## Forschungsbaum
 
 `tree.html` zeigt alle **20 researchable Bäume**: 10 Nationen × Aviation und
 Ground (Army). Jeder Baum hat Ränge als Zeilen und Linien als Spalten; die
 Zahl der Linien, Ränge und Gates kommt aus den Daten. Unbekannte Liniennamen
-fallen auf `Linie N` zurück. Es wird immer nur der aktive Baum gerendert;
-die übrigen Bäume werden erst beim Wechsel als Kern erzeugt.
+fallen auf `Linie N` zurück. Es wird immer nur der aktive Baum gerendert; die
+übrigen Bäume werden erst beim Wechsel als Kern erzeugt.
 
 - **Nation/Typ:** Die zehn Nationen-Tabs und Aviation/Ground (Army) sind
   aktiv. Helikopter und Marine bleiben als Platzhalter deaktiviert.
@@ -181,26 +126,6 @@ die übrigen Bäume werden erst beim Wechsel als Kern erzeugt.
   ein neues Profil an, validiert IDs und Längen, führt keinen Code aus und
   ergänzt bei Namenskonflikten ein Suffix (`(Import)`, `(Import 2)`).
   Zusätzlich gibt es ein Gesamtbackup aller Profile.
-- **Validierung:** `node tools/test-tree.js` prüft einen eingefrorenen
-  55-Knoten-Snapshot mit den bekannten Szenarien leerer Baum + JAS39E
-  (3.641.000 RP / 10.836.200 SL / 39 Fahrzeuge / 8/8 Gates), Rank I–II
-  gekauft (3.577.000 RP / 10.754.000 SL / 27 Fahrzeuge), Ziel gekauft (0),
-  ein erforschter Knoten (0 RP für den Knoten, SL bleibt, Gate zählt erst nach
-  dem Kauf) sowie die Spiele-Schätzung inkl. Aufrundung, einseitiger Eingabe
-  und ungültiger Werte. Zusätzlich laufen Live-Invarianten gegen die aktuelle
-  `grind-data.js` (Schweden Aviation: 56 Knoten, Ziel JAS39E, exakte Summen)
-  und 423 Baum-Checks für alle 20 Bäume (Counts, Kosten, Gates, Ziel-Default,
-  Solver für RP und SL, präfix-geschlossene Pläne, globale ID-Eindeutigkeit,
-  Reserve-/Ground-Stichproben). Die Ausgaben-Ableitung wird mit 37 Checks
-  geprüft: leer, owned vs. researched, mehrere Bäume, Gesamtsumme,
-  Doppelzählung, Schweden-Beispiel (JAS39E-Pfad) und alle owned = `fullTree`.
-  Die Plan-Kartenlogik (`planCardInfo`) läuft mit 84 Checks: Ziel/Pfad/Gate,
-  Planreihenfolge, offen/erforscht/gekauft, Min. RP vs. Min. SL, Ziel gekauft,
-  kein Ziel, Schweden-Beispiel, Live-Änderung sowie Neuberechnung nach
-  Zielpfad-Kauf, geplantem Gate, alternativem Gate, irrelevanter Forschung
-  und Off-Plan-Markierung. Weitere 71 Checks decken Multi-Ziel-Union,
-  Gate-Deduplizierung, alle/teils gekauft, Min. RP/Min. SL, per-Ziel-Status
-  sowie alte und neue Share-Link-Payloads ab.
 
 ### Researchable Fahrzeuge pro Nation/Typ
 
@@ -220,7 +145,42 @@ die übrigen Bäume werden erst beim Wechsel als Kern erzeugt.
 Stand: Datamine-Commit `cf2ddfb1`, 09.12.2026. Premium-, Event- und
 Staffelfahrzeuge sind nicht enthalten.
 
-## Fortschritt im Browser (Forschungsbaum)
+## Grind-Rechner
+
+`grind.html` ist ein eigener Rechner für den **schwedischen Luftwaffen-Baum**:
+Ziel wählen (Standard: JAS39E), Start ab Rank I oder Rank II, Optimierung auf
+minimale RP oder minimale SL. Er berücksichtigt die Rank-Gates
+(`6/6/6/3/5/4/5/3` für Schweden, dynamisch aus `rank.blkx`) und zeigt die
+günstigste Fahrzeugkombination pro Rang sowie den Forschungsplan nach Linien.
+`grind-data.js` enthält alle 20 Bäume als `window.WT_TREES`;
+`window.WT_GRIND` bleibt als Alias auf Schweden Aviation erhalten, damit
+`grind.html` unverändert funktioniert.
+
+Die Gates zählen **gekaufte** Fahrzeuge, nicht nur erforschte. Deshalb enthält
+die SL-Summe die Kaufpreise der Gate-Fahrzeuge. Premium-, Event- und
+Staffelfahrzeuge sind ausgeschlossen (sie kosten GE bzw. Staffel-RP),
+Modifikationen ebenfalls. Crew-Training lässt sich optional einrechnen.
+
+Beispiel JAS39E (Datamine-Commit `cf2ddfb1`, Stand 09.12.2026):
+
+| Szenario | RP | SL | Fahrzeuge |
+| --- | ---: | ---: | ---: |
+| ab Rank I (BR 1.0, inkl. Rank-I-Gate) | 3.641.000 | 10.836.200 | 39 |
+| ab Rank II (Rank I erledigt) | 3.628.300 | 10.832.000 | 33 |
+| ab Rank II, minimale SL | 3.637.300 | 10.803.000 | 33 |
+| ganzer Baum (56 researchable) | 6.142.000 | 18.507.700 | 56 |
+
+Die researchable **F-35A (Finnland)** auf Rang IX: 410.000 RP / 1.100.000 SL.
+Ihr Name und BR stehen im Name-Cache (BR `—`, weil das Datamine keinen BR-Wert
+liefert). Die JAS39E-Zahlen ändern sich dadurch nicht, weil die F-35A nicht auf
+dem Zielpfad oder in einem benötigten Gate liegt.
+
+Datenquelle: War-Thunder-Datamine (`shop.blkx`, `wpcost.blkx`, `rank.blkx`),
+Namen/BRs aus `data/name_cache.json`. Der Rechner wird mit
+`python3 tools/update_grind_data.py --apply` aktualisiert; der alte Aufruf
+`python3 tools/build_grind.py` ist ein Alias darauf.
+
+## Fortschritt im Browser
 
 Die öffentliche Version ist eine reine statische Website. `tree.html` braucht
 keinen Server, kein Login und keine Datenbank. Besitz, Forschung, Ziellisten,
@@ -260,10 +220,196 @@ verhält sich gleich.
   Hosting unter einer anderen Domain oder einem anderen Port ist der Stand
   nicht automatisch vorhanden. Sehr große Profile bleiben unter dem
   Browserlimit; das Gesamtbackup ist der sichere Weg für Umzüge.
-- **Tests:** Die Persistenz wird im Browser-Proof über HTTP und `file://`
-  geprüft (Profilwechsel, Multi-Ziel, Reload, Import/Export, Share-Link). Die
-  Node- und Updater-Tests laufen weiter; Backend-Server-Tests entfallen, das
-  nginx-Image inklusive Auto-Updater prüft `tools/test_docker.sh`.
+
+## Daten: Datamine + Name-Cache
+
+- **Bäume/Kosten:** `shop.blkx`, `wpcost.blkx` und `rank.blkx` aus
+  [gszabi99/War-Thunder-Datamine](https://github.com/gszabi99/War-Thunder-Datamine).
+  Premium-, Event-, Marketplace- und Staffelfahrzeuge werden anhand der
+  Shop-Flags und des GE-Preises (`costGold > 0` in `wpcost.blkx`) erkannt.
+- **Namen/BRs:** `data/name_cache.json` ist die einzige Namens-/BR-Quelle. Der
+  Cache wird aus dem aktuellen `grind-data.js` erzeugt und enthält pro ID
+  `name`, `br` und `rank`. Es werden keine Wiki-Seiten mehr geladen.
+- **Neue IDs ohne Cache:** Der Updater behält das Fahrzeug mit der ID als
+  Namen, BR `—` und einer Warnung. Optional nutzt er die
+  Datamine-Lokalisierung (`units.csv`, `*_shop`) für den Namen. Es gibt keinen
+  Crash und keinen stillen Datenverlust.
+- **Name-Cache erzeugen/aktualisieren:**
+
+  ```bash
+  python3 tools/build_name_cache.py            # schreibt data/name_cache.json
+  python3 tools/build_name_cache.py --check    # nur vergleichen
+  ```
+
+  Der Cache ist bewusst reviewbares JSON. Ein künftiger Datamine-Namen/BR-
+  Extraktor kann ihn erweitern; bis dahin müssen neue Fahrzeuge nach einem
+  Datenupdate ergänzt werden, sonst erscheinen sie mit ID und `—`.
+
+## Grind-Daten aktualisieren
+
+`tools/update_grind_data.py` holt den neuesten Stand aus dem Datamine und
+baut `grind-data.js` für **alle 20 researchable Bäume** neu. Das Tool nutzt nur
+die Python-Standardbibliothek (`urllib`, `json`, `hashlib`, `argparse`,
+`tempfile`, `shutil`, `csv`).
+
+```bash
+# Standard: nur prüfen, niemals schreiben
+python3 tools/update_grind_data.py --check
+
+# Bauen, Diff zeigen, aber nichts ersetzen
+python3 tools/update_grind_data.py --dry-run
+
+# Validieren, backupen, atomar ersetzen
+python3 tools/update_grind_data.py --apply
+
+# nur die neuesten 10 Backups behalten (0 = alle; Container nutzt 10)
+python3 tools/update_grind_data.py --apply --backup-retention 10
+
+# lokale Dateien statt GitHub (z. B. für Tests/Offline)
+python3 tools/update_grind_data.py --source-dir /pfad/mit/den/dateien --apply
+
+# Rebuild erzwingen, auch wenn Commit/Hashes unverändert sind
+python3 tools/update_grind_data.py --apply --force
+
+# anderer Name-Cache
+python3 tools/update_grind_data.py --check --name-cache data/name_cache.json
+```
+
+Der alte Aufruf `python3 tools/build_grind.py` ist ein Alias für `--apply`
+(mit `--check`/`--dry-run`/`--apply` wird das Argument unverändert
+weitergegeben).
+
+### Quelle und Ablauf
+
+- Default-Branch, letzter Commit, Tree und die Pfade von `shop.blkx`,
+  `wpcost.blkx`, `rank.blkx` und der optionalen Lokalisierung `units.csv`
+  werden über die GitHub-API gefunden. Die Dateien werden per HTTPS von
+  `raw.githubusercontent.com` **auf dem Commit-SHA** geladen, nicht vom
+  beweglichen Branch.
+- Der Recursive-Tree ist bei diesem großen Repo abgeschnitten; das Tool läuft
+  dann den Tree Verzeichnis für Verzeichnis ab (config-Verzeichnisse zuerst)
+  und ergänzt die bekannte `lang.vromfs.bin_u/lang/units.csv` über die
+  Contents-API. Pfade mit `..`, absoluten Pfaden oder Backslashes werden
+  verworfen.
+- Jede Datei wird gegen den Git-Blob-SHA aus der Tree-Antwort und gegen ein
+  Größenlimit (96 MiB pro Datei) geprüft. Es wird nichts ausgeführt:
+  `shop.blkx`, `wpcost.blkx` und `rank.blkx` werden nur als JSON geparst,
+  `units.csv` nur als CSV gelesen.
+- Rank-Gates kommen dynamisch aus
+  `needBuyToOpenNextInEraAircraft1..N` bzw.
+  `needBuyToOpenNextInEraTank1..N`; eine Lücke in der Reihe oder ein Gate
+  oberhalb der verfügbaren researchable Fahrzeuge bricht ab.
+- Premium-, Event-, Marketplace- und Staffelfahrzeuge werden anhand der
+  Shop-Flags und des GE-Preises (`costGold > 0`) ausgeschlossen. Reine
+  Premium-Linien werden übersprungen. Folder-/Gruppen-Objekte (auch ohne
+  `image`) werden erkannt: erstes researchable Kind ist Hauptknoten, weitere
+  Kinder werden optionale Knoten mit `parent`; ein `slaveUnit`-System
+  (z. B. CLAWS/NASAMS) wird als FCS-Hauptknoten plus optionaler Launcher
+  abgebildet. Metadaten wie `rank` oder `slaveUnit` werden nie zu
+  Fahrzeug-IDs.
+- Namen und RB-BRs kommen aus `data/name_cache.json`. Fehlt ein Cache-Eintrag,
+  wird zuerst die Datamine-Lokalisierung (`units.csv`, `*_shop`) verwendet;
+  erst danach greift die ID als Name. BR `—` wird nur bei fehlender Quelle
+  gesetzt und gewarnt (Reserven sind davon ausgenommen). Fehlende
+  `wpcost`-Einträge werden als 0 übernommen und ebenfalls gewarnt.
+- Vor dem Schreiben wird das komplette `window.WT_TREES`-Objekt validiert:
+  10 Nationen × 2 Typen, keine global doppelten IDs, alle Knoten mit
+  `id/name/rank/br/rp/sl/train`, gültige `parent`-Indizes, konsistente
+  Hauptketten, plausible Gates, passende `fullTree`-Summen und ein gültiges
+  `targetDefault` pro Baum. Schweden Aviation muss Ziel `saab_jas39e` behalten.
+  Danach wird die exakt geschriebene Datei noch einmal geparst und validiert.
+- Neue Ränge und Linien sind in `tree-core.js`, `tree.js` und `grind.js`
+  datengetrieben; unbekannte Linienlabels fallen auf `Linie N` zurück. Eine
+  inkompatible Struktur (z. B. fehlendes `range`, fehlende Gates, fehlendes
+  Ziel, Duplikate) bricht ab, ohne die alte Datei zu ersetzen.
+
+### Cache, Backup, Rollback
+
+- Cache: `data/datamine/` (gitignored) mit den drei Datamine-Dateien, der
+  optionalen `units.csv` und `state.json` (Commit, Commit-Datum, Pfade,
+  Blob-SHAs, SHA-256, Größen, Formatversion, Name-Cache-Hash, zuletzt
+  geschriebene Ausgabe). Sind Commit, Formatversion, Name-Cache-Hash und
+  Cache-Hashes unverändert, bricht `--check`/`--apply` ohne Download und ohne
+  Rebuild ab.
+- Backup: Vor jedem echten Ersetzen wird
+  `data/backups/grind-data-<timestamp>.js` angelegt (gitignored). Bei
+  inhaltlich unveränderten Daten wird weder Backup noch Ausgabe geschrieben;
+  `--force` erzwingt beides. `--backup-retention N` behält nur die neuesten
+  `N` Backups (`0` = alle); der Container setzt `10`
+  (`UPDATE_BACKUP_RETENTION`).
+- Schreiben: temp-Datei im Zielverzeichnis, `fsync`, erneutes Parsen,
+  `os.replace`. Schlägt irgendetwas fehl, bleibt die alte `grind-data.js`
+  unverändert.
+- Rollback: Backup aus `data/backups/` nach `grind-data.js` kopieren, z. B.
+  `cp data/backups/grind-data-20261209T114340528848Z.js grind-data.js`.
+  Danach `--check` laufen lassen; ein älterer Commit wird als Änderung
+  erkannt, aber nicht automatisch geschrieben.
+- `--check` und `--dry-run` schreiben weder Ausgabe noch Backup noch Cache.
+  `--check` endet mit Code 1, wenn Änderungen anstehen, sonst 0.
+- Exit-Codes: `0` Erfolg/keine Änderung, `1` `--check` findet Änderungen,
+  `2` Aufruffehler, `3` Netzwerk/Quelle/Cache, `4` Daten/Schema/Validierung,
+  `5` Backup/Schreiben.
+
+### Netzwerk und Grenzen
+
+- HTTPS ist Pflicht; Weiterleitungen auf nicht-HTTPS werden abgelehnt.
+  Timeout standardmäßig 30 s (`--timeout`). GitHub-API-Rate-Limits werden mit
+  Reset-Zeit gemeldet; optional kann `GITHUB_TOKEN` gesetzt werden.
+- Das Tool aktualisiert **alle 20 researchable Bäume** (10 Nationen ×
+  Aviation/Army). Helikopter, Marine und Cross-Links bleiben unangetastet.
+- Es gibt keine Wiki-Inputs mehr. `data/units.json`,
+  `data/ground_units.json`, `data/units.csv`, `units.js` und die Scraper sind
+  entfernt. Einzige Namensquelle ist `data/name_cache.json`.
+- Der Name-Cache wird nicht automatisch aus dem Datamine erweitert. Neue
+  Fahrzeuge bekommen bis zur Cache-Ergänzung ID/`—`; das ist im Diff und in
+  den Warnungen sichtbar. Ein künftiger Datamine-Namen/BR-Extraktor ist die
+  vorgesehene Erweiterung.
+
+### Tests
+
+```bash
+python3 tools/test_update_data.py   # 41 Tests: Parser, Premium/Gates, alle 20 Bäume, Name-Cache, Serialisierung/Diff, Backup/Atomic/Retention, Netzwerk-Mocks
+node tools/test-tree.js             # 757 Checks: Snapshot, Live-Invarianten, alle 20 Bäume, Solver/Pläne, Ausgaben, Plan-Karten, Multi-Ziel/Share
+tools/test_docker.sh                # Container: Build, HTTP, /api-404, Header, gzip, Healthcheck, Auto-Update/Scheduler/Fehlerpfad, Browser-Smoke
+```
+
+Backend-Server-Tests gibt es nicht, weil die öffentliche Seite ohne Server
+läuft. `tools/test_docker.sh` prüft das statische nginx-Image (kein Backend,
+kein SQLite), den Auto-Updater mit einem lokalen Fixture (kein Netzwerk) und
+führt zusätzlich die Node-/Updater-Tests aus. Die Browser-Prüfung deckt die
+Landingpage, den Baum, den Grind-Rechner, die Persistenz und das Update-Badge
+ab.
+
+Die exakten Regressionszahlen (3.641.000 RP / 10.836.200 SL / 39 Fahrzeuge)
+liegen im eingefrorenen Snapshot `tools/fixtures/grind-data-snapshot.js`.
+`grind-data.js` selbst wird über Invarianten und Stichproben für alle 20 Bäume
+geprüft, damit neue Datamine-Stände die Tests nicht still verändern. Die
+Schweden-Aviation-Zahlen bleiben durch den Snapshot und die Live-Prüfung
+fixiert.
+
+### Browser-Proof
+
+Mit Chromium/ChromeDriver wurde die Seite ohne Server über
+`python3 -m http.server` sowie per `file://` geprüft: Landingpage, Baum und
+Grind-Rechner laden ohne Konsolen-/Seitenfehler, keine `/api`-Requests,
+Profil anlegen/wechseln/umbenennen/löschen, zwei Ziele in einem Baum,
+kombinierter Plan, Reload, Export/Import-Roundtrip inkl.
+Namenskonflikt-Suffix, Gesamtbackup, v2-/v3-Share-Link, Reset-Persistenz und
+Migration des alten `wt-tree-v1`-Einzelstands nach `default`. Screenshots
+liegen in `data/proof/`; der Ordner ist gitignored und gehört nicht ins
+öffentliche Repo.
+
+Zusätzlich prüft `tools/test_docker.sh` die Seiten gegen das gebaute
+nginx-Image (Port 8080:80): Landingpage mit Tree-/Grind-Links,
+Forschungsbaum mit 56 Schweden-Karten und JAS39E 3.641.000 RP / 10.836.200 SL,
+Grind-Rechner mit 39 Fahrzeugen und 8/8 Gates, localStorage über Reload,
+0 Konsolenfehler, 0 fehlgeschlagene Requests, 0 `/api`-Requests und 0 externe
+Requests. Für den Update-Test läuft der Container mit einem lokalen
+`grind-data.js`-Fixture (`dataDate 2099-01-02`, Commit `ffffffff…`) und
+`UPDATE_INTERVAL=2`; der Browser prüft, dass das Badge
+**Stand 02.01.2099 · Update …** anzeigt. Die Container-Screenshots heißen
+`data/proof/docker-index.png`, `data/proof/docker-tree.png` und
+`data/proof/docker-grind.png`.
 
 ## Statisches Hosting
 
@@ -274,9 +420,9 @@ Einstieg, `tree.html` und `grind.html` sind direkte Seiten.
 
 - **GitHub Pages:** Repository veröffentlichen, in den Settings unter Pages
   den Branch/Ordner wählen (z. B. `main` / `/ (root)`). `index.html`,
-  `tree.html`, `grind.html`, `units.js`, `grind-data.js` und die CSS/JS-Dateien
-  müssen im veröffentlichten Ordner liegen. `data/proof/`, Caches und Backups
-  nicht mitveröffentlichen.
+  `tree.html`, `grind.html`, `grind-data.js`, `tree-core.js`, `tree.js`,
+  `grind.js` und die CSS-Dateien müssen im veröffentlichten Ordner liegen.
+  `data/proof/`, Caches und Backups nicht mitveröffentlichen.
 - **Netlify:** Ordner per Drag-and-drop oder Git-Integration verbinden; kein
   Build-Kommando, Publish-Verzeichnis ist der Projektordner.
 - **Cloudflare Pages:** Git-Integration oder Direct Upload; Framework
@@ -287,37 +433,37 @@ aktualisierte `grind-data.js` committen und erneut deployen. Ein Browser-Reload
 lädt die neue Datei; der lokale Fortschritt bleibt erhalten, solange Origin und
 Browser gleich bleiben.
 
-**Attribution/Disclaimer:** Fahrzeugdaten und Namen stammen aus dem
-[War Thunder Wiki](https://wiki.warthunder.com) und dem
-[War-Thunder-Datamine](https://github.com/gszabi99/War-Thunder-Datamine). War
-Thunder und zugehörige Marken sind Eigentum von Gaijin Entertainment. Dieses
-Projekt ist ein unabhängiges Fan-Werkzeug und **nicht mit Gaijin affiliiert,
-von Gaijin gesponsert oder endorsed**. Maßgeblich sind immer die Angaben im
-Spiel.
+**Attribution/Disclaimer:** Fahrzeugdaten, Kosten, Rank-Gates, Namen und BRs
+stammen aus dem
+[War-Thunder-Datamine](https://github.com/gszabi99/War-Thunder-Datamine) und
+dem daraus erzeugten Name-Cache. Es werden keine War-Thunder-Wiki-Daten mehr
+verwendet. War Thunder und zugehörige Marken sind Eigentum von Gaijin
+Entertainment. Dieses Projekt ist ein unabhängiges Fan-Werkzeug und **nicht
+mit Gaijin affiliiert, von Gaijin gesponsert oder endorsed**. Maßgeblich sind
+immer die Angaben im Spiel.
 
 **Lizenz:** Die Lizenzwahl ist noch offen. Bis eine Lizenzdatei im Repository
 liegt, gilt kein automatisch erteiltes Nutzungsrecht über das hinaus, was
 gesetzlich erlaubt ist; Daten Dritter unterliegen den Bedingungen der oben
-genannten Quellen.
+genannten Quelle.
 
 ## Docker / Podman (Container)
 
 Für statisches Hosting gibt es ein schlankes nginx-Image mit eingebautem
 Datenupdater. Es enthält die Runtime-Dateien (`index.html`, `tree.html`,
-`grind.html`, CSS/JS, `units.js`, `grind-data.js`, `README.md`), die beiden
-Updater-Module und die Eingabedaten `data/units.json` /
-`data/ground_units.json`. Es gibt **kein Backend, keine Datenbank, kein
-SQLite** und keine serverseitigen Nutzerdaten. Fortschritt, Profile und Ziele
-bleiben wie bei `file://` im `localStorage` des Browsers.
+`grind.html`, CSS/JS, `grind-data.js`, `README.md`), die beiden
+Updater-Module und den Name-Cache `data/name_cache.json`. Es gibt **kein
+Backend, keine Datenbank, kein SQLite** und keine serverseitigen Nutzerdaten.
+Fortschritt, Profile und Ziele bleiben wie bei `file://` im `localStorage` des
+Browsers.
 
 Der Container aktualisiert `grind-data.js` beim Start und danach alle 24
 Stunden aus dem War-Thunder-Datamine. nginx liefert währenddessen weiter die
 zuletzt gültige Datei; ein fehlgeschlagener Lauf lässt den alten Stand online.
-Dafür muss der Webroot schreibbar sein (kein `read_only`). Die Rohdaten
-`data/units.json` und `data/ground_units.json` sind einkompiliert; Caches und
-Backups liegen in `/opt/warthunder/data/` und können optional als Volumes
-persistiert werden. `tools/`, Proofs und die übrigen Rohdaten bleiben außerhalb
-des Build-Kontexts.
+Dafür muss der Webroot schreibbar sein (kein `read_only`). Der Name-Cache ist
+einkompiliert; Caches und Backups liegen in `/opt/warthunder/data/` und können
+optional als Volumes persistiert werden. `tools/`, Proofs und die übrigen
+Rohdaten bleiben außerhalb des Build-Kontexts.
 
 ### Bauen und starten
 
@@ -356,7 +502,7 @@ docker logs -f warthunder-wiki
 
 Danach <http://127.0.0.1:8080> öffnen. Die drei Seiten sind direkt erreichbar:
 
-- <http://127.0.0.1:8080/> bzw. `/index.html` — Filter
+- <http://127.0.0.1:8080/> bzw. `/index.html` — Landingpage
 - <http://127.0.0.1:8080/tree.html> — Forschungsbaum
 - <http://127.0.0.1:8080/grind.html> — Grind-Rechner
 
@@ -387,10 +533,10 @@ docker compose down
   ihn vollständig aus; dann wird nur der einkompilierte Stand ausgeliefert.
 - **Ablauf:** GitHub-Datamine (`shop.blkx`, `wpcost.blkx`, `rank.blkx`,
   optional `units.csv`) wird per HTTPS geladen, gegen Blob-/SHA-256-Hashes
-  geprüft, mit `data/units.json` und `data/ground_units.json` gebaut und
-  validiert. Danach wird die neue `grind-data.js` in eine Staging-Datei
-  geschrieben und per `cp` + `rename` atomar in den Webroot veröffentlicht.
-  Schlägt irgendein Schritt fehl, bleibt die alte Datei unverändert online.
+  geprüft, mit dem Name-Cache gebaut und validiert. Danach wird die neue
+  `grind-data.js` in eine Staging-Datei geschrieben und per `cp` + `rename`
+  atomar in den Webroot veröffentlicht. Schlägt irgendein Schritt fehl, bleibt
+  die alte Datei unverändert online.
 - **Status:** `/update-status.json` enthält `status`, `lastAttempt`,
   `lastSuccess`, `lastError`, `interval`, `dataDate` und `sourceCommit`. Die
   Forschungsbaum-Seite zeigt oben **Stand … · Update …** und in den Hinweisen
@@ -408,24 +554,22 @@ docker compose down
 - **Backups und Cache:** `/opt/warthunder/data/backups/` behält standardmäßig
   die letzten **10** `grind-data-*.js` (`UPDATE_BACKUP_RETENTION`);
   `/opt/warthunder/data/datamine/` hält den Download-Cache und `state.json`.
-  Beide Verzeichnisse können als Volumes persistiert werden. `units.json` und
-  `ground_units.json` liegen fest im Image und werden von diesen Mounts nicht
+  Beide Verzeichnisse können als Volumes persistiert werden.
+  `name_cache.json` liegt fest im Image und wird von diesen Mounts nicht
   überdeckt.
 - **Was aktualisiert wird:** ausschließlich `grind-data.js` (alle 20 Bäume).
-  `units.js` und der Wiki-Feature-Filter (MAWS, ESA, SARH usw.) sind ein
-  separater Scrape-/Enrich-/Build-Prozess und werden im Container **nicht**
-  automatisch aktualisiert. Dafür ist ein Image-Rebuild nötig.
-- **Deaktivieren / Image-Rebuild:** `-e UPDATE_INTERVAL=0` (oder Compose-Variable)
-  deaktiviert den Scheduler. Für Code-, `units.js`- oder Filteränderungen das
-  Image unter demselben Tag neu bauen und den Container neu erstellen:
+  `name_cache.json` ist eine einkompilierte Eingabe; neue Fahrzeugnamen/BRs
+  brauchen einen neuen Cache und damit ein Image-Rebuild.
+- **Deaktivieren / Image-Rebuild:** `-e UPDATE_INTERVAL=0` (oder
+  Compose-Variable) deaktiviert den Scheduler. Für Code- oder Cache-Änderungen
+  das Image unter demselben Tag neu bauen und den Container neu erstellen:
   `docker build -t warthunder-wiki:latest .` und
   `docker compose up -d --build`. Es gibt **keine Registry-Publikation** und
   keinen Push-Schritt; das Image bleibt lokal.
-- **Image-Größe:** Das getestete Podman-Image ist **ca. 111 MiB** groß
-  (111,3 MiB im Test; nginx-Alpine-Basis, `python3`, `ca-certificates`,
-  Updater-Module, `units.json`, `ground_units.json` und die statischen Seiten).
-  Die exakte Größe steht im Abschluss des Container-Tests
-  (`tools/test_docker.sh`).
+- **Image-Größe:** Das getestete Podman-Image ist **105,5 MiB** groß
+  (nginx-Alpine-Basis, `python3`, `ca-certificates`, Updater-Module,
+  Name-Cache und die statischen Seiten). Die exakte Größe steht im Abschluss
+  des Container-Tests (`tools/test_docker.sh`).
 
 ### Healthcheck und Grenzen
 
@@ -470,21 +614,16 @@ ist **kein Rebuild** nötig. Der Browser lädt die neue Datei nach einem Reload
 (no-cache/ETag), der lokale Fortschritt bleibt erhalten. Der alte Stand bleibt
 online, wenn der Lauf fehlschlägt.
 
-Ein Image-Rebuild ist nur nötig, wenn sich Code, `units.js`, die
-Feature-Filter-Daten oder die einkompilierten Eingabedateien ändern. Dafür die
-Dateien lokal neu bauen und das Image neu erstellen:
+Ein Image-Rebuild ist nur nötig, wenn sich Code, `name_cache.json` oder die
+einkompilierten Eingabedateien ändern. Dafür die Dateien lokal neu bauen und
+das Image neu erstellen:
 
 ```bash
 python3 tools/update_grind_data.py --apply
-# optional: python3 tools/scrape_ground_units.py
-# optional für den Wiki-Filter: scrape_units/sensors/weapons + enrich_units + build_site
+python3 tools/build_name_cache.py
 docker build -t warthunder-wiki:latest .          # oder podman build --format docker ...
 docker compose up -d --build                      # oder podman-compose up -d --build
 ```
-
-`units.js` und der Wiki-Feature-Filter werden vom Container-Updater bewusst
-nicht angefasst; sie brauchen den separaten Scrape-/Build-Prozess und ein neues
-Image.
 
 ### Container-Test
 
@@ -514,248 +653,20 @@ Browser-Test prüft auch das Update-Badge/Datenstand. Der Container wird immer
 entfernt; das Image bleibt zur Inspektion liegen, außer `CLEAN_IMAGE=1` ist
 gesetzt.
 
-## Grind-Daten aktualisieren
-
-`tools/update_grind_data.py` holt den neuesten Stand aus
-[gszabi99/War-Thunder-Datamine](https://github.com/gszabi99/War-Thunder-Datamine)
-und baut `grind-data.js` für **alle 20 researchable Bäume** neu. Das Tool nutzt
-nur die Python-Standardbibliothek (`urllib`, `json`, `hashlib`, `argparse`,
-`tempfile`, `shutil`, `csv`).
-
-```bash
-# Standard: nur prüfen, niemals schreiben
-python3 tools/update_grind_data.py --check
-
-# Bauen, Diff zeigen, aber nichts ersetzen
-python3 tools/update_grind_data.py --dry-run
-
-# Validieren, backupen, atomar ersetzen
-python3 tools/update_grind_data.py --apply
-
-# nur die neuesten 10 Backups behalten (0 = alle; Container nutzt 10)
-python3 tools/update_grind_data.py --apply --backup-retention 10
-
-# lokale Dateien statt GitHub (z. B. für Tests/Offline)
-python3 tools/update_grind_data.py --source-dir /pfad/mit/den/dateien --apply
-
-# Rebuild erzwingen, auch wenn Commit/Hashes unverändert sind
-python3 tools/update_grind_data.py --apply --force
-
-# Ground-Namen/BR-Quelle aktualisieren (separater Wiki-Scrape)
-python3 tools/scrape_ground_units.py
-```
-
-Der alte Aufruf `python3 tools/build_grind.py` ist ein Alias für `--apply`
-(mit `--check`/`--dry-run`/`--apply` wird das Argument unverändert
-weitergegeben).
-
-### Quelle und Ablauf
-
-- Default-Branch, letzter Commit, Tree und die Pfade von `shop.blkx`,
-  `wpcost.blkx`, `rank.blkx` und der optionalen Lokalisierung `units.csv`
-  werden über die GitHub-API gefunden. Die Dateien werden per HTTPS von
-  `raw.githubusercontent.com` **auf dem Commit-SHA** geladen, nicht vom
-  beweglichen Branch.
-- Der Recursive-Tree ist bei diesem großen Repo abgeschnitten; das Tool läuft
-  dann den Tree Verzeichnis für Verzeichnis ab (config-Verzeichnisse zuerst)
-  und ergänzt die bekannte `lang.vromfs.bin_u/lang/units.csv` über die
-  Contents-API. Pfade mit `..`, absoluten Pfaden oder Backslashes werden
-  verworfen.
-- Jede Datei wird gegen den Git-Blob-SHA aus der Tree-Antwort und gegen ein
-  Größenlimit (96 MiB pro Datei) geprüft. Es wird nichts ausgeführt:
-  `shop.blkx`, `wpcost.blkx` und `rank.blkx` werden nur als JSON geparst,
-  `units.csv` nur als CSV gelesen.
-- Rank-Gates kommen dynamisch aus
-  `needBuyToOpenNextInEraAircraft1..N` bzw.
-  `needBuyToOpenNextInEraTank1..N`; eine Lücke in der Reihe oder ein Gate
-  oberhalb der verfügbaren researchable Fahrzeuge bricht ab.
-- Premium-, Event-, Marketplace- und Staffelfahrzeuge werden anhand der
-  Shop-Flags und des `premium`-Felds aus `data/units.json` bzw.
-  `data/ground_units.json` ausgeschlossen. Reine Premium-Linien werden
-  übersprungen. Folder-/Gruppen-Objekte (auch ohne `image`) werden erkannt:
-  erstes researchable Kind ist Hauptknoten, weitere Kinder werden optionale
-  Knoten mit `parent`; ein `slaveUnit`-System (z. B. CLAWS/NASAMS) wird als
-  FCS-Hauptknoten plus optionaler Launcher abgebildet. Metadaten wie `rank`
-  oder `slaveUnit` werden nie zu Fahrzeug-IDs.
-- Luftfahrt-Namen und RB-BR kommen aus `data/units.json`. Ground-Namen und
-  RB-BR kommen aus `data/ground_units.json` (Wiki-Ground-Tree). Fehlt ein
-  Wiki-Eintrag, wird zuerst die Datamine-Lokalisierung (`units.csv`,
-  `*_shop`) verwendet; erst danach greift ein lesbarer Fallback-Name. BR `—`
-  wird nur bei fehlender Quelle gesetzt und gewarnt (Reserven sind davon
-  ausgenommen). Fehlende `wpcost`-Einträge werden als 0 übernommen und
-  ebenfalls gewarnt.
-- Vor dem Schreiben wird das komplette `window.WT_TREES`-Objekt validiert:
-  10 Nationen × 2 Typen, keine global doppelten IDs, alle Knoten mit
-  `id/name/rank/br/rp/sl/train`, gültige `parent`-Indizes, konsistente
-  Hauptketten, plausible Gates, passende `fullTree`-Summen und ein gültiges
-  `targetDefault` pro Baum. Schweden Aviation muss Ziel `saab_jas39e` behalten.
-  Danach wird die exakt geschriebene Datei noch einmal geparst und validiert.
-- Neue Ränge und Linien sind in `tree-core.js`, `tree.js` und `grind.js`
-  datengetrieben; unbekannte Linienlabels fallen auf `Linie N` zurück. Eine
-  inkompatible Struktur (z. B. fehlendes `range`, fehlende Gates, fehlendes
-  Ziel, Duplikate) bricht ab, ohne die alte Datei zu ersetzen.
-
-### Cache, Backup, Rollback
-
-- Cache: `data/datamine/` (gitignored) mit den drei Datamine-Dateien, der
-  optionalen `units.csv` und `state.json` (Commit, Commit-Datum, Pfade,
-  Blob-SHAs, SHA-256, Größen, Formatversion, zuletzt geschriebene Ausgabe).
-  Sind Commit, Formatversion und Cache-Hashes unverändert, bricht
-  `--check`/`--apply` ohne Download und ohne Rebuild ab.
-- Backup: Vor jedem echten Ersetzen wird
-  `data/backups/grind-data-<timestamp>.js` angelegt (gitignored). Bei
-  inhaltlich unveränderten Daten wird weder Backup noch Ausgabe geschrieben;
-  `--force` erzwingt beides. `--backup-retention N` behält nur die neuesten
-  `N` Backups (`0` = alle); der Container setzt `10`
-  (`UPDATE_BACKUP_RETENTION`).
-- Schreiben: temp-Datei im Zielverzeichnis, `fsync`, erneutes Parsen,
-  `os.replace`. Schlägt irgendetwas fehl, bleibt die alte `grind-data.js`
-  unverändert.
-- Rollback: Backup aus `data/backups/` nach `grind-data.js` kopieren, z. B.
-  `cp data/backups/grind-data-20261209T114340528848Z.js grind-data.js`.
-  Danach `--check` laufen lassen; ein älterer Commit wird als Änderung
-  erkannt, aber nicht automatisch geschrieben.
-- `--check` und `--dry-run` schreiben weder Ausgabe noch Backup noch Cache.
-  `--check` endet mit Code 1, wenn Änderungen anstehen, sonst 0.
-- Exit-Codes: `0` Erfolg/keine Änderung, `1` `--check` findet Änderungen,
-  `2` Aufruffehler, `3` Netzwerk/Quelle/Cache, `4` Daten/Schema/Validierung,
-  `5` Backup/Schreiben.
-
-### Netzwerk und Grenzen
-
-- HTTPS ist Pflicht; Weiterleitungen auf nicht-HTTPS werden abgelehnt.
-  Timeout standardmäßig 30 s (`--timeout`). GitHub-API-Rate-Limits werden mit
-  Reset-Zeit gemeldet; optional kann `GITHUB_TOKEN` gesetzt werden.
-- Das Tool aktualisiert **alle 20 researchable Bäume** (10 Nationen ×
-  Aviation/Army). Helikopter, Marine und Cross-Links bleiben unangetastet.
-  Ground-Namen/BR kommen aus `data/ground_units.json`; dieses File wird vom
-  separaten `tools/scrape_ground_units.py` erzeugt und vom Updater nur
-  gelesen.
-- Der Wiki-Feature-Filter (`MAWS`, ESA, SARH usw.) ist ein separater
-  Scrape-/Enrich-Prozess (`tools/scrape_*.py`, `tools/enrich_units.py`,
-  `tools/build_site.py`) und wird vom Grind-Updater nicht berührt.
-- `data/units.json` wird nicht automatisch neu gescrapt. Neue Fahrzeuge
-  bekommen bis zum nächsten Wiki-Lauf Fallback-Name/BR; das ist im Diff und
-  in den Warnungen sichtbar.
-
-### Tests
-
-```bash
-python3 tools/test_update_data.py   # 36 Tests: Parser, Filter, Gates, alle 20 Bäume, Serialisierung/Diff, Backup/Atomic/Retention, Netzwerk-Mocks
-node tools/test-tree.js             # 131 Snapshot-Checks + 11 Live-Checks + 423 Baum-Checks + 37 Ausgaben-Checks + 84 Plan-Karten-Checks + 71 Multi-Ziel-/Share-Checks
-tools/test_docker.sh                # Container: Build, HTTP, /api-404, Header, gzip, Healthcheck, Auto-Update/Scheduler/Fehlerpfad, Browser-Smoke
-```
-
-Backend-Server-Tests gibt es nicht, weil die öffentliche Seite ohne Server läuft.
-`tools/test_docker.sh` prüft das statische nginx-Image (kein Backend, kein
-SQLite), den Auto-Updater mit einem lokalen Fixture (kein Netzwerk) und führt
-zusätzlich die Node-/Updater-Tests aus. Die Browser-Prüfung deckt die statische
-Persistenz und das Update-Badge ab.
-
-Die exakten Regressionszahlen (3.641.000 RP / 10.836.200 SL / 39 Fahrzeuge)
-liegen im eingefrorenen Snapshot `tools/fixtures/grind-data-snapshot.js`.
-`grind-data.js` selbst wird über Invarianten und Stichproben für alle 20 Bäume
-geprüft, damit neue Datamine-Stände die Tests nicht still verändern. Die
-Schweden-Aviation-Zahlen bleiben durch den Snapshot und die Live-Prüfung
-fixiert.
-
-### Browser-Proof
-
-Mit Chromium/ChromeDriver wurde die Seite ohne Server über
-`python3 -m http.server` sowie per `file://` geprüft: drei Seiten laden ohne
-Konsolen-/Seitenfehler, keine `/api`-Requests, Profil anlegen/wechseln/
-umbenennen/löschen, zwei Ziele in einem Baum, kombinierter Plan, Reload,
-Export/Import-Roundtrip inkl. Namenskonflikt-Suffix, Gesamtbackup,
-v2-/v3-Share-Link, Reset-Persistenz und Migration des alten
-`wt-tree-v1`-Einzelstands nach `default`. Ergebnis: **75/75 Checks**,
-0 Konsolen-/Seitenfehler, 0 `/api`-Requests. Screenshots liegen in
-`data/proof/` (`static-multi-target.png`, `static-profiles.png`,
-`static-import.png`, `static-reload.png`, `static-file.png`,
-`static-http.png`, `static-index.png`, `static-grind.png`); der Ordner ist
-gitignored und gehört nicht ins öffentliche Repo.
-
-Zusätzlich prüft `tools/test_docker.sh` die drei Seiten gegen das gebaute
-nginx-Image (Port 8080:80): Index mit 1467 Fahrzeugen, Forschungsbaum mit 56
-Schweden-Karten und JAS39E 3.641.000 RP / 10.836.200 SL, Grind-Rechner mit 39
-Fahrzeugen und 8/8 Gates, localStorage über Reload, 0 Konsolenfehler, 0
-fehlgeschlagene Requests, 0 `/api`-Requests und 0 externe Requests. Für den
-Update-Test läuft der Container mit einem lokalen `grind-data.js`-Fixture
-(`dataDate 2099-01-02`, Commit `ffffffff…`) und `UPDATE_INTERVAL=2`; der
-Browser prüft, dass das Badge **Stand 02.01.2099 · Update …** anzeigt. Die
-Container-Screenshots heißen `data/proof/docker-index.png`,
-`data/proof/docker-tree.png` und `data/proof/docker-grind.png`.
-
-## Daten
-
-- Quelle Luftfahrt: Fahrzeugseiten der englischen War Thunder Wiki
-  (`https://wiki.warthunder.com/unit/<slug>`), Stand **24.11.2026**.
-- Quelle Ground: `https://wiki.warthunder.com/ground`, eingebettete
-  `window.WT_UnitList` (Slug, Name, Nation, Rang, Premium-Flag, AB/RB/SB-BR).
-  `tools/scrape_ground_units.py` schreibt daraus `data/ground_units.json`.
-  Das Wiki speichert BR als `(BR − 1.0) / 0.3`; `0` ist die 1.0-Reserve.
-  Die Zuordnung zu den Datamine-IDs ist case-insensitiv (z. B.
-  `sw_pvkv_III` ↔ `sw_pvkv_iii`).
-- **MAWS** gilt als vorhanden, wenn die Wiki-Seite in der
-  Flares/Chaff-Ausstattung ein „Missile Approach Warning system“ nennt oder
-  eine MAW-Modifikation führt.
-- **ESA-Radar** gilt als vorhanden, wenn der Radar-Popover den Modus
-  **„TWS ESA“** zeigt. Das ist das ingame Merkmal für elektronisch scannende
-  Radare. Die Unterscheidung **AESA/PESA** stammt aus dem Radarmodell
-  (z. B. `CAPTOR ECRS`, `AN/APG-83`, `RBE2 AESA` = AESA; `N011M`, `N035E`,
-  `V004` = PESA).
-- **Radar, TWS, IFF** werden aus den Checkmarken der Radar-Popover gelesen.
-  Die Wiki setzt „Radar“ teilweise auch bei reinen ESM-Systemen (z. B.
-  Su-25SM3 mit L-150), daher ist der Radar-Filter eher „Radar/ESM“.
-- **IRST/TV** kommt aus dem Feld „Optical Detection“.
-- **RWR Launch/Track/IFF** kommt aus den Checkmarken des RWR-Popovers.
-- **Landehaken, Bremsschirm, Fuel Dumping, Schwenkflügel, Nachtsicht,
-  Sprachwarnung, Boosters** sind reine Ausstattungsmerkmale der Wiki.
-- **SARH/ARH/IR/TV/Laser/GPS/ARM** kommen aus dem Feld „Guidance“ der
-  Waffen-Popover. Der SARH-Filter zählt nur **Luft-Luft-SARH**; SARH-gelenkte
-  Anti-Radiation-Raketen (Shrike, Martel, Kh-58) laufen unter **ARM**.
-- BR-Werte sind die RB-BRs; AB/SB stehen im Tooltip bzw. in den Details.
-- Die Wiki wird von Hand gepflegt. Neue Updates können daher leicht von den
-  ingame Werten abweichen. Maßgeblich ist immer das Spiel.
-
-## Neu bauen
-
-Wiki-Filterdaten:
-
-```bash
-python3 tools/scrape_units.py   # lädt/aktualisiert die Wiki-Seiten (Cache: .cache/)
-python3 tools/scrape_sensors.py # Radar-/RWR-Checkmarken für Fahrzeuge mit Sensoren
-python3 tools/scrape_weapons.py # Waffen-Guidance (SARH, ARH, IR, ...) für alle Fahrzeuge
-python3 tools/enrich_units.py   # leitet die Filter-Merkmale ab
-python3 tools/build_site.py     # schreibt units.js für die Oberfläche
-```
-
-`tools/scrape_units.py`, `tools/scrape_sensors.py` und
-`tools/scrape_weapons.py` nutzen nur die Python-Standardbibliothek. Die
-HTML-Seiten werden unter `.cache/`, `.cache_sensors/` bzw. `.cache_weapons/`
-zwischengespeichert; löschen der Ordner erzwingt einen vollständigen Neuabruf.
-
-Grind-Daten (alle 20 Bäume):
-
-```bash
-python3 tools/scrape_ground_units.py   # Ground-Namen/BR (Wiki, Cache: .cache_ground/)
-python3 tools/update_grind_data.py --apply
-```
-
 ## Dateien
 
 ```
-index.html        Filter-Oberfläche
+index.html        Landingpage mit Links zu Tree und Grind
 grind.html        Schweden-Grind-Rechner
 tree.html         Forschungsbaum aller Nationen (Besitz/Forschung/Zielplan)
-style.css         Stil für alle Seiten
+style.css         gemeinsamer Stil (Landing, Tree, Grind)
 grind.css         Zusatzlayout für den Grind-Rechner
 tree.css          Zusatzlayout für den Forschungsbaum
-app.js            Filter-, Tabellen-, Detail- und CSV-Logik
 grind.js          Rank-Gate-Optimierer und Plan-Anzeige
 tree.js           Baum-UI, Status-Zyklus, Suche, Persistenz, Profile, Import/Export, Share-Link, Plan-Overlay
 tree-core.js      Solver (Einzel- und Multi-Ziel-Union), Präfix-Normalisierung, Ausgaben-Ableitung, Plan-Kartenrollen, Share-Codec (auch in Node nutzbar)
-units.js          kompakte Fahrzeugdaten für die Oberfläche (generiert)
 grind-data.js     alle 20 Bäume als window.WT_TREES + WT_GRIND-Alias (generiert)
+data/name_cache.json  Name/BR/Rang-Cache (einzige Namensquelle des Updaters)
 Dockerfile        nginx:1.30.8-alpine + python3/ca-certificates, Runtime-Dateien, Updater, EXPOSE 80, HEALTHCHECK
 nginx.conf        gzip, no-cache für HTML/JS/JSON/CSS, Security-Header, /healthz, /update-status.json, /api -> 404
 docker-compose.yml  Build, Port 8080:80, restart, UPDATE_INTERVAL, Cache-/Backup-Volumes, Healthcheck
@@ -764,39 +675,27 @@ docker/entrypoint.sh  startet nginx (PID 1) und den Update-Loop
 docker/update_loop.sh  erster Lauf sofort, danach alle UPDATE_INTERVAL Sekunden
 docker/update_once.sh  Updater/Fixture -> Staging -> atomarer Publish, Status/Logs
 docker/update_status.py  schreibt update-status.json atomar
-data/units.json   vollständige Luftfahrt-Rohdaten inkl. Feature-Texten, Sensoren und Waffen
-data/ground_units.json  Ground-Namen/BR/Premium-Flags aus dem Wiki-Ground-Tree
-data/proof/       Browser-Proof-Screenshots (gitignored, nicht veröffentlichen)
-data/datamine/    Datamine-Cache + state.json (ignoriert)
-data/backups/     Backups von grind-data.js (ignoriert, Container-Retention 10)
-data/maws_esa.csv alle MAWS-/ESA-Fahrzeuge als Tabelle (Semikolon-getrennt)
-data/sarh.csv     alle 121 SARH-Flugzeuge, nach BR aufsteigend
 tools/update_grind_data.py  GitHub-Download, Diff pro Baum, Backup/Retention, atomisches Schreiben
 tools/grind_build.py        Parser/Filter/Validierung für alle 20 Bäume (ohne Netzwerk)
-tools/scrape_ground_units.py  Wiki-Ground-Tree -> data/ground_units.json
+tools/build_name_cache.py   erzeugt data/name_cache.json aus grind-data.js
 tools/fixtures/grind-data-snapshot.js  eingefrorene 55-Knoten-Regression
 tools/test_docker.sh        Container-Build, HTTP-/Header-/Healthcheck-/Update-/Browser-Test
 tools/browser_smoke.mjs     Headless-Chromium-Smoke ohne npm-Abhängigkeiten
-tools/            Scraper, Parser, Ableitungs-, Build- und Test-Skripte
+tools/                      Parser-, Build- und Test-Skripte
 ```
 
 ## Bekannte Grenzen
 
 - Der Tree-Planer deckt **Aviation und Ground (Army)** für alle 10 Nationen ab.
   Helikopter, Marine und Cross-Links folgen später; die Tabs sind deaktiviert.
-- Ground-Namen/BR kommen aus dem Wiki-Ground-Tree (`data/ground_units.json`).
-  Neue Datamine-Fahrzeuge, die dort noch fehlen, erhalten einen Namen aus
-  `units.csv` (Datamine-Lokalisierung) oder einen lesbaren Fallback und BR
-  `—`; der Updater warnt. Aktuell betrifft das v. a. neue Top-Tier-Fahrzeuge
-  (z. B. F-35-Varianten, Su-35S, einige SAM-TEL/FCS) und Reserve-/Sonderfälle.
-- Die Wiki listet MAWS als Ausstattungsmerkmal, unterscheidet aber nicht
-  zuverlässig zwischen serienmäßig und als Modul erforschbar.
-- Manche Fahrzeuge haben mehrere Radare/Sensoren; das Modellfeld kann dann
-  mehrere Systeme enthalten.
-- `data/units.json` (Luftfahrt) und `data/ground_units.json` (Ground) werden
-  nicht vom Grind-Updater neu gescrapt; dafür gibt es die separaten
-  Scrape-Tools. Der Container-Updater aktualisiert nur `grind-data.js`;
-  `units.js` und der Wiki-Feature-Filter brauchen einen Image-Rebuild.
+- Namen/BRs kommen aus `data/name_cache.json`. Neue Datamine-Fahrzeuge, die
+  dort noch fehlen, erhalten ihre ID als Namen und BR `—` (optional den Namen
+  aus `units.csv`); der Updater warnt. Aktuell betrifft das z. B. neue
+  Top-Tier-Fahrzeuge und Reserve-/Sonderfälle, bis der Cache ergänzt ist.
+- Der Name-Cache wird nicht automatisch aus dem Datamine erweitert. Ein
+  künftiger Datamine-Namen/BR-Extraktor ist die vorgesehene Erweiterung.
+- Manche Fahrzeuge haben mehrere Sensoren/Waffen; das ist für den Tree-Planer
+  ohne Belang, weil nur Name, Rang, BR und Kosten verwendet werden.
 - Der Container-Updater ist netzwerkabhängig: GitHub-API-Fehler, Rate-Limits
   oder ungültige Datamine-Daten setzen den Status auf `error`, lassen aber die
   zuletzt gültige `grind-data.js` online. Der nächste Lauf versucht es erneut;

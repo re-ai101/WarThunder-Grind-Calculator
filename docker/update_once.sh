@@ -80,8 +80,7 @@ else
       --backup-dir "$BACKUP_DIR" \
       --backup-retention "$RETENTION" \
       --output "$STAGING" \
-      --units "$BASE_DIR/data/units.json" \
-      --ground-units "$BASE_DIR/data/ground_units.json" \
+      --name-cache "$BASE_DIR/data/name_cache.json" \
       2>&1
     echo $? > "$RC_FILE"
   ) | tee "$LOG_FILE"

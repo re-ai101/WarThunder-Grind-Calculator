@@ -5,9 +5,10 @@
  * Usage: node tools/browser_smoke.mjs http://127.0.0.1:8080 data/proof
  *
  * Uses only Node built-ins (global WebSocket + fetch) and a local Chromium.
- * It loads index.html, tree.html and grind.html, checks the rendered data,
- * checks localStorage across a reload, captures screenshots and fails on
- * console errors, failed requests, /api requests or external requests.
+ * It loads the landing page, tree.html and grind.html, checks the rendered
+ * data and links, checks localStorage across a reload, captures screenshots
+ * and fails on console errors, failed requests, /api requests or external
+ * requests.
  */
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -385,30 +386,29 @@ async function main() {
     const treeReady =
       "document.readyState === 'complete' && document.querySelectorAll('#treeGrid .node-wrap').length > 0 && document.querySelector('#sumRp').textContent.trim() !== '–' && document.querySelector('#updateBadge') && document.querySelector('#updateBadge').dataset.status !== 'unknown'";
 
-    // 1) Index / filter page
+    // 1) Landing page
     resetPhase("index.html");
     await navigate(`${baseUrl}/index.html`);
     await waitFor(
-      "document.readyState === 'complete' && document.querySelectorAll('#rows tr').length > 0 && document.querySelector('#count').textContent.trim() !== '–'",
-      "index table"
+      "document.readyState === 'complete' && document.querySelectorAll('a[href=\"tree.html\"]').length > 0 && document.querySelectorAll('a[href=\"grind.html\"]').length > 0",
+      "landing links"
     );
-    const index = await evaluate(`(() => ({
+    const landing = await evaluate(`(() => ({
       title: document.title,
-      rows: document.querySelectorAll('#rows tr').length,
-      units: window.WT_UNITS ? window.WT_UNITS.length : 0,
-      count: document.querySelector('#count').textContent.trim(),
-      statAll: document.querySelector('#statAll').textContent.trim(),
-      statMaws: document.querySelector('#statMaws').textContent.trim(),
-      dataDate: document.querySelector('#dataDate').textContent.trim()
+      heading: document.querySelector('h1') ? document.querySelector('h1').textContent.trim() : '',
+      treeLinks: document.querySelectorAll('a[href="tree.html"]').length,
+      grindLinks: document.querySelectorAll('a[href="grind.html"]').length,
+      hasFilter: !!document.querySelector('#rows, #features, #stats')
     }))()`);
-    check(/War Thunder/i.test(index.title), `unexpected index title: ${index.title}`);
-    check(index.rows > 100, `index rendered only ${index.rows} rows`);
-    check(index.units > 1000, `units.js has only ${index.units} units`);
-    check(index.statAll !== "–" && index.statAll !== "-", "index stats were not populated");
+    check(/War Thunder Planer/i.test(landing.title), `unexpected landing title: ${landing.title}`);
+    check(/War Thunder Planer/i.test(landing.heading), `unexpected landing heading: ${landing.heading}`);
+    check(landing.treeLinks >= 1, "landing page does not link to tree.html");
+    check(landing.grindLinks >= 1, "landing page does not link to grind.html");
+    check(!landing.hasFilter, "landing page still contains filter markup");
     assertClean("index.html");
     shots.push(await screenshot("index"));
     console.log(
-      `PASS  index.html   ${index.rows} rows · ${index.units} units · MAWS ${index.statMaws} · Stand ${index.dataDate}`
+      `PASS  index.html   landing · tree ${landing.treeLinks}× · grind ${landing.grindLinks}×`
     );
 
     // 2) Research tree page

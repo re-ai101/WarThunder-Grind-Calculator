@@ -346,7 +346,7 @@
       `Nur Zielpfad: <b>${fmt(sumPath(res, "rp"))} RP</b> / <b>${fmt(sumPath(res, "sl"))} SL</b> (${res.targetPath.size} Fahrzeuge) – reicht nicht für die Gates.<br>` +
       `Dieser Plan: <b>${fmt(res.total.rp)} RP</b> / <b>${fmt(totalSl)} SL</b> (${res.selected.size} Fahrzeuge).`;
     $("#source").textContent =
-      `Datamine ${DATA.dataDate} (shop/wpcost/rank) · Fahrzeugnamen: wiki.warthunder.com. ` +
+      `Datamine ${DATA.dataDate} (shop/wpcost/rank) · Fahrzeugnamen/BR: Name-Cache. ` +
       `Rank-Gates zählen gekaufte Fahrzeuge; Premium/Event/Squadron und Modifikationen sind nicht enthalten.`;
   }
 

@@ -17,11 +17,10 @@ __pycache__/
 *.bak
 
 # Raw data, datamine cache, backups and proof screenshots: not runtime.
-# The updater needs exactly these two JSON inputs; everything else in data/
-# (datamine cache, backups, proofs, CSV exports) stays out of the image.
+# The updater needs exactly this name/BR cache; everything else in data/
+# (datamine cache, backups, proofs) stays out of the image.
 data/*
-!data/units.json
-!data/ground_units.json
+!data/name_cache.json
 
 # Container/dev files are read by the engine, not needed inside the image.
 Dockerfile

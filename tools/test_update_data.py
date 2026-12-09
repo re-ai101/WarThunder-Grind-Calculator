@@ -24,26 +24,26 @@ import grind_build as gb  # noqa: E402
 import update_grind_data as updater  # noqa: E402
 
 
-def wiki_unit(unit_id: str, name: str, rank: int, br: str = "1.0", premium: int = 0) -> dict:
+def cache_unit(unit_id: str, name: str, rank: int, br: str = "1.0") -> dict:
+    """One entry as used by the name cache (``slug`` is a test convenience)."""
     return {
         "slug": unit_id,
         "name": name,
-        "rank_num": rank,
-        "br": {"RB": br},
-        "premium": premium,
+        "rank": rank,
+        "br": br,
     }
 
 
 def base_units() -> list[dict]:
     return [
-        wiki_unit("a_main", "A Main", 1, "1.0"),
-        wiki_unit("a_opt", "A Optional", 1, "1.3"),
-        wiki_unit("b_start", "B Start", 2, "2.0"),
-        wiki_unit("saab_jas39e", "JAS39E", 3, "14.7"),
-        wiki_unit("prem", "Premium", 1, "1.0", premium=1),
-        wiki_unit("squad", "Squadron", 2, "2.0"),
-        wiki_unit("event", "Event", 2, "2.0"),
-        wiki_unit("prem_opt", "Premium Optional", 1, "1.0", premium=1),
+        cache_unit("a_main", "A Main", 1, "1.0"),
+        cache_unit("a_opt", "A Optional", 1, "1.3"),
+        cache_unit("b_start", "B Start", 2, "2.0"),
+        cache_unit("saab_jas39e", "JAS39E", 3, "14.7"),
+        cache_unit("prem", "Premium", 1, "1.0"),
+        cache_unit("squad", "Squadron", 2, "2.0"),
+        cache_unit("event", "Event", 2, "2.0"),
+        cache_unit("prem_opt", "Premium Optional", 1, "1.0"),
     ]
 
 
@@ -53,10 +53,10 @@ def base_costs() -> dict:
         "a_opt": {"reqExp": 200, "value": 20, "trainCost": 2},
         "b_start": {"reqExp": 300, "value": 30, "trainCost": 3},
         "saab_jas39e": {"reqExp": 400, "value": 40, "trainCost": 4},
-        "prem": {"reqExp": 500, "value": 50, "trainCost": 5},
+        "prem": {"reqExp": 500, "value": 50, "trainCost": 5, "costGold": 250},
         "squad": {"reqExp": 600, "value": 60, "trainCost": 6},
         "event": {"reqExp": 700, "value": 70, "trainCost": 7},
-        "prem_opt": {"reqExp": 800, "value": 80, "trainCost": 8},
+        "prem_opt": {"reqExp": 800, "value": 80, "trainCost": 8, "costGold": 100},
     }
 
 
@@ -156,42 +156,24 @@ def multi_rank() -> dict:
     }
 
 
-def multi_units() -> tuple[list[dict], list[dict]]:
-    aviation: list[dict] = []
-    army: list[dict] = []
+def multi_units() -> list[dict]:
+    units: list[dict] = []
     for _nation_key, slug, label in gb.NATIONS:
         for index in (1, 2, 3):
             unit_id = multi_vehicle_id(slug, "aviation", index)
-            aviation.append(
-                {
-                    "slug": unit_id,
-                    "name": "JAS39E" if unit_id == "saab_jas39e" else f"{label} Air {index}",
-                    "nation": label,
-                    "rank": "I" if index == 1 else "II" if index == 2 else "III",
-                    "rank_num": index,
-                    "category": "aviation",
-                    "role": "Fighter",
-                    "premium": 0,
-                    "br": {"RB": "14.7" if unit_id == "saab_jas39e" else f"{index}.0"},
-                    "br_fallback": {"RB": "14.7" if unit_id == "saab_jas39e" else f"{index}.0"},
-                }
+            units.append(
+                cache_unit(
+                    unit_id,
+                    "JAS39E" if unit_id == "saab_jas39e" else f"{label} Air {index}",
+                    index,
+                    "14.7" if unit_id == "saab_jas39e" else f"{index}.0",
+                )
             )
             unit_id = multi_vehicle_id(slug, "army", index)
-            army.append(
-                {
-                    "slug": unit_id,
-                    "name": f"{label} Ground {index}",
-                    "nation": label,
-                    "rank": "I" if index == 1 else "II" if index == 2 else "III",
-                    "rank_num": index,
-                    "category": "army",
-                    "role": "Medium tank",
-                    "premium": 0,
-                    "br": {"RB": f"{index}.0"},
-                    "br_fallback": {"RB": f"{index}.0"},
-                }
+            units.append(
+                cache_unit(unit_id, f"{label} Ground {index}", index, f"{index}.0")
             )
-    return aviation, army
+    return units
 
 
 def build_fixture(
@@ -204,12 +186,12 @@ def build_fixture(
     costs = costs if costs is not None else base_costs()
     rank = rank if rank is not None else base_rank()
     units = units if units is not None else base_units()
-    wiki = {u["slug"]: u for u in units}
+    catalog = {u["slug"]: u for u in units}
     payload, warnings = gb.build_payload(
         shop,
         costs,
         rank,
-        wiki,
+        catalog,
         source_commit="deadbeef",
         source_hashes={name: "0" * 64 for name in gb.REQUIRED_FILES},
         data_date="2026-12-09",
@@ -224,7 +206,6 @@ def write_source_dir(
     costs: dict,
     rank: dict,
     units: list[dict],
-    ground_units: list[dict] | None = None,
     loc_rows: list[tuple[str, str]] | None = None,
 ) -> Path:
     source = tmp / "source"
@@ -235,10 +216,12 @@ def write_source_dir(
         ("rank.blkx", rank),
     ):
         (source / name).write_text(json.dumps(data), encoding="utf-8")
-    (tmp / "units.json").write_text(json.dumps(units), encoding="utf-8")
-    (tmp / "ground_units.json").write_text(
-        json.dumps(ground_units if ground_units is not None else []), encoding="utf-8"
-    )
+    cache = {
+        "format": 1,
+        "source": "test",
+        "units": {u["slug"]: u for u in units},
+    }
+    (tmp / "name_cache.json").write_text(json.dumps(cache), encoding="utf-8")
     if loc_rows is not None:
         lines = ['"<ID|readonly|noverify>";"<English>"']
         for key, value in loc_rows:
@@ -259,10 +242,8 @@ def run_cli(tmp: Path, source: Path, mode: str, *, output: Path | None = None, e
         str(tmp / "backups"),
         "--cache-dir",
         str(tmp / "cache"),
-        "--units",
-        str(tmp / "units.json"),
-        "--ground-units",
-        str(tmp / "ground_units.json"),
+        "--name-cache",
+        str(tmp / "name_cache.json"),
     ]
     if extra:
         args.extend(extra)
@@ -270,15 +251,14 @@ def run_cli(tmp: Path, source: Path, mode: str, *, output: Path | None = None, e
 
 
 def multi_source(tmp: Path, *, with_localization: bool = True) -> Path:
-    aviation, army = multi_units()
+    units = multi_units()
     loc_rows = [("usa_aviation_3", "USA Top Loc")] if with_localization else None
     return write_source_dir(
         tmp,
         multi_shop(),
         multi_costs(),
         multi_rank(),
-        aviation,
-        army,
+        units,
         loc_rows=loc_rows,
     )
 
@@ -308,7 +288,7 @@ class ParserAndFilterTest(unittest.TestCase):
     def test_premium_optional_child_is_excluded(self):
         shop = base_shop()
         shop["country_sweden"]["aviation"]["range"][0]["a_group"]["prem_opt"] = {"rank": 1}
-        units = base_units() + [wiki_unit("prem_opt", "Premium Optional", 1, premium=1)]
+        units = base_units() + [cache_unit("prem_opt", "Premium Optional", 1)]
         payload, _ = build_fixture(shop=shop, units=units)
         first = payload["segments"][0]
         self.assertEqual([n["id"] for n in first["optional"]], ["a_opt"])
@@ -325,9 +305,9 @@ class ParserAndFilterTest(unittest.TestCase):
             for n in segment["main"] + segment["optional"]
             if n["id"] == "f_35a_finland"
         ][0]
-        self.assertEqual(node["name"], "F-35A")
+        self.assertEqual(node["name"], "f_35a_finland")
         self.assertEqual(node["br"], "—")
-        self.assertTrue(any("Kein Wiki-Eintrag" in w and "f_35a_finland" in w for w in warnings))
+        self.assertTrue(any("Kein Name-Cache-Eintrag" in w and "f_35a_finland" in w for w in warnings))
 
     def test_missing_costs_fall_back_to_zero_with_warning(self):
         costs = base_costs()
@@ -394,7 +374,7 @@ class ValidationTest(unittest.TestCase):
         )
         costs = base_costs()
         costs["c_rank10"] = {"reqExp": 1, "value": 2, "trainCost": 3}
-        units = base_units() + [wiki_unit("c_rank10", "C Rank 10", 10, "15.0")]
+        units = base_units() + [cache_unit("c_rank10", "C Rank 10", 10, "15.0")]
         payload, _ = build_fixture(shop=shop, costs=costs, units=units)
         gb.validate_payload(payload)
         self.assertEqual(payload["fullTree"]["count"], 5)
@@ -445,13 +425,12 @@ class SerializationAndDiffTest(unittest.TestCase):
 
 class AllTreesTest(unittest.TestCase):
     def _build(self):
-        aviation, army = multi_units()
+        units = multi_units()
         trees, warnings = gb.build_trees(
             multi_shop(),
             multi_costs(),
             multi_rank(),
-            {u["slug"]: u for u in aviation},
-            {u["slug"]: u for u in army},
+            {u["slug"]: u for u in units},
             source_commit="deadbeef",
             source_hashes={name: "0" * 64 for name in gb.REQUIRED_FILES},
             data_date="2026-12-09",
@@ -525,7 +504,7 @@ class AllTreesTest(unittest.TestCase):
         self.assertEqual(node["name"], "B Start Loc")
         self.assertTrue(any("Datamine-Lokalisierung" in w and "b_start" in w for w in warnings))
 
-    def test_ground_units_are_matched_case_insensitively(self):
+    def test_ground_catalog_is_matched_case_insensitively(self):
         shop = {
             "country_usa": {
                 "army": {
@@ -553,9 +532,9 @@ class AllTreesTest(unittest.TestCase):
         ground = {
             u["slug"].lower(): u
             for u in [
-                {"slug": "us_m2a4", "name": "M2A4", "rank_num": 1, "br": {"RB": "1.0"}, "premium": 0},
-                {"slug": "us_m3", "name": "M3 Stuart", "rank_num": 2, "br": {"RB": "1.7"}, "premium": 0},
-                {"slug": "us_top", "name": "US Top", "rank_num": 3, "br": {"RB": "3.0"}, "premium": 0},
+                {"slug": "us_m2a4", "name": "M2A4", "rank": 1, "br": "1.0"},
+                {"slug": "us_m3", "name": "M3 Stuart", "rank": 2, "br": "1.7"},
+                {"slug": "us_top", "name": "US Top", "rank": 3, "br": "3.0"},
             ]
         }
         payload, _ = gb.build_payload(
@@ -581,6 +560,63 @@ class AllTreesTest(unittest.TestCase):
         self.assertEqual(payload["nationKey"], "usa")
         self.assertEqual(payload["typeKey"], "army")
         self.assertEqual(payload["key"], "usa:army")
+
+
+class NameCacheTest(unittest.TestCase):
+    def test_load_name_cache_normalizes_entries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "name_cache.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "format": 1,
+                        "units": {
+                            "a": {"name": "A", "br": {"RB": "2.0"}, "rank_num": 3},
+                            "b": {"name": "B"},
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            cache = gb.load_name_cache(str(path))
+            self.assertEqual(cache["a"], {"name": "A", "br": "2.0", "rank": 3})
+            self.assertEqual(cache["b"], {"name": "B", "br": "—"})
+
+    def test_invalid_name_cache_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "name_cache.json"
+            for payload in (
+                [],
+                {"format": 1},
+                {"units": {}},
+                {"units": {"a": "not an object"}},
+                {"units": {"a": {"br": "1.0"}}},
+            ):
+                path.write_text(json.dumps(payload), encoding="utf-8")
+                with self.assertRaises(gb.SourceError):
+                    gb.load_name_cache(str(path))
+
+    def test_missing_name_cache_is_rejected(self):
+        with self.assertRaises(gb.SourceError) as ctx:
+            gb.load_name_cache("/does/not/exist/name_cache.json")
+        self.assertIn("nicht gefunden", str(ctx.exception))
+
+
+class LiveNameCacheTest(unittest.TestCase):
+    def test_live_cache_matches_grind_data(self):
+        trees = gb.parse_trees_text((ROOT / "grind-data.js").read_text(encoding="utf-8"))
+        cache = gb.load_name_cache(str(ROOT / "data" / "name_cache.json"))
+        expected = {}
+        for types in trees.values():
+            for tree in types.values():
+                for segment in tree["segments"]:
+                    for node in segment["main"] + segment["optional"]:
+                        expected[node["id"]] = {
+                            "name": node["name"],
+                            "br": node["br"],
+                            "rank": node["rank"],
+                        }
+        self.assertEqual(cache, expected)
 
 
 class SourceSafetyTest(unittest.TestCase):
@@ -707,14 +743,13 @@ class CliTest(unittest.TestCase):
             tmp = Path(tmp)
             shop = multi_shop()
             del shop["country_sweden"]["aviation"]["range"][2]
-            aviation, army = multi_units()
+            units = multi_units()
             source = write_source_dir(
                 tmp,
                 shop,
                 multi_costs(),
                 multi_rank(),
-                aviation,
-                army,
+                units,
             )
             output = tmp / "grind-data.js"
             output.write_text("/* old */\n", encoding="utf-8")
@@ -786,10 +821,10 @@ class NetworkTest(unittest.TestCase):
             "units.csv": loc.encode("utf-8"),
         }
 
-    def _write_units(self, tmp: Path) -> None:
-        aviation, army = multi_units()
-        (tmp / "units.json").write_text(json.dumps(aviation), encoding="utf-8")
-        (tmp / "ground_units.json").write_text(json.dumps(army), encoding="utf-8")
+    def _write_cache(self, tmp: Path) -> None:
+        units = multi_units()
+        cache = {"format": 1, "source": "test", "units": {u["slug"]: u for u in units}}
+        (tmp / "name_cache.json").write_text(json.dumps(cache), encoding="utf-8")
 
     def _fake_client_class(self, files):
         class FakeClient:
@@ -841,7 +876,7 @@ class NetworkTest(unittest.TestCase):
     def test_check_with_mocked_network_writes_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
-            self._write_units(tmp)
+            self._write_cache(tmp)
             output = tmp / "grind-data.js"
             output.write_text("/* old */\n", encoding="utf-8")
             before = output.read_bytes()
@@ -858,10 +893,8 @@ class NetworkTest(unittest.TestCase):
                             str(tmp / "backups"),
                             "--cache-dir",
                             str(tmp / "cache"),
-                            "--units",
-                            str(tmp / "units.json"),
-                            "--ground-units",
-                            str(tmp / "ground_units.json"),
+                            "--name-cache",
+                            str(tmp / "name_cache.json"),
                         ]
                     )
             self.assertEqual(code, 1)
@@ -872,7 +905,7 @@ class NetworkTest(unittest.TestCase):
     def test_apply_with_mocked_network_uses_cache_and_noops(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
-            self._write_units(tmp)
+            self._write_cache(tmp)
             output = tmp / "grind-data.js"
             files = self._files()
             fake = self._fake_client_class(files)
@@ -884,10 +917,8 @@ class NetworkTest(unittest.TestCase):
                 str(tmp / "backups"),
                 "--cache-dir",
                 str(tmp / "cache"),
-                "--units",
-                str(tmp / "units.json"),
-                "--ground-units",
-                str(tmp / "ground_units.json"),
+                "--name-cache",
+                str(tmp / "name_cache.json"),
             ]
             with mock.patch.object(updater, "HttpClient", fake):
                 with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
@@ -907,10 +938,44 @@ class NetworkTest(unittest.TestCase):
             self.assertEqual(output.read_bytes(), first_bytes)
 
 
+    def test_name_cache_change_rebuilds_even_with_same_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            self._write_cache(tmp)
+            output = tmp / "grind-data.js"
+            files = self._files()
+            fake = self._fake_client_class(files)
+            args = [
+                "--apply",
+                "--output",
+                str(output),
+                "--backup-dir",
+                str(tmp / "backups"),
+                "--cache-dir",
+                str(tmp / "cache"),
+                "--name-cache",
+                str(tmp / "name_cache.json"),
+            ]
+            with mock.patch.object(updater, "HttpClient", fake):
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    self.assertEqual(updater.main(args), 0)
+            self.assertIn("JAS39E", output.read_text(encoding="utf-8"))
+
+            cache_path = tmp / "name_cache.json"
+            cache = json.loads(cache_path.read_text(encoding="utf-8"))
+            cache["units"]["saab_jas39e"]["name"] = "JAS39E Cache"
+            cache_path.write_text(json.dumps(cache), encoding="utf-8")
+            with mock.patch.object(updater, "HttpClient", fake):
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    self.assertEqual(updater.main(args), 0)
+            self.assertIn("JAS39E Cache", output.read_text(encoding="utf-8"))
+            state = json.loads((tmp / "cache" / "state.json").read_text(encoding="utf-8"))
+            self.assertIn("nameCacheSha256", state)
+
     def test_network_error_leaves_output_unchanged(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
-            self._write_units(tmp)
+            self._write_cache(tmp)
             output = tmp / "grind-data.js"
             output.write_text("/* old */\n", encoding="utf-8")
             before = output.read_bytes()
@@ -933,10 +998,8 @@ class NetworkTest(unittest.TestCase):
                             str(tmp / "backups"),
                             "--cache-dir",
                             str(tmp / "cache"),
-                            "--units",
-                            str(tmp / "units.json"),
-                            "--ground-units",
-                            str(tmp / "ground_units.json"),
+                            "--name-cache",
+                            str(tmp / "name_cache.json"),
                         ]
                     )
             self.assertEqual(code, 3)

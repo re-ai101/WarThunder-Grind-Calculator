@@ -125,7 +125,7 @@ def clean_name(name: str) -> str:
 
 
 def fallback_name(unit_id: str) -> str:
-    """Readable fallback when neither the wiki nor the localization has a name."""
+    """Readable fallback when neither the name cache nor the localization has a name."""
     parts = [p for p in str(unit_id).split("_") if p]
     suffixes = {
         "finland",
@@ -178,37 +178,70 @@ def _premium_flag(meta: dict) -> bool:
     return False
 
 
-def is_premium_entry(unit_id: str, meta: dict, wiki: dict | None) -> bool:
+def _has_gold_cost(cost: Any) -> bool:
+    """Premium vehicles have a Gold Eagle price in ``wpcost.blkx``.
+
+    Some event/gift premiums have no shop premium flag but still carry
+    ``costGold``.  This datamine-only signal replaces the former wiki
+    ``premium`` field and keeps the exact same set of researchable vehicles.
+    """
+    if not isinstance(cost, dict):
+        return False
+    value = cost.get("costGold")
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+
+
+def is_premium_entry(unit_id: str, meta: dict, cost: Any) -> bool:
     """True for premium, event, marketplace or squadron vehicles."""
     if _premium_flag(meta):
         return True
-    if wiki is not None:
-        premium = wiki.get("premium")
-        if premium is True:
-            return True
-        if isinstance(premium, (int, float)) and not isinstance(premium, bool) and premium > 0:
-            return True
-    return False
+    return _has_gold_cost(cost)
 
 
-def load_units(path: str) -> dict[str, dict]:
-    """Load a units JSON list (data/units.json or data/ground_units.json)."""
+def load_name_cache(path: str) -> dict[str, dict]:
+    """Load ``data/name_cache.json`` (the only name/BR source).
+
+    The file is deliberately small and reviewable::
+
+        {"format": 1, "source": "grind-data.js",
+         "units": {"saab_jas39e": {"name": "JAS39E", "br": "14.0", "rank": 9}}}
+
+    ``br`` and ``rank`` are optional; a missing BR becomes ``—``.  Names and
+    BRs are no longer scraped from the wiki.  Vehicles missing from this cache
+    are kept with the vehicle ID as name, BR ``—`` and a warning.
+    """
     try:
         with open(path, encoding="utf-8") as fh:
             raw = json.load(fh)
     except FileNotFoundError as exc:
-        raise SourceError(f"Fahrzeugdaten nicht gefunden: {path}") from exc
+        raise SourceError(f"Name-Cache nicht gefunden: {path}") from exc
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise SourceError(f"Fahrzeugdaten nicht lesbar: {path}: {exc}") from exc
-    if not isinstance(raw, list):
-        raise SourceError(f"Fahrzeugdaten müssen eine Liste sein: {path}")
+        raise SourceError(f"Name-Cache nicht lesbar: {path}: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise SourceError(f"Name-Cache muss ein JSON-Objekt sein: {path}")
+    units_raw = raw.get("units")
+    if not isinstance(units_raw, dict) or not units_raw:
+        raise SourceError(f"Name-Cache enthält kein 'units'-Objekt: {path}")
     units: dict[str, dict] = {}
-    for item in raw:
-        if not isinstance(item, dict) or not isinstance(item.get("slug"), str):
-            continue
-        units[item["slug"]] = item
-    if not units:
-        raise SourceError(f"Fahrzeugdaten enthalten keine Einträge: {path}")
+    for unit_id, item in units_raw.items():
+        if not isinstance(unit_id, str) or not unit_id:
+            raise SourceError(f"Ungültige Fahrzeug-ID im Name-Cache: {unit_id!r}")
+        if not isinstance(item, dict):
+            raise SourceError(f"Name-Cache-Eintrag für {unit_id!r} ist kein Objekt")
+        name = item.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise SourceError(f"Name-Cache-Eintrag für {unit_id!r} hat keinen Namen")
+        br_value = item.get("br", "—")
+        if isinstance(br_value, dict):
+            br_value = br_value.get("RB", "—")
+        if br_value is None:
+            br_value = "—"
+        br = str(br_value).strip() or "—"
+        entry: dict[str, Any] = {"name": name.strip(), "br": br}
+        rank = item.get("rank", item.get("rank_num"))
+        if isinstance(rank, int) and not isinstance(rank, bool) and rank > 0:
+            entry["rank"] = rank
+        units[unit_id] = entry
     return units
 
 
@@ -341,10 +374,11 @@ def _line_has_known_researchable(
     entries: list[tuple[str, dict]],
     units: dict[str, dict],
     casefold: bool,
+    costs: dict[str, Any],
 ) -> bool:
     for unit_id, meta in entries:
-        wiki = _lookup_unit(units, unit_id, casefold)
-        if wiki is not None and not is_premium_entry(unit_id, meta, wiki):
+        cached = _lookup_unit(units, unit_id, casefold)
+        if cached is not None and not is_premium_entry(unit_id, meta, costs.get(unit_id)):
             return True
     return False
 
@@ -357,6 +391,12 @@ def _line_has_any_known(
     return any(_lookup_unit(units, unit_id, casefold) is not None for unit_id, _ in entries)
 
 
+def _line_all_premium(entries: list[tuple[str, dict]], costs: dict[str, Any]) -> bool:
+    return bool(entries) and all(
+        is_premium_entry(unit_id, meta, costs.get(unit_id)) for unit_id, meta in entries
+    )
+
+
 def _lookup_unit(units: dict[str, dict], unit_id: str, casefold: bool) -> dict | None:
     if casefold:
         return units.get(unit_id.lower())
@@ -366,7 +406,7 @@ def _lookup_unit(units: dict[str, dict], unit_id: str, casefold: bool) -> dict |
 def _make_node(
     unit_id: str,
     meta: dict,
-    wiki: dict | None,
+    cached: dict | None,
     costs: dict[str, Any],
     warnings: list[str],
     *,
@@ -377,45 +417,45 @@ def _make_node(
 
     rank = meta.get("rank")
     if isinstance(rank, bool) or not isinstance(rank, int):
-        rank = wiki.get("rank_num") if wiki else None
+        rank = cached.get("rank") if cached else None
     if isinstance(rank, bool) or not isinstance(rank, int) or rank < 1:
         cost_rank = costs.get(unit_id, {}).get("rank") if isinstance(costs.get(unit_id), dict) else None
         rank = cost_rank
     if isinstance(rank, bool) or not isinstance(rank, int) or rank < 1:
         raise ValidationError(
             f"Fahrzeug {unit_id!r} hat keinen gültigen Rang "
-            f"(shop={meta.get('rank')!r}, wiki={wiki.get('rank_num') if wiki else None!r})"
+            f"(shop={meta.get('rank')!r}, cache={cached.get('rank') if cached else None!r})"
         )
 
-    if wiki is not None and wiki.get("name"):
-        name = clean_name(str(wiki["name"]))
-        if not name:
-            name = fallback_name(unit_id)
-    else:
+    name = ""
+    if cached is not None and cached.get("name"):
+        name = clean_name(str(cached["name"]))
+    if not name:
         loc_name = (loc_names or {}).get(unit_id)
         if loc_name:
             name = clean_name(loc_name)
             warnings.append(
-                f"Kein Wiki-Eintrag für {unit_id!r}; Name aus Datamine-Lokalisierung "
+                f"Kein Name-Cache-Eintrag für {unit_id!r}; Name aus Datamine-Lokalisierung "
                 f"{name!r}, BR '—'."
             )
         else:
-            name = fallback_name(unit_id)
+            name = str(unit_id)
             warnings.append(
-                f"Kein Wiki-Eintrag für {unit_id!r}; Fallback-Name {name!r}, BR '—'."
+                f"Kein Name-Cache-Eintrag für {unit_id!r}; Fallback-Name {name!r} "
+                "(= ID), BR '—'."
             )
 
     br = "—"
-    if wiki is not None:
-        br_value = wiki.get("br")
+    if cached is not None:
+        br_value = cached.get("br")
         if isinstance(br_value, dict):
             br_value = br_value.get("RB")
         if br_value not in (None, ""):
             br = str(br_value).strip() or "—"
-        elif not any("Kein Wiki-Eintrag" in w and unit_id in w for w in warnings):
-            warnings.append(f"Kein RB-BR für {unit_id!r}; Fallback '—'.")
-    elif not any("Kein Wiki-Eintrag" in w and unit_id in w for w in warnings):
-        warnings.append(f"Kein Wiki-Eintrag für {unit_id!r}; BR '—'.")
+        elif not any("Kein Name-Cache-Eintrag" in w and unit_id in w for w in warnings):
+            warnings.append(f"Kein RB-BR im Name-Cache für {unit_id!r}; Fallback '—'.")
+    elif not any("Kein Name-Cache-Eintrag" in w and unit_id in w for w in warnings):
+        warnings.append(f"Kein Name-Cache-Eintrag für {unit_id!r}; BR '—'.")
 
     cost = costs.get(unit_id)
     if not isinstance(cost, dict):
@@ -447,10 +487,10 @@ def _make_node(
     # vehicles legitimately show "—" (aviation) or "1.0" (ground).
     if br == "—" and (node["rp"] > 0 or node["sl"] > 0):
         if not any(
-            unit_id in w and ("Kein Wiki-Eintrag" in w or "Kein RB-BR" in w)
+            unit_id in w and ("Kein Name-Cache-Eintrag" in w or "Kein RB-BR" in w)
             for w in warnings
         ):
-            warnings.append(f"Kein RB-BR für {unit_id!r}; Fallback '—'.")
+            warnings.append(f"Kein RB-BR im Name-Cache für {unit_id!r}; Fallback '—'.")
     return node
 
 
@@ -513,7 +553,7 @@ def build_payload(
     shop: Any,
     costs: Any,
     rank: Any,
-    units: dict[str, dict],
+    catalog: dict[str, dict],
     *,
     source_commit: str,
     source_hashes: dict[str, str],
@@ -531,9 +571,10 @@ def build_payload(
 ) -> tuple[dict, list[str]]:
     """Build one research tree payload from the datamine objects.
 
-    The defaults preserve the original Swedish-aviation behaviour.  Returns
-    ``(payload, warnings)``.  Raises ``ValidationError`` for structural
-    problems that would make the tree unusable.
+    ``catalog`` is the name/BR cache.  The defaults preserve the original
+    Swedish-aviation behaviour.  Returns ``(payload, warnings)``.  Raises
+    ``ValidationError`` for structural problems that would make the tree
+    unusable.
     """
     if not isinstance(shop, dict):
         raise ValidationError("shop.blkx muss ein JSON-Objekt sein")
@@ -567,8 +608,10 @@ def build_payload(
         for unit_id, value in line.items():
             raw_entries.extend(_flatten_entry(unit_id, value))
 
-        if not _line_has_known_researchable(raw_entries, units, casefold_units):
-            if _line_has_any_known(raw_entries, units, casefold_units):
+        if not _line_has_known_researchable(raw_entries, catalog, casefold_units, costs):
+            if _line_has_any_known(raw_entries, catalog, casefold_units) or _line_all_premium(
+                raw_entries, costs
+            ):
                 skipped_lines += 1
                 skipped_premium += len(raw_entries)
                 continue
@@ -576,7 +619,7 @@ def build_payload(
             # silently dropping a newly added researchable line.
             warnings.append(
                 f"shop.blkx: Linie {shop_line_index + 1} enthält keine bekannten "
-                "Wiki-Fahrzeuge; wird als researchable angenommen."
+                "Name-Cache-Einträge; wird als researchable angenommen."
             )
 
         line_index = included_lines
@@ -605,8 +648,7 @@ def build_payload(
             children = _flatten_entry(unit_id, value)
             researchable: list[tuple[str, dict]] = []
             for child_id, meta in children:
-                wiki = _lookup_unit(units, child_id, casefold_units)
-                if is_premium_entry(child_id, meta, wiki):
+                if is_premium_entry(child_id, meta, costs.get(child_id)):
                     skipped_premium += 1
                     continue
                 researchable.append((child_id, meta))
@@ -622,27 +664,27 @@ def build_payload(
             ) or isinstance(value.get("slaveUnit"), str)
             if is_folder:
                 main_id, main_meta = researchable[0]
-                wiki = _lookup_unit(units, main_id, casefold_units)
+                cached = _lookup_unit(catalog, main_id, casefold_units)
                 main_node = _make_node(
-                    main_id, main_meta, wiki, costs, warnings, loc_names=loc_names
+                    main_id, main_meta, cached, costs, warnings, loc_names=loc_names
                 )
                 current["main"].append(main_node)
                 full_nodes.append(main_node)
                 line_nodes.append(main_node)
                 parent_index = len(current["main"]) - 1
                 for child_id, child_meta in researchable[1:]:
-                    wiki = _lookup_unit(units, child_id, casefold_units)
+                    cached = _lookup_unit(catalog, child_id, casefold_units)
                     child_node = _make_node(
-                        child_id, child_meta, wiki, costs, warnings, loc_names=loc_names
+                        child_id, child_meta, cached, costs, warnings, loc_names=loc_names
                     )
                     child_node["parent"] = parent_index
                     current["optional"].append(child_node)
                     full_nodes.append(child_node)
                     line_nodes.append(child_node)
             else:
-                wiki = _lookup_unit(units, unit_id, casefold_units)
+                cached = _lookup_unit(catalog, unit_id, casefold_units)
                 main_node = _make_node(
-                    unit_id, researchable[0][1], wiki, costs, warnings, loc_names=loc_names
+                    unit_id, researchable[0][1], cached, costs, warnings, loc_names=loc_names
                 )
                 current["main"].append(main_node)
                 full_nodes.append(main_node)
@@ -694,8 +736,7 @@ def build_trees(
     shop: Any,
     costs: Any,
     rank: Any,
-    units: dict[str, dict],
-    ground_units: dict[str, dict],
+    catalog: dict[str, dict],
     *,
     source_commit: str,
     source_hashes: dict[str, str],
@@ -705,7 +746,7 @@ def build_trees(
     tree_filter: set[str] | None = None,
 ) -> tuple[dict, list[str]]:
     """Build all 10 nations x 2 types and return (WT_TREES, warnings)."""
-    ground_lower = {slug.lower(): item for slug, item in ground_units.items()}
+    catalog_lower = {unit_id.lower(): item for unit_id, item in catalog.items()}
     trees: dict[str, dict] = {}
     warnings: list[str] = []
     for nation_key, nation_slug, nation_label in NATIONS:
@@ -714,7 +755,7 @@ def build_trees(
             tree_key = f"{nation_slug}:{type_key}"
             if tree_filter is not None and tree_key not in tree_filter:
                 continue
-            wiki_units = units if type_key == "aviation" else ground_lower
+            tree_catalog = catalog if type_key == "aviation" else catalog_lower
             line_names = None
             if nation_slug == "sweden" and type_key == "aviation":
                 line_names = list(SWEDEN_AVIATION_LINES)
@@ -722,7 +763,7 @@ def build_trees(
                 shop,
                 costs,
                 rank,
-                wiki_units,
+                tree_catalog,
                 source_commit=source_commit,
                 source_hashes=source_hashes,
                 data_date=data_date,

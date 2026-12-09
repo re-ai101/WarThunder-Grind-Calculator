@@ -1,20 +1,21 @@
 # syntax=docker/dockerfile:1
 #
-# Static War Thunder Wiki with an automatic datamine data update:
-# nginx serves the site, python3 refreshes grind-data.js on start and every
-# UPDATE_INTERVAL seconds (default 86400, 0 disables it).  Progress stays in
-# the browser; there is no application backend and no server-side user data.
+# Static War Thunder planner with an automatic datamine data update:
+# nginx serves the landing page, research tree and grind calculator; python3
+# refreshes grind-data.js on start and every UPDATE_INTERVAL seconds (default
+# 86400, 0 disables it).  Progress stays in the browser; there is no
+# application backend and no server-side user data.
 #
 # Build:  docker build -t warthunder-wiki:latest .
 # Run:    docker run --rm -p 8080:80 warthunder-wiki:latest
 #
 # The nginx patch version is pinned for reproducible rebuilds. Only runtime
-# assets, the two updater modules and the two JSON input files are copied; raw
-# datamine caches, backups, proofs and the other tools stay out.
+# assets, the two updater modules and the name cache are copied; raw datamine
+# caches, backups, proofs and the other tools stay out.
 FROM docker.io/nginx:1.30.8-alpine
 
-LABEL org.opencontainers.image.title="War Thunder Wiki-Filter" \
-      org.opencontainers.image.description="Static War Thunder wiki filter, research tree and grind calculator with a 24h datamine auto-updater (localStorage only)" \
+LABEL org.opencontainers.image.title="War Thunder Planer" \
+      org.opencontainers.image.description="Static War Thunder research-tree and grind planner with a 24h datamine auto-updater (localStorage only)" \
       org.opencontainers.image.version="2026-12-09-auto-update" \
       org.opencontainers.image.licenses="NOASSERTION"
 
@@ -27,14 +28,14 @@ COPY nginx.conf /etc/nginx/conf.d/default.conf
 
 COPY index.html tree.html grind.html \
      style.css tree.css grind.css \
-     app.js tree.js tree-core.js grind.js \
-     units.js grind-data.js README.md \
+     tree.js tree-core.js grind.js \
+     grind-data.js README.md \
      /usr/share/nginx/html/
 
-# Updater modules and their read-only input data.  The cache, backups and the
-# staged output live in writable /opt/warthunder directories.
+# Updater modules and their read-only name/BR cache.  The datamine cache,
+# backups and the staged output live in writable /opt/warthunder directories.
 COPY tools/update_grind_data.py tools/grind_build.py /opt/warthunder/tools/
-COPY data/units.json data/ground_units.json /opt/warthunder/data/
+COPY data/name_cache.json /opt/warthunder/data/
 COPY docker/entrypoint.sh docker/update_loop.sh docker/update_once.sh docker/update_status.py \
      /opt/warthunder/
 
