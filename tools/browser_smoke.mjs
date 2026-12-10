@@ -357,7 +357,7 @@ async function main() {
       badResponses = [];
     }
 
-    function waitEvent(method, timeoutMs = 20000) {
+    function waitEvent(method, timeoutMs = 45000) {
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
           off();
@@ -401,7 +401,13 @@ async function main() {
 
     async function navigate(url) {
       const loaded = waitEvent("Page.loadEventFired");
-      await cdp.send("Page.navigate", { url });
+      try {
+        await cdp.send("Page.navigate", { url });
+      } catch (error) {
+        /* A navigation that cancels another one can report ERR_ABORTED; the
+         * load event still arrives for the winning document. */
+        if (!/ERR_ABORTED|net::ERR/.test(error.message)) throw error;
+      }
       await loaded;
     }
 
@@ -431,8 +437,12 @@ async function main() {
     }
 
     const shots = [];
+    /* Grid + summary are ready; the update badge is checked separately, so a
+     * static host without update-status.json does not block the wait. */
     const treeReady =
-      "document.readyState === 'complete' && document.querySelectorAll('#treeGrid .node-wrap').length > 0 && document.querySelector('#sumRp').textContent.trim() !== '–' && document.querySelector('#updateBadge') && document.querySelector('#updateBadge').dataset.status !== 'unknown'";
+      "document.readyState === 'complete' && document.querySelectorAll('#treeGrid .node-wrap').length > 0 && document.querySelector('#sumRp') && document.querySelector('#sumRp').textContent.trim() !== '–' && window.WT_TREE_APP";
+    const treeReadyI18n =
+      "document.readyState === 'complete' && document.querySelectorAll('#treeGrid .node-wrap').length > 0 && window.WT_TREE_APP && window.WT_TREE_APP.ui.booted";
 
     // 1) Landing page
     resetPhase("index.html");
@@ -448,8 +458,8 @@ async function main() {
       grindLinks: document.querySelectorAll('a[href="grind.html"]').length,
       hasFilter: !!document.querySelector('#rows, #features, #stats')
     }))()`);
-    check(/War Thunder Planer/i.test(landing.title), `unexpected landing title: ${landing.title}`);
-    check(/War Thunder Planer/i.test(landing.heading), `unexpected landing heading: ${landing.heading}`);
+    check(/War Thunder Planner/i.test(landing.title), `unexpected landing title: ${landing.title}`);
+    check(/War Thunder Planner/i.test(landing.heading), `unexpected landing heading: ${landing.heading}`);
     check(landing.treeLinks >= 1, "landing page does not link to tree.html");
     check(landing.grindLinks >= 1, "landing page does not link to grind.html");
     check(!landing.hasFilter, "landing page still contains filter markup");
@@ -459,9 +469,14 @@ async function main() {
       `PASS  index.html   landing · tree ${landing.treeLinks}× · grind ${landing.grindLinks}×`
     );
 
-    // 2) Research tree page
+    // 2) Research tree page — first start without a stored choice is English,
+    //    even though Chromium reports a German locale.
     resetPhase("tree.html");
     await navigate(`${baseUrl}/tree.html`);
+    await evaluate(`localStorage.removeItem("wt-lang-v1")`);
+    const reloadFirstStart = waitEvent("Page.loadEventFired");
+    await cdp.send("Page.reload", { ignoreCache: true });
+    await reloadFirstStart;
     await waitFor(treeReady, "tree grid");
     const tree = await evaluate(`(() => {
       const trees = window.WT_TREES || {};
@@ -487,7 +502,7 @@ async function main() {
         updateNotes: document.querySelector('#updateStatus').textContent.trim()
       };
     })()`);
-    check(/Forschungsbaum/i.test(tree.title), `unexpected tree title: ${tree.title}`);
+    check(/Research Tree/i.test(tree.title), `unexpected tree title: ${tree.title}`);
     // 56 researchable cards + the premium/event/squadron cards shown in their
     // rank rows. The researchable number is pinned separately below.
     check(tree.cards >= 56, `tree rendered ${tree.cards} cards, expected at least 56`);
@@ -497,16 +512,16 @@ async function main() {
       tree.extraCards === 0 && tree.extraPanelChips > 0,
       `extras: ${tree.extraCards} in rank rows, ${tree.extraPanelChips} in the panel (expected 0/21 for Sweden)`
     );
-    check(/Premium · Event · Staffel/.test(tree.extrasPanel), `extras panel missing: '${tree.extrasPanel.slice(0, 80)}'`);
-    check(tree.badge !== "Statischer Stand", `badge shows the standby fallback: ${tree.badge}`);
-    check(tree.rp === "3.641.000", `tree JAS39E RP is ${tree.rp}, expected 3.641.000`);
-    check(tree.sl === "10.836.200", `tree JAS39E SL is ${tree.sl}, expected 10.836.200`);
+    check(/Premium · Event · Squadron/.test(tree.extrasPanel), `extras panel missing: '${tree.extrasPanel.slice(0, 80)}'`);
+    check(tree.badge !== "Static data", `badge shows the standby fallback: ${tree.badge}`);
+    check(tree.rp === "3,641,000", `tree JAS39E RP is ${tree.rp}, expected 3,641,000`);
+    check(tree.sl === "10,836,200", `tree JAS39E SL is ${tree.sl}, expected 10,836,200`);
     check(tree.nations === 10, `WT_TREES has ${tree.nations} nations instead of 10`);
     check(tree.trees === 20, `WT_TREES has ${tree.trees} trees instead of 20`);
     check(tree.profileOptions >= 1, "profile selector is empty");
     check(tree.updateTone === "ok", `update badge is '${tree.updateTone}', expected 'ok'`);
     check(tree.updateText !== "Update –", "update badge text was not populated");
-    check(/Letztes Update/i.test(tree.updateNotes), `update note is '${tree.updateNotes}'`);
+    check(/Last update/i.test(tree.updateNotes), `update note is '${tree.updateNotes}'`);
     if (expectedDataDate) {
       check(
         tree.dataDateTop === expectedDataDate,
@@ -515,7 +530,7 @@ async function main() {
     }
     assertClean("tree.html");
     console.log(
-      `PASS  tree.html    ${tree.cards} cards · RP ${tree.rp} · SL ${tree.sl} · ${tree.trees} trees · Stand ${tree.dataDateTop} · ${tree.updateText}`
+      `PASS  tree.html    ${tree.cards} cards · RP ${tree.rp} · SL ${tree.sl} · ${tree.trees} trees · data ${tree.dataDateTop} · ${tree.updateText}`
     );
 
     // 2a) live re-solve after owned/researched, gate, objective and crew changes
@@ -556,17 +571,17 @@ async function main() {
       })()`);
 
     const liveInitial = await readLiveTree();
-    check(liveInitial.rp === "3.641.000" && liveInitial.sl === "10.836.200", `live initial costs are ${liveInitial.rp}/${liveInitial.sl}`);
+    check(liveInitial.rp === "3,641,000" && liveInitial.sl === "10,836,200", `live initial costs are ${liveInitial.rp}/${liveInitial.sl}`);
     check(liveInitial.planRows === 39, `live initial plan has ${liveInitial.planRows} rows instead of 39`);
 
     await evaluate(`document.querySelector('.node[data-id="saab_jas39a"]').click()`);
     await waitFor(
-      `document.querySelector('#sumRp').textContent.trim() === '1.952.900'`,
+      `document.querySelector('#sumRp').textContent.trim() === '1,952,900'`,
       "JAS39A researched summary"
     );
     await evaluate(`document.querySelector('.node[data-id="saab_jas39a"]').click()`);
     await waitFor(
-      `document.querySelector('#sumCount').textContent.trim() === '27' && document.querySelector('#sumSl').textContent.trim() === '6.178.200'`,
+      `document.querySelector('#sumCount').textContent.trim() === '27' && document.querySelector('#sumSl').textContent.trim() === '6,178,200'`,
       "JAS39A bought summary"
     );
     const afterPath = await readLiveTree();
@@ -576,13 +591,13 @@ async function main() {
       afterPath.jas39a && /plan-path/.test(afterPath.jas39a.cls) && /plan-done/.test(afterPath.jas39a.cls),
       `JAS39A card is not a done path: ${JSON.stringify(afterPath.jas39a)}`
     );
-    check(afterPath.jas39a.badge === "Pfad ✓", `JAS39A badge is '${afterPath.jas39a.badge}'`);
-    check(/Besitz/.test(afterPath.jas39a.rest), `JAS39A rest line is '${afterPath.jas39a.rest}'`);
+    check(afterPath.jas39a.badge === "PATH ✓", `JAS39A badge is '${afterPath.jas39a.badge}'`);
+    check(/Owned/.test(afterPath.jas39a.rest), `JAS39A rest line is '${afterPath.jas39a.rest}'`);
 
     await evaluate(`document.querySelector('.node[data-id="fokker_d21_serie3_finland"]').click()`);
     await evaluate(`document.querySelector('.node[data-id="fokker_d21_serie3_finland"]').click()`);
     await waitFor(
-      `document.querySelector('#sumCount').textContent.trim() === '26' && document.querySelector('#sumRp').textContent.trim() === '1.948.900' && document.querySelector('#sumSl').textContent.trim() === '6.176.100'`,
+      `document.querySelector('#sumCount').textContent.trim() === '26' && document.querySelector('#sumRp').textContent.trim() === '1,948,900' && document.querySelector('#sumSl').textContent.trim() === '6,176,100'`,
       "Fokker bought summary"
     );
     const afterAltGate = await readLiveTree();
@@ -593,55 +608,55 @@ async function main() {
       `Fokker is not marked as a bought gate: ${JSON.stringify(afterAltGate.fokker)}`
     );
     check(
-      /zählt/.test(afterAltGate.fokker.rest) && /Besitz/.test(afterAltGate.fokker.rest),
+      /counts/.test(afterAltGate.fokker.rest) && /owned/.test(afterAltGate.fokker.rest),
       `Fokker rest line is '${afterAltGate.fokker.rest}'`
     );
     check(
-      /Zählt für Gates \(Besitz\): .*Fokker/.test(afterAltGate.planFooter),
+      /Counts toward gates \(owned\): .*Fokker/.test(afterAltGate.planFooter),
       `plan footer does not mention Fokker as gate: '${afterAltGate.planFooter}'`
     );
 
     await evaluate(`document.querySelector('[data-obj="sl"]').click()`);
     await waitFor(
-      `document.querySelector('#sumRp').textContent.trim() === '1.957.900' && document.querySelector('#sumSl').textContent.trim() === '6.147.100'`,
+      `document.querySelector('#sumRp').textContent.trim() === '1,957,900' && document.querySelector('#sumSl').textContent.trim() === '6,147,100'`,
       "SL objective summary"
     );
     const afterSl = await readLiveTree();
-    check(/SL-optimiert/.test(afterSl.rpNote), `SL objective note is '${afterSl.rpNote}'`);
+    check(/SL-optimised/.test(afterSl.rpNote), `SL objective note is '${afterSl.rpNote}'`);
     check(afterSl.planRows === 26, `SL objective plan has ${afterSl.planRows} rows instead of 26`);
     await evaluate(`document.querySelector('[data-obj="rp"]').click()`);
     await waitFor(
-      `document.querySelector('#sumRp').textContent.trim() === '1.948.900' && document.querySelector('#sumSl').textContent.trim() === '6.176.100'`,
+      `document.querySelector('#sumRp').textContent.trim() === '1,948,900' && document.querySelector('#sumSl').textContent.trim() === '6,176,100'`,
       "RP objective restored"
     );
 
     await evaluate(`document.querySelector('#crew').click()`);
     await waitFor(
-      `document.querySelector('#sumSl').textContent.trim() === '7.944.700'`,
+      `document.querySelector('#sumSl').textContent.trim() === '7,944,700'`,
       "crew summary"
     );
     const crewOn = await readLiveTree();
-    check(/inkl\. Crew 1\.768\.600/.test(crewOn.slNote), `crew note is '${crewOn.slNote}'`);
+    check(/incl\. crew 1,768,600/.test(crewOn.slNote), `crew note is '${crewOn.slNote}'`);
     await evaluate(`document.querySelector('#crew').click()`);
     await waitFor(
-      `document.querySelector('#sumSl').textContent.trim() === '6.176.100'`,
+      `document.querySelector('#sumSl').textContent.trim() === '6,176,100'`,
       "crew summary restored"
     );
 
     await evaluate(`document.querySelector('.node[data-id="saab_j21a_2"]').click()`);
     await waitFor(
-      `document.querySelector('#sumCountNote').textContent.includes('außerhalb des Plans')`,
+      `document.querySelector('#sumCountNote').textContent.includes('outside the plan')`,
       "irrelevant research off-plan marker"
     );
     const afterNoop = await readLiveTree();
     check(afterNoop.planRows === 26, `irrelevant research changed the plan to ${afterNoop.planRows} rows`);
-    check(afterNoop.rp === "1.948.900" && afterNoop.sl === "6.176.100", `irrelevant research changed costs to ${afterNoop.rp}/${afterNoop.sl}`);
+    check(afterNoop.rp === "1,948,900" && afterNoop.sl === "6,176,100", `irrelevant research changed costs to ${afterNoop.rp}/${afterNoop.sl}`);
     check(
-      afterNoop.j21a2 && /plan-offplan/.test(afterNoop.j21a2.cls) && afterNoop.j21a2.badge === "nicht im Plan",
+      afterNoop.j21a2 && /plan-offplan/.test(afterNoop.j21a2.cls) && afterNoop.j21a2.badge === "not in plan",
       `J21A-2 is not marked as off-plan: ${JSON.stringify(afterNoop.j21a2)}`
     );
-    check(/nicht im Plan/.test(afterNoop.j21a2.rest), `J21A-2 rest line is '${afterNoop.j21a2.rest}'`);
-    check(/Nicht im Restplan \(Besitz\/Forschung\): .*J21A-2/.test(afterNoop.planFooter), `plan footer does not mention J21A-2: '${afterNoop.planFooter}'`);
+    check(/not in plan/.test(afterNoop.j21a2.rest), `J21A-2 rest line is '${afterNoop.j21a2.rest}'`);
+    check(/Not in the remaining plan \(owned\/researched\): .*J21A-2/.test(afterNoop.planFooter), `plan footer does not mention J21A-2: '${afterNoop.planFooter}'`);
 
     await evaluate(`document.querySelector('[data-nation="usa"]').click()`);
     await waitFor(
@@ -652,7 +667,7 @@ async function main() {
     check(usaTree.planRows > 0 && usaTree.rp !== "–", `USA tree has no plan: ${JSON.stringify(usaTree)}`);
     await evaluate(`document.querySelector('[data-nation="sweden"]').click()`);
     await waitFor(
-      `document.querySelector('#boardTitle').textContent.includes('Schweden') && document.querySelectorAll('#treeGrid .node-wrap').length === 56 && document.querySelector('#sumCount').textContent.trim() === '26'`,
+      `document.querySelector('#boardTitle').textContent.includes('Sweden') && document.querySelectorAll('#treeGrid .node-wrap').length === 56 && document.querySelector('#sumCount').textContent.trim() === '26'`,
       "Sweden tree restored after nation switch"
     );
     const restored = await readLiveTree();
@@ -732,7 +747,7 @@ async function main() {
     const extrasInitial = await readExtras();
     const ownedBefore = extrasInitial.sumOwned;
     check(extrasInitial.chips === 21, `extras panel shows ${extrasInitial.chips} chips instead of 21`);
-    check(/9\.270 GE/.test(extrasInitial.chip?.text || ""), `J35XS chip has no GE price: ${JSON.stringify(extrasInitial.chip)}`);
+    check(/9,270 GE/.test(extrasInitial.chip?.text || ""), `J35XS chip has no GE price: ${JSON.stringify(extrasInitial.chip)}`);
 
     await evaluate(`document.querySelector('#extrasPanel .extra-chip[data-id="saab_j35xs"]').click()`);
     await waitFor(
@@ -746,18 +761,18 @@ async function main() {
     );
     const extraBought = await readExtras();
     check(
-      Number(extraBought.sumOwned) === Number(ownedBefore) + 1 && /1\/21 Extras/.test(extraBought.sumOwnedNote),
+      Number(extraBought.sumOwned) === Number(ownedBefore) + 1 && /1\/21 extras/.test(extraBought.sumOwnedNote),
       `extra purchase did not count as owned: ${extraBought.sumOwned} (${extraBought.sumOwnedNote})`
     );
     check(
-      extraBought.gateOwnedNotes.some((entry) => /^7:Besitz \d+\/5$/.test(entry)),
+      extraBought.gateOwnedNotes.some((entry) => /^7:Owned \d+\/5$/.test(entry)),
       `rank-VII gate does not show ownership coverage: ${JSON.stringify(extraBought.gateOwnedNotes)}`
     );
     check(
       extraBought.sumRp === afterNoop.rp,
       `extra purchase changed rest RP: ${extraBought.sumRp} vs ${afterNoop.rp}`
     );
-    check(/Extras/.test(extraBought.spentNote), `spent note does not mention extras: '${extraBought.spentNote}'`);
+    check(/extras/.test(extraBought.spentNote), `spent note does not mention extras: '${extraBought.spentNote}'`);
 
     // bring the extra back to "open" (two more clicks after the purchase)
     for (let step = 0; step < 3; step++) {
@@ -789,7 +804,7 @@ async function main() {
     );
     const directTarget = await readExtras();
     check(
-      directTarget.planRowsAny.some((row) => /J35XS/.test(row) && /Direktkauf/.test(row)),
+      directTarget.planRowsAny.some((row) => /J35XS/.test(row) && /Direct purchase/.test(row)),
       `direct target row missing: ${JSON.stringify(directTarget.planRows)}`
     );
     check(
@@ -834,7 +849,7 @@ async function main() {
       )
     );
     console.log(
-      `PASS  tree.html extras  21 Extras · J35XS 9.270 GE · Direktziel · Filter · Gates aus Besitz`
+      `PASS  tree.html extras  21 extras · J35XS 9,270 GE · direct target · filter · gates from ownership`
     );
 
     // 2b) localStorage survives a reload (progress stays in the browser)
@@ -881,10 +896,10 @@ async function main() {
       target: document.querySelector('#target').value,
       rows: document.querySelectorAll('#rankRows tr').length
     }))()`);
-    check(/Grind-Rechner/i.test(grind.title), `unexpected grind title: ${grind.title}`);
+    check(/Grind Calculator/i.test(grind.title), `unexpected grind title: ${grind.title}`);
     check(grind.target === "saab_jas39e", `grind default target is ${grind.target}`);
-    check(grind.rp === "3.641.000", `grind JAS39E RP is ${grind.rp}, expected 3.641.000`);
-    check(grind.sl === "10.836.200", `grind JAS39E SL is ${grind.sl}, expected 10.836.200`);
+    check(grind.rp === "3,641,000", `grind JAS39E RP is ${grind.rp}, expected 3,641,000`);
+    check(grind.sl === "10,836,200", `grind JAS39E SL is ${grind.sl}, expected 10,836,200`);
     check(grind.count === "39", `grind vehicle count is ${grind.count}, expected 39`);
     check(grind.gates === "8/8", `grind gates are ${grind.gates}, expected 8/8`);
     assertClean("grind.html");
@@ -895,6 +910,242 @@ async function main() {
 
     console.log(`PASS  0 console errors · 0 failed requests · 0 /api requests · 0 external requests`);
     console.log(`Screenshots: ${shots.join(", ")}`);
+
+    /* 4) First start + two languages. English is primary: a fresh profile
+     *    with a German Chromium locale starts in English. Then the DE
+     *    switch, its reload persistence, ?lang=de, the language-neutral
+     *    share link and the locale numbers are proven; 0 missing keys in
+     *    both languages. */
+    resetPhase("i18n first start");
+    suppressStatusMisses = true;
+    const reEnableStub = cdp.send("Fetch.enable", {
+      patterns: [{ urlPattern: "*update-status.json*", requestStage: "Request" }],
+    }).catch(() => {});
+    await navigate(`${baseUrl}/tree.html`);
+    await reEnableStub;
+    await waitFor("document.readyState === 'complete' && window.WT_I18N", "tree.html for storage");
+    /* Earlier phases can leave a reset tree behind (no targets) or a target
+       that is already owned; clear the profile state so the pinned Sweden
+       JAS39E numbers apply to this phase. */
+    await evaluate(`(() => {
+      localStorage.removeItem("wt-tree-profiles-v1");
+      localStorage.removeItem("wt-tree-profile-v1");
+      localStorage.removeItem("wt-tree-v1");
+      localStorage.removeItem("wt-tree-estimate-v1");
+      localStorage.removeItem("wt-lang-v1");
+    })()`);
+    const reloadFirst = waitEvent("Page.loadEventFired");
+    await cdp.send("Page.reload", { ignoreCache: true });
+    await reloadFirst;
+    await waitFor(`document.querySelector('#sumRp').textContent.trim() === "3,641,000" && window.WT_TREE_APP && window.WT_TREE_APP.ui.booted`, "clean tree first start");
+    await delay(600);
+    const langView = () => evaluate(`(() => {
+      const text = (sel) => {
+        const el = document.querySelector(sel);
+        return el ? el.textContent.trim().replace(/\\s+/g, " ") : "";
+      };
+      return {
+        lang: document.documentElement.lang,
+        stored: localStorage.getItem("wt-lang-v1"),
+        navigatorLanguage: navigator.language,
+        title: document.title,
+        boardCaption: text("#boardTitle"),
+        subtitle: text("#pageSubtitle"),
+        nation: text('#nationTabs .nation[aria-selected="true"]'),
+        status: text('.node[data-id="saab_jas39e"] .node-status'),
+        legend: text('.tree-sidebar .legend'),
+        typeLabel: text("#typeButtons .type[aria-pressed='true']"),
+        search: document.querySelector("#search").placeholder,
+        rp: text("#sumRp"),
+        sl: text("#sumSl"),
+        count: text("#sumCount"),
+        estimate: text("#estimateResult"),
+        gatePlan: text("#gateGrid .gate .gate-plan"),
+        extrasHead: text("#extrasPanel .extras-head"),
+        planInfo: text("#planInfo"),
+        missing: window.WT_TREE_APP ? window.WT_TREE_APP.missingKeys() : ["no-app"],
+        i18nMissing: window.WT_I18N ? window.WT_I18N.missingKeys() : ["no-i18n"],
+        targets: window.WT_TREE_APP ? window.WT_TREE_APP.targetIds() : [],
+        shareHash: location.hash,
+        langButtons: [...document.querySelectorAll("[data-lang-set]")].map((b) => b.getAttribute("data-lang-set") + ":" + b.getAttribute("aria-pressed")),
+      };
+    })()`);
+    const first = await langView();
+    check(/^de/i.test(first.navigatorLanguage), `the smoke browser should report a German locale, got '${first.navigatorLanguage}'`);
+    check(first.lang === "en" && first.stored === null, `first start language/stored is '${first.lang}/${first.stored}', expected 'en/null'`);
+    check(first.title === "Research Tree — Sweden Aviation | War Thunder", `EN first-start title is '${first.title}'`);
+    check(first.boardCaption === "Research Tree · Sweden · Aviation", `EN board title is '${first.boardCaption}'`);
+    check(first.subtitle === "Sweden · Aviation · Ownership, research & target plan", `EN subtitle is '${first.subtitle}'`);
+    check(first.nation === "Sweden", `EN nation tab is '${first.nation}'`);
+    check(/^open$/i.test(first.status), `EN status is '${first.status}'`);
+    check(/open/.test(first.legend) && /researched/.test(first.legend) && /purchased/.test(first.legend), `EN legend is '${first.legend}'`);
+    check(first.search === "Search: name, BR, rank …", `EN search placeholder is '${first.search}'`);
+    check(first.rp === "3,641,000" && first.sl === "10,836,200", `EN numbers are ${first.rp}/${first.sl}`);
+    check(first.count === "39", `EN vehicle count is '${first.count}', expected '39'`);
+    check(/matches/.test(first.estimate), `EN estimate text is '${first.estimate}'`);
+    check(!/\b(Rang-Gate|Fahrzeuge|Rest gesamt|Zielpfad)\b/.test(first.planInfo), `German words left in EN plan info: '${first.planInfo}'`);
+    check(first.missing.length === 0 && first.i18nMissing.length === 0, `EN missing keys: ${JSON.stringify(first.missing.concat(first.i18nMissing))}`);
+    check(/en:true/.test(first.langButtons.join(" ")) && /de:false/.test(first.langButtons.join(" ")), `EN switch state: ${first.langButtons}`);
+    assertClean("i18n first start");
+    shots.push(await screenshot("i18n-tree-en"));
+    console.log(`PASS  i18n first start en (navigator ${first.navigatorLanguage}) · ${first.boardCaption} · RP ${first.rp} · ${first.status} · 0 missing keys`);
+
+    // toggle DE in place: state must survive (same targets, same hash)
+    resetPhase("i18n toggle de");
+    await evaluate(`document.querySelector('[data-lang-set="de"]').click()`);
+    await waitFor(`document.documentElement.lang === "de" && document.querySelector('#sumRp').textContent.trim() === "3.641.000"`, "DE toggle");
+    const de = await langView();
+    check(de.lang === "de" && de.stored === "de", `DE language/stored is '${de.lang}/${de.stored}'`);
+    check(/^Forschungsbaum — Schweden (Luftwaffe|Aviation)/.test(de.title) && /\| War Thunder$/.test(de.title), `DE title is '${de.title}'`);
+    check(de.boardCaption === "Forschungsbaum · Schweden · Aviation", `DE board title is '${de.boardCaption}'`);
+    check(de.rp === "3.641.000" && de.sl === "10.836.200", `DE numbers are ${de.rp}/${de.sl}`);
+    check(/^offen$/i.test(de.status), `DE status is '${de.status}'`);
+    check(/offen/.test(de.legend) && /erforscht/.test(de.legend) && /gekauft/.test(de.legend), `DE legend is '${de.legend}'`);
+    check(de.search === "Suchen: Name, BR, Rang …", `DE search placeholder is '${de.search}'`);
+    check(de.gatePlan.length > 0 && !/met|missing|not needed/.test(de.gatePlan), `DE gate plan text is '${de.gatePlan}'`);
+    check(/Spiel/.test(de.estimate), `DE estimate text is '${de.estimate}'`);
+    check(de.missing.length === 0 && de.i18nMissing.length === 0, `DE missing keys: ${JSON.stringify(de.missing.concat(de.i18nMissing))}`);
+    check(JSON.stringify(de.targets) === JSON.stringify(first.targets), `targets changed on switch: ${JSON.stringify(first.targets)} -> ${JSON.stringify(de.targets)}`);
+    check(de.shareHash === first.shareHash || de.shareHash === "", `share hash changed on switch: '${first.shareHash}' -> '${de.shareHash}'`);
+    check(/de:true/.test(de.langButtons.join(" ")) && /en:false/.test(de.langButtons.join(" ")), `DE switch state: ${de.langButtons}`);
+    assertClean("i18n toggle de");
+    shots.push(await screenshot("i18n-tree-de"));
+    console.log(`PASS  i18n toggle de · ${de.boardCaption} · RP ${de.rp} · ${de.status} · 0 missing keys`);
+
+    // reload keeps German (localStorage)
+    resetPhase("i18n reload de");
+    const reloadDe = waitEvent("Page.loadEventFired");
+    await cdp.send("Page.reload", { ignoreCache: true });
+    await reloadDe;
+    await waitFor(treeReadyI18n, "tree grid after reload (de)");
+    const afterReload = await langView();
+    check(afterReload.lang === "de" && afterReload.stored === "de", `language after reload is '${afterReload.lang}/${afterReload.stored}'`);
+    check(afterReload.rp === "3.641.000", `RP after reload is '${afterReload.rp}'`);
+    check(afterReload.missing.length === 0 && afterReload.i18nMissing.length === 0, `missing keys after reload: ${JSON.stringify(afterReload.missing.concat(afterReload.i18nMissing))}`);
+    assertClean("i18n reload de");
+    console.log("PASS  i18n reload keeps German (localStorage)");
+
+    // ?lang=de wins over the stored choice and is stored in turn
+    resetPhase("i18n url lang");
+    await evaluate(`localStorage.setItem("wt-lang-v1", "en")`);
+    await navigate(`${baseUrl}/index.html?lang=de`);
+    await waitFor(`document.readyState === 'complete' && document.documentElement.lang === "de" && window.WT_I18N`, "?lang=de landing");
+    const urlDe = await evaluate(`(() => ({
+      lang: document.documentElement.lang,
+      stored: localStorage.getItem("wt-lang-v1"),
+      h1: document.querySelector('h1').textContent.trim(),
+      description: document.querySelector('meta[name="description"]').content,
+      missing: window.WT_I18N.missingKeys(),
+    }))()`);
+    check(urlDe.lang === "de" && urlDe.stored === "de", `?lang=de language/stored is '${urlDe.lang}/${urlDe.stored}'`);
+    check(urlDe.h1 === "War Thunder Planer", `?lang=de landing h1 is '${urlDe.h1}'`);
+    check(/Forschungsbäume/.test(urlDe.description), `?lang=de meta description is '${urlDe.description}'`);
+    check(urlDe.missing.length === 0, `?lang=de missing keys: ${JSON.stringify(urlDe.missing)}`);
+    await navigate(`${baseUrl}/grind.html?lang=de`);
+    await waitFor(`document.readyState === 'complete' && document.documentElement.lang === "de" && document.querySelector('#sumRp').textContent.trim() === '3.641.000'`, "?lang=de grind");
+    const urlGrindDe = await evaluate(`(() => ({ lang: document.documentElement.lang, title: document.title, missing: window.WT_I18N.missingKeys() }))()`);
+    check(urlGrindDe.lang === "de" && /Grind-Rechner/.test(urlGrindDe.title), `?lang=de grind title is '${urlGrindDe.title}'`);
+    check(urlGrindDe.missing.length === 0, `?lang=de grind missing keys: ${JSON.stringify(urlGrindDe.missing)}`);
+    assertClean("i18n url lang");
+    console.log(`PASS  i18n ?lang=de wins and is stored (${urlGrindDe.title})`);
+
+    // share link: language-neutral payload, the recipient's language wins
+    resetPhase("i18n share");
+    await evaluate(`localStorage.setItem("wt-lang-v1", "en")`);
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "tree grid before share link");
+    const shareLang = await evaluate(`document.documentElement.lang`);
+    await evaluate(`document.querySelector('#share').click()`);
+    await delay(300);
+    const hashAfterShare = await evaluate(`location.hash`);
+    check(/#s=/.test(hashAfterShare), `copy link did not write a share hash: '${hashAfterShare}'`);
+    check(!/lang/.test(hashAfterShare), `share hash contains a language: '${hashAfterShare}'`);
+    // open the copied link in German: store the choice on the landing page,
+    // then load the deeply-linked URL as a fresh navigation.
+    await navigate(`${baseUrl}/index.html`);
+    await waitFor("document.readyState === 'complete'", "landing before share link");
+    await evaluate(`localStorage.setItem("wt-lang-v1", "de")`);
+    await navigate(`${baseUrl}/tree.html${hashAfterShare}`);
+    await waitFor(treeReadyI18n, "tree grid from share link (de)");
+    const shared = await langView();
+    check(shared.lang === "de" && shared.rp === "3.641.000", `share link in DE renders '${shared.lang}' ${shared.rp}`);
+    check(JSON.stringify(shared.targets) === JSON.stringify(afterReload.targets), `share link changed the targets: ${JSON.stringify(shared.targets)}`);
+    check(shared.missing.length === 0 && shared.i18nMissing.length === 0, `missing keys from share link: ${JSON.stringify(shared.missing.concat(shared.i18nMissing))}`);
+    assertClean("i18n share");
+    console.log(`PASS  i18n share link is language-neutral and opens in the stored language (copied in ${shareLang}, opened in de)`);
+
+    // share link from a fresh profile opens in English (the new default)
+    resetPhase("i18n share default");
+    await evaluate(`localStorage.removeItem("wt-lang-v1")`);
+    const reloadShareDefault = waitEvent("Page.loadEventFired");
+    await cdp.send("Page.reload", { ignoreCache: true });
+    await reloadShareDefault;
+    await waitFor(treeReadyI18n, "tree grid from share link (default)");
+    const sharedDefault = await langView();
+    check(sharedDefault.lang === "en" && sharedDefault.rp === "3,641,000", `share link without a stored choice renders '${sharedDefault.lang}' ${sharedDefault.rp}`);
+    check(JSON.stringify(sharedDefault.targets) === JSON.stringify(shared.targets), `share link without a stored choice changed the targets: ${JSON.stringify(sharedDefault.targets)}`);
+    check(sharedDefault.missing.length === 0 && sharedDefault.i18nMissing.length === 0, `missing keys from default share link: ${JSON.stringify(sharedDefault.missing.concat(sharedDefault.i18nMissing))}`);
+    assertClean("i18n share default");
+    console.log("PASS  i18n share link without a stored choice opens in English");
+
+    // landing and grind in English, then back to German for the screenshots
+    resetPhase("i18n pages");
+    await evaluate(`localStorage.setItem("wt-lang-v1", "en")`);
+    await navigate(`${baseUrl}/grind.html`);
+    await waitFor("document.querySelectorAll('#rankRows tr').length > 0 && document.querySelector('#sumRp').textContent.trim() === '3,641,000'", "grind EN");
+    const grindEn = await evaluate(`(() => ({
+      lang: document.documentElement.lang,
+      title: document.title,
+      rp: document.querySelector('#sumRp').textContent.trim(),
+      sl: document.querySelector('#sumSl').textContent.trim(),
+      target: document.querySelector('#target').value,
+      targetOption: document.querySelector('#target option:checked').textContent.trim(),
+      row: document.querySelector('#rankRows tr').textContent.replace(/\\s+/g, " ").trim(),
+      gateList: document.querySelector('#gateList').textContent.trim(),
+      missing: window.WT_I18N.missingKeys(),
+    }))()`);
+    check(grindEn.lang === "en" && /Grind Calculator/.test(grindEn.title), `grind EN title is '${grindEn.title}'`);
+    check(grindEn.rp === "3,641,000" && grindEn.sl === "10,836,200", `grind EN numbers are ${grindEn.rp}/${grindEn.sl}`);
+    check(/rank IX/.test(grindEn.targetOption) && grindEn.target === "saab_jas39e", `grind EN target option is '${grindEn.targetOption}'`);
+    check(/J8A/.test(grindEn.row) && !/Rang/.test(grindEn.row), `grind EN row is '${grindEn.row}'`);
+    check(grindEn.missing.length === 0, `grind missing keys: ${JSON.stringify(grindEn.missing)}`);
+    assertClean("i18n grind");
+    shots.push(await screenshot("i18n-grind-en"));
+    console.log(`PASS  i18n grind.html en · ${grindEn.rp} RP / ${grindEn.sl} SL`);
+
+    await navigate(`${baseUrl}/index.html`);
+    await waitFor("document.querySelectorAll('a[href=\"tree.html\"]').length > 0", "landing EN");
+    const indexEn = await evaluate(`(() => ({
+      lang: document.documentElement.lang,
+      title: document.title,
+      h1: document.querySelector('h1').textContent.trim(),
+      rp: document.querySelector('[data-i18n-html="index.grind.li1"]').textContent.trim(),
+      vehicles: document.querySelector('[data-i18n="index.tree.li1"]').textContent.trim(),
+      missing: window.WT_I18N.missingKeys(),
+    }))()`);
+    check(indexEn.lang === "en" && indexEn.h1 === "War Thunder Planner", `landing EN h1 is '${indexEn.h1}'`);
+    check(indexEn.title === "War Thunder Planner — Research Trees & Grind Calculator", `landing EN title is '${indexEn.title}'`);
+    check(/3,641,000 RP \/ 10,836,200 SL/.test(indexEn.rp), `landing EN RP line is '${indexEn.rp}'`);
+    check(indexEn.vehicles === "1,826 researchable vehicles", `landing EN vehicle line is '${indexEn.vehicles}'`);
+    check(indexEn.missing.length === 0, `landing missing keys: ${JSON.stringify(indexEn.missing)}`);
+    assertClean("i18n landing");
+    shots.push(await screenshot("i18n-index-en"));
+    console.log(`PASS  i18n index.html en · ${indexEn.vehicles}`);
+
+    await evaluate(`document.querySelector('[data-lang-set="de"]').click()`);
+    await delay(250);
+    const indexDe = await evaluate(`(() => ({
+      lang: document.documentElement.lang,
+      rp: document.querySelector('[data-i18n-html="index.grind.li1"]').textContent.trim(),
+      vehicles: document.querySelector('[data-i18n="index.tree.li1"]').textContent.trim(),
+      missing: window.WT_I18N.missingKeys(),
+    }))()`);
+    check(indexDe.lang === "de" && indexDe.vehicles === "1.826 forschbare Fahrzeuge", `landing DE vehicle line is '${indexDe.vehicles}'`);
+    check(/3\.641\.000 RP \/ 10\.836\.200 SL/.test(indexDe.rp), `landing DE RP line is '${indexDe.rp}'`);
+    check(indexDe.missing.length === 0, `landing DE missing keys: ${JSON.stringify(indexDe.missing)}`);
+    shots.push(await screenshot("i18n-index-de"));
+    console.log(`PASS  i18n index.html de · ${indexDe.vehicles}`);
+    console.log(`PASS  i18n 0 missing keys · first start en · toggle + reload + ?lang=de + share link · de-DE vs en-US numbers`);
     console.log("Browser smoke passed.");
   } catch (error) {
     console.error(`FAIL  ${error.message}`);

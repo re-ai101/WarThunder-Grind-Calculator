@@ -11,6 +11,10 @@ Wiki-Scraper sind entfernt. Es gibt nur noch den Tree-/Grind-Planer. Datenquelle
 ist ausschließlich das [War-Thunder-Datamine](https://github.com/gszabi99/War-Thunder-Datamine);
 Fahrzeugnamen und BRs kommen aus einem mitgelieferten Name-Cache.
 
+Die Oberfläche ist primär **englisch** („War Thunder Planner“); **Deutsch**
+bleibt vollständig über den `DE | EN`-Schalter erreichbar (siehe
+[Sprache](#sprache-english--deutsch)).
+
 ## Öffnen
 
 `index.html` doppelklicken. Es wird kein Webserver, kein Login und keine
@@ -32,6 +36,78 @@ python3 -m http.server 8765
 
 und <http://127.0.0.1:8765> öffnen. Für ein fertiges nginx-Image siehe
 [Docker / Podman](#docker--podman-container).
+
+## Sprache (English / Deutsch)
+
+Der Planer ist zweisprachig: **Englisch ist die primäre Sprache**, **Deutsch**
+bleibt vollständig als zweite Sprache erhalten. Jede Seite hat oben einen
+Schalter `DE | EN`; ein Klick wechselt sofort alle sichtbaren Texte, ohne den
+Fortschritt, die Ziele oder ein offenes Formular zu verlieren.
+
+- **Standard: Englisch.** Ein Erststart ohne gespeicherte Wahl öffnet die Seite
+  auf Englisch – unabhängig von der Browsersprache (`navigator.language`). Auch
+  ein deutscher Browser startet auf Englisch.
+- **Deutsch aktivieren:** über den `DE`-Schalter, einmalig per `?lang=de` bzw.
+  `#lang=de` oder weil früher `Deutsch` gewählt wurde.
+- **Auswahl:** wird unter `wt-lang-v1` in `localStorage` gespeichert und
+  überlebt Reloads und Share-Links. Ein gespeichertes `de` bleibt `de`, bis
+  der Nutzer zurück auf `EN` wechselt.
+- **Sprachreihenfolge:** URL `?lang=`/`#lang=` (nur `de`/`en`) gewinnt und
+  wird gespeichert → gespeicherte Wahl → **`en`**. Ungültige oder fehlende
+  Werte fallen auf die nächste Regel zurück, am Ende immer `en`.
+- **Statisches HTML und SEO:** die Seiten tragen `<html lang="en">` und
+  englischen Fallback-Text (`<title>`, `meta description`, Texte). `boot-i18n.js`
+  ersetzt Titel/Beschreibung beim Sprachwechsel (DE: „War Thunder Planer —
+  Forschungsbaum & Grind-Rechner“); das `data-i18n`-Attribut auf `<title>`
+  bleibt als Seiten-Default erhalten, auch wenn `tree.js` den Titel später
+  durch den aktiven Baum ersetzt.
+- **Share-Links und Profile bleiben sprachunabhängig:** Der Link enthält nur
+  IDs, Status und Ziele; Empfänger sehen ihn in ihrer eigenen Sprache
+  (ohne gespeicherte Wahl: Englisch). Dasselbe gilt für JSON-Exporte (keine
+  Texte, nur kanonische IDs).
+- **Zahlen und Datum** folgen der Sprache: Deutsch `de-DE` (`3.641.000`,
+  `9.270 GE`, `09.12.2026, 06:49`), Englisch `en-US` (`3,641,000`,
+  `9,270 GE`, `12/09/2026, 06:49 AM`). Die Daten selbst ändern sich nicht.
+- **Eigennamen bleiben:** Fahrzeug‑, Nations‑ und Liniennamen kommen aus dem
+  Datamine und werden nicht übersetzt (`JAS39E`, `B17B`, `AKT`, `ATTACK`);
+  übersetzt sind alle UI-Texte, Status (offen/erforscht/gekauft ↔
+  open/researched/purchased), Plan‑Badges (ZIEL/PFAD/GATE/„nicht im Plan“/
+  „Gate ✓“ ↔ TARGET/PATH/GATE/„not in plan“/„Gate ✓“), Kind‑Tags (Staffel ↔
+  Squadron), „Preis unbekannt“ ↔ „Price unknown“ usw.
+
+### Technik
+
+- `i18n.js` ist das zentrale Modul (`window.WT_I18N`): Wörterbücher `de`/`en`,
+  `t(key, params)` mit `{platzhalter}`, `n()` für Zahlen, `roman()` für Ränge,
+  `formatPrice()`, `dateTime()`, Sprachwahl und der Header‑Schalter.
+- `boot-i18n.js` lädt die Sprache (URL → gespeichert → `en`) und wendet die
+  HTML‑Annotationen
+  (`data-i18n`, `data-i18n-html`, `data-i18n-title`, `data-i18n-aria-label`,
+  `data-i18n-placeholder`) an, bevor die Seite sichtbar wird.
+- Seiten‑Skripte (`tree.js`, `grind.js`, `index.js`) rendern alle dynamischen
+  Texte über `t()`/`n()` und registrieren sich mit `WT_I18N.onChange(...)`:
+  beim Sprachwechsel werden Plan, Summary, Gates, Badges, Modals, Toasts und
+  das Aktivitätslog aus dem unveränderten Zustand neu gerendert. Log‑ und
+  Toast‑Einträge speichern Keys + Parameter, nicht fertige Texte.
+- **Fallback‑Regeln:** fehlt ein Key in der gewählten Sprache, wird der
+  englische Text genutzt (Fallback `en`); fehlt er auch dort, liefert `t()`
+  den Key zurück und vermerkt ihn in `WT_I18N.missingKeys()`. Der Browser‑Proof
+  schlägt fehl, wenn dort etwas steht.
+- **Key‑Parität ist getestet:** `node tools/test-tree.js` prüft, dass `de` und
+  `en` dieselben 541 Keys mit denselben Platzhaltern haben, dass alle
+  `data-i18n*`‑Attribute und alle `t()`/`callMessage()`‑Keys existieren, dass
+  Deutsch ohne Annotation im HTML‑Körper oder in `aria-label`/`title`/
+  `placeholder` vorkommt und dass die Formatierung (Zahlen, GE‑Preise,
+  Plural, Datum) pro Sprache stimmt. Zusätzlich: Erststart ohne Wahl ist `en`
+  (auch bei `navigator.language=de-DE`), gespeichertes `de` bleibt erhalten,
+  `?lang=de`/`#lang=de` gewinnt und wird gespeichert, unbekannte Werte fallen
+  auf `en`, und alle drei Seiten deklarieren `<html lang="en">` mit englischem
+  `<title>`/`description`. Dadurch gibt es keine Lücke: ein neuer Text
+  braucht einen Eintrag in **beiden** Wörterbüchern.
+
+Eigene Texte ändern: den Key in `i18n.js` (`DICT.de` **und** `DICT.en`),
+im HTML mit `data-i18n="…"` markieren oder im Skript `t("…")` verwenden,
+dann `node tools/test-tree.js` laufen lassen.
 
 ## Forschungsbaum
 
@@ -449,7 +525,7 @@ weitergegeben).
 
 ```bash
 python3 tools/test_update_data.py   # 51 Tests: Parser, Premium/Event/Staffel-Klassifizierung + Extras, Gates, alle 20 Bäume, Name-Cache, Serialisierung/Diff, Backup/Atomic/Retention, Netzwerk-Mocks
-node tools/test-tree.js             # 814 Checks: Snapshot, Live-Invarianten, alle 20 Bäume, Solver/Pläne, Ausgaben, Plan-Karten, Multi-Ziel/Share, Extras/Direktziel
+node tools/test-tree.js             # 902 Checks: Snapshot, Live-Invarianten, alle 20 Bäume, Solver/Pläne, Ausgaben, Plan-Karten, Multi-Ziel/Share, Extras/Direktziel, i18n (Key-Parität de/en, Erststart en, ?lang=de, Formatierung, State-Erhalt)
 tools/test_docker.sh                # Container: Build, HTTP, /api-404, Header, gzip, Healthcheck, Auto-Update/Scheduler/Fehlerpfad, Browser-Smoke
 ```
 
@@ -494,13 +570,24 @@ J35XS 9.270 GE, Direktziel, Filter, Gate-Besitz) und JAS39E 3.641.000 RP /
 10.836.200 SL,
 Grind-Rechner mit 39 Fahrzeugen und 8/8 Gates, localStorage über Reload,
 0 Konsolenfehler, 0 fehlgeschlagene Requests, 0 `/api`-Requests und 0 externe
-Requests. Für den Update-Test läuft der Container mit einem lokalen
+Requests. Die i18n-Phasen prüfen zusätzlich beide Sprachen: Erststart ohne
+gespeicherte Wahl ist **Englisch**, auch wenn Chromium `de-DE` meldet
+(Titel, Untertitel, Legende, Status, Zahlen `3,641,000`); Umschalten auf DE
+über den Header-Schalter (`3.641.000`, „Forschungsbaum · Schweden · Aviation“)
+ohne State-Verlust, Reload behält `de` aus `localStorage`, `?lang=de` gewinnt
+gegen eine gespeicherte Wahl und setzt Titel/Beschreibung, sprachneutraler
+Share-Link (öffnet in der gespeicherten Sprache bzw. ohne Wahl in Englisch),
+0 fehlende Keys (`WT_I18N.missingKeys()`) und die englische Landingpage/
+Grind-Seite.
+Für den Update-Test läuft der Container mit einem lokalen
 `grind-data.js`-Fixture (`dataDate 2099-01-02`, Commit `ffffffff…`) und
 `UPDATE_INTERVAL=2`; der Browser prüft, dass das Badge
 **Stand 02.01.2099 · Update …** anzeigt. Die Container-Screenshots heißen
 `data/proof/docker-index.png`, `data/proof/docker-tree.png`,
-`data/proof/docker-tree-extras.png`, `data/proof/docker-tree-extras-filter.png`
-und `data/proof/docker-grind.png`.
+`data/proof/docker-tree-extras.png`, `data/proof/docker-tree-extras-filter.png`,
+`data/proof/docker-grind.png`, `data/proof/docker-i18n-tree-de.png`,
+`data/proof/docker-i18n-tree-en.png`, `data/proof/docker-i18n-grind-en.png`,
+`data/proof/docker-i18n-index-en.png` und `data/proof/docker-i18n-index-de.png`.
 
 ## Statisches Hosting
 
@@ -512,7 +599,8 @@ Einstieg, `tree.html` und `grind.html` sind direkte Seiten.
 - **GitHub Pages:** Repository veröffentlichen, in den Settings unter Pages
   den Branch/Ordner wählen (z. B. `main` / `/ (root)`). `index.html`,
   `tree.html`, `grind.html`, `grind-data.js`, `tree-core.js`, `tree.js`,
-  `grind.js` und die CSS-Dateien müssen im veröffentlichten Ordner liegen.
+  `grind.js`, `i18n.js`, `boot-i18n.js`, `index.js` und die CSS-Dateien müssen
+  im veröffentlichten Ordner liegen.
   `data/proof/`, Caches und Backups nicht mitveröffentlichen.
 - **Netlify:** Ordner per Drag-and-drop oder Git-Integration verbinden; kein
   Build-Kommando, Publish-Verzeichnis ist der Projektordner.
@@ -542,7 +630,8 @@ genannten Quelle.
 
 Für statisches Hosting gibt es ein schlankes nginx-Image mit eingebautem
 Datenupdater. Es enthält die Runtime-Dateien (`index.html`, `tree.html`,
-`grind.html`, CSS/JS, `grind-data.js`, `README.md`), die beiden
+`grind.html`, CSS/JS inklusive `i18n.js`/`boot-i18n.js`/`index.js`,
+`grind-data.js`, `README.md`), die beiden
 Updater-Module und den Name-Cache `data/name_cache.json`. Es gibt **kein
 Backend, keine Datenbank, kein SQLite** und keine serverseitigen Nutzerdaten.
 Fortschritt, Profile und Ziele bleiben wie bei `file://` im `localStorage` des
@@ -750,6 +839,9 @@ gesetzt.
 index.html        Landingpage mit Links zu Tree und Grind
 grind.html        Schweden-Grind-Rechner
 tree.html         Forschungsbaum aller Nationen (Besitz/Forschung/Zielplan)
+i18n.js           zentrale Übersetzungen (de/en), t()/n(), Sprachwahl, Header-Schalter
+boot-i18n.js      lädt die Sprache und wendet data-i18n-Annotationen vor dem Rendern an
+index.js          Landingpage-Zahlen (locale-Format, JAS39E-Plan aus dem Solver)
 style.css         gemeinsamer Stil (Landing, Tree, Grind)
 grind.css         Zusatzlayout für den Grind-Rechner
 tree.css          Zusatzlayout für den Forschungsbaum

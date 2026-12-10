@@ -178,11 +178,15 @@
     return KIND_LABELS[kind] || KIND_LABELS.researchable;
   }
 
-  function priceText(node) {
+  function priceText(node, options) {
     if (!node || typeof node !== "object") return "";
-    if (node.priceType === "ge") return `${cost(node.price).toLocaleString("de-DE")} GE`;
-    if (node.priceType === "sl") return `${cost(node.price).toLocaleString("de-DE")} SL`;
-    return PRICE_TYPE_LABELS.unknown;
+    const opts = options || {};
+    const format = typeof opts.n === "function" ? opts.n : (value) => cost(value).toLocaleString("de-DE");
+    const t = typeof opts.t === "function" ? opts.t : null;
+    const unit = (key, value) => (t ? t(key, { n: format(value) }) : `${format(value)} ${PRICE_TYPE_LABELS[key]}`);
+    if (node.priceType === "ge") return unit("price.ge", node.price);
+    if (node.priceType === "sl") return unit("price.sl", node.price);
+    return t ? t("price.unknown") : PRICE_TYPE_LABELS.unknown;
   }
 
   /* Normalize the premium/event/squadron list of one tree.

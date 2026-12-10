@@ -318,7 +318,7 @@ log "Pages and runtime assets"
 for path in \
   / /index.html /tree.html /grind.html \
   /style.css /tree.css /grind.css \
-  /tree.js /tree-core.js /grind.js \
+  /tree.js /tree-core.js /grind.js /i18n.js /boot-i18n.js /index.js \
   /grind-data.js /README.md /healthz /update-status.json; do
   assert_status "$path" 200
 done
@@ -330,16 +330,33 @@ done
 
 [[ "$(curl -fsS --max-time 10 "http://127.0.0.1:$PORT/healthz")" == "ok" ]] \
   || fail "/healthz body is not 'ok'"
+# English is the default language, so the static markup (no-script/SEO
+# fallback) must already be English: html lang, title and meta description.
 curl -fsS --max-time 10 "http://127.0.0.1:$PORT/index.html" -o "$TMP/index.html"
-grep -q 'War Thunder Planer' "$TMP/index.html" \
+grep -q 'War Thunder Planner' "$TMP/index.html" \
   || fail "index.html content check failed"
+grep -q '<html lang="en">' "$TMP/index.html" \
+  || fail "index.html does not declare lang=\"en\""
+grep -q '<meta name="description"[^>]*content="All 20 research trees' "$TMP/index.html" \
+  || fail "index.html meta description is not the English default"
 curl -fsS --max-time 10 "http://127.0.0.1:$PORT/tree.html" -o "$TMP/tree.html"
-grep -q 'Forschungsbaum' "$TMP/tree.html" \
+grep -q 'Research Tree' "$TMP/tree.html" \
   || fail "tree.html content check failed"
+grep -q '<html lang="en">' "$TMP/tree.html" \
+  || fail "tree.html does not declare lang=\"en\""
+grep -q '<title data-i18n="meta.tree.titleFallback">Research Tree' "$TMP/tree.html" \
+  || fail "tree.html title is not the English default"
 curl -fsS --max-time 10 "http://127.0.0.1:$PORT/grind.html" -o "$TMP/grind.html"
-grep -q 'Grind-Rechner' "$TMP/grind.html" \
+grep -q 'Grind Calculator' "$TMP/grind.html" \
   || fail "grind.html content check failed"
-pass "Page content markers"
+grep -q '<html lang="en">' "$TMP/grind.html" \
+  || fail "grind.html does not declare lang=\"en\""
+grep -q '<title data-i18n="meta.grind.title">Grind Calculator' "$TMP/grind.html" \
+  || fail "grind.html title is not the English default"
+if grep -qE '<title[^>]*>(Forschungsbaum|Grind-Rechner|War Thunder Planer)' "$TMP/index.html" "$TMP/tree.html" "$TMP/grind.html"; then
+  fail "a page still ships a German static <title>"
+fi
+pass "Page content markers (English defaults: lang, title, meta)"
 
 log "Headers (cache, security, gzip)"
 header_has() {
@@ -386,6 +403,9 @@ if "$ENGINE" exec "$CONTAINER" sh -c '
   test -f /usr/share/nginx/html/tree.html &&
   test -f /usr/share/nginx/html/grind.html &&
   test -f /usr/share/nginx/html/grind-data.js &&
+  test -f /usr/share/nginx/html/i18n.js &&
+  test -f /usr/share/nginx/html/boot-i18n.js &&
+  test -f /usr/share/nginx/html/index.js &&
   test -f /usr/share/nginx/html/README.md &&
   test ! -e /usr/share/nginx/html/units.js &&
   test ! -e /usr/share/nginx/html/app.js &&

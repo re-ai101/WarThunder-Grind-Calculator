@@ -1,9 +1,15 @@
-/* Schweden-Grind-Rechner: Rank-Gates + minimale RP/SL */
+/* grind.js — Sweden aviation grind calculator: rank gates + minimum RP/SL.
+ * All copy and numbers come from WT_I18N (t(), n(), roman()); a language
+ * switch re-renders the whole page from the unchanged form state.
+ */
 (() => {
   "use strict";
 
   const DATA = window.WT_GRIND;
   const SEGMENTS = DATA.segments;
+  const I18N = window.WT_I18N;
+  const t = (key, params) => I18N.t(key, params);
+  const fmt = (value) => I18N.n(value);
   const ROMAN = [
     "",
     "I",
@@ -55,10 +61,9 @@
   const GATE_RANKS = REQ.length;
 
   const $ = (sel) => document.querySelector(sel);
-  const fmt = (n) => Math.round(n || 0).toLocaleString("de-DE");
-  const fmtMio = (n) => `${(n / 1e6).toFixed(2).replace(".", ",")} Mio.`;
   const roman = (r) => ROMAN[r] || String(r);
   const brNum = (n) => parseFloat(n.br) || 0;
+  const collator = () => new Intl.Collator(I18N.indexLocale());
 
   function findTarget(id) {
     for (let si = 0; si < SEGMENTS.length; si++) {
@@ -218,19 +223,25 @@
     };
   }
 
+  function targetOptionText(n) {
+    return t("grind.option", { name: n.name, rank: roman(n.rank), br: n.br });
+  }
+
   function buildTargetSelect() {
     const nodes = [...NODE.values()].sort(
-      (a, b) => a.rank - b.rank || brNum(a) - brNum(b) || a.name.localeCompare(b.name, "de")
+      (a, b) => a.rank - b.rank || brNum(a) - brNum(b) || collator().compare(a.name, b.name)
     );
     const sel = $("#target");
+    const previous = sel.value;
     sel.innerHTML = "";
     for (const n of nodes) {
       const opt = document.createElement("option");
       opt.value = n.id;
-      opt.textContent = `${n.name} · Rang ${roman(n.rank)} · BR ${n.br}`;
+      opt.textContent = targetOptionText(n);
       sel.appendChild(opt);
     }
-    sel.value = NODE.has(DATA.targetDefault) ? DATA.targetDefault : nodes[nodes.length - 1].id;
+    const fallback = NODE.has(DATA.targetDefault) ? DATA.targetDefault : nodes[nodes.length - 1].id;
+    sel.value = NODE.has(previous) ? previous : fallback;
   }
 
   function render() {
@@ -240,11 +251,12 @@
     const crew = $("#crew").checked;
     const res = solve(targetId, includeRank1, objective);
     if (!res) {
-      $("#sumRp").textContent = "–";
-      $("#sumSl").textContent = "–";
-      $("#sumCount").textContent = "–";
-      $("#sumGates").textContent = "–";
-      $("#plan").innerHTML = `<p class="muted">Für dieses Ziel wurde kein gültiger Plan gefunden.</p>`;
+      $("#sumRp").textContent = t("misc.dash");
+      $("#sumSl").textContent = t("misc.dash");
+      $("#sumCount").textContent = t("misc.dash");
+      $("#sumGates").textContent = t("misc.dash");
+      $("#plan").innerHTML = `<p class="muted">${t("grind.noPlan")}</p>`;
+      $("#targetInfo").textContent = "";
       return;
     }
 
@@ -253,16 +265,24 @@
     const target = res.target.node;
 
     $("#sumRp").textContent = fmt(res.total.rp);
-    $("#sumRpNote").textContent = objective === "rp" ? "minimale RP" : "SL-optimiert";
+    $("#sumRpNote").textContent = objective === "rp" ? t("grind.note.minRp") : t("grind.note.sl");
     $("#sumSl").textContent = fmt(totalSl);
     $("#sumSlNote").textContent = crew
-      ? `Kauf-SL + Crew (${fmt(res.total.train)})`
-      : "Kauf-SL (Crew nicht enthalten)";
-    $("#sumCount").textContent = res.selected.size;
-    $("#sumCountNote").textContent = `${res.targetPath.size} Zielpfad · ${res.selected.size - res.targetPath.size} Gate-Fahrzeuge`;
-    $("#sumGates").textContent = `${gateMet}/${res.gateRanks.length}`;
-    $("#sumGatesNote").textContent = gateMet === res.gateRanks.length ? "alle erfüllt" : "nicht erfüllt";
-    $("#targetInfo").textContent = `Ziel: ${target.name} · Rang ${roman(target.rank)} · BR ${target.br}`;
+      ? t("grind.note.crew", { crew: fmt(res.total.train) })
+      : t("grind.note.noCrew");
+    $("#sumCount").textContent = fmt(res.selected.size);
+    $("#sumCountNote").textContent = t("grind.note.count", {
+      path: fmt(res.targetPath.size),
+      gates: fmt(res.selected.size - res.targetPath.size),
+    });
+    $("#sumGates").textContent = `${fmt(gateMet)}/${fmt(res.gateRanks.length)}`;
+    $("#sumGatesNote").textContent =
+      gateMet === res.gateRanks.length ? t("grind.note.allMet") : t("grind.note.notMet");
+    $("#targetInfo").textContent = t("grind.targetInfo", {
+      name: target.name,
+      rank: roman(target.rank),
+      br: target.br,
+    });
 
     renderRankTable(res, targetId);
     renderPlan(res, targetId);
@@ -278,12 +298,12 @@
       if (data.count === 0 && req === 0 && !isTargetRank) continue;
       const status = req > 0 ? (data.count >= req ? "rank-ok" : "rank-missing") : "";
       const names = data.names.length
-        ? `${isTargetRank ? `<span class="tag2 target">Ziel</span> ` : ""}${data.names.map(escapeHTML).join(", ")}`
-        : "—";
+        ? `${isTargetRank ? `<span class="tag2 target">${t("grind.tagTarget")}</span> ` : ""}${data.names.map(escapeHTML).join(", ")}`
+        : t("misc.dash");
       rows.push(`<tr>
         <td class="rank-name ${status}">${roman(r)}</td>
-        <td class="num">${req > 0 ? req : "–"}</td>
-        <td class="num ${status}">${data.count}</td>
+        <td class="num">${req > 0 ? fmt(req) : t("misc.dash")}</td>
+        <td class="num ${status}">${fmt(data.count)}</td>
         <td class="num">${fmt(data.rp)}</td>
         <td class="num">${fmt(data.sl)}</td>
         <td class="rank-names">${names}</td>
@@ -291,7 +311,7 @@
     }
     $("#rankRows").innerHTML = rows.join("");
     $("#rankFoot").innerHTML = `<tr>
-      <td>Gesamt</td><td class="num">–</td><td class="num">${res.selected.size}</td>
+      <td>${t("grind.total")}</td><td class="num">${t("misc.dash")}</td><td class="num">${fmt(res.selected.size)}</td>
       <td class="num">${fmt(res.total.rp)}</td><td class="num">${fmt(res.total.sl)}</td>
       <td class="rank-names">${fmt(res.total.rp)} RP / ${fmt(res.total.sl)} SL</td>
     </tr>`;
@@ -316,38 +336,52 @@
       const rows = ordered.map((n) => {
         const id = n.id;
         const tags = [];
-        if (id === targetId) tags.push(`<span class="tag2 target">Ziel</span>`);
-        if (res.targetPath.has(id) && id !== targetId) tags.push(`<span class="tag2 path">Zielpfad</span>`);
-        if (!res.targetPath.has(id)) tags.push(`<span class="tag2 gate">Rank-Gate</span>`);
-        if (n._optional) tags.push(`<span class="tag2 opt">Optional</span>`);
+        if (id === targetId) tags.push(`<span class="tag2 target">${t("grind.tagTarget")}</span>`);
+        if (res.targetPath.has(id) && id !== targetId) tags.push(`<span class="tag2 path">${t("grind.tagPath")}</span>`);
+        if (!res.targetPath.has(id)) tags.push(`<span class="tag2 gate">${t("grind.tagGate")}</span>`);
+        if (n._optional) tags.push(`<span class="tag2 opt">${t("grind.tagOptional")}</span>`);
         return `<div class="veh">
-          <div class="veh-name"><b>${escapeHTML(n.name)}</b><span class="veh-sub">Rang ${roman(n.rank)} · BR ${n.br}</span></div>
+          <div class="veh-name"><b>${escapeHTML(n.name)}</b><span class="veh-sub">${t("node.rank", { rank: roman(n.rank) })} · BR ${n.br}</span></div>
           <div class="cost">${fmt(n.rp)}<small>RP</small></div>
           <div class="cost">${fmt(n.sl)}<small>SL</small></div>
           <div class="tags">${tags.join("")}</div>
         </div>`;
       }).join("");
       parts.push(`<div class="plan-line">
-        <div class="plan-line-head"><span><b>Linie ${seg.line + 1}</b> · ${escapeHTML(first.name)} → ${escapeHTML(last.name)}</span><span>${ordered.length} Fahrzeuge · ${fmt(opt.rp)} RP · ${fmt(opt.sl)} SL</span></div>
+        <div class="plan-line-head"><span><b>${t("grind.line", { n: fmt(seg.line + 1) })}</b> · ${escapeHTML(first.name)} → ${escapeHTML(last.name)}</span><span>${t("grind.lineSum", {
+          count: fmt(ordered.length),
+          rp: fmt(opt.rp),
+          sl: fmt(opt.sl),
+        })}</span></div>
         <div class="plan-line-body">${rows}</div>
       </div>`);
     }
-    $("#plan").innerHTML = parts.join("") || `<p class="muted">Kein Plan.</p>`;
+    $("#plan").innerHTML = parts.join("") || `<p class="muted">${t("grind.plan.none")}</p>`;
   }
 
   function renderNotes(res, target, totalSl) {
     const gateText = res.req
-      .map((n, i) => (n > 0 ? `${roman(i + 1)}→${roman(i + 2)}: ${n}` : null))
+      .map((n, i) => (n > 0 ? `${roman(i + 1)}→${roman(i + 2)}: ${fmt(n)}` : null))
       .filter(Boolean)
       .join(" · ");
-    $("#gateList").textContent = gateText || "Keine Rank-Gates für dieses Ziel.";
+    $("#gateList").textContent = gateText || t("grind.gates.none");
     $("#compare").innerHTML =
-      `Ganzer Baum: <b>${fmt(DATA.fullTree.rp)} RP</b> / <b>${fmt(DATA.fullTree.sl)} SL</b> (${DATA.fullTree.count} Fahrzeuge).<br>` +
-      `Nur Zielpfad: <b>${fmt(sumPath(res, "rp"))} RP</b> / <b>${fmt(sumPath(res, "sl"))} SL</b> (${res.targetPath.size} Fahrzeuge) – reicht nicht für die Gates.<br>` +
-      `Dieser Plan: <b>${fmt(res.total.rp)} RP</b> / <b>${fmt(totalSl)} SL</b> (${res.selected.size} Fahrzeuge).`;
-    $("#source").textContent =
-      `Datamine ${DATA.dataDate} (shop/wpcost/rank) · Fahrzeugnamen/BR: Name-Cache. ` +
-      `Rank-Gates zählen gekaufte Fahrzeuge; Premium/Event/Squadron und Modifikationen sind nicht enthalten.`;
+      t("grind.compare.full", {
+        rp: fmt(DATA.fullTree.rp),
+        sl: fmt(DATA.fullTree.sl),
+        count: fmt(DATA.fullTree.count),
+      }) +
+      t("grind.compare.path", {
+        rp: fmt(sumPath(res, "rp")),
+        sl: fmt(sumPath(res, "sl")),
+        count: fmt(res.targetPath.size),
+      }) +
+      t("grind.compare.plan", {
+        rp: fmt(res.total.rp),
+        sl: fmt(totalSl),
+        count: fmt(res.selected.size),
+      });
+    $("#source").textContent = t("grind.source.text", { date: DATA.dataDate });
   }
 
   function sumPath(res, key) {
@@ -395,6 +429,10 @@
     buildTargetSelect();
     bind();
     render();
+    I18N.onChange(() => {
+      buildTargetSelect();
+      render();
+    });
   }
 
   boot();

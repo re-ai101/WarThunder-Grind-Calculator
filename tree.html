@@ -1,12 +1,16 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='M24 3 45 14v20L24 45 3 34V14Z' fill='none' stroke='%23dcb05e' stroke-width='2.2'/%3E%3Cpath d='M24 12v24M14 19l10 5 10-5' fill='none' stroke='%23dcb05e' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E">
-<title>Forschungsbaum — Alle Nationen | War Thunder</title>
-<link rel="stylesheet" href="style.css">
-<link rel="stylesheet" href="tree.css">
+<title data-i18n="meta.tree.titleFallback">Research Tree — All Nations | War Thunder</title>
+<link rel="stylesheet" href="style.css?v=2026-12-10b">
+<link rel="stylesheet" href="tree.css?v=2026-12-10b">
+<script src="i18n.js?v=2026-12-10b"></script>
+<script src="grind-data.js?v=2026-12-10"></script>
+<script src="tree-core.js?v=2026-12-10b"></script>
+<script src="boot-i18n.js?v=2026-12-10b"></script>
 </head>
 <body>
 <header class="top">
@@ -16,163 +20,167 @@
         <svg viewBox="0 0 48 48" width="34" height="34"><path d="M24 3 45 14v20L24 45 3 34V14Z" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M24 12v24M14 19l10 5 10-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
       </div>
       <div>
-        <h1>Forschungsbaum</h1>
-        <p id="pageSubtitle">Schweden · Aviation · Besitz, Forschung &amp; Zielplan</p>
+        <h1 data-i18n="meta.header.title">Research Tree</h1>
+        <p id="pageSubtitle" data-i18n="brand.groundTagline">Ground (Army) · ownership, research &amp; target plan</p>
       </div>
     </div>
     <div class="top-actions">
-      <label class="profile-field" title="Aktives Profil">
-        <span>Profil</span>
-        <select id="profileSelect" aria-label="Aktives Profil"></select>
+      <div class="lang-switch" role="group" data-i18n-aria-label="lang.switch" aria-label="Switch language">
+        <button type="button" data-lang-set="de" data-lang-label="lang.de" title="Deutsch" aria-pressed="false">DE</button>
+        <button type="button" data-lang-set="en" data-lang-label="lang.en" title="English" aria-pressed="false">EN</button>
+      </div>
+      <label class="profile-field" title="Active profile" data-i18n-title="tree.profile.select">
+        <span data-i18n="tree.profile.label">Profile</span>
+        <select id="profileSelect" aria-label="Active profile" data-i18n-aria-label="tree.profile.select"></select>
       </label>
-      <button class="btn ghost profile-manage" id="profileManage" type="button" title="Profile anlegen, umbenennen, löschen, importieren und exportieren">Profile…</button>
-      <span class="data-badge" id="updateBadge" data-status="unknown" title="Datenstand und letztes automatisches Update">
-        <i class="data-dot" aria-hidden="true"></i><span>Stand <b id="dataDateTop">–</b> · <span id="updateBadgeText">Update –</span></span>
+      <button class="btn ghost profile-manage" id="profileManage" type="button" title="Create, rename, delete, import and export profiles" data-i18n-title="tree.profile.manageTitle" data-i18n="tree.profile.manage">Profiles…</button>
+      <span class="data-badge" id="updateBadge" data-status="unknown" title="Data date and last automatic update" data-i18n-title="tree.update.badgeTitle">
+        <i class="data-dot" aria-hidden="true"></i><span data-i18n-html="tree.update.badge">Data <b id="dataDateTop">–</b> · <span id="updateBadgeText">Update –</span></span>
       </span>
-      <span class="store-badge" id="storeBadge" data-mode="local" title="Fortschritt bleibt in diesem Browser; regelmäßig exportieren." role="status">
-        <i class="store-dot" aria-hidden="true"></i><span id="storeBadgeText">Lokal gespeichert</span>
+      <span class="store-badge" id="storeBadge" data-mode="local" title="Progress stays in this browser; export regularly." data-i18n-title="tree.store.title" role="status">
+        <i class="store-dot" aria-hidden="true"></i><span id="storeBadgeText" data-i18n="tree.store.text">Saved locally</span>
       </span>
-      <a class="btn" href="index.html">Startseite</a>
-      <a class="btn" href="grind.html">Grind-Rechner</a>
+      <a class="btn" href="index.html" data-i18n="nav.home">Home</a>
+      <a class="btn" href="grind.html" data-i18n="nav.grind">Grind Calculator</a>
     </div>
   </div>
 </header>
 
 <main class="wrap tree-main">
-  <div class="local-hint" id="localHint" role="note">
+  <div class="local-hint" id="localHint" role="note" data-i18n-html="tree.hint">
     <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-    <span>Fortschritt bleibt in diesem Browser; regelmäßig exportieren. Backup über <b>Profile… → Aktives Profil exportieren</b> oder <b>Alle Profile exportieren</b>.</span>
+    <span>Progress stays in this browser; export regularly. Back up via <b>Profiles… → Export active profile</b> or <b>Export all profiles</b>.</span>
   </div>
 
-  <section class="panel tree-toolbar" aria-label="Baum-Steuerung">
-    <div class="nation-tabs" id="nationTabs" role="tablist" aria-label="Nation"></div>
+  <section class="panel tree-toolbar" aria-label="Tree controls" data-i18n-aria-label="tree.toolbar.aria">
+    <div class="nation-tabs" id="nationTabs" role="tablist" aria-label="Nation" data-i18n-aria-label="tree.nation.aria"></div>
 
     <div class="tree-toolbar-row">
       <label class="search tree-search">
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m16 16 5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-        <input id="search" type="search" placeholder="Suchen: Name, BR, Rang …" autocomplete="off">
+        <input id="search" type="search" placeholder="Search: name, BR, rank …" data-i18n-placeholder="tree.search.placeholder" aria-label="Search the tree" data-i18n-aria-label="tree.search.aria" autocomplete="off">
       </label>
-      <label class="field tree-target-field">Ziel hinzufügen
-        <select id="targetSelect" aria-label="Ziel hinzufügen"></select>
+      <label class="field tree-target-field"><span data-i18n="tree.targetAdd">Add target</span>
+        <select id="targetSelect" aria-label="Add target" data-i18n-aria-label="tree.targetAdd"></select>
       </label>
-      <div class="field tree-objective-field">Optimierung
-        <div class="segmented" id="objective" role="group" aria-label="Optimierung">
-          <button type="button" data-obj="rp" class="active" aria-pressed="true">Min. RP</button>
-          <button type="button" data-obj="sl" aria-pressed="false">Min. SL</button>
+      <div class="field tree-objective-field"><span data-i18n="tree.objective">Optimise</span>
+        <div class="segmented" id="objective" role="group" aria-label="Optimise" data-i18n-aria-label="tree.objective">
+          <button type="button" data-obj="rp" class="active" aria-pressed="true" data-i18n="tree.objective.rp">Min. RP</button>
+          <button type="button" data-obj="sl" aria-pressed="false" data-i18n="tree.objective.sl">Min. SL</button>
         </div>
       </div>
-      <div class="field tree-filter-field">Anzeige
-        <div class="kind-filter" id="kindFilter" role="group" aria-label="Premium, Event und Staffel anzeigen"></div>
+      <div class="field tree-filter-field"><span data-i18n="tree.kindFilter">Show</span>
+        <div class="kind-filter" id="kindFilter" role="group" aria-label="Show premium, event and squadron vehicles" data-i18n-aria-label="tree.kindFilter.aria"></div>
       </div>
       <label class="checkfield tree-crew">
         <input type="checkbox" id="crew">
-        <span>Crew-Training</span>
+        <span data-i18n="tree.crew">Crew training</span>
       </label>
-      <button class="btn" id="share" type="button">Link kopieren</button>
-      <button class="btn ghost" id="reset" type="button">Reset</button>
+      <button class="btn" id="share" type="button" data-i18n="tree.share">Copy link</button>
+      <button class="btn ghost" id="reset" type="button" data-i18n="tree.reset">Reset</button>
     </div>
   </section>
 
   <div class="tree-layout">
-    <aside class="panel tree-sidebar" aria-label="Typen und Legende">
+    <aside class="panel tree-sidebar" aria-label="Types and legend" data-i18n-aria-label="tree.sidebar.aria">
       <div class="sidebar-block">
-        <div class="sidebar-title">Typ</div>
+        <div class="sidebar-title" data-i18n="tree.sidebar.type">Type</div>
         <div id="typeButtons"></div>
-        <button class="type" type="button" disabled title="Noch nicht im Scope">Helicopters</button>
-        <button class="type" type="button" disabled title="Noch nicht im Scope">Naval</button>
+        <button class="type" type="button" disabled title="Not in scope yet" data-i18n-title="tree.sidebar.scopeTitle" data-i18n="tree.sidebar.heli">Helicopters</button>
+        <button class="type" type="button" disabled title="Not in scope yet" data-i18n-title="tree.sidebar.scopeTitle" data-i18n="tree.sidebar.naval">Naval</button>
       </div>
       <div class="sidebar-block">
-        <div class="sidebar-title">Legende</div>
+        <div class="sidebar-title" data-i18n="tree.sidebar.legend">Legend</div>
         <div class="legend">
-          <span><i class="sw open"></i>offen</span>
-          <span><i class="sw researched"></i>erforscht</span>
-          <span><i class="sw bought"></i>gekauft</span>
-          <span><i class="sw target"></i>Ziel</span>
-          <span><i class="sw kind-premium"></i>Premium</span>
-          <span><i class="sw kind-event"></i>Event</span>
-          <span><i class="sw kind-squadron"></i>Staffel</span>
+          <span><i class="sw open"></i><span data-i18n="legend.open">open</span></span>
+          <span><i class="sw researched"></i><span data-i18n="legend.researched">researched</span></span>
+          <span><i class="sw bought"></i><span data-i18n="legend.bought">purchased</span></span>
+          <span><i class="sw target"></i><span data-i18n="legend.target">target</span></span>
+          <span><i class="sw kind-premium"></i><span data-i18n="legend.premium">Premium</span></span>
+          <span><i class="sw kind-event"></i><span data-i18n="legend.event">Event</span></span>
+          <span><i class="sw kind-squadron"></i><span data-i18n="legend.squadron">Squadron</span></span>
         </div>
       </div>
       <div class="sidebar-block">
-        <div class="sidebar-title">Plan</div>
+        <div class="sidebar-title" data-i18n="tree.sidebar.plan">Plan</div>
         <div class="legend">
-          <span><i class="sw plan-target"></i>Ziel</span>
-          <span><i class="sw plan-path"></i>Zielpfad</span>
-          <span><i class="sw plan-gate"></i>Rank-Gate</span>
+          <span><i class="sw plan-target"></i><span data-i18n="legend.planTarget">Target</span></span>
+          <span><i class="sw plan-path"></i><span data-i18n="legend.planPath">Target path</span></span>
+          <span><i class="sw plan-gate"></i><span data-i18n="legend.planGate">Rank gate</span></span>
         </div>
       </div>
       <div class="sidebar-block log-block">
-        <div class="sidebar-title">Aktivität</div>
+        <div class="sidebar-title" data-i18n="tree.sidebar.activity">Activity</div>
         <div class="log-list" id="logList"></div>
       </div>
     </aside>
 
-    <section class="panel tree-board" aria-label="Forschungsbaum">
+    <section class="panel tree-board" aria-label="Research tree" data-i18n-aria-label="tree.board.aria">
       <div class="tree-board-head">
         <div>
-          <h2 id="boardTitle">Forschungsbaum · Schweden · Aviation</h2>
-          <p class="muted" id="treeBoardMeta">56 researchable Fahrzeuge · Ränge I–IX · 4 Linien</p>
+          <h2 id="boardTitle">Research Tree · Sweden · Aviation</h2>
+          <p class="muted" id="treeBoardMeta">56 researchable vehicles · ranks I–IX · 4 lines</p>
         </div>
         <div class="target-bar" id="targetBar"></div>
       </div>
       <div class="tree-scroll">
         <div class="tree-grid" id="treeGrid"></div>
       </div>
-      <div class="extras-panel" id="extrasPanel" aria-label="Premium-, Event- und Staffelfahrzeuge" hidden></div>
+      <div class="extras-panel" id="extrasPanel" aria-label="Premium, event and squadron vehicles" data-i18n-aria-label="tree.extras.aria" hidden></div>
       <div class="tree-board-foot">
-        <span class="muted">Klick: offen → erforscht → gekauft · Rechtsklick oder Pin: Ziel hinzufügen/entfernen · Plan: Gold Ziel, Blau Pfad, Orange Gate · Premium/Event/Staffel: ohne RP, Vorstufe und Gate</span>
+        <span class="muted" data-i18n="tree.board.foot">Click: open → researched → purchased · right-click or pin: add/remove target · plan: gold target, blue path, orange gate · premium/event/squadron: no RP, prerequisite or gate</span>
         <span class="muted" id="searchCount"></span>
       </div>
     </section>
   </div>
 
-  <section class="tree-summary" aria-live="polite" aria-label="Zusammenfassung">
-    <div class="tcard"><span>Rest-RP</span><b id="sumRp">–</b><small id="sumRpNote"></small></div>
-    <div class="tcard"><span>Rest-SL</span><b id="sumSl">–</b><small id="sumSlNote"></small></div>
-    <div class="tcard"><span>Fahrzeuge</span><b id="sumCount">–</b><small id="sumCountNote"></small></div>
-    <div class="tcard"><span>Besitz</span><b id="sumOwned">–</b><small id="sumOwnedNote"></small></div>
-    <div class="tcard target-card"><span>Ziele</span><b id="sumTarget">–</b><small id="sumTargetNote"></small></div>
-    <div class="tcard"><span>Rank-Gates</span><b id="sumGates">–</b><small id="sumGatesNote"></small></div>
+  <section class="tree-summary" aria-live="polite" aria-label="Summary" data-i18n-aria-label="summary.aria">
+    <div class="tcard"><span data-i18n="summary.rp">RP left</span><b id="sumRp">–</b><small id="sumRpNote"></small></div>
+    <div class="tcard"><span data-i18n="summary.sl">SL left</span><b id="sumSl">–</b><small id="sumSlNote"></small></div>
+    <div class="tcard"><span data-i18n="summary.count">Vehicles</span><b id="sumCount">–</b><small id="sumCountNote"></small></div>
+    <div class="tcard"><span data-i18n="summary.owned">Owned</span><b id="sumOwned">–</b><small id="sumOwnedNote"></small></div>
+    <div class="tcard target-card"><span data-i18n="summary.targets">Targets</span><b id="sumTarget">–</b><small id="sumTargetNote"></small></div>
+    <div class="tcard"><span data-i18n="summary.gates">Rank gates</span><b id="sumGates">–</b><small id="sumGatesNote"></small></div>
     <div class="tree-spent-line">
-      <span class="spent-label">Ausgegeben: <b id="spentRp">0</b> RP / <b id="spentSl">0</b> SL</span>
+      <span class="spent-label" id="spentLabel"></span>
       <span class="spent-note" id="spentNote"></span>
-      <button class="btn ghost spent-open" id="spentOpen" type="button">Ausgaben</button>
+      <button class="btn ghost spent-open" id="spentOpen" type="button" data-i18n="spent.open">Spending</button>
     </div>
   </section>
 
-  <section class="panel tree-estimate" aria-label="Spiele-Schätzung">
+  <section class="panel tree-estimate" aria-label="Match estimate" data-i18n-aria-label="estimate.aria">
     <div class="estimate-copy">
-      <h2>Spiele-Schätzung</h2>
-      <p class="muted">Ø pro Spiel – leer oder 0 lassen, wenn unbekannt.</p>
+      <h2 data-i18n="estimate.title">Match estimate</h2>
+      <p class="muted" data-i18n="estimate.hint">Average per match – leave empty or 0 if unknown.</p>
     </div>
     <div class="estimate-fields">
-      <label class="field estimate-field">Ø RP pro Spiel
-        <input id="avgRp" type="number" inputmode="numeric" min="0" step="1" placeholder="z. B. 12000" autocomplete="off">
+      <label class="field estimate-field"><span data-i18n="estimate.avgRp">Avg. RP per match</span>
+        <input id="avgRp" type="number" inputmode="numeric" min="0" step="1" placeholder="e.g. 12000" data-i18n-placeholder="estimate.placeholderRp" autocomplete="off">
       </label>
-      <label class="field estimate-field">Ø SL pro Spiel
-        <input id="avgSl" type="number" inputmode="numeric" min="0" step="1" placeholder="z. B. 40000" autocomplete="off">
+      <label class="field estimate-field"><span data-i18n="estimate.avgSl">Avg. SL per match</span>
+        <input id="avgSl" type="number" inputmode="numeric" min="0" step="1" placeholder="e.g. 40000" data-i18n-placeholder="estimate.placeholderSl" autocomplete="off">
       </label>
     </div>
     <div class="estimate-result" id="estimateResult" aria-live="polite">
-      <b id="estimateGames">–</b>
-      <span id="estimateNote">Ø RP/SL pro Spiel eingeben</span>
-      <small id="estimateDetail">Beide Ressourcen werden pro Spiel gleichzeitig verdient.</small>
+      <b id="estimateGames">–</b> <b id="estimateGamesUnit">matches</b>
+      <span id="estimateNote" data-i18n="estimate.needInput">Enter avg. RP/SL per match</span>
+      <small id="estimateDetail" data-i18n="estimate.detailIdle">Both resources are earned at the same time per match.</small>
     </div>
   </section>
 
   <div class="tree-bottom">
-    <section class="panel tree-gates" aria-label="Rank-Gates">
+    <section class="panel tree-gates" aria-label="Rank gates" data-i18n-aria-label="gates.aria">
       <div class="section-head">
-        <h2>Rank-Gates</h2>
+        <h2 data-i18n="gates.title">Rank gates</h2>
         <span class="muted" id="gateInfo"></span>
       </div>
       <div class="gate-grid" id="gateGrid"></div>
-      <p class="gate-note muted">Gates zählen nur <b>gekaufte researchable</b> Fahrzeuge. Erforschte Fahrzeuge kosten 0 RP, aber der Kauf-SL bleibt und sie zählen erst nach dem Kauf. Premium-, Event- und Staffelfahrzeuge haben keine RP-Kosten und erfüllen kein Rank-Gate; die Gate-Kacheln nennen den Besitz zusätzlich, wenn er das Gate schon deckt.</p>
+      <p class="gate-note muted" data-i18n-html="gates.note">Gates count only <b>purchased researchable</b> vehicles. Researched vehicles cost 0 RP, but the purchase SL remain and they only count after purchase. Premium, event and squadron vehicles have no RP cost and meet no rank gate; the gate tiles also mention ownership when it already covers the gate.</p>
     </section>
 
-    <section class="panel tree-plan-panel" aria-label="Forschungsplan">
+    <section class="panel tree-plan-panel" aria-label="Research plan" data-i18n-aria-label="plan.aria">
       <div class="section-head">
-        <h2>Forschungsplan</h2>
+        <h2 data-i18n="plan.title">Research plan</h2>
         <span class="muted" id="planInfo"></span>
       </div>
       <div id="plan" class="plan"></div>
@@ -180,33 +188,33 @@
   </div>
 
   <section class="panel tree-notes">
-    <div class="section-head"><h2>Verhalten &amp; Hinweise</h2><span class="muted">Alle Nationen · Datenstand <span id="dataDate">–</span> · <span id="updateStatus">Letztes Update: –</span></span></div>
+    <div class="section-head"><h2 data-i18n="notes.title">Behaviour &amp; notes</h2><span class="muted" data-i18n-html="notes.meta">All nations · data date <span id="dataDate">–</span> · <span id="updateStatus">Last update: –</span></span></div>
     <div class="notes-grid">
       <div>
-        <h3>Status</h3>
-        <p class="muted">Klick auf eine Karte wechselt <b>offen → erforscht → gekauft → offen</b>. Ein Ziel fügst du per Pin-Button, Rechtsklick oder Auswahl hinzu; erneutes Auslösen entfernt es. Mehrere Ziele pro Baum sind erlaubt und erscheinen als goldene Karten und Queue-Chips mit Entfernen-Button.</p>
-        <p class="muted"><b>Premium, Event, Staffel:</b> Dieselben Klicks gelten auch für die gestrichelten Karten; es gibt aber keine Vorgänger, die automatisch markiert werden. Der Abschnitt „Anzeige“ filtert, welche Extras im Baum und im Panel erscheinen („Alle“ zeigt alles).</p>
-        <p class="muted"><b>Vorgänger-Normalisierung:</b> Wird ein Knoten erforscht oder gekauft, markiert der Rechner automatisch alle Vorgänger (Hauptkette und optionaler Elternknoten) mindestens im selben Status. Ein Toast und das Aktivitätslog nennen die ergänzten Knoten.</p>
-        <p class="muted"><b>Zurücknehmen:</b> Wird ein Knoten auf offen gesetzt, entfernt der Rechner ihn und alle transitiv abhängigen Knoten (spätere Hauptknoten und deren optionale Kinder), damit kein ungültiger Zustand bleibt. Toast/Log melden die Anzahl; der Zielpfad wird danach neu berechnet. Vorgänger bleiben dabei erhalten.</p>
-        <p class="muted">Ein Segmentanfang hat keine Voraussetzung. Folder-Gruppen erscheinen als optionale Kinder; Reserve-Fahrzeuge sind kostenlos und als <b>Reserve</b> markiert. Premium-, Event- und Staffelfahrzeuge stehen als gestrichelte <b>Extras</b> daneben: ohne Vorstufe, ohne RP, ohne Gate.</p>
+        <h3 data-i18n="notes.status.title">Status</h3>
+        <p class="muted" data-i18n-html="notes.status.p1">Clicking a card cycles <b>open → researched → purchased → open</b>. Add a target with the pin button, right-click or the selector; trigger it again to remove it. Several targets per tree are allowed and appear as gold cards and queue chips with a remove button.</p>
+        <p class="muted" data-i18n-html="notes.status.p2"><b>Premium, event, squadron:</b> The same clicks apply to the dashed cards; they have no prerequisites that are marked automatically. The “Show” section filters which extras appear in the tree and in the panel (“All” shows everything).</p>
+        <p class="muted" data-i18n-html="notes.status.p3"><b>Prerequisite normalisation:</b> When a node is researched or purchased, the planner automatically marks all prerequisites (main chain and optional parent node) at least in the same status. A toast and the activity log report the added nodes.</p>
+        <p class="muted" data-i18n-html="notes.status.p4"><b>Undo:</b> When a node is set back to open, the planner removes it and all transitively dependent nodes (later main nodes and their optional children) so no invalid state remains. Toast/log report the count; the target path is then recomputed. Prerequisites are kept.</p>
+        <p class="muted" data-i18n-html="notes.status.p5">A segment start has no prerequisite. Folder groups appear as optional children; reserve vehicles are free and marked <b>Reserve</b>. Premium, event and squadron vehicles sit next to the tree as dashed <b>extras</b>: no prerequisite, no RP, no gate.</p>
       </div>
       <div>
-        <h3>Kosten &amp; Gates</h3>
-        <p class="muted"><b>Gekauft</b> = 0 RP / 0 SL und zählt für Rank-Gates. <b>Erforscht</b> = 0 RP, Kauf-SL bleibt offen, zählt noch nicht für Gates. <b>Offen</b> = RP + SL.</p>
-        <p class="muted"><b>Plan im Baum:</b> Ziele gold (auch mehrere), Zielpfad blau, Rank-Gate orange. Die Restzeile nennt RP/SL bzw. „Besitz“; bei genau einem Ziel zeigt die Zielkarte zusätzlich den Gesamtrest des Plans. Die Summary nennt den kombinierten Rest aller Ziele, Fahrzeugzahl, Gates und den Status je Ziel. Die Reihenfolge zeigt ausschließlich die Planliste.</p>
-        <p class="muted">Ein gekauftes Fahrzeug setzt den Kauf aller Vorgänger voraus; die SL-Summe enthält daher alle Vorfahren. Der Optimierer füllt die Gates (<span id="gateNoteValues">6/6/6/3/5/4/5/3</span>) mit den günstigsten Fahrzeugen und plant die Zielpfade. Bei mehreren Zielen werden die optimalen Einzelpläne vereinigt, jeder Knoten zählt einmal. Min. RP und Min. SL sind umschaltbar; Crew-Training ist optional.</p>
-        <p class="muted"><b>Premium, Event, Staffel:</b> Diese Fahrzeuge stehen pro Baum als gestrichelte Karten (in ihrer Rang-Zeile, sofern das Datamine Linie/Position kennt) und im Abschnitt <b>Premium · Event · Staffel</b> unter dem Baum. Sie haben <b>keine RP-Kosten, keine Vorstufe und kein Rank-Gate</b>; ein Klick schaltet offen → gekauft → erforscht → offen (nur der eigene Status, keine Vorgänger). Der Abschnitt „Anzeige“ filtert die Anzeige, im Baum bleiben alle researchable Fahrzeuge sichtbar. Als Ziel sind sie <b>direkte Ziele</b>: Der Plan nennt nur den Kauf, der Rest-RP ist 0. Ist der Preis im Datamine vorhanden, steht er als <b>GE</b> an der Karte; Event-, Marktplatz-, Geschenk- und Staffelfahrzeuge zeigen „Preis unbekannt“, weil das Datamine dafür keinen Kaufpreis liefert. Modifikationen sind nicht enthalten. Folder-RP-Rabatte sind in den wpcost-Werten bereits enthalten. Quelle: Datamine <span id="sourceDate">–</span>.</p>
+        <h3 data-i18n="notes.cost.title">Costs &amp; gates</h3>
+        <p class="muted" data-i18n-html="notes.cost.p1"><b>Purchased</b> = 0 RP / 0 SL and counts toward rank gates. <b>Researched</b> = 0 RP, the purchase SL remain open and they do not count toward gates yet. <b>Open</b> = RP + SL.</p>
+        <p class="muted" data-i18n-html="notes.cost.p2"><b>Plan in the tree:</b> targets gold (several as well), target path blue, rank gate orange. The remaining line states RP/SL or “owned”; with exactly one target the target card also shows the total plan remainder. The summary states the combined remainder of all targets, vehicle count, gates and the status per target. The order follows the plan list only.</p>
+        <p class="muted" id="notesCostGates"></p>
+        <p class="muted" data-i18n-html="notes.cost.p4"><b>Premium, event, squadron:</b> These vehicles appear per tree as dashed cards (in their rank row if the datamine knows line/position) and in the <b>Premium · Event · Squadron</b> section below the tree. They have <b>no RP cost, no prerequisite and no rank gate</b>; a click cycles open → purchased → researched → open (own status only, no prerequisites). The “Show” section filters the display; all researchable vehicles stay visible in the tree. As targets they are <b>direct targets</b>: the plan states only the purchase, remaining RP is 0. If the datamine has a price it is shown as <b>GE</b> on the card; event, marketplace, gift and squadron vehicles show “Price unknown”, because the datamine has no purchase price for them. Modifications are not included. Folder RP discounts are already included in the wpcost values. Source: datamine <span id="sourceDate">–</span>.</p>
       </div>
       <div>
-        <h3>Persistenz &amp; Teilen</h3>
-        <p class="muted">Fortschritt, Ziele, Profile und Einstellungen werden ausschließlich im Browser (<b>localStorage</b>) gespeichert. Es gibt keinen Server, kein Login und keine Datenbank; das funktioniert identisch per <code>file://</code> und auf statischem Hosting. Das Badge oben zeigt <b>Lokal gespeichert</b>. Browserdaten löschen, ein anderer Browser oder ein anderes Gerät bedeuten einen leeren Stand – deshalb regelmäßig über <b>Profile…</b> als JSON exportieren.</p>
-        <p class="muted"><b>Ziele pro Baum:</b> Jede Nation und jeder Typ speichert eine eigene Zielliste und Optimierung. Ein Wechsel verliert keine Ziele. <b>Reset</b> leert Status und Zielliste des aktiven Baums. <b>Link kopieren</b> schreibt den aktuellen Zustand inklusive aller Ziellisten in die Adresszeile; alte Links mit einem Ziel bleiben gültig.</p>
-        <p class="muted"><b>Profile:</b> Der Selector oben und <b>Profile…</b> verwalten mehrere lokale Spielstände. Anlegen, Umbenennen, Löschen und Wechseln isolieren Besitz, Forschung, Ziele und Optimierung; das aktive Profil bleibt in localStorage. <b>default</b> bleibt erhalten. Export/Import schreibt bzw. liest JSON des aktiven Profils oder aller Profile; Import legt ein neues Profil an und validiert die Datei, ohne Code auszuführen.</p>
+        <h3 data-i18n="notes.persist.title">Persistence &amp; sharing</h3>
+        <p class="muted" data-i18n-html="notes.persist.p1">Progress, targets, profiles and settings are stored only in the browser (<b>localStorage</b>). There is no server, no login and no database; this works identically via <code>file://</code> and on static hosting. The badge above shows <b>Saved locally</b>. Clearing browser data, another browser or another device means an empty state – so export regularly as JSON via <b>Profiles…</b>.</p>
+        <p class="muted" data-i18n-html="notes.persist.p2"><b>Targets per tree:</b> Each nation and type stores its own target list and optimisation. Switching loses no targets. <b>Reset</b> clears the status and target list of the active tree. <b>Copy link</b> writes the current state including all target lists into the address bar; old links with a single target stay valid.</p>
+        <p class="muted" data-i18n-html="notes.persist.p3"><b>Profiles:</b> The selector above and <b>Profiles…</b> manage several local savegames. Create, rename, delete and switch keep ownership, research, targets and optimisation apart; the active profile stays in localStorage. <b>default</b> is kept. Export/import writes or reads JSON of the active profile or all profiles; import creates a new profile and validates the file without executing code.</p>
       </div>
       <div>
-        <h3>Umfang &amp; Validierung</h3>
-        <p class="muted">20 researchable Bäume: 10 Nationen × Aviation und Ground (Army) mit 1.826 researchable Knoten. Zusätzlich zeigt jeder Baum seine Premium-, Event- und Staffelfahrzeuge (aus denselben Datamine-Shop-Flags); sie zählen nicht zu den researchable Invarianten. Helikopter, Marine und Cross-Links folgen später.</p>
-        <p class="muted">Tests: <code>node tools/test-tree.js</code> prüft den eingefrorenen 55-Knoten-Snapshot (JAS39E = 3.641.000 RP / 10.836.200 SL / 39 Fahrzeuge / 8/8 Gates), die Live-Invarianten der aktuellen <code>grind-data.js</code> (1.826 researchable, Extras separat), Stichproben für alle 20 Bäume, die Plan-Kartenrollen und Restkosten, die Neuberechnung nach Abweichungen, Off-Plan- und Direktziel-Markierungen, Multi-Ziel-Union und alte/neue Share-Links. <code>python3 tools/test_update_data.py</code> deckt Updater und Premium-/Event-/Staffel-Klassifizierung ab. Server-Tests entfallen, weil die öffentliche Seite ohne Server läuft.</p>
+        <h3 data-i18n="notes.scope.title">Scope &amp; validation</h3>
+        <p class="muted" id="notesScope"></p>
+        <p class="muted" id="notesTests"></p>
       </div>
     </div>
   </section>
@@ -215,22 +223,22 @@
 <dialog class="spent-modal" id="spentModal" aria-labelledby="spentTitle">
   <div class="spent-modal-head">
     <div>
-      <h2 id="spentTitle">Ausgaben</h2>
-      <p class="spent-note">RP = erforscht + gekauft; SL = gekauft; ohne Crew/Mods; keine Teil-Forschung; Listenpreise. Extras (Premium/Event/Staffel) haben kein RP/SL – Spalte <b>Extras</b> zählt sie und die bekannten GE-Preise.</p>
+      <h2 id="spentTitle" data-i18n="spent.title">Spending</h2>
+      <p class="spent-note" data-i18n-html="spent.intro">RP = researched + purchased; SL = purchased; without crew/mods; no partial research; list prices. Extras (premium/event/squadron) have no RP/SL – the <b>Extras</b> column counts them and their known GE prices.</p>
     </div>
-    <button class="spent-close" id="spentClose" type="button" aria-label="Ausgaben schließen">×</button>
+    <button class="spent-close" id="spentClose" type="button" aria-label="Close spending" data-i18n-aria-label="spent.close">×</button>
   </div>
   <div class="spent-table-wrap">
     <table class="spent-table">
       <thead>
         <tr>
-          <th scope="col">Nation</th>
-          <th scope="col">Typ</th>
-          <th scope="col" class="num">Besitz</th>
-          <th scope="col" class="num">Erforscht</th>
-          <th scope="col" class="num">Extras (GE)</th>
-          <th scope="col" class="num">RP ausgegeben</th>
-          <th scope="col" class="num">SL ausgegeben</th>
+          <th scope="col" data-i18n="spent.colNation">Nation</th>
+          <th scope="col" data-i18n="spent.colType">Type</th>
+          <th scope="col" class="num" data-i18n="spent.colOwned">Owned</th>
+          <th scope="col" class="num" data-i18n="spent.colResearched">Researched</th>
+          <th scope="col" class="num" data-i18n="spent.colExtras">Extras (GE)</th>
+          <th scope="col" class="num" data-i18n="spent.colRp">RP spent</th>
+          <th scope="col" class="num" data-i18n="spent.colSl">SL spent</th>
         </tr>
       </thead>
       <tbody id="spentBody"></tbody>
@@ -239,48 +247,46 @@
   </div>
   <div class="spent-modal-foot">
     <span class="muted" id="spentMeta"></span>
-    <button class="btn" id="spentClose2" type="button">Schließen</button>
+    <button class="btn" id="spentClose2" type="button" data-i18n="spent.closeBtn">Close</button>
   </div>
 </dialog>
 
 <dialog class="profile-modal" id="profileModal" aria-labelledby="profileTitle">
   <div class="profile-modal-head">
     <div>
-      <h2 id="profileTitle">Profile</h2>
-      <p class="profile-note">Jedes Profil speichert Besitz, Forschung, Ziele und Optimierung getrennt. <b>default</b> bleibt erhalten; Import legt ein neues Profil an.</p>
+      <h2 id="profileTitle" data-i18n="profile.title">Profiles</h2>
+      <p class="profile-note" data-i18n-html="profile.intro">Each profile stores ownership, research, targets and optimisation separately. <b>default</b> is kept; import creates a new profile.</p>
     </div>
-    <button class="spent-close" id="profileClose" type="button" aria-label="Profile schließen">×</button>
+    <button class="spent-close" id="profileClose" type="button" aria-label="Close profiles" data-i18n-aria-label="profile.close">×</button>
   </div>
   <div class="profile-modal-body">
     <div class="profile-list" id="profileList" aria-live="polite"></div>
     <div class="profile-form">
-      <label class="field">Profilname
-        <input id="profileNameInput" type="text" maxlength="64" placeholder="z. B. Hauptaccount" autocomplete="off">
+      <label class="field"><span data-i18n="profile.nameLabel">Profile name</span>
+        <input id="profileNameInput" type="text" maxlength="64" placeholder="e.g. main account" data-i18n-placeholder="profile.namePlaceholder" autocomplete="off">
       </label>
       <div class="profile-form-actions">
-        <button class="btn" id="profileCreate" type="button">Profil anlegen</button>
-        <button class="btn ghost" id="profileRename" type="button">Aktives umbenennen</button>
+        <button class="btn" id="profileCreate" type="button" data-i18n="profile.create">Create profile</button>
+        <button class="btn ghost" id="profileRename" type="button" data-i18n="profile.rename">Rename active</button>
       </div>
     </div>
     <div class="profile-transfer">
-      <button class="btn" id="profileExport" type="button">Aktives Profil exportieren</button>
-      <button class="btn ghost" id="profileExportAll" type="button">Alle Profile exportieren</button>
-      <label class="btn ghost file-btn" for="profileImport">Profil importieren
+      <button class="btn" id="profileExport" type="button" data-i18n="profile.export">Export active profile</button>
+      <button class="btn ghost" id="profileExportAll" type="button" data-i18n="profile.exportAll">Export all profiles</button>
+      <label class="btn ghost file-btn" for="profileImport"><span data-i18n="profile.import">Import profile</span>
         <input id="profileImport" type="file" accept="application/json,.json">
       </label>
     </div>
     <p class="profile-message" id="profileMessage" role="status"></p>
   </div>
   <div class="profile-modal-foot">
-    <span class="muted">JSON-Import wird validiert; es wird kein Code ausgeführt. Bei Namenskonflikten wird ein Suffix ergänzt.</span>
-    <button class="btn" id="profileClose2" type="button">Schließen</button>
+    <span class="muted" data-i18n="profile.foot">The JSON import is validated; no code is executed. Name conflicts get a suffix.</span>
+    <button class="btn" id="profileClose2" type="button" data-i18n="profile.closeBtn">Close</button>
   </div>
 </dialog>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="grind-data.js"></script>
-<script src="tree-core.js"></script>
-<script src="tree.js"></script>
+<script src="tree.js?v=2026-12-10b"></script>
 </body>
 </html>

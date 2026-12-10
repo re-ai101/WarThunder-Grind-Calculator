@@ -29,6 +29,7 @@ COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY index.html tree.html grind.html \
      style.css tree.css grind.css \
      tree.js tree-core.js grind.js \
+     i18n.js boot-i18n.js index.js \
      grind-data.js README.md \
      /usr/share/nginx/html/
 

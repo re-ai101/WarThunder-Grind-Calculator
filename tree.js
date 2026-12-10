@@ -1,10 +1,22 @@
-/* tree.js — multi-nation research tree UI (Aviation + Ground/Army). */
+/* tree.js — multi-nation research tree UI (Aviation + Ground/Army).
+ *
+ * All visible copy goes through WT_I18N (i18n.js): t() for strings, n() for
+ * numbers, roman() for ranks. A language switch re-renders every dynamic
+ * block from the unchanged state; canonical IDs, status levels, share links
+ * and profile exports stay language-neutral.
+ */
 (function () {
   "use strict";
 
   const TREES = window.WT_TREES || (window.WT_GRIND ? { sweden: { aviation: window.WT_GRIND } } : null);
-  if (!TREES || !window.WTTreeCore) return;
+  if (!TREES || !window.WTTreeCore || !window.WT_I18N) return;
 
+  const I18N = window.WT_I18N;
+  const t = (key, params) => I18N.t(key, params);
+  const fmt = (value) => I18N.n(value);
+
+  /* Canonical tree keys and vehicle data stay English/IDs. Nation and type
+     labels are display names translated through the dictionaries. */
   const NATIONS = [
     ["usa", "USA"],
     ["germany", "Deutschland"],
@@ -19,10 +31,16 @@
   ];
   const NATION_LABELS = Object.fromEntries(NATIONS);
   const TYPES = [
-    ["aviation", "Aviation"],
-    ["army", "Ground (Army)"],
+    ["aviation", "aviation"],
+    ["army", "army"],
   ];
   const TYPE_LABELS = Object.fromEntries(TYPES);
+  function nationLabel(nation) {
+    return t(`nation.${nation}`);
+  }
+  function typeLabel(type) {
+    return t(`type.${type}`);
+  }
   const DEFAULT_TREE = "sweden:aviation";
   const STORAGE_KEY = "wt-tree-v1";
   const STORE_KEY = "wt-tree-profiles-v1";
@@ -34,13 +52,14 @@
   const MAX_IMPORT_BYTES = 1024 * 1024;
   const STATUS = ["offen", "erforscht", "gekauft"];
   const STATUS_CLASS = ["open", "researched", "bought"];
-  const STATUS_LONG = ["offen", "erforscht (Kauf offen)", "im Besitz"];
+  const STATUS_KEYS = ["status.open", "status.researched", "status.bought"];
   const PIN_SVG =
     '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M9 3h6l-1 6 4 3v2H6v-2l4-3-1-6Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 14v7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
 
   const $ = (sel) => document.querySelector(sel);
-  const fmt = (n) => Math.round(n || 0).toLocaleString("de-DE");
   const brNum = (n) => parseFloat(n.br) || 0;
+  const roman = (r) => I18N.roman(r);
+  const statusText = (level) => t(STATUS_KEYS[level] || STATUS_KEYS[0]);
   const treeKey = (nation, type) => `${nation}:${type}`;
   const splitKey = (key) => {
     if (typeof key !== "string") return null;
@@ -135,22 +154,23 @@
     profiles: [],
     profileBusy: false,
   };
-  const FILTERS = [
-    ["all", "Alle"],
-    ["researchable", "Researchable"],
-    ["premium", "Premium"],
-    ["event", "Event"],
-    ["squadron", "Staffel"],
-  ];
+  const FILTERS = ["all", "researchable", "premium", "event", "squadron"];
+  /* The log keeps keys + params so a language switch re-renders old lines. */
+  let toastState = null;
+  let langTick = 0;
+
   const KIND_LABELS = { premium: "Premium", event: "Event", squadron: "Staffel" };
+  function kindLabel(kind) {
+    return t(`kind.${kind && KIND_LABELS[kind] ? kind : "researchable"}`);
+  }
 
   let toastTimer = null;
-  let bootNote = "";
+  let bootNote = null;
   let updateStatus = null;
   let standbyStatus = false;
   let updateRetryTimer = null;
 
-    function normalizeTargetIds(ids, key) {
+  function normalizeTargetIds(ids, key) {
     const valid = nodeIds.get(key);
     const extras = extraIds.get(key);
     const out = [];
@@ -264,8 +284,8 @@
     return n._kind === "main" ? n._mainIndex * 100 : n._parentIndex * 100 + 50 + n._optIndex;
   }
 
-  function targetStatusText(level) {
-    return STATUS_LONG[level] || STATUS_LONG[0];
+  function priceText(node) {
+    return I18N.formatPrice(node);
   }
 
   function payload() {
@@ -301,9 +321,11 @@
     return window.WTTreeCore.decodeShare(str);
   }
 
+  /* The language is a browser preference (localStorage), not part of the
+     share payload; ?lang=de|en in the URL is still honoured. */
   function readHashPayload() {
     const hash = location.hash || "";
-    const m = hash.match(/(?:^#|&)(?:s|state)=([^&]+)/);
+    const m = hash.match(/(?:^|&)(?:s|state)=([^&]+)/);
     if (!m) return null;
     try {
       return decodePayload(m[1]);
@@ -376,7 +398,7 @@
       const added = Object.keys(after).filter((id) => !before[id]);
       ui.status = after;
       if (added.length) {
-        pushLog(`${added.length} Vorgänger beim Laden automatisch ergänzt.`, "info");
+        pushLog(callMessage("msg.prefixLoad", { n: added.length }), "info");
       }
     }
 
@@ -390,8 +412,8 @@
     const text = $("#storeBadgeText");
     if (!el || !text) return;
     el.dataset.mode = "local";
-    text.textContent = "Lokal gespeichert";
-    el.title = "Fortschritt bleibt in diesem Browser; regelmäßig exportieren.";
+    text.textContent = t("tree.store.text");
+    el.title = t("tree.store.title");
   }
 
   function profileSlug(name) {
@@ -404,6 +426,37 @@
       .replace(/^[._-]+|[._-]+$/g, "")
       .slice(0, 48);
     return slug || "profil";
+  }
+
+  /* Errors carry a dictionary key + params so a late catch after a language
+     switch still shows the current language. */
+  function i18nError(key, params) {
+    const err = new Error(t(key, params));
+    err.key = key;
+    err.params = params || null;
+    return err;
+  }
+  function errorText(err, fallbackKey) {
+    if (err && err.key) return t(err.key, err.params || undefined);
+    if (err && err.message) return err.message;
+    return fallbackKey ? t(fallbackKey) : "";
+  }
+
+  function callMessage(key, params) {
+    return { key, params: params || null };
+  }
+  /* A toast/log entry is either one key or a sequence of key parts. It renders
+     in the current language, so switching language re-translates old lines. */
+  function messageText(entry) {
+    if (!entry) return "";
+    if (typeof entry === "string") return entry;
+    if (Array.isArray(entry.parts)) {
+      return entry.parts
+        .filter(Boolean)
+        .map((part) => messageText(part))
+        .join("");
+    }
+    return t(entry.key, entry.params || undefined);
   }
 
   const ProgressStore = {
@@ -501,6 +554,7 @@
 
     listLocalProfiles() {
       const store = this.readStore();
+      const collator = new Intl.Collator(I18N.indexLocale());
       return Object.entries(store.profiles)
         .map(([id, entry]) => ({
           id,
@@ -512,7 +566,7 @@
         .sort(
           (a, b) =>
             (a.id !== DEFAULT_PROFILE_ID) - (b.id !== DEFAULT_PROFILE_ID) ||
-            a.name.localeCompare(b.name, "de")
+            collator.compare(a.name, b.name)
         );
     },
 
@@ -534,7 +588,7 @@
     createLocalProfile(name) {
       const store = this.readStore();
       if (Object.keys(store.profiles).length >= 50) {
-        throw new Error("Maximal 50 Profile.");
+        throw i18nError("err.maxProfiles");
       }
       const id = this.uniqueLocalId(name);
       store.profiles[id] = { name, payload: null };
@@ -544,14 +598,14 @@
 
     renameLocalProfile(id, name) {
       const store = this.readStore();
-      if (!store.profiles[id]) throw new Error("Profil nicht gefunden.");
+      if (!store.profiles[id]) throw i18nError("err.profileNotFound");
       store.profiles[id].name = name;
       this.writeStore(store);
       return { id, name, createdAt: null, updatedAt: null, isDefault: id === DEFAULT_PROFILE_ID };
     },
 
     deleteLocalProfile(id) {
-      if (id === DEFAULT_PROFILE_ID) throw new Error("default kann nicht gelöscht werden.");
+      if (id === DEFAULT_PROFILE_ID) throw i18nError("err.defaultDelete");
       const store = this.readStore();
       if (!store.profiles[id]) return;
       delete store.profiles[id];
@@ -618,7 +672,7 @@
   }
 
   function syncHash() {
-    if (!/(?:^#|&)(?:s|state)=/.test(location.hash || "")) return;
+    if (!/(?:^|&)(?:s|state)=/.test(location.hash || "")) return;
     const enc = encodePayload();
     const base = location.pathname + location.search;
     try {
@@ -645,8 +699,8 @@
     }
   }
 
-  function pushLog(message, tone) {
-    const time = new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+  function pushLog(message, tone, stamp) {
+    const time = stamp || I18N.timeOnly(new Date());
     ui.log.unshift({ time, message, tone: tone || "info" });
     if (ui.log.length > 8) ui.log.length = 8;
     renderLog();
@@ -656,15 +710,16 @@
     const el = $("#logList");
     if (!el) return;
     el.innerHTML = ui.log
-      .map((item) => `<div class="log-item ${esc(item.tone)}"><span>${esc(item.time)}</span>${esc(item.message)}</div>`)
+      .map((item) => `<div class="log-item ${esc(item.tone)}"><span>${esc(item.time)}</span>${esc(messageText(item.message))}</div>`)
       .join("");
   }
 
   function toast(message, tone) {
     pushLog(message, tone);
+    toastState = { message, tone: tone || "info" };
     const el = $("#toast");
     if (!el) return;
-    el.textContent = message;
+    el.textContent = messageText(message);
     el.className = `toast show ${tone || "info"}`;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
@@ -676,13 +731,13 @@
     const wrap = $("#nationTabs");
     if (!wrap) return;
     wrap.innerHTML = "";
-    for (const [key, label] of NATIONS) {
+    for (const [key] of NATIONS) {
       const available = !!dataFor(treeKey(key, "aviation")) || !!dataFor(treeKey(key, "army"));
       const btn = document.createElement("button");
       btn.className = "nation";
       btn.type = "button";
       btn.dataset.nation = key;
-      btn.textContent = label;
+      btn.textContent = nationLabel(key);
       btn.disabled = !available;
       btn.setAttribute("role", "tab");
       btn.setAttribute("aria-selected", key === ui.nation ? "true" : "false");
@@ -695,13 +750,13 @@
     const wrap = $("#typeButtons");
     if (!wrap) return;
     wrap.innerHTML = "";
-    for (const [key, label] of TYPES) {
+    for (const [key] of TYPES) {
       const available = !!dataFor(treeKey(ui.nation, key));
       const btn = document.createElement("button");
       btn.className = "type";
       btn.type = "button";
       btn.dataset.type = key;
-      btn.textContent = label;
+      btn.textContent = typeLabel(key);
       btn.disabled = !available;
       btn.setAttribute("aria-pressed", key === ui.type ? "true" : "false");
       if (key === ui.type) btn.classList.add("active");
@@ -710,16 +765,8 @@
   }
 
   function formatUpdateTime(value) {
-    if (!value) return "–";
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return String(value);
-    return date.toLocaleString("de-DE", {
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+    if (!value) return t("misc.dash");
+    return I18N.dateTime(value);
   }
 
   function renderUpdateStatus() {
@@ -728,17 +775,15 @@
     const badgeText = $("#updateBadgeText");
     const notes = $("#updateStatus");
     const data = activeData();
-    const dataDate = (data && data.dataDate) || (updateStatus && updateStatus.dataDate) || "–";
+    const dataDate = (data && data.dataDate) || (updateStatus && updateStatus.dataDate) || t("misc.dash");
     if (dateTop) dateTop.textContent = dataDate;
     if (!badge || !badgeText) return;
 
     if (!updateStatus) {
       badge.dataset.status = "unknown";
-      badgeText.textContent = standbyStatus ? "Statischer Stand" : "Update –";
-      badge.title = standbyStatus
-        ? "Update-Status nicht erreichbar (statisches Hosting ohne Updater); Datenstand aus grind-data.js."
-        : "Kein Update-Status verfügbar (z. B. statisches Hosting ohne Updater).";
-      if (notes) notes.textContent = "Letztes Update: –";
+      badgeText.textContent = standbyStatus ? t("update.standby") : t("update.none");
+      badge.title = standbyStatus ? t("update.standbyTitle") : t("update.noneTitle");
+      if (notes) notes.textContent = t("update.lastNone");
       return;
     }
 
@@ -747,42 +792,55 @@
     const interval = Number(updateStatus.interval);
     const intervalText =
       Number.isFinite(interval) && interval > 0
-        ? `alle ${interval >= 3600 ? `${Math.round(interval / 3600)} h` : `${interval} s`}`
-        : "deaktiviert";
+        ? t("update.interval", {
+            n:
+              interval >= 3600
+                ? t("update.intervalHours", { n: fmt(Math.round(interval / 3600)) })
+                : t("update.intervalSeconds", { n: fmt(interval) }),
+          })
+        : t("update.disabled");
     let tone = "unknown";
-    let label = "Update –";
-    let note = "Letztes Update: –";
+    let label = t("update.none");
+    let note = t("update.lastNone");
     let title = "";
 
     switch (updateStatus.status) {
       case "ok":
         tone = "ok";
-        label = `Update ${succeeded}`;
-        note = `Letztes Update: ${succeeded}`;
-        title = `Letztes erfolgreiches Update: ${succeeded}\nDatenstand: ${dataDate}\nCommit: ${updateStatus.sourceCommit || "–"}\nIntervall: ${intervalText}`;
+        label = t("update.okLabel", { date: succeeded });
+        note = t("update.okNote", { date: succeeded });
+        title = t("update.okTitle", {
+          date: succeeded,
+          dataDate,
+          commit: updateStatus.sourceCommit || t("misc.dash"),
+          interval: intervalText,
+        });
         break;
       case "starting":
         tone = "starting";
-        label = "Update läuft…";
-        note = "Erster Update-Lauf läuft…";
-        title = `Update gestartet: ${attempted}\nDatenstand: ${dataDate}\nIntervall: ${intervalText}`;
+        label = t("update.starting");
+        note = t("update.startingNote");
+        title = t("update.startingTitle", { date: attempted, dataDate, interval: intervalText });
         break;
       case "error":
         tone = "error";
-        label = "Update-Fehler";
-        note = `Letztes Update fehlgeschlagen (${attempted}); alter Stand bleibt online.`;
-        title = `Letzter Versuch: ${attempted}\nFehler: ${updateStatus.lastError || updateStatus.message || "unbekannt"}\nAlter Datenstand: ${dataDate}\nLetzter Erfolg: ${succeeded}`;
+        label = t("update.errorLabel");
+        note = t("update.errorNote", { date: attempted });
+        title = t("update.errorTitle", {
+          date: attempted,
+          error: updateStatus.lastError || updateStatus.message || t("update.unknownError"),
+          dataDate,
+          success: succeeded,
+        });
         break;
       case "disabled":
         tone = "disabled";
-        label = "Auto-Update aus";
-        note = "Automatische Updates deaktiviert (UPDATE_INTERVAL=0).";
-        title = `Automatische Updates sind deaktiviert.\nDatenstand: ${dataDate}`;
+        label = t("update.disabledLabel");
+        note = t("update.disabledNote");
+        title = t("update.disabledTitle", { dataDate });
         break;
       default:
-        label = "Update –";
-        note = "Letztes Update: –";
-        title = `Unbekannter Update-Status: ${updateStatus.status || "–"}`;
+        title = t("update.unknownTitle", { status: updateStatus.status || t("misc.dash") });
     }
 
     badge.dataset.status = tone;
@@ -830,7 +888,7 @@
   }
 
   /* One retry after a network error, so a transient failure does not leave
-   * the badge unknown forever. The page never polls a missing file. */
+     the badge unknown forever. The page never polls a missing file. */
   function scheduleUpdateStatusRetry() {
     if (updateRetryTimer) return;
     updateRetryTimer = setTimeout(async () => {
@@ -853,70 +911,79 @@
     const data = activeData();
     const core = activeCore();
     if (!data || !core) return;
-    const nationLabel = NATION_LABELS[ui.nation] || ui.nation;
-    const typeLabel = TYPE_LABELS[ui.type] || ui.type;
+    const nation = nationLabel(ui.nation);
+    const type = typeLabel(ui.type);
     const subtitle = $("#pageSubtitle");
-    if (subtitle) subtitle.textContent = `${nationLabel} · ${typeLabel} · Besitz, Forschung & Zielplan`;
+    if (subtitle) {
+      subtitle.textContent = t("tree.subtitle", { nation, type });
+      subtitle.removeAttribute("data-i18n");
+    }
+    const brand = $("#brandTagline");
+    if (brand) brand.textContent = ui.type === "army" ? t("brand.groundTagline") : t("brand.tagline");
     const title = $("#boardTitle");
-    if (title) title.textContent = `Forschungsbaum · ${nationLabel} · ${typeLabel}`;
+    if (title) title.textContent = t("tree.board.title", { nation, type });
     const board = $(".tree-board");
-    if (board) board.setAttribute("aria-label", `Forschungsbaum ${nationLabel} ${typeLabel}`);
+    if (board) board.setAttribute("aria-label", t("tree.board.aria", { nation, type }));
     const boardMeta = $("#treeBoardMeta");
     if (boardMeta) {
       const lines = [...new Set(core.segments.map((s) => s.line))].sort((a, b) => a - b);
       const extras = core.extras.length
-        ? ` · ${core.extras.length} Premium/Event/Staffel (ohne RP)`
+        ? t("tree.board.metaExtras", { count: fmt(core.extras.length) })
         : "";
-      boardMeta.textContent = `${core.nodes.filter((n) => !n._extra).length} researchable Fahrzeuge · Ränge I–${core.roman(
-        core.maxRank
-      )} · ${lines.length} Linien${extras} · ${key}`;
+      boardMeta.textContent = t("tree.board.meta", {
+        count: fmt(core.nodes.filter((n) => !n._extra).length),
+        last: roman(core.maxRank),
+        lines: fmt(lines.length),
+        extras,
+        key,
+      });
     }
     const dataDate = $("#dataDate");
-    if (dataDate) dataDate.textContent = data.dataDate || "–";
+    if (dataDate) dataDate.textContent = data.dataDate || t("misc.dash");
     const sourceDate = $("#sourceDate");
-    if (sourceDate) sourceDate.textContent = data.dataDate || "–";
+    if (sourceDate) sourceDate.textContent = data.dataDate || t("misc.dash");
     renderUpdateStatus();
-    const gateNoteValues = $("#gateNoteValues");
-    if (gateNoteValues) {
-      gateNoteValues.textContent = core.rankRequirements.length
-        ? core.rankRequirements.join("/")
-        : "keine";
-    }
-    document.title = `Forschungsbaum — ${nationLabel} ${typeLabel} | War Thunder`;
+    renderNotes();
+    document.title = t("meta.tree.title", { nation, type });
   }
 
   function buildTargetSelect() {
     const sel = $("#targetSelect");
     const core = activeCore();
     if (!sel || !core) return;
+    const collator = new Intl.Collator(I18N.indexLocale());
     const researchable = core.nodes
       .filter((n) => !n._extra)
-      .sort((a, b) => a.rank - b.rank || brNum(a) - brNum(b) || a.name.localeCompare(b.name, "de"));
+      .sort((a, b) => a.rank - b.rank || brNum(a) - brNum(b) || collator.compare(a.name, b.name));
     const extras = core.extras
       .slice()
-      .sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name, "de"));
+      .sort((a, b) => a.rank - b.rank || collator.compare(a.name, b.name));
     const selected = new Set(activeTargetIds());
-    sel.innerHTML = '<option value="">+ Ziel hinzufügen …</option>';
+    sel.innerHTML = "";
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = t("tree.targetAdd.placeholder");
+    sel.appendChild(placeholder);
     const group = document.createElement("optgroup");
-    group.label = "Researchable";
+    group.label = t("extras.researchable");
     for (const n of researchable) {
       const opt = document.createElement("option");
       opt.value = n.id;
-      opt.textContent = `${n.name} · Rang ${core.roman(n.rank)} · BR ${n.br}${
-        selected.has(n.id) ? " · Ziel" : ""
+      opt.textContent = `${n.name} · ${t("node.rank", { rank: roman(n.rank) })} · BR ${n.br}${
+        selected.has(n.id) ? ` · ${t("legend.planTarget")}` : ""
       }`;
       group.appendChild(opt);
     }
     sel.appendChild(group);
     if (extras.length) {
       const extraGroup = document.createElement("optgroup");
-      extraGroup.label = "Premium · Event · Staffel";
+      extraGroup.label = t("extras.targetAddGroup");
       for (const n of extras) {
         const opt = document.createElement("option");
         opt.value = n.id;
-        opt.textContent = `${n.name} · ${KIND_LABELS[n.kind] || n.kind} · Rang ${core.roman(n.rank)} · BR ${
-          n.br
-        } · ${window.WTTreeCore.priceText(n)}${selected.has(n.id) ? " · Ziel" : ""}`;
+        opt.textContent = `${n.name} · ${kindLabel(n.kind)} · ${t("node.rank", {
+          rank: roman(n.rank),
+        })} · BR ${n.br} · ${priceText(n)}${selected.has(n.id) ? ` · ${t("legend.planTarget")}` : ""}`;
         extraGroup.appendChild(opt);
       }
       sel.appendChild(extraGroup);
@@ -924,16 +991,33 @@
     sel.value = "";
   }
 
+  function filterLabel(key) {
+    switch (key) {
+      case "all":
+        return t("extras.filterAll");
+      case "researchable":
+        return t("extras.researchable");
+      case "premium":
+        return t("kind.premium");
+      case "event":
+        return t("kind.event");
+      case "squadron":
+        return t("kind.squadron");
+      default:
+        return key;
+    }
+  }
+
   function buildFilterButtons() {
     const wrap = $("#kindFilter");
     if (!wrap) return;
     wrap.innerHTML = "";
-    for (const [key, label] of FILTERS) {
+    for (const key of FILTERS) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "filter-btn";
       btn.dataset.filter = key;
-      btn.textContent = label;
+      btn.textContent = filterLabel(key);
       btn.setAttribute("aria-pressed", key === ui.filter ? "true" : "false");
       if (key === ui.filter) btn.classList.add("active");
       wrap.appendChild(btn);
@@ -941,7 +1025,7 @@
   }
 
   function setFilter(filter) {
-    ui.filter = FILTERS.some(([key]) => key === filter) ? filter : "all";
+    ui.filter = FILTERS.some((key) => key === filter) ? filter : "all";
     buildFilterButtons();
     renderAll();
   }
@@ -971,61 +1055,76 @@
     if (offClass) cls.push(offClass);
     const reserve = !isExtra && n.rank === 1 && n.rp === 0 && n.sl === 0;
     if (reserve) cls.push("reserve");
-    const price = isExtra ? window.WTTreeCore.priceText(n) : "";
+    const price = isExtra ? priceText(n) : "";
     const planTitle = role
       ? ` · ${
           role === "target"
-            ? "Plan-Ziel"
+            ? t("node.planTarget")
             : role === "path"
-              ? "Zielpfad"
+              ? t("node.planPath")
               : role === "ready"
-                ? "Ziel · Kauf direkt"
-                : "Rank-Gate"
-        }${plan.done ? ", bereits erledigt" : ""}`
+                ? t("node.planReady")
+                : t("node.planGate")
+        }${plan.done ? t("node.planDone") : ""}`
       : offPlan
         ? ` · ${
             offPlan.gateUseful
-              ? `zählt für Rank-Gate ${core.roman(offPlan.rank)} (Besitz)`
-              : "nicht im Plan"
+              ? t("node.gateOwnedCount", { rank: roman(offPlan.rank) })
+              : t("node.offPlan")
           }`
         : "";
-    const kindText = isExtra ? ` · ${KIND_LABELS[n.kind] || n.kind}${price ? ` · ${price}` : ""}` : "";
-    const title = `${n.name} · Rang ${core.roman(n.rank)} · BR ${n.br}${kindText} · ${STATUS[lvl]}${
-      reserve ? " · Reserve" : ""
-    }${isTarget ? " · Ziel" : ""}${planTitle}`;
+    const kindText = isExtra
+      ? t("node.titleKind", { kind: kindLabel(n.kind), price: price ? t("node.titlePrice", { price }) : "" })
+      : "";
+    const title = t("node.aria", {
+      name: n.name,
+      rank: roman(n.rank),
+      br: n.br,
+      kind: kindText,
+      status: statusText(lvl),
+      reserve: reserve ? t("node.titleReserve") : "",
+      target: isTarget ? t("node.titleTarget") : "",
+      plan: planTitle,
+    });
     const cost =
       lvl > 0
-        ? "im Besitz"
+        ? t("node.owned")
         : isExtra
-          ? `${KIND_LABELS[n.kind] || n.kind} · ${price}`
+          ? `${kindLabel(n.kind)} · ${price}`
           : reserve
-            ? "Reserve · 0 RP / 0 SL"
+            ? t("node.reserveCost")
             : lvl === 1
-              ? `0 RP · ${fmt(n.sl)} SL`
-              : `${fmt(n.rp)} RP · ${fmt(n.sl)} SL`;
+              ? t("node.costResearched", { sl: fmt(n.sl) })
+              : t("node.costOpen", { rp: fmt(n.rp), sl: fmt(n.sl) });
 
     const roleLabel =
-      role === "target" ? "Ziel" : role === "path" ? "Pfad" : role === "ready" ? "Kauf" : role === "gate" ? "Gate" : "";
+      role === "target"
+        ? t("node.badgeTarget")
+        : role === "path"
+          ? t("node.badgePath")
+          : role === "ready"
+            ? t("node.badgeReady")
+            : role === "gate"
+              ? t(I18N.getLang() === "en" ? "node.badgeGate" : "node.badgeGateLong")
+              : "";
     const badge = role
       ? `<span class="plan-badge ${role}${plan.done ? " done" : ""}" title="${
           plan.done
-            ? "Bereits erledigter Zielpfad"
+            ? t("node.badgeDoneTitle")
             : role === "gate"
-              ? "Rank-Gate"
+              ? t("node.badgeGateTitle")
               : role === "ready"
-                ? "Direktes Ziel ohne Vorstufe"
-                : "Zielpfad"
+                ? t("node.badgeReadyTitle")
+                : t("node.badgePathTitle")
         }">${roleLabel}${plan.done ? " ✓" : ""}</span>`
       : offPlan
         ? `<span class="plan-badge ${offPlan.gateUseful ? "gate-owned" : "offplan"}" title="${
             offPlan.gateUseful
-              ? `Bereits im Besitz · zählt für Rank-Gate ${core.roman(offPlan.rank)}`
+              ? t("node.badgeGateOwnedTitle", { rank: roman(offPlan.rank) })
               : offPlan.state === 1
-                ? "Erforscht · Kauf nicht im aktuellen Restplan"
-                : isExtra
-                  ? "Im Besitz · für den aktuellen Restplan nicht nötig"
-                  : "Im Besitz · für den aktuellen Restplan nicht nötig"
-          }">${offPlan.gateUseful ? "Gate ✓" : "nicht im Plan"}</span>`
+                ? t("node.badgeOffTitleResearched")
+                : t("node.badgeOffTitleOwned")
+          }">${offPlan.gateUseful ? t("node.badgeGateOwned") : t("node.badgeOff")}</span>`
         : "";
 
     let planLine = "";
@@ -1033,31 +1132,29 @@
       if (isExtra) {
         planLine =
           plan.state === 2 || plan.done
-            ? `<div class="node-plan-rest is-owned"><span class="plan-rest-label">Kauf</span><b>Besitz</b><span class="plan-rest-zero">0 RP · 0 SL</span></div>`
-            : `<div class="node-plan-rest is-direct"><span class="plan-rest-label">Kauf</span><b>${esc(
-                price
-              )}</b><span class="plan-rest-zero">direkt · kein RP</span></div>`;
+            ? `<div class="node-plan-rest is-owned">${t("node.planOwned")}</div>`
+            : `<div class="node-plan-rest is-direct">${t("node.planDirect", { price: esc(price) })}</div>`;
       } else if (plan.done || plan.state === 2) {
-        planLine = `<div class="node-plan-rest is-owned"><span class="plan-rest-label">Rest</span><b>Besitz</b><span class="plan-rest-zero">0 RP · 0 SL</span></div>`;
+        planLine = `<div class="node-plan-rest is-owned">${t("node.planRestOwned")}</div>`;
       } else {
         planLine = `<div class="node-plan-rest"><span class="plan-rest-label">${
-          plan.state === 1 ? "Kauf" : "Rest"
-        }</span><span class="plan-rest-rp"><b>${fmt(plan.restRp)}</b> RP</span><span class="plan-rest-sl"><b>${fmt(
-          plan.restSl
-        )}</b> SL</span></div>`;
+          plan.state === 1 ? t("node.restBuy") : t("node.restRest")
+        }</span>${t("node.planRest", { rp: fmt(plan.restRp), sl: fmt(plan.restSl) })}</div>`;
       }
       if (role === "target" && planInfo.total && targetIds.length === 1 && !isExtra) {
         const totalSl = planInfo.total.sl + (ui.crew ? planInfo.total.train : 0);
-        planLine += `<div class="node-plan-total">Plan gesamt: <b>${fmt(
-          planInfo.total.rp
-        )}</b> RP · <b>${fmt(totalSl)}</b> SL${ui.crew ? " · inkl. Crew" : ""}</div>`;
+        planLine += `<div class="node-plan-total">${t("node.planTotal", {
+          rp: fmt(planInfo.total.rp),
+          sl: fmt(totalSl),
+          crew: ui.crew ? t("node.planTotalCrew") : "",
+        })}</div>`;
       }
     } else if (offPlan) {
       planLine = offPlan.gateUseful
-        ? `<div class="node-plan-rest is-owned"><span class="plan-rest-label">Gate</span><b>zählt</b><span class="plan-rest-zero">Besitz</span></div>`
-        : `<div class="node-plan-rest is-offplan"><span class="plan-rest-label">Plan</span><b>nicht im Plan</b><span class="plan-rest-zero">${
-            offPlan.state === 1 ? "Kauf nicht geplant" : "Besitz, nicht nötig"
-          }</span></div>`;
+        ? `<div class="node-plan-rest is-owned">${t("node.planGateCounts")}</div>`
+        : `<div class="node-plan-rest is-offplan">${t("node.planOff", {
+            state: offPlan.state === 1 ? t("node.offBuyNotPlanned") : t("node.offOwnedNotNeeded"),
+          })}</div>`;
     }
 
     return `<div class="node-wrap${isExtra ? " is-extra" : ""}${isTarget ? " is-target" : ""}${
@@ -1066,25 +1163,27 @@
       <article class="${cls.join(" ")}" data-id="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(title)}">
         <div class="node-head">
           <span class="node-name">${esc(n.name)}</span>
-          ${reserve ? '<span class="reserve-tag">Reserve</span>' : ""}
+          ${reserve ? `<span class="reserve-tag">${t("node.reserveTag")}</span>` : ""}
           ${
             isExtra
-              ? `<span class="kind-tag ${esc(n.kind)}">${esc(KIND_LABELS[n.kind] || n.kind)}</span>`
+              ? `<span class="kind-tag ${esc(n.kind)}">${esc(kindLabel(n.kind))}</span>`
               : ""
           }
-          ${!isExtra && n._kind === "optional" ? '<span class="opt-tag">optional</span>' : ""}
-          ${isTarget && !role ? '<span class="target-flag">Ziel</span>' : ""}
+          ${!isExtra && n._kind === "optional" ? `<span class="opt-tag">${t("node.optionalTag")}</span>` : ""}
+          ${isTarget && !role ? `<span class="target-flag">${t("legend.planTarget")}</span>` : ""}
           ${badge}
         </div>
-        <div class="node-meta">Rang ${core.roman(n.rank)} · BR ${esc(n.br)}${
+        <div class="node-meta">${t("node.rank", { rank: roman(n.rank) })} · BR ${esc(n.br)}${
           isExtra && price ? ` · ${esc(price)}` : ""
         }</div>
-        <div class="node-foot"><span class="node-status">${STATUS[lvl]}</span><span class="node-cost">${cost}</span></div>
+        <div class="node-foot"><span class="node-status">${statusText(lvl)}</span><span class="node-cost">${cost}</span></div>
         ${planLine}
       </article>
       <button class="pinbtn${isTarget ? " active" : ""}" type="button" data-pin="${esc(n.id)}" title="${
-        isTarget ? "Ziel entfernen" : "Als Ziel hinzufügen"
-      }" aria-label="${esc(n.name)} ${isTarget ? "als Ziel entfernen" : "als Ziel hinzufügen"}">${PIN_SVG}</button>
+        isTarget ? t("node.pinRemove") : t("node.pinAdd")
+      }" aria-label="${esc(
+        isTarget ? t("node.pinRemoveAria", { name: n.name }) : t("node.pinAddAria", { name: n.name })
+      )}">${PIN_SVG}</button>
     </div>`;
   }
 
@@ -1119,26 +1218,25 @@
     for (const list of cellMap.values()) {
       list.sort((a, b) => nodeOrder(a) - nodeOrder(b));
     }
+    const collator = new Intl.Collator(I18N.indexLocale());
     for (const list of extraCellMap.values()) {
-      list.sort((a, b) => a._rankPos - b._rankPos || a.name.localeCompare(b.name, "de"));
+      list.sort((a, b) => a._rankPos - b._rankPos || collator.compare(a.name, b.name));
     }
     grid.style.gridTemplateColumns = `58px repeat(${lines.length}, minmax(210px, 1fr))`;
 
-    const parts = ['<div class="tree-corner">Rang</div>'];
+    const parts = [`<div class="tree-corner">${t("tree.rankCorner")}</div>`];
     for (const line of lines) {
       const name = lineName(line);
       parts.push(
-        `<div class="tree-line-head" data-line="${line}"><span class="line-dot l${line % 6}"></span><b>Linie ${line + 1}</b>${
-          name ? `<small>${esc(name)}</small>` : ""
-        }</div>`
+        `<div class="tree-line-head" data-line="${line}"><span class="line-dot l${line % 6}"></span><b>${t("tree.line", { n: fmt(line + 1) })}</b>${name ? `<small>${esc(name)}</small>` : ""}</div>`
       );
     }
 
     for (let rank = 1; rank <= core.maxRank; rank++) {
       const req = rank <= core.gateRanks ? core.rankRequirements[rank - 1] : 0;
       parts.push(
-        `<div class="tree-rank" data-rank="${rank}"><b>${core.roman(rank)}</b>${
-          req ? `<small>${req} nötig</small>` : '<small class="rank-no-gate">kein Gate</small>'
+        `<div class="tree-rank" data-rank="${rank}"><b>${roman(rank)}</b>${
+          req ? `<small>${t("tree.rankNeeded", { n: fmt(req) })}</small>` : `<small class="rank-no-gate">${t("tree.rankNoGate")}</small>`
         }</div>`
       );
       for (const line of lines) {
@@ -1166,24 +1264,33 @@
 
   function extraChip(node) {
     const lvl = ui.status[node.id] || 0;
-    const isTarget = activeTargetIds().includes(node.id);
-    const price = window.WTTreeCore.priceText(node);
+    const price = priceText(node);
     return `<span class="extra-chip ${esc(node.kind)} ${STATUS_CLASS[lvl]}" data-id="${esc(node.id)}" title="${esc(
-      `${node.name} · Rang ${activeCore().roman(node.rank)} · ${KIND_LABELS[node.kind] || node.kind} · ${price}`
+      t("extras.chipTitle", {
+        name: node.name,
+        rank: roman(node.rank),
+        kind: kindLabel(node.kind),
+        price,
+      })
     )}"><b>${esc(node.name)}</b><small>${esc(price)}</small></span>`;
   }
 
   function renderExtrasPanel(core, planInfo) {
     const panel = $("#extrasPanel");
     if (!panel) return;
+    const collator = new Intl.Collator(I18N.indexLocale());
     const visible = core.extras
       .filter((n) => extraVisible(n))
       .filter((n) => n._line == null || !core.segments.some((s) => s.line === n._line))
-      .sort((a, b) => a.rank - b.rank || a._rankPos - b._rankPos || a.name.localeCompare(b.name, "de"));
+      .sort((a, b) => a.rank - b.rank || a._rankPos - b._rankPos || collator.compare(a.name, b.name));
     const counts = window.WTTreeCore.extraCounts(activeData());
     const meta = $("#extrasMeta");
     if (meta) {
-      meta.textContent = `${counts.premium} Premium · ${counts.event} Event · ${counts.squadron} Staffel · 0 RP, ohne Gates`;
+      meta.textContent = t("extras.meta", {
+        premium: fmt(counts.premium),
+        event: fmt(counts.event),
+        squadron: fmt(counts.squadron),
+      });
     }
     if (!visible.length) {
       panel.hidden = ui.filter === "researchable";
@@ -1194,13 +1301,14 @@
       .map((kind) => {
         const list = visible.filter((n) => n.kind === kind);
         if (!list.length) return "";
-        return `<div class="extra-group"><span class="extra-group-title">${KIND_LABELS[kind]} <small>${list.length}</small></span><div class="extra-chips">${list
-          .map((n) => extraChip(n))
-          .join("")}</div></div>`;
+        return `<div class="extra-group"><span class="extra-group-title">${t("extras.group", {
+          kind: esc(kindLabel(kind)),
+          count: fmt(list.length),
+        })}</span><div class="extra-chips">${list.map((n) => extraChip(n)).join("")}</div></div>`;
       })
       .join("");
     panel.hidden = false;
-    panel.innerHTML = `<div class="extras-head"><b>Premium · Event · Staffel</b><span class="muted">ohne RP-Baum und ohne Rank-Gate · Klick auf die Karte im Baum oder hier kauft/entfernt</span></div>${groups}`;
+    panel.innerHTML = `<div class="extras-head">${t("extras.panelHead")}</div>${groups}`;
   }
 
   function updateObjectiveButtons() {
@@ -1221,12 +1329,14 @@
       const n = core.byId.get(wrap.dataset.id);
       if (!n) continue;
       const lvl = ui.status[n.id] || 0;
+      /* Keep both search vocabularies so the search box finds "premium" in
+         either interface language, plus the localized status word. */
       const kindText = n._extra
-        ? `${KIND_LABELS[n.kind] || n.kind} ${n.kind} ${window.WTTreeCore.priceText(n)} extra`
-        : "researchable";
-      const hay = `${n.name} ${n.id} ${core.roman(n.rank)} ${n.rank} ${n.br} ${STATUS[lvl]} linie ${
-        n._line + 1
-      } ${kindText}`.toLowerCase();
+        ? `${kindLabel(n.kind)} ${n.kind} ${t(`kind.${n.kind}`)} ${priceText(n)} extra extras`
+        : `${t("extras.researchable")} researchable`;
+      const hay = `${n.name} ${n.id} ${roman(n.rank)} ${n.rank} ${n.br} ${statusText(lvl)} ${
+        STATUS[lvl]
+      } ${t("tree.line", { n: n._line + 1 })} linie line ${kindText}`.toLowerCase();
       const hit = !q || hay.includes(q);
       wrap.classList.toggle("dim", !!q && !hit);
       wrap.classList.toggle("hit", !!q && hit);
@@ -1234,7 +1344,7 @@
     }
     const total = core.nodes.length;
     const count = $("#searchCount");
-    if (count) count.textContent = q ? `${hits}/${total} Treffer` : "";
+    if (count) count.textContent = q ? t("tree.searchCount", { hits: fmt(hits), total: fmt(total) }) : "";
   }
 
   function renderSummary(res, planInfo) {
@@ -1250,41 +1360,57 @@
     const openTargets = levels.filter((level) => level === 0).length;
     const extraTargets = targets.filter((target) => target._extra).length;
 
-    $("#sumOwned").textContent = now.owned + now.extraOwned;
-    $("#sumOwnedNote").textContent = `von ${core.nodes.filter((n) => !n._extra).length} researchable${
-      core.extras.length ? ` + ${now.extraOwned}/${core.extras.length} Extras` : ""
-    }`;
+    $("#sumOwned").textContent = fmt(now.owned + now.extraOwned);
+    $("#sumOwnedNote").textContent = t("summary.ownedNote", {
+      researchable: fmt(core.nodes.filter((n) => !n._extra).length),
+      extras: core.extras.length
+        ? t("summary.ownedNoteExtras", { owned: fmt(now.extraOwned), count: fmt(core.extras.length) })
+        : "",
+    });
 
     if (!targets.length) {
-      $("#sumTarget").textContent = "–";
+      $("#sumTarget").textContent = t("misc.dash");
       $("#sumTarget").title = "";
-      $("#sumTargetNote").textContent = "keine Ziele";
+      $("#sumTargetNote").textContent = t("summary.noTargets");
     } else if (targets.length === 1) {
       const target = targets[0];
       const lvl = levels[0];
       $("#sumTarget").textContent = target.name;
-      $("#sumTarget").title = `${target.name} · Rang ${core.roman(target.rank)} · BR ${target.br}`;
-      $("#sumTargetNote").textContent = `Rang ${core.roman(target.rank)} · ${targetStatusText(lvl)}`;
+      $("#sumTarget").title = t("summary.targetTitle", {
+        name: target.name,
+        rank: roman(target.rank),
+        br: target.br,
+      });
+      $("#sumTargetNote").textContent = t("summary.targetNote", {
+        rank: roman(target.rank),
+        status: statusText(lvl),
+      });
     } else {
-      $("#sumTarget").textContent = `${targets.length} Ziele`;
+      $("#sumTarget").textContent = t("summary.targetLabel", { count: fmt(targets.length) });
       $("#sumTarget").title = targets
-        .map((target) => `${target.name} · Rang ${core.roman(target.rank)} · ${targetStatusText(ui.status[target.id] || 0)}`)
+        .map((target) =>
+          t("summary.targetTitleMulti", {
+            name: target.name,
+            rank: roman(target.rank),
+            status: statusText(ui.status[target.id] || 0),
+          })
+        )
         .join("\n");
       const parts = [];
-      if (openTargets) parts.push(`${openTargets} offen`);
-      if (researchedTargets) parts.push(`${researchedTargets} erforscht`);
-      if (ownedTargets) parts.push(`${ownedTargets} gekauft`);
+      if (openTargets) parts.push(t("summary.targetOpen", { n: fmt(openTargets) }));
+      if (researchedTargets) parts.push(t("summary.targetResearched", { n: fmt(researchedTargets) }));
+      if (ownedTargets) parts.push(t("summary.targetOwned", { n: fmt(ownedTargets) }));
       $("#sumTargetNote").textContent = parts.join(" · ");
     }
 
     if (!targets.length) {
-      $("#sumRp").textContent = "–";
-      $("#sumRpNote").textContent = "keine Ziele";
-      $("#sumSl").textContent = "–";
+      $("#sumRp").textContent = t("misc.dash");
+      $("#sumRpNote").textContent = t("summary.noTargets");
+      $("#sumSl").textContent = t("misc.dash");
       $("#sumSlNote").textContent = "";
-      $("#sumCount").textContent = "–";
+      $("#sumCount").textContent = t("misc.dash");
       $("#sumCountNote").textContent = "";
-      $("#sumGates").textContent = "–";
+      $("#sumGates").textContent = t("misc.dash");
       $("#sumGatesNote").textContent = "";
       return;
     }
@@ -1302,39 +1428,44 @@
         0
       );
       $("#sumRp").textContent = "0";
-      $("#sumRpNote").textContent = "Direktkauf ohne RP";
+      $("#sumRpNote").textContent = t("summary.directNoRp");
       $("#sumSl").textContent = fmt(sl);
-      $("#sumSlNote").textContent = ge > 0 ? `+ ${fmt(ge)} GE · kein RP` : "kein RP, Preis unbekannt";
-      $("#sumCount").textContent = pending.length;
-      $("#sumCountNote").textContent = pending.length
-        ? `${pending.length} Direktkauf${pending.length === 1 ? "" : "e"}`
-        : "alle Ziele im Besitz";
+      $("#sumSlNote").textContent =
+        ge > 0 ? t("summary.directGe", { ge: fmt(ge) }) : t("summary.directUnknown");
+      $("#sumCount").textContent = fmt(pending.length);
+      $("#sumCountNote").textContent =
+        pending.length === 1
+          ? t("summary.partDirectOne")
+          : pending.length
+            ? t("summary.partDirect", { n: fmt(pending.length) })
+            : t("summary.directAllOwned");
       $("#sumGates").textContent = "0/0";
-      $("#sumGatesNote").textContent = "Direktziele ohne Rank-Gate";
+      $("#sumGatesNote").textContent = t("summary.directGates");
       return;
     }
 
     if (!res || res.error) {
-      $("#sumRp").textContent = "–";
-      $("#sumRpNote").textContent = res && res.error === "no-plan" ? "kein gültiger Plan" : "Fehler";
-      $("#sumSl").textContent = "–";
+      $("#sumRp").textContent = t("misc.dash");
+      $("#sumRpNote").textContent = res && res.error === "no-plan" ? t("summary.noPlan") : t("summary.error");
+      $("#sumSl").textContent = t("misc.dash");
       $("#sumSlNote").textContent = "";
-      $("#sumCount").textContent = "–";
+      $("#sumCount").textContent = t("misc.dash");
       $("#sumCountNote").textContent = "";
-      $("#sumGates").textContent = "–";
+      $("#sumGates").textContent = t("misc.dash");
       $("#sumGatesNote").textContent = "";
       return;
     }
 
     if (res.alreadyOwned || (targets.length && !res.plan.length)) {
       $("#sumRp").textContent = "0";
-      $("#sumRpNote").textContent = targets.length === 1 ? "Ziel bereits im Besitz" : "alle Ziele im Besitz";
+      $("#sumRpNote").textContent =
+        targets.length === 1 ? t("summary.targetOwnedOne") : t("summary.allOwned");
       $("#sumSl").textContent = "0";
-      $("#sumSlNote").textContent = "keine Restkosten";
+      $("#sumSlNote").textContent = t("summary.noRest");
       $("#sumCount").textContent = "0";
-      $("#sumCountNote").textContent = "kein Restplan";
+      $("#sumCountNote").textContent = t("summary.noRestPlan");
       $("#sumGates").textContent = `${res.gatesMet}/${res.gatesRequired}`;
-      $("#sumGatesNote").textContent = "Ziele im Besitz · Gates nicht nötig";
+      $("#sumGatesNote").textContent = t("summary.ownedGatesNotNeeded");
       return;
     }
 
@@ -1344,24 +1475,34 @@
     const directCount = res.plan.filter((p) => p.extra).length;
     $("#sumRp").textContent = fmt(res.total.rp);
     $("#sumRpNote").textContent =
-      (res.objective === "sl" ? "SL-optimiert" : "minimale RP") +
-      (targets.length > 1 ? " · kombiniert" : "");
+      (res.objective === "sl" ? t("summary.slOptimized") : t("summary.minRp")) +
+      (targets.length > 1 ? t("summary.combined") : "");
     $("#sumSl").textContent = fmt(sl);
-    const slNote = ui.crew ? `inkl. Crew ${fmt(res.total.train)}` : "Kauf-SL ohne Crew";
+    const slNote = ui.crew
+      ? t("summary.crewIncluded", { crew: fmt(res.total.train) })
+      : t("summary.slNoCrew");
     $("#sumSlNote").textContent =
-      res.total.ge > 0 ? `${slNote} · + ${fmt(res.total.ge)} GE` : slNote;
-    $("#sumCount").textContent = res.plan.length;
+      res.total.ge > 0 ? `${slNote}${t("summary.geSuffix", { ge: fmt(res.total.ge) })}` : slNote;
+    $("#sumCount").textContent = fmt(res.plan.length);
     const parts = [];
-    if (pathCount) parts.push(`${pathCount} Zielpfad`);
-    if (gateCount) parts.push(`${gateCount} Gates`);
-    if (directCount) parts.push(`${directCount} Direktkauf`);
-    $("#sumCountNote").textContent = `${parts.join(" · ") || "kein Fahrzeug"}${
-      ownedTargets ? ` · ${ownedTargets} Ziel${ownedTargets === 1 ? "" : "e"} erledigt` : ""
-    }${offPlanCount ? ` · ${offPlanCount} außerhalb des Plans` : ""}`;
+    if (pathCount) parts.push(t("summary.partPath", { n: fmt(pathCount), raw: pathCount }));
+    if (gateCount) parts.push(t("summary.partGates", { n: fmt(gateCount), raw: gateCount }));
+    if (directCount) parts.push(t("summary.partDirect", { n: fmt(directCount), raw: directCount }));
+    $("#sumCountNote").textContent = `${parts.join(" · ") || t("summary.noVehicle")}${
+      ownedTargets
+        ? ownedTargets === 1
+          ? t("summary.targetsDoneOne")
+          : t("summary.targetsDone", { n: fmt(ownedTargets) })
+        : ""
+    }${offPlanCount ? t("summary.offPlan", { n: fmt(offPlanCount) }) : ""}`;
     $("#sumGates").textContent = `${res.gatesMet}/${res.gatesRequired}`;
     $("#sumGatesNote").textContent =
-      (res.gatesMet === res.gatesRequired ? "nach Plan erfüllt" : "Plan unvollständig") +
-      (extraTargets ? ` · ${extraTargets} Direktziel ohne Gate` : "");
+      (res.gatesMet === res.gatesRequired ? t("summary.gatesMet") : t("summary.gatesOpen")) +
+      (extraTargets
+        ? t(extraTargets === 1 ? "summary.directTargetNoGateOne" : "summary.directTargetNoGate", {
+            n: fmt(extraTargets),
+          })
+        : "");
   }
 
   function spentData() {
@@ -1375,26 +1516,39 @@
   }
 
   function renderSpentLine() {
-    const rpEl = $("#spentRp");
-    const slEl = $("#spentSl");
-    if (!rpEl || !slEl) return;
+    const label = $("#spentLabel");
+    if (!label) return;
     const data = spentData();
     const entry = data.perTree[activeKey()];
-    rpEl.textContent = fmt(entry ? entry.rp : 0);
-    slEl.textContent = fmt(entry ? entry.sl : 0);
+    label.innerHTML = t("spent.label", {
+      rp: fmt(entry ? entry.rp : 0),
+      sl: fmt(entry ? entry.sl : 0),
+    });
     const note = $("#spentNote");
     if (note) {
       const extras = entry && entry.extras ? entry.extras : null;
       const extraText =
         extras && extras.owned
-          ? ` · ${fmt(extras.owned)} Extras${
-              extras.ge ? ` (${fmt(extras.ge)} GE)` : ""
-            }${extras.unknownPrice ? ` (${fmt(extras.unknownPrice)} ohne Preisangabe)` : ""}`
+          ? t("spent.noteExtras", {
+              count: fmt(extras.owned),
+              ge: extras.ge ? t("spent.noteGe", { ge: fmt(extras.ge) }) : "",
+              unknown: extras.unknownPrice ? t("spent.noteUnknown", { n: fmt(extras.unknownPrice) }) : "",
+            })
           : "";
       note.textContent = entry
-        ? `${fmt(entry.owned)} gekauft · ${fmt(entry.researched)} erforscht${extraText}`
+        ? t("spent.note", {
+            owned: fmt(entry.owned),
+            researched: fmt(entry.researched),
+            extras: extraText,
+          })
         : "";
     }
+  }
+
+  function extrasCell(extras) {
+    return `${fmt(extras.owned)}${extras.ge ? ` · ${fmt(extras.ge)} GE` : ""}${
+      extras.unknownPrice ? ` · ${t("spent.unknownShort", { n: fmt(extras.unknownPrice) })}` : ""
+    }`;
   }
 
   function renderSpentTable() {
@@ -1404,21 +1558,21 @@
     const data = spentData();
     const active = activeKey();
     const rows = [];
-    for (const [nation, nationLabel] of NATIONS) {
-      for (const [type, typeLabel] of TYPES) {
+    for (const [nation] of NATIONS) {
+      for (const [type] of TYPES) {
         const key = treeKey(nation, type);
         const entry = data.perTree[key];
         const isActive = key === active;
         const extras = entry && entry.extras ? entry.extras : { owned: 0, ge: 0, unknownPrice: 0 };
         rows.push(
           `<tr${isActive ? ' class="is-active" aria-current="true"' : ""}>
-            <td>${esc(nationLabel)}${isActive ? ' <span class="spent-active-tag">aktiv</span>' : ""}</td>
-            <td>${esc(typeLabel)}</td>
+            <td>${esc(nationLabel(nation))}${
+              isActive ? ` <span class="spent-active-tag">${t("spent.active")}</span>` : ""
+            }</td>
+            <td>${esc(typeLabel(type))}</td>
             <td class="num">${fmt(entry ? entry.owned : 0)}</td>
             <td class="num">${fmt(entry ? entry.researched : 0)}</td>
-            <td class="num">${fmt(extras.owned)}${extras.ge ? ` · ${fmt(extras.ge)} GE` : ""}${
-              extras.unknownPrice ? ` · ${fmt(extras.unknownPrice)} ?` : ""
-            }</td>
+            <td class="num">${extrasCell(extras)}</td>
             <td class="num">${fmt(entry ? entry.rp : 0)}</td>
             <td class="num">${fmt(entry ? entry.sl : 0)}</td>
           </tr>`
@@ -1428,22 +1582,25 @@
     body.innerHTML = rows.join("");
     const totalExtras = data.total.extras || { owned: 0, ge: 0, unknownPrice: 0 };
     foot.innerHTML = `<tr>
-      <th scope="row" colspan="2">Gesamt (${fmt(data.total.trees)} Bäume)</th>
+      <th scope="row" colspan="2">${t("spent.total", { n: fmt(data.total.trees) })}</th>
       <td class="num">${fmt(data.total.owned)}</td>
       <td class="num">${fmt(data.total.researched)}</td>
-      <td class="num">${fmt(totalExtras.owned)}${
-        totalExtras.ge ? ` · ${fmt(totalExtras.ge)} GE` : ""
-      }${totalExtras.unknownPrice ? ` · ${fmt(totalExtras.unknownPrice)} ?` : ""}</td>
+      <td class="num">${extrasCell(totalExtras)}</td>
       <td class="num">${fmt(data.total.rp)}</td>
       <td class="num">${fmt(data.total.sl)}</td>
     </tr>`;
     const meta = $("#spentMeta");
     if (meta) {
-      meta.textContent = `${data.total.trees} Bäume · ${fmt(data.total.owned)} gekauft · ${fmt(
-        data.total.researched
-      )} erforscht · ${fmt(totalExtras.owned)} Extras ohne RP/SL${
-        totalExtras.ge ? ` · ${fmt(totalExtras.ge)} GE` : ""
-      }${totalExtras.unknownPrice ? ` · ${fmt(totalExtras.unknownPrice)} Extras ohne Preisangabe` : ""} · Listenpreise, ohne Crew/Mods`;
+      meta.textContent = t("spent.meta", {
+        trees: fmt(data.total.trees),
+        owned: fmt(data.total.owned),
+        researched: fmt(data.total.researched),
+        extras: fmt(totalExtras.owned),
+        ge: totalExtras.ge ? t("spent.metaGe", { ge: fmt(totalExtras.ge) }) : "",
+        unknown: totalExtras.unknownPrice
+          ? t("spent.metaUnknown", { n: fmt(totalExtras.unknownPrice) })
+          : "",
+      });
     }
   }
 
@@ -1502,7 +1659,20 @@
     const detailEl = $("#estimateDetail");
     const box = $("#estimateResult");
     if (!gamesEl || !noteEl || !detailEl || !box) return;
+    const unitEl = $("#estimateGamesUnit");
+    const setUnit = (raw) => {
+      if (!unitEl) return;
+      if (raw == null) {
+        delete unitEl.dataset.raw;
+        unitEl.textContent = t("estimate.gamesEmpty");
+      } else {
+        unitEl.dataset.raw = String(raw);
+        unitEl.textContent = t("estimate.gamesUnit", { raw, n: raw });
+      }
+    };
 
+    /* `unit` carries the match/Spiel plural for the number in `games`; on a
+       language switch renderForLanguage() re-translates only that unit. */
     const show = (games, note, detail, muted) => {
       gamesEl.textContent = games;
       noteEl.textContent = note;
@@ -1511,7 +1681,7 @@
     };
 
     if (!activeTargetIds().length) {
-      show("–", "Keine Ziele", "Pin, Rechtsklick oder Auswahl fügt Ziele hinzu.", true);
+      show(t("misc.dash"), t("estimate.noTargets"), t("estimate.noTargetsDetail"), true);
       return;
     }
 
@@ -1521,29 +1691,29 @@
       .filter(Boolean);
     if (res && !res.error && targetNodes.length && targetNodes.every((node) => node._extra)) {
       const pending = targetNodes.filter((node) => !(ui.status[node.id] || 0));
+      setUnit(null);
       show(
-        pending.length ? "keine RP" : "0 Spiele",
-        pending.length ? "(Direktkauf ohne RP)" : "(Ziel bereits im Besitz)",
+        pending.length ? t("estimate.noRp") : "0",
+        pending.length ? t("estimate.direct") : t("estimate.ownedOne"),
         pending.length
-          ? `Premium/Event/Staffel kosten kein RP – Kauf mit ${pending
-              .map((node) => window.WTTreeCore.priceText(node))
-              .join(", ")}.`
-          : "Keine Restkosten – keine Spiele nötig."
+          ? t("estimate.directDetail", { prices: pending.map((node) => priceText(node)).join(", ") })
+          : t("estimate.noRestCost")
       );
       return;
     }
 
     if (res && res.alreadyOwned) {
+      setUnit(null);
       show(
-        "0 Spiele",
-        activeTargetIds().length === 1 ? "(Ziel bereits im Besitz)" : "(alle Ziele im Besitz)",
-        "Keine Restkosten – keine Spiele nötig."
+        "0",
+        activeTargetIds().length === 1 ? t("estimate.ownedOne") : t("estimate.ownedAll"),
+        t("estimate.noRestCost")
       );
       return;
     }
 
     if (!res || res.error) {
-      show("–", "Kein gültiger Plan", "Ziel oder Plan prüfen.", true);
+      show(t("misc.dash"), t("estimate.noPlan"), t("estimate.noPlanDetail"), true);
       return;
     }
 
@@ -1554,26 +1724,27 @@
     if (!est.hasAverages) {
       const entered = String(ui.avgRp).trim() !== "" || String(ui.avgSl).trim() !== "";
       show(
-        "–",
-        entered ? "Bitte Ø-Werte größer als 0 eingeben" : "Ø RP/SL pro Spiel eingeben",
-        "Leer oder 0 wird ignoriert.",
+        t("misc.dash"),
+        entered ? t("estimate.enterPositive") : t("estimate.needInput"),
+        t("estimate.ignored"),
         true
       );
       return;
     }
 
     const parts = [];
-    if (est.rpGames !== null) parts.push(`RP ${fmt(est.rpGames)}`);
-    if (est.slGames !== null) parts.push(`SL ${fmt(est.slGames)}`);
+    if (est.rpGames !== null) parts.push(t("estimate.partRp", { n: fmt(est.rpGames) }));
+    if (est.slGames !== null) parts.push(t("estimate.partSl", { n: fmt(est.slGames) }));
     let note;
     if (est.limiting === "both") {
-      note = "(RP & SL gleichauf)";
+      note = t("estimate.noteBoth");
     } else if (est.rpGames !== null && est.slGames !== null) {
-      note = est.limiting === "rp" ? "(RP-limitierend)" : "(SL-limitierend)";
+      note = est.limiting === "rp" ? t("estimate.noteRpLimited") : t("estimate.noteSlLimited");
     } else {
-      note = est.limiting === "rp" ? "(nur RP)" : "(nur SL)";
+      note = est.limiting === "rp" ? t("estimate.noteOnlyRp") : t("estimate.noteOnlySl");
     }
-    show(`${fmt(est.games)} Spiele`, note, parts.join(" · "));
+    setUnit(est.games);
+    show(fmt(est.games), note, parts.join(" · "));
   }
 
   function renderTargetBar(res) {
@@ -1582,9 +1753,8 @@
     if (!bar || !core) return;
     const targetIds = activeTargetIds();
     if (!targetIds.length) {
-      bar.innerHTML =
-        '<span class="tb-empty">Keine Ziele – Pin, Rechtsklick oder Auswahl fügt ein Ziel hinzu.</span>';
-      bar.setAttribute("aria-label", "Keine Ziele ausgewählt");
+      bar.innerHTML = `<span class="tb-empty">${t("targets.empty")}</span>`;
+      bar.setAttribute("aria-label", t("targets.noneAria"));
       return;
     }
     const chips = targetIds
@@ -1593,17 +1763,23 @@
         if (!target) return "";
         const lvl = ui.status[id] || 0;
         const kindChip = target._extra
-          ? `<span class="chip-kind ${esc(target.kind)}">${esc(KIND_LABELS[target.kind] || target.kind)}</span>`
+          ? `<span class="chip-kind ${esc(target.kind)}">${esc(kindLabel(target.kind))}</span>`
           : "";
-        const price = target._extra ? window.WTTreeCore.priceText(target) : "";
-        return `<span class="target-chip${target._extra ? " is-extra" : ""}" title="${esc(target.name)} · Rang ${core.roman(
-          target.rank
-        )} · BR ${esc(target.br)}${price ? ` · ${esc(price)}` : ""} · ${esc(targetStatusText(lvl))}">
+        const price = target._extra ? priceText(target) : "";
+        return `<span class="target-chip${target._extra ? " is-extra" : ""}" title="${esc(
+          t("targets.chipTitle", {
+            name: target.name,
+            rank: roman(target.rank),
+            br: target.br,
+            price: price ? ` · ${price}` : "",
+            status: statusText(lvl),
+          })
+        )}">
           ${kindChip}<span class="chip-name">${esc(target.name)}</span>
-          <span class="chip-state ${STATUS_CLASS[lvl]}">${STATUS[lvl]}</span>
+          <span class="chip-state ${STATUS_CLASS[lvl]}">${statusText(lvl)}</span>
           <button class="chip-remove" type="button" data-remove-target="${esc(id)}" aria-label="${esc(
-            target.name
-          )} als Ziel entfernen" title="Ziel entfernen">×</button>
+            t("targets.removeAria", { name: target.name })
+          )}" title="${t("targets.remove")}">×</button>
         </span>`;
       })
       .join("");
@@ -1619,32 +1795,45 @@
         (sum, target) => sum + (target.priceType === "ge" ? Number(target.price) || 0 : 0),
         0
       );
-      rest = `<span class="tb-rest">Direktkauf: <b>${pending.length}</b> Fahrzeug${
-        pending.length === 1 ? "" : "e"
-      }${ge ? ` · <b>${fmt(ge)} GE</b>` : ""} · kein RP</span>`;
-      restText = `${pending.length} Direktkäufe${ge ? `, ${fmt(ge)} GE` : ""}`;
+      rest = `<span class="tb-rest">${t("targets.direct", {
+        count: fmt(pending.length),
+        suffix: pending.length === 1 ? "" : "e",
+        ge: ge ? t("targets.directGe", { ge: fmt(ge) }) : "",
+      })}</span>`;
+      restText = t(pending.length === 1 ? "targets.directAriaOne" : "targets.directAria", {
+        count: fmt(pending.length),
+        ge: ge ? t("targets.directAriaGe", { ge: fmt(ge) }) : "",
+      });
     } else if (res && !res.error) {
       if (res.alreadyOwned || !res.plan.length) {
-        rest = '<span class="tb-rest">Rest gesamt: <b>0 RP</b> · <b>0 SL</b> · im Besitz</span>';
-        restText = "alle Ziele im Besitz, 0 RP, 0 SL";
+        rest = `<span class="tb-rest">${t("targets.restOwned")}</span>`;
+        restText = t("targets.restOwnedAria");
       } else {
         const sl = res.total.sl + (ui.crew ? res.total.train : 0);
-        const ge = res.total.ge ? ` · <b>${fmt(res.total.ge)} GE</b>` : "";
-        rest = `<span class="tb-rest">Rest gesamt: <b>${fmt(res.total.rp)} RP</b> · <b>${fmt(sl)} SL</b>${ge} · ${
-          res.plan.length
-        } Fahrzeuge</span>`;
-        restText = `Rest gesamt ${fmt(res.total.rp)} RP, ${fmt(sl)} SL${
-          res.total.ge ? `, ${fmt(res.total.ge)} GE` : ""
-        }, ${res.plan.length} Fahrzeuge`;
+        rest = `<span class="tb-rest">${t("targets.rest", {
+          rp: fmt(res.total.rp),
+          sl: fmt(sl),
+          ge: res.total.ge ? t("targets.directGe", { ge: fmt(res.total.ge) }) : "",
+          count: fmt(res.plan.length),
+        })}</span>`;
+        restText = t("targets.restAria", {
+          rp: fmt(res.total.rp),
+          sl: fmt(sl),
+          ge: res.total.ge ? t("targets.restAriaGe", { ge: fmt(res.total.ge) }) : "",
+          count: fmt(res.plan.length),
+        });
       }
     }
+    const names = targetIds.map((id) => core.byId.get(id)?.name || id).join(", ");
     bar.setAttribute(
       "aria-label",
-      `${targetIds.length} Ziel${targetIds.length === 1 ? "" : "e"}: ${targetIds
-        .map((id) => core.byId.get(id)?.name || id)
-        .join(", ")}${restText ? `, ${restText}` : ""}`
+      t(targetIds.length === 1 ? "targets.ariaOne" : "targets.aria", {
+        count: fmt(targetIds.length),
+        names,
+        rest: restText ? `, ${restText}` : "",
+      })
     );
-    bar.innerHTML = `<span class="tb-pin">${PIN_SVG}</span><span class="queue-label">Ziele</span><span class="target-queue">${chips}</span>${rest}`;
+    bar.innerHTML = `<span class="tb-pin">${PIN_SVG}</span><span class="queue-label">${t("targets.label")}</span><span class="target-queue">${chips}</span>${rest}`;
   }
 
   function fallbackGates(now) {
@@ -1695,29 +1884,39 @@
       else if (ownedMet) cls.push("owned");
       else cls.push("pending");
       const extraOwnedAtRank = now.extrasByRank[g.rank - 1] || 0;
-      const count = g.required > 0 ? `${g.current}/${g.required}` : `${g.current}/–`;
+      const count = g.required > 0 ? `${g.current}/${g.required}` : `${g.current}/${t("misc.dash")}`;
       const plan = targetOwned || extrasOnly
-        ? "—"
+        ? t("misc.dash")
         : !targets.length
-          ? "keine Ziele"
+          ? t("gates.noTargets")
           : needed
             ? g.added > 0
-              ? `→ Plan +${g.added}`
+              ? t("gates.planAdded", { n: fmt(g.added) })
               : g.current >= g.required
-                ? "erfüllt"
+                ? t("gates.met")
                 : ownedMet
-                  ? "Besitz deckt"
-                  : "fehlt"
-            : "nicht nötig";
-      const title = `Rank ${core.roman(g.rank)}: ${g.current} researchable gekauft${
-        extraOwnedAtRank ? `, ${owned} Fahrzeuge im Besitz (inkl. ${extraOwnedAtRank} Extras)` : ""
-      }, Plan +${g.added}`;
+                  ? t("gates.ownedCovers")
+                  : t("gates.missing")
+            : t("gates.notNeeded");
+      const title = t("gates.titleAttr", {
+        rank: roman(g.rank),
+        current: fmt(g.current),
+        owned: extraOwnedAtRank
+          ? t("gates.titleOwned", { owned: fmt(owned), extras: fmt(extraOwnedAtRank) })
+          : "",
+        added: fmt(g.added),
+      });
       const ownedNote =
         extraOwnedAtRank > 0
-          ? `<span class="gate-owned">Besitz ${owned}/${g.required || "–"}</span>`
+          ? `<span class="gate-owned">${t("gates.ownedNote", {
+              owned: fmt(owned),
+              required: g.required ? fmt(g.required) : t("misc.dash"),
+            })}</span>`
           : "";
-      return `<div class="${cls.join(" ")}" data-rank="${g.rank}" title="${esc(title)}" role="group" aria-label="Rang ${core.roman(g.rank)}: ${count} gekauft, ${plan}">
-        <span class="gate-rank">${core.roman(g.rank)}</span>
+      return `<div class="${cls.join(" ")}" data-rank="${g.rank}" title="${esc(title)}" role="group" aria-label="${esc(
+        t("gates.ariaOne", { rank: roman(g.rank), count, plan })
+      )}">
+        <span class="gate-rank">${roman(g.rank)}</span>
         <span class="gate-count">${count}</span>
         <span class="gate-plan">${plan}</span>
         ${ownedNote}
@@ -1731,30 +1930,35 @@
       ? Math.max(...openTargets.map((target) => target.rank))
       : 0;
     $("#gateInfo").textContent = !targets.length
-      ? "keine Ziele"
+      ? t("gates.noTargets")
       : targetOwned
-        ? "Ziele im Besitz · Gates nicht nötig"
+        ? t("gates.infoOwned")
         : extrasOnly
-          ? "Direktziele · keine Gates nötig"
-          : `${met}/${needed} Gates nach Plan · höchstes offenes Ziel Rang ${core.roman(maxOpenRank)}`;
+          ? t("gates.infoDirect")
+          : t("gates.info", {
+              met: fmt(met),
+              needed: fmt(needed),
+              rank: roman(maxOpenRank),
+            });
   }
 
   function planRow(e, core) {
     const tags = [];
-    if (e.extra) tags.push(`<span class="tag2 kind">${esc(KIND_LABELS[e.kind] || e.kind || "Extra")}</span>`);
-    if (e.isTarget) tags.push('<span class="tag2 target">Ziel</span>');
-    if (e.onPath && !e.isTarget && !e.extra) tags.push('<span class="tag2 path">Zielpfad</span>');
-    if (e.isGate) tags.push('<span class="tag2 gate">Rank-Gate</span>');
-    if (e.extra) tags.push('<span class="tag2 direct">Direktkauf</span>');
-    if (e.was === 1) tags.push('<span class="tag2 researched">bereits erforscht</span>');
-    if (!e.extra && e.node._kind === "optional") tags.push('<span class="tag2 opt">optional</span>');
+    if (e.extra) tags.push(`<span class="tag2 kind">${esc(kindLabel(e.kind))}</span>`);
+    if (e.isTarget) tags.push(`<span class="tag2 target">${t("plan.tagTarget")}</span>`);
+    if (e.onPath && !e.isTarget && !e.extra) tags.push(`<span class="tag2 path">${t("plan.tagPath")}</span>`);
+    if (e.isGate) tags.push(`<span class="tag2 gate">${t("plan.tagGate")}</span>`);
+    if (e.extra) tags.push(`<span class="tag2 direct">${t("plan.tagDirect")}</span>`);
+    if (e.was === 1) tags.push(`<span class="tag2 researched">${t("plan.tagResearched")}</span>`);
+    if (!e.extra && e.node._kind === "optional")
+      tags.push(`<span class="tag2 opt">${t("plan.tagOptional")}</span>`);
     const rp = e.extra ? "0 <small>RP</small>" : `${fmt(e.rp)} <small>RP</small>`;
     const sl = `${fmt(e.sl)} <small>SL</small>`;
-    const price = e.extra ? `<span class="plan-price">${esc(window.WTTreeCore.priceText(e.node))}</span>` : "";
-    const crew = ui.crew && !e.extra ? `<span class="plan-crew">+${fmt(e.train)} Crew</span>` : "";
+    const price = e.extra ? `<span class="plan-price">${esc(priceText(e.node))}</span>` : "";
+    const crew = ui.crew && !e.extra ? `<span class="plan-crew">${t("plan.crew", { n: fmt(e.train) })}</span>` : "";
     return `<div class="plan-row${e.extra ? " is-extra" : ""}">
-      <div class="plan-name"><b>${esc(e.node.name)}</b><span>Rang ${core.roman(e.rank)} · BR ${esc(e.node.br)}${
-        !e.extra && e.node._kind === "optional" ? " · optional" : ""
+      <div class="plan-name"><b>${esc(e.node.name)}</b><span>${t("node.rank", { rank: roman(e.rank) })} · BR ${esc(e.node.br)}${
+        !e.extra && e.node._kind === "optional" ? t("plan.subOptional") : ""
       }</span></div>
       <div class="plan-costs">${rp} · ${sl}${price}${crew}</div>
       <div class="plan-tags">${tags.join("")}</div>
@@ -1771,38 +1975,40 @@
     const offPlan = planInfo && planInfo.offPlan ? Object.values(planInfo.offPlan) : [];
 
     if (!targets.length) {
-      info.textContent = "keine Ziele";
-      planEl.innerHTML =
-        '<p class="plan-empty">Keine Ziele ausgewählt – Pin, Rechtsklick oder die Auswahl oben fügt Ziele hinzu.</p>';
+      info.textContent = t("summary.noTargets");
+      planEl.innerHTML = `<p class="plan-empty">${t("plan.empty")}</p>`;
       return;
     }
 
     if (!res || res.error) {
       info.textContent = "";
       planEl.innerHTML = `<p class="plan-empty">${
-        res && res.error === "no-plan" ? "Für diese Ziele wurde kein gültiger Plan gefunden." : "Kein Plan verfügbar."
+        res && res.error === "no-plan" ? t("plan.noPlanTargets") : t("plan.noPlan")
       }</p>`;
       return;
     }
 
     if (res.alreadyOwned || !res.plan.length) {
-      info.textContent = "0 RP · 0 SL";
+      info.textContent = t("plan.zero");
       planEl.innerHTML = `<div class="plan-success"><b>${
-        targets.length === 1 ? "Ziel bereits im Besitz." : "Alle Ziele bereits im Besitz."
-      }</b><span>Kein Restplan nötig – 0 RP / 0 SL.</span></div>`;
+        targets.length === 1 ? t("plan.ownedOne") : t("plan.ownedAll")
+      }</b><span>${t("plan.ownedDetail")}</span></div>`;
       return;
     }
 
     const sl = res.total.sl + (ui.crew ? res.total.train : 0);
     const extras = res.plan.filter((e) => e.extra);
     const regular = res.plan.filter((e) => !e.extra);
-    info.textContent = `${res.plan.length} Fahrzeug${res.plan.length === 1 ? "" : "e"} · ${fmt(
-      res.total.rp
-    )} RP · ${fmt(sl)} SL${res.total.ge ? ` · ${fmt(res.total.ge)} GE` : ""} · ${
-      targets.length
-    } Ziel${targets.length === 1 ? "" : "e"}${
-      offPlan.length ? ` · ${offPlan.length} außerhalb des Plans` : ""
-    }`;
+    info.textContent = t("plan.info", {
+      count: fmt(res.plan.length),
+      rp: fmt(res.total.rp),
+      sl: fmt(sl),
+      ge: res.total.ge ? t("plan.ge", { ge: fmt(res.total.ge) }) : "",
+      targets: targets.length === 1 ? t("plan.targetOne") : t("plan.targetMany", { n: fmt(targets.length) }),
+      offPlan: offPlan.length
+        ? t(offPlan.length === 1 ? "plan.offPlanOne" : "plan.offPlan", { n: fmt(offPlan.length) })
+        : "",
+    });
 
     const lines = [...new Set(core.segments.map((s) => s.line))].sort((a, b) => a - b);
     const groups = [];
@@ -1820,14 +2026,22 @@
         .sort((a, b) => a - b)
         .map((rank) => {
           const list = byRank.get(rank);
-          return `<div class="plan-rank"><div class="plan-rank-label">Rang ${core.roman(rank)} <span>${list.length}</span></div>${list
-            .map((e) => planRow(e, core))
-            .join("")}</div>`;
+          return `<div class="plan-rank"><div class="plan-rank-label">${t("plan.rankLabel", {
+            rank: roman(rank),
+            n: fmt(list.length),
+          })}</div>${list.map((e) => planRow(e, core)).join("")}</div>`;
         })
         .join("");
       const name = lineName(line);
       groups.push(`<div class="plan-line">
-        <div class="plan-line-head"><span><b>Linie ${line + 1}</b>${name ? ` · ${esc(name)}` : ""}</span><span>${entries.length} Fahrzeuge · ${fmt(lineRp)} RP · ${fmt(lineSl)} SL</span></div>
+        <div class="plan-line-head"><span>${t("plan.lineHead", {
+          n: fmt(line + 1),
+          name: name ? ` · ${esc(name)}` : "",
+        })}</span><span>${t("plan.lineSum", {
+          count: fmt(entries.length),
+          rp: fmt(lineRp),
+          sl: fmt(lineSl),
+        })}</span></div>
         ${rankParts}
       </div>`);
     }
@@ -1842,9 +2056,12 @@
       );
       const unknown = extras.filter((e) => e.priceType !== "ge" && e.priceType !== "sl").length;
       groups.push(`<div class="plan-line plan-line-extras">
-        <div class="plan-line-head"><span><b>Premium · Event · Staffel</b> · Direktkauf ohne RP und ohne Gate</span><span>${extras.length} Fahrzeuge${
-          ge ? ` · ${fmt(ge)} GE` : ""
-        }${slExtra ? ` · ${fmt(slExtra)} SL` : ""}${unknown ? ` · ${unknown} ohne Preisangabe` : ""}</span></div>
+        <div class="plan-line-head"><span>${t("plan.extrasHead")}</span><span>${t("plan.extrasSum", {
+          count: fmt(extras.length),
+          ge: ge ? t("plan.ge", { ge: fmt(ge) }) : "",
+          sl: slExtra ? t("plan.extrasSl", { sl: fmt(slExtra) }) : "",
+          unknown: unknown ? t("plan.extrasUnknown", { n: fmt(unknown) }) : "",
+        })}</span></div>
         <div class="plan-rank">${extras.map((e) => planRow(e, core)).join("")}</div>
       </div>`);
     }
@@ -1858,18 +2075,52 @@
       list
         .slice(0, 8)
         .map((entry) => esc(core.byId.get(entry.id)?.name || entry.id))
-        .join(", ") + (list.length > 8 ? ` … +${list.length - 8}` : "");
+        .join(", ") + (list.length > 8 ? t("plan.moreNames", { n: fmt(list.length - 8) }) : "");
     const notes = [];
     if (offPlanGate.length) {
-      notes.push(`Zählt für Gates (Besitz): ${names(offPlanGate)}`);
+      notes.push(t("plan.offPlanGateNote", { names: names(offPlanGate) }));
     }
     if (offPlanOther.length) {
-      notes.push(`Nicht im Restplan (Besitz/Forschung): ${names(offPlanOther)}`);
+      notes.push(t("plan.offPlanOtherNote", { names: names(offPlanOther) }));
     }
     const footer = notes.length
       ? `<p class="plan-offplan-note">${notes.join("<br>")}</p>`
       : "";
-    planEl.innerHTML = (groups.join("") || '<p class="plan-empty">Kein Restplan.</p>') + footer;
+    planEl.innerHTML = (groups.join("") || `<p class="plan-empty">${t("plan.emptyNoRest")}</p>`) + footer;
+  }
+
+  function renderNotes() {
+    const data = activeData();
+    const core = activeCore();
+    if (!data || !core) return;
+    const gateValues = core.rankRequirements.length
+      ? core.rankRequirements.map((value) => fmt(value)).join("/")
+      : t("notes.cost.gatesNone");
+    const costGates = $("#notesCostGates");
+    if (costGates) costGates.innerHTML = t("notes.cost.p3", { gates: gateValues });
+    const scope = $("#notesScope");
+    if (scope) {
+      scope.innerHTML = t("notes.scope.p1", { nodes: fmt(allResearchableCount()) });
+    }
+    const tests = $("#notesTests");
+    if (tests) {
+      tests.innerHTML = t("notes.scope.p2", {
+        rp: fmt(3641000),
+        sl: fmt(10836200),
+        nodes: fmt(allResearchableCount()),
+      });
+    }
+  }
+
+  function allResearchableCount() {
+    let total = 0;
+    for (const [nation] of NATIONS) {
+      for (const [type] of TYPES) {
+        const core = coreFor(nation, type);
+        if (core) total += core.nodes.filter((n) => !n._extra).length;
+      }
+    }
+    return total;
   }
 
   function renderAll() {
@@ -1883,7 +2134,12 @@
     renderTree(res, planInfo);
     const searchCount = $("#searchCount");
     if (searchCount && !ui.search.trim()) {
-      searchCount.textContent = `${core.nodes.filter((n) => !n._extra).length} researchable · ${core.extras.length} Extras`;
+      searchCount.textContent = core.extras.length
+        ? t("tree.meta.researchableSpecials", {
+            researchable: fmt(core.nodes.filter((n) => !n._extra).length),
+            count: fmt(core.extras.length),
+          })
+        : t("tree.meta.researchable", { count: fmt(core.nodes.filter((n) => !n._extra).length) });
     }
     renderSummary(res, planInfo);
     renderEstimate(res);
@@ -1902,6 +2158,29 @@
     if (spentModal && spentModal.open) renderSpentTable();
   }
 
+  function targetSummaryText(core, targets) {
+    if (!targets.length) return { count: 0, names: "" };
+    return {
+      count: targets.length,
+      names: targets.map((target) => target.name).join(", "),
+    };
+  }
+
+  function treeLoadedMessage() {
+    const core = activeCore();
+    const targets = activeTargetIds()
+      .map((id) => core.byId.get(id))
+      .filter(Boolean);
+    const summary = targetSummaryText(core, targets);
+    return callMessage("toast.treeLoaded", {
+      nation: nationLabel(ui.nation),
+      type: typeLabel(ui.type),
+      count: summary.count,
+      names: summary.names,
+      noTargets: t("toast.noTargets"),
+    });
+  }
+
   function switchTree(nation, type) {
     if (!dataFor(treeKey(nation, type))) return;
     const nextKey = treeKey(nation, type);
@@ -1918,16 +2197,7 @@
     buildFilterButtons();
     buildTargetSelect();
     renderAll();
-    const core = activeCore();
-    const targets = activeTargetIds()
-      .map((id) => core.byId.get(id))
-      .filter(Boolean);
-    const targetText = !targets.length
-      ? "keine Ziele"
-      : targets.length === 1
-        ? `Ziel ${targets[0].name}`
-        : `${targets.length} Ziele: ${targets.map((target) => target.name).join(", ")}`;
-    toast(`${NATION_LABELS[nation]} · ${TYPE_LABELS[type]} geladen · ${targetText}.`, "info");
+    toast(treeLoadedMessage(), "info");
     saveState();
   }
 
@@ -1944,28 +2214,41 @@
     if (next === 0) {
       const targetIds = activeTargetIds();
       const targetAffected = dep.some((x) => targetIds.includes(x)) || targetIds.includes(id);
-      let msg = `${n.name} → offen.`;
-      if (dep.length) msg += ` ${dep.length} abhängige${dep.length === 1 ? "r" : ""} Knoten entfernt.`;
-      if (targetAffected) msg += " Mindestens ein Ziel ist jetzt offen.";
-      toast(msg, dep.length ? "warn" : "info");
+      const parts = [callMessage("toast.reopen", { name: n.name })];
+      if (dep.length) {
+        parts.push(callMessage(dep.length === 1 ? "toast.depRemovedOne" : "toast.depRemoved", { n: dep.length }));
+      }
+      if (targetAffected) parts.push(callMessage("toast.targetAffected"));
+      toast({ parts }, dep.length ? "warn" : "info");
     } else if (n._extra) {
-      const price = window.WTTreeCore.priceText(n);
       toast(
-        `${n.name} → ${STATUS[next]}. ${KIND_LABELS[n.kind] || n.kind} · ${price} · ohne RP / Vorstufe / Rank-Gate.`,
+        callMessage("toast.extra", {
+          name: n.name,
+          status: statusText(next),
+          kind: kindLabel(n.kind),
+          price: priceText(n),
+        }),
         next === 2 ? "buy" : "research"
       );
     } else {
-      let msg = `${n.name} → ${STATUS[next]}.`;
+      const parts = [callMessage("toast.status", { name: n.name, status: statusText(next) })];
       if (res.raised.length) {
         const names = res.raised
           .slice(0, 3)
           .map((x) => core.byId.get(x)?.name)
           .filter(Boolean);
-        msg += ` ${res.raised.length} Vorgänger automatisch markiert${
-          names.length ? ` (${names.join(", ")}${res.raised.length > 3 ? " …" : ""})` : ""
-        }.`;
+        parts.push(
+          callMessage(res.raised.length === 1 ? "toast.raisedOne" : "toast.raised", {
+            n: res.raised.length,
+            names: names.length
+              ? t("toast.raisedNames", {
+                  names: `${names.join(", ")}${res.raised.length > 3 ? " …" : ""}`,
+                })
+              : "",
+          })
+        );
       }
-      toast(msg, next === 2 ? "buy" : "research");
+      toast(parts.length > 1 ? { parts } : parts[0], next === 2 ? "buy" : "research");
     }
 
     saveState();
@@ -1984,18 +2267,29 @@
     const name = core.byId.get(id).name;
     if (index >= 0) {
       entry.ids.splice(index, 1);
-      toast(`Ziel entfernt: ${name}${entry.ids.length ? ` · ${entry.ids.length} verbleibend` : " · keine Ziele"}.`, "info");
+      toast(
+        callMessage("toast.targetRemoved", {
+          name,
+          rest: entry.ids.length
+            ? t("toast.targetRemovedRest", { n: fmt(entry.ids.length) })
+            : t("toast.targetRemovedNone"),
+        }),
+        "info"
+      );
     } else {
       if (entry.ids.length >= MAX_TARGETS_PER_TREE) {
-        toast(`Maximal ${MAX_TARGETS_PER_TREE} Ziele pro Baum.`, "warn");
+        toast(callMessage("toast.targetMaxTree", { n: fmt(MAX_TARGETS_PER_TREE) }), "warn");
         return;
       }
       if (totalTargetCount() >= MAX_TOTAL_TARGETS) {
-        toast(`Maximal ${MAX_TOTAL_TARGETS} Ziele pro Profil.`, "warn");
+        toast(callMessage("toast.targetMaxTotal", { n: fmt(MAX_TOTAL_TARGETS) }), "warn");
         return;
       }
       entry.ids.push(id);
-      toast(`Ziel hinzugefügt: ${name} · ${entry.ids.length} Ziel${entry.ids.length === 1 ? "" : "e"}.`, "info");
+      toast(
+        callMessage("toast.targetAdded", { name, count: fmt(entry.ids.length) }),
+        "info"
+      );
     }
     saveState();
     renderAll();
@@ -2031,7 +2325,7 @@
     saveState();
     buildTargetSelect();
     renderAll();
-    toast("Aktiver Baum zurückgesetzt: nichts im Besitz, keine Ziele, Min. RP.", "info");
+    toast(callMessage("toast.reset"), "info");
   }
 
   async function copyShareLink() {
@@ -2071,10 +2365,7 @@
       }
       ta.remove();
     }
-    toast(
-      ok ? "Share-Link kopiert." : "Share-Link steht in der Adresszeile – bitte manuell kopieren.",
-      ok ? "info" : "warn"
-    );
+    toast(callMessage(ok ? "toast.shareCopied" : "toast.shareManual"), ok ? "info" : "warn");
   }
 
   function profileMeta(id) {
@@ -2106,7 +2397,7 @@
     }
     const manage = $("#profileManage");
     if (manage) {
-      manage.title = `Aktives Profil: ${ui.profileName} · Profile verwalten`;
+      manage.title = t("tree.profile.manageTitleActive", { name: ui.profileName });
     }
     renderProfileList();
   }
@@ -2115,7 +2406,7 @@
     const list = $("#profileList");
     if (!list) return;
     if (!ui.profiles.length) {
-      list.innerHTML = '<p class="profile-message">Keine Profile geladen.</p>';
+      list.innerHTML = `<p class="profile-message">${t("profile.none")}</p>`;
       return;
     }
     list.innerHTML = ui.profiles
@@ -2123,17 +2414,17 @@
         const active = profile.id === ui.profileId;
         const isDefault = profile.id === DEFAULT_PROFILE_ID;
         return `<div class="profile-row${active ? " is-active" : ""}">
-          <button class="profile-switch" type="button" data-profile-switch="${esc(profile.id)}" title="Zu ${esc(
-            profile.name
-          )} wechseln">
-            ${esc(profile.name)}<small>${esc(profile.id)}${isDefault ? " · nicht löschbar" : ""}</small>
+          <button class="profile-switch" type="button" data-profile-switch="${esc(profile.id)}" title="${esc(
+            t("profile.switchTitle", { name: profile.name })
+          )}">
+            ${esc(profile.name)}<small>${esc(profile.id)}${isDefault ? t("profile.notDeletable") : ""}</small>
           </button>
-          ${active ? '<span class="profile-active-tag">aktiv</span>' : ""}
+          ${active ? `<span class="profile-active-tag">${t("profile.active")}</span>` : ""}
           <button class="btn ghost profile-delete" type="button" data-profile-delete="${esc(
             profile.id
           )}" ${isDefault ? "disabled" : ""} title="${
-            isDefault ? "default bleibt erhalten" : "Profil löschen"
-          }">Löschen</button>
+            isDefault ? t("profile.defaultStays") : t("profile.deleteTitle")
+          }">${t("profile.delete")}</button>
         </div>`;
       })
       .join("");
@@ -2146,7 +2437,7 @@
     const input = $("#profileNameInput");
     if (input) {
       input.value = "";
-      input.placeholder = `z. B. ${ui.profileName}`;
+      input.placeholder = t("profile.namePlaceholderNamed", { name: ui.profileName });
     }
     renderProfileList();
     if (typeof modal.showModal === "function") {
@@ -2183,7 +2474,7 @@
     if (loaded && loaded.payload) {
       applied = applyPayload(loaded.payload);
       if (applied && announce) {
-        pushLog("Zustand aus lokalem Speicher geladen.", "info");
+        pushLog(callMessage("msg.stateLoaded"), "info");
       }
     }
     if (!applied) {
@@ -2225,7 +2516,7 @@
       applyProfileLoaded(loaded, true);
       buildProfileChrome();
       renderProfileList();
-      toast(`Profil gewechselt: ${ui.profileName}.`, "info");
+      toast(callMessage("msg.profileSwitched", { name: ui.profileName }), "info");
     } finally {
       ui.profileBusy = wasBusy;
     }
@@ -2247,8 +2538,8 @@
   function profileNameFromInput() {
     const input = $("#profileNameInput");
     const name = input ? input.value.trim() : "";
-    if (!name) throw new Error("Bitte einen Profilnamen eingeben.");
-    if (name.length > 64) throw new Error("Profilname darf höchstens 64 Zeichen haben.");
+    if (!name) throw i18nError("err.nameRequired");
+    if (name.length > 64) throw i18nError("err.nameTooLong");
     return name;
   }
 
@@ -2258,7 +2549,7 @@
     try {
       name = profileNameFromInput();
     } catch (err) {
-      setProfileMessage(err.message, "error");
+      setProfileMessage(errorText(err, "err.createFailed"), "error");
       return;
     }
     ui.profileBusy = true;
@@ -2267,11 +2558,11 @@
       const input = $("#profileNameInput");
       if (input) input.value = "";
       await refreshProfiles();
-      setProfileMessage(`Profil „${profile.name}“ angelegt.`, "ok");
+      setProfileMessage(t("msg.profileCreated", { name: profile.name }), "ok");
       await switchProfile(profile.id, true);
-      setProfileMessage(`Profil „${profile.name}“ angelegt und aktiv.`, "ok");
+      setProfileMessage(t("msg.profileCreatedActive", { name: profile.name }), "ok");
     } catch (err) {
-      setProfileMessage(err.message || "Profil konnte nicht angelegt werden.", "error");
+      setProfileMessage(errorText(err, "err.createFailed"), "error");
     } finally {
       ui.profileBusy = false;
     }
@@ -2283,7 +2574,7 @@
     try {
       name = profileNameFromInput();
     } catch (err) {
-      setProfileMessage(err.message, "error");
+      setProfileMessage(errorText(err, "err.renameFailed"), "error");
       return;
     }
     ui.profileBusy = true;
@@ -2293,10 +2584,10 @@
       await refreshProfiles();
       const input = $("#profileNameInput");
       if (input) input.value = profile.name;
-      setProfileMessage(`Profil umbenannt: „${profile.name}“.`, "ok");
-      toast(`Profil umbenannt: ${profile.name}.`, "info");
+      setProfileMessage(t("msg.profileRenamed", { name: profile.name }), "ok");
+      toast(callMessage("msg.profileRenamedToast", { name: profile.name }), "info");
     } catch (err) {
-      setProfileMessage(err.message || "Profil konnte nicht umbenannt werden.", "error");
+      setProfileMessage(errorText(err, "err.renameFailed"), "error");
     } finally {
       ui.profileBusy = false;
     }
@@ -2305,7 +2596,7 @@
   async function handleDeleteProfile(id) {
     if (ui.profileBusy || id === DEFAULT_PROFILE_ID) return;
     const meta = profileMeta(id);
-    if (!window.confirm(`Profil „${meta.name}“ mit allen Fortschritten löschen?`)) return;
+    if (!window.confirm(t("profile.confirmDelete", { name: meta.name }))) return;
     ui.profileBusy = true;
     try {
       const wasActive = id === ui.profileId;
@@ -2315,10 +2606,10 @@
       }
       await deleteProfile(id);
       await refreshProfiles();
-      setProfileMessage(`Profil „${meta.name}“ gelöscht.`, "ok");
-      toast(`Profil gelöscht: ${meta.name}.`, "warn");
+      setProfileMessage(t("msg.profileDeleted", { name: meta.name }), "ok");
+      toast(callMessage("msg.profileDeletedToast", { name: meta.name }), "warn");
     } catch (err) {
-      setProfileMessage(err.message || "Profil konnte nicht gelöscht werden.", "error");
+      setProfileMessage(errorText(err, "err.deleteFailed"), "error");
     } finally {
       ui.profileBusy = false;
     }
@@ -2392,7 +2683,7 @@
     });
     const slug = profileSlug(ui.profileName);
     downloadJSON(`wt-profile-${slug}-${new Date().toISOString().slice(0, 10)}.json`, data);
-    setProfileMessage(`Aktives Profil „${ui.profileName}“ exportiert.`, "ok");
+    setProfileMessage(t("msg.exported", { name: ui.profileName }), "ok");
   }
 
   async function exportAllProfiles() {
@@ -2433,21 +2724,21 @@
         exportedAt: new Date().toISOString(),
         profiles: items,
       });
-      setProfileMessage(`Alle ${items.length} Profile exportiert.`, "ok");
+      setProfileMessage(t("msg.exportedAll", { count: fmt(items.length) }), "ok");
     } catch (err) {
-      setProfileMessage(err.message || "Profile konnten nicht exportiert werden.", "error");
+      setProfileMessage(errorText(err, "err.exportFailed"), "error");
     } finally {
       ui.profileBusy = false;
     }
   }
 
   function uniqueProfileName(base, taken) {
-    const fallback = String(base || "Import").trim().slice(0, 64) || "Import";
+    const fallback = String(base || t("imp.importName")).trim().slice(0, 64) || t("imp.importName");
     const names = new Set(taken.map((name) => name.toLowerCase()));
     let candidate = fallback;
     let suffix = 2;
     while (names.has(candidate.toLowerCase())) {
-      const marker = suffix === 2 ? " (Import)" : ` (Import ${suffix})`;
+      const marker = suffix === 2 ? t("imp.suffixImport") : t("imp.suffixImportN", { n: suffix });
       const room = Math.max(0, 64 - marker.length);
       candidate = `${fallback.slice(0, room).trimEnd()}${marker}`;
       suffix += 1;
@@ -2457,15 +2748,15 @@
 
   function validateImportedProgress(raw, fallbackName) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-      throw new Error("Profil import: Objekt erwartet.");
+      throw i18nError("imp.objectExpected");
     }
     const source = raw.profile && typeof raw.profile === "object" ? raw.profile : raw;
     const name =
       (typeof raw.name === "string" && raw.name.trim()) ||
       (typeof source.name === "string" && source.name.trim()) ||
       fallbackName ||
-      "Import";
-    if (name.length > 64) throw new Error("Profil import: Name zu lang (max. 64).");
+      t("imp.importName");
+    if (name.length > 64) throw i18nError("imp.nameTooLong");
 
     const cleanIds = (value) => {
       const out = [];
@@ -2478,46 +2769,46 @@
       return out;
     };
     if (source.owned != null && !Array.isArray(source.owned)) {
-      throw new Error("Profil import: owned muss ein Array sein.");
+      throw i18nError("imp.ownedArray");
     }
     if (source.researched != null && !Array.isArray(source.researched)) {
-      throw new Error("Profil import: researched muss ein Array sein.");
+      throw i18nError("imp.researchedArray");
     }
     if (
       (Array.isArray(source.owned) && source.owned.some((id) => typeof id !== "string")) ||
       (Array.isArray(source.researched) && source.researched.some((id) => typeof id !== "string"))
     ) {
-      throw new Error("Profil import: owned/researched dürfen nur Strings enthalten.");
+      throw i18nError("imp.idStrings");
     }
     if (source.targets != null) {
       if (typeof source.targets !== "object" || Array.isArray(source.targets)) {
-        throw new Error("Profil import: targets muss ein Objekt sein.");
+        throw i18nError("imp.targetsObject");
       }
       for (const [key, value] of Object.entries(source.targets)) {
         if (!value || (typeof value !== "object" && !Array.isArray(value))) {
-          throw new Error(`Profil import: Ziel für ${key} ist kein Objekt.`);
+          throw i18nError("imp.targetNotObject", { key });
         }
         if (Array.isArray(value)) {
           if (value.some((id) => typeof id !== "string")) {
-            throw new Error(`Profil import: Zielliste für ${key} enthält Nicht-Strings.`);
+            throw i18nError("imp.targetsNonString", { key });
           }
           continue;
         }
         for (const field of ["targetIds", "ids"]) {
           if (field in value && value[field] != null && !Array.isArray(value[field])) {
-            throw new Error(`Profil import: ${key}.${field} muss ein Array sein.`);
+            throw i18nError("imp.fieldArray", { key, field });
           }
           if (Array.isArray(value[field]) && value[field].some((id) => typeof id !== "string")) {
-            throw new Error(`Profil import: ${key}.${field} enthält Nicht-Strings.`);
+            throw i18nError("imp.fieldNonString", { key, field });
           }
         }
         if (value.targetId != null && typeof value.targetId !== "string") {
-          throw new Error(`Profil import: ${key}.targetId muss ein String sein.`);
+          throw i18nError("imp.targetIdString", { key });
         }
       }
     }
     if (source.targetIds != null && !Array.isArray(source.targetIds)) {
-      throw new Error("Profil import: targetIds muss ein Array sein.");
+      throw i18nError("imp.targetIdsArray");
     }
     const owned = cleanIds(source.owned);
     const researched = cleanIds(source.researched).filter((id) => !owned.includes(id));
@@ -2536,7 +2827,7 @@
       0
     );
     if (importedTargetTotal > MAX_TOTAL_TARGETS) {
-      throw new Error(`Profil import: zu viele Ziele (max. ${MAX_TOTAL_TARGETS}).`);
+      throw i18nError("imp.tooManyTargets", { n: MAX_TOTAL_TARGETS });
     }
 
     const status = {};
@@ -2585,10 +2876,10 @@
         : Array.isArray(data && data.profiles)
           ? data.profiles
           : [data];
-    if (!items.length) throw new Error("Profil import: keine Profile in der Datei.");
-    if (items.length > 50) throw new Error("Profil import: zu viele Profile (max. 50).");
+    if (!items.length) throw i18nError("imp.noProfiles");
+    if (items.length > 50) throw i18nError("imp.tooManyProfiles");
     if (ui.profiles.length + items.length > 50) {
-      throw new Error("Profil import: maximal 50 Profile insgesamt.");
+      throw i18nError("imp.tooManyTotal");
     }
     const takenNames = ui.profiles.map((profile) => profile.name);
     let last = null;
@@ -2601,7 +2892,7 @@
       const fallbackName =
         (item && typeof item.name === "string" && item.name) ||
         (raw && typeof raw.name === "string" && raw.name) ||
-        "Import";
+        t("imp.importName");
       const imported = validateImportedProgress(raw, fallbackName);
       const name = uniqueProfileName(imported.name, takenNames);
       takenNames.push(name);
@@ -2609,7 +2900,12 @@
       ProgressStore.writeLocal(profile.id, imported.payload);
       last = { profile, imported };
       summaries.push(
-        `${name}: ${imported.counts.owned} gekauft, ${imported.counts.researched} erforscht, ${imported.counts.targets} Ziele`
+        t("imp.summaryOne", {
+          name,
+          owned: fmt(imported.counts.owned),
+          researched: fmt(imported.counts.researched),
+          targets: fmt(imported.counts.targets),
+        })
       );
     }
     await refreshProfiles();
@@ -2622,14 +2918,14 @@
       saveEstimate();
       renderAll();
     }
-    setProfileMessage(`Importiert: ${summaries.join(" · ")}`, "ok");
-    toast(`Profil importiert: ${last ? last.profile.name : "–"}.`, "info");
+    setProfileMessage(t("imp.done", { summary: summaries.join(" · ") }), "ok");
+    toast(callMessage("imp.toast", { name: last ? last.profile.name : t("misc.dash") }), "info");
   }
 
   async function handleImportFile(file) {
     if (!file) return;
     if (file.size > MAX_IMPORT_BYTES) {
-      setProfileMessage("Profil import: Datei ist größer als 1 MiB.", "error");
+      setProfileMessage(t("imp.tooLarge"), "error");
       return;
     }
     if (ui.profileBusy) return;
@@ -2640,11 +2936,11 @@
       try {
         data = JSON.parse(text);
       } catch (err) {
-        throw new Error("Profil import: ungültiges JSON.");
+        throw i18nError("imp.badJson");
       }
       await importProfileData(data);
     } catch (err) {
-      setProfileMessage(err.message || "Profil import fehlgeschlagen.", "error");
+      setProfileMessage(errorText(err, "imp.failed"), "error");
     } finally {
       ui.profileBusy = false;
       const input = $("#profileImport");
@@ -2798,7 +3094,7 @@
         sel.value = "";
         if (!id) return;
         if (activeTargetIds().includes(id)) {
-          toast(`${activeCore().byId.get(id)?.name || id} ist bereits Ziel.`, "info");
+          toast(callMessage("toast.alreadyTarget", { name: activeCore().byId.get(id)?.name || id }), "info");
           return;
         }
         toggleTarget(id);
@@ -2853,6 +3149,43 @@
     bindProfileUI();
   }
 
+  /* Language switch: re-render every dynamic block from the unchanged state.
+     The static data-i18n annotations are applied by WT_I18N itself. */
+  function renderForLanguage() {
+    langTick += 1;
+    /* Estimate: "3.641 Spiele" -> "3,641" + localized unit, no re-solve. */
+    const estimateUnit = $("#estimateGamesUnit");
+    if (estimateUnit) {
+      const raw = estimateUnit.dataset.raw;
+      estimateUnit.textContent = raw ? t("estimate.gamesUnit", { raw, n: raw }) : t("estimate.gamesEmpty");
+    }
+    const updateEl = $("#updateBadgeText");
+    if (updateEl && !updateStatus && !ui.booted) {
+      updateEl.textContent = standbyStatus ? t("update.standby") : t("update.none");
+    }
+    setStoreBadge();
+    buildNationTabs();
+    buildTypeButtons();
+    buildFilterButtons();
+    buildTargetSelect();
+    buildProfileChrome();
+    if (!ui.booted) return;
+    renderAll();
+    renderLog();
+    if (toastState && $("#toast") && $("#toast").classList.contains("show")) {
+      $("#toast").textContent = messageText(toastState.message);
+    }
+    if (bootNote) bootNote = callMessage("msg.shareLoaded");
+    const nameInput = $("#profileNameInput");
+    if (nameInput && nameInput.placeholder) {
+      nameInput.placeholder = t("profile.namePlaceholderNamed", { name: ui.profileName });
+    }
+    pushLog(
+      callMessage("lang.switched", { lang: t(I18N.getLang() === "de" ? "lang.de" : "lang.en") }),
+      "info"
+    );
+  }
+
   async function boot() {
     buildNationTabs();
     buildTypeButtons();
@@ -2872,7 +3205,7 @@
     }
     ui.profileName = profileMeta(ui.profileId).name;
     buildProfileChrome();
-
+    applyEstimateInputs();
     const hashPayload = readHashPayload();
     const loaded = await ProgressStore.load();
     let applied = false;
@@ -2880,13 +3213,13 @@
     if (hashPayload) {
       applied = applyPayload(hashPayload);
       if (applied) {
-        bootNote = "Zustand aus Share-Link geladen.";
+        bootNote = callMessage("msg.shareLoaded");
         ProgressStore.queueSave(payload());
       }
     } else if (loaded.payload) {
       applied = applyPayload(loaded.payload);
       if (applied) {
-        pushLog("Zustand aus lokalem Speicher geladen.", "info");
+        pushLog(callMessage("msg.stateLoaded"), "info");
       }
     }
 
@@ -2912,17 +3245,39 @@
     renderAll();
     loadUpdateStatus();
     if (!applied) {
+      const core = activeCore();
       const targets = activeTargetIds()
-        .map((id) => activeCore().byId.get(id))
+        .map((id) => core.byId.get(id))
         .filter(Boolean);
-      const targetText = targets.length
-        ? `Ziel ${targets.map((target) => target.name).join(", ")}`
-        : "keine Ziele";
-      pushLog(`Start: nichts im Besitz, ${targetText}, Min. RP.`, "info");
+      const summary = targetSummaryText(core, targets);
+      pushLog(
+        callMessage("toast.start", {
+          targets: summary.count
+            ? summary.count === 1
+              ? t("toast.targetOne", { name: summary.names })
+              : t("toast.targetMany", { count: summary.count, names: summary.names })
+            : t("toast.noTargets"),
+        }),
+        "info"
+      );
     }
     if (bootNote) toast(bootNote, "info");
     ui.booted = true;
+    I18N.onChange(renderForLanguage);
+    renderLog();
   }
+
+  /* A small runtime handle for debugging and the browser proof; it exposes
+     read-only helpers and the language module, never setters for progress. */
+  window.WT_TREE_APP = {
+    getLanguage: () => I18N.getLang(),
+    missingKeys: () => I18N.missingKeys(),
+    targetIds: () => activeTargetIds(),
+    status: () => ({ ...ui.status }),
+    payload,
+    renderAll,
+    ui,
+  };
 
   boot();
 })();

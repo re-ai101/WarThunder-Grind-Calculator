@@ -80,8 +80,37 @@ h1 { font-size: 1.28rem; margin: 0; letter-spacing: .02em; }
 .brand p { margin: 2px 0 0; color: var(--muted); font-size: .82rem; }
 
 .stats { display: flex; gap: 8px; flex-wrap: wrap; }
-.top-actions { display: flex; gap: 8px; align-items: center; }
+.top-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .top-actions .btn { display: inline-flex; align-items: center; text-decoration: none; }
+
+/* ---------- language switch (header, all pages) ---------- */
+.lang-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #101416;
+}
+.lang-switch button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: .78rem;
+  font-weight: 600;
+  letter-spacing: .04em;
+  line-height: 1;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: .15s;
+}
+.lang-switch button:hover { color: var(--text); background: rgba(255, 255, 255, .04); }
+.lang-switch button.active { color: #17130a; background: var(--gold); }
+.lang-switch button:focus-visible { outline: 2px solid var(--gold-2); outline-offset: 1px; }
 .stat {
   appearance: none;
   border: 1px solid var(--line);

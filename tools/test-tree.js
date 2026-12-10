@@ -1655,6 +1655,460 @@ for (const nation of EXPECTED_NATIONS) {
   }
 }
 
+/* ---------- i18n: Deutsch/English ---------- */
+let i18nChecks = 0;
+let i18nFailures = 0;
+
+function i18nOk(name, condition, detail) {
+  i18nChecks += 1;
+  if (condition) {
+    console.log(`PASS  i18n ${name}${detail ? ` — ${detail}` : ""}`);
+  } else {
+    i18nFailures += 1;
+    console.error(`FAIL  i18n ${name}${detail ? ` — ${detail}` : ""}`);
+  }
+}
+
+function i18nEq(name, actual, expected) {
+  i18nOk(name, actual === expected, `${JSON.stringify(actual)} === ${JSON.stringify(expected)}`);
+}
+
+/* i18n.js only needs Intl plus (optionally) navigator/localStorage/document. */
+function loadI18n(options) {
+  const opts = options || {};
+  const map = new Map(opts.stored ? [[I18N_LANG_KEY, opts.stored]] : []);
+  const ctx = {
+    window: {},
+    Intl,
+    URLSearchParams,
+    navigator: opts.language == null ? {} : { language: opts.language },
+    location: { hash: opts.hash || "", search: opts.search || "" },
+    CustomEvent: class CustomEvent {
+      constructor(type, init) {
+        this.type = type;
+        this.detail = init && init.detail;
+      }
+    },
+  };
+  ctx.window = {
+    navigator: ctx.navigator,
+    location: ctx.location,
+    URLSearchParams,
+    CustomEvent: ctx.CustomEvent,
+  };
+  if (opts.stored) {
+    ctx.window.localStorage = {
+      getItem: (key) => (map.has(key) ? map.get(key) : null),
+      setItem: (key, value) => map.set(key, String(value)),
+      removeItem: (key) => map.delete(key),
+    };
+  }
+  ctx.window.WT_I18N_STORAGE = map;
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "i18n.js"), "utf8"), ctx);
+  return ctx.window.WT_I18N;
+}
+
+const I18N_LANG_KEY = "wt-lang-v1";
+const I18N = loadI18n({ language: "de-DE" });
+const DE = I18N.DICT.de;
+const EN = I18N.DICT.en;
+const I18N_DE = loadI18n({ language: "de-DE" });
+const I18N_EN = loadI18n({ language: "en-US" });
+I18N_DE.setLang("de");
+I18N_EN.setLang("en");
+
+const renderIn = (i18n, value, params) =>
+  typeof value === "function" ? value(params || {}) : i18n.interpolate(value, params);
+const render = (value, params) => renderIn(I18N, value, params);
+
+/* Static usage scan: every t("key"), callMessage("key") and message key used
+   in the page scripts, and every message key that may reach t() through the
+   error/message objects (I18N_KEYS below mirrors those constructors). */
+const I18N_KEYS = {
+  errors: [
+    "err.maxProfiles", "err.profileNotFound", "err.defaultDelete", "err.nameRequired", "err.nameTooLong",
+    "err.createFailed", "err.renameFailed", "err.deleteFailed", "err.exportFailed",
+    "imp.objectExpected", "imp.nameTooLong", "imp.ownedArray", "imp.researchedArray", "imp.idStrings",
+    "imp.targetsObject", "imp.targetNotObject", "imp.targetsNonString", "imp.fieldArray",
+    "imp.fieldNonString", "imp.targetIdString", "imp.targetIdsArray", "imp.tooManyTargets",
+    "imp.noProfiles", "imp.tooManyProfiles", "imp.tooManyTotal", "imp.badJson", "imp.failed",
+  ],
+  dynamic: [
+    "nation.usa", "nation.germany", "nation.ussr", "nation.britain", "nation.japan", "nation.china",
+    "nation.italy", "nation.france", "nation.sweden", "nation.israel",
+    "type.aviation", "type.army",
+    "status.open", "status.researched", "status.bought",
+    "kind.premium", "kind.event", "kind.squadron", "kind.researchable",
+    "lang.de", "lang.en",
+    "price.ge", "price.sl", "price.unknown",
+    "targets.aria", "targets.ariaOne", "targets.directAria", "targets.directAriaOne",
+    "summary.directTargetNoGate", "summary.directTargetNoGateOne",
+    "plan.offPlan",
+    "node.badgeGate", "node.badgeGateLong",
+    "toast.depRemoved", "toast.depRemovedOne", "toast.raised", "toast.raisedOne",
+    "toast.shareCopied", "toast.shareManual",
+    "msg.shareLoaded", "brand.tagline", "brand.groundTagline",
+    "toast.reopen",
+  ],
+};
+
+{
+  console.log("\nÜbersetzung / i18n · de/en");
+  const deKeys = Object.keys(DE).sort();
+  const enKeys = Object.keys(EN).sort();
+  const onlyDe = deKeys.filter((key) => !(key in EN));
+  const onlyEn = enKeys.filter((key) => !(key in DE));
+  i18nOk(
+    "Key-Parität de/en",
+    onlyDe.length === 0 && onlyEn.length === 0,
+    `de ${deKeys.length} · en ${enKeys.length} · nur de: [${onlyDe}] · nur en: [${onlyEn}]`
+  );
+  i18nOk("Wörterbücher decken die UI vollständig", deKeys.length >= 400, `${deKeys.length} Keys`);
+
+  const placeholders = (value) =>
+    typeof value === "function" ? "<fn>" : [...String(value).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(",");
+  const placeholderMismatch = deKeys.filter((key) => placeholders(DE[key]) !== placeholders(EN[key]));
+  i18nOk(
+    "Platzhalter {…} identisch in de/en",
+    placeholderMismatch.length === 0,
+    placeholderMismatch.map((key) => `${key}: ${placeholders(DE[key])} vs ${placeholders(EN[key])}`).join(", ") || `${deKeys.length} Keys geprüft`
+  );
+
+  const untranslated = deKeys.filter((key) => render(EN[key], { n: "2", count: 2 }) === render(DE[key], { n: "2", count: 2 }) && /[ÄÖÜäöüß]|\b(der|die|das|und|nicht|kein|Ziel|Fahrzeug)\b/.test(render(DE[key], { n: "2" })));
+  i18nOk("kein deutscher Rest im englischen Wörterbuch", untranslated.length === 0, untranslated.join(", ") || "ok");
+
+  const htmlFiles = ["index.html", "tree.html", "grind.html"];
+  const htmlSources = htmlFiles.map((file) => [file, fs.readFileSync(path.join(ROOT, file), "utf8")]);
+  const htmlKeys = [];
+  for (const [file, html] of htmlSources) {
+    for (const m of html.matchAll(/data-i18n(?:-[a-z-]+)?="([^"]+)"/g)) htmlKeys.push([file, m[1]]);
+  }
+  const htmlMissing = htmlKeys.filter(([, key]) => !(key in DE) || !(key in EN));
+  i18nOk(
+    "alle data-i18n*-Keys existieren in de und en",
+    htmlMissing.length === 0,
+    `${htmlKeys.length} Attribute · fehlend: ${htmlMissing.map(([file, key]) => `${file}:${key}`).join(", ")}`
+  );
+
+  const jsFiles = ["tree.js", "grind.js", "index.js"];
+  const jsKeys = new Set();
+  for (const file of jsFiles) {
+    const source = fs.readFileSync(path.join(ROOT, file), "utf8");
+    for (const m of source.matchAll(/\bt\(\s*"([^"]+)"/g)) jsKeys.add(m[1]);
+    for (const m of source.matchAll(/callMessage\(\s*"([^"]+)"/g)) jsKeys.add(m[1]);
+    for (const m of source.matchAll(/(?:errorKey|i18nError)\(\s*"([^"]+)"/g)) jsKeys.add(m[1]);
+  }
+  const jsStatic = [...jsKeys].sort();
+  const jsMissing = jsStatic.filter((key) => !(key in DE) || !(key in EN));
+  i18nOk(
+    "alle t()/callMessage()-Keys in den Seiten-Skripten existieren",
+    jsMissing.length === 0,
+    `${jsStatic.length} Keys · fehlend: ${jsMissing.join(", ")}`
+  );
+  const dynamicAll = [...new Set([...I18N_KEYS.errors, ...I18N_KEYS.dynamic])];
+  const dynamicMissing = dynamicAll.filter((key) => !(key in DE) || !(key in EN));
+  i18nOk("dynamische und Fehler-Keys existieren in de/en", dynamicMissing.length === 0, dynamicMissing.join(", ") || `${dynamicAll.length} Keys`);
+  const sourceAll = jsFiles.map((file) => fs.readFileSync(path.join(ROOT, file), "utf8")).join("\n");
+  const missingSourceKeys = dynamicAll.filter((key) => {
+    if (I18N_KEYS.dynamic.includes(key) || I18N_KEYS.errors.includes(key)) {
+      return !sourceAll.includes(key) && !sourceAll.includes(key.replace(/^(nation|type|status|kind|price|lang)\./, ""));
+    }
+    return false;
+  });
+  i18nOk(
+    "dynamische Keys werden im Skript tatsächlich gebildet",
+    missingSourceKeys.length === 0,
+    missingSourceKeys.join(", ") || "ok"
+  );
+  const productionFiles = ["tree.js", "grind.js", "index.js", "boot-i18n.js"];
+  const rpStringsInJs = productionFiles.filter((file) => {
+    const source = fs.readFileSync(path.join(ROOT, file), "utf8");
+    return /toLocaleString\(|"de-DE"|"3\.641\.000"|"10\.836\.200"|new Intl\.(NumberFormat|DateTimeFormat)/.test(source);
+  });
+  i18nOk(
+    "keine hartkodierten de-DE-Zahlen/Locales in den Seiten-Skripten",
+    rpStringsInJs.length === 0,
+    rpStringsInJs.join(", ") || "alle Zahlen über I18N.n()/dateTime()"
+  );
+
+  /* HTML: no German plain text in aria-label/title/placeholder that lacks a
+     translation annotation, and no German body text left unannotated. */
+  /* Attributes keep their German fallback text for no-JS/no-script readers; the
+     boot script rewrites them. The test only requires that each attribute with
+     German text also carries a data-i18n-*-annotation. */
+  const GERMAN_WORDS =
+    /\b(offen|erforscht|gekauft|Ziel|Ziele|Zielpfad|Fahrzeug|Fahrzeuge|Forschungsbaum|Forschung|Besitz|Rest|Reste|Ausgaben|Suche|Optimierung|Anzeige|Schließen|Hinweise|Profil|Profile|Spiel|Spiele|Nation|Linie|Staffel|nötig|kein|keine|nicht|Alle|Start|Kopieren|Exportieren|Importieren|Anlegen|Löschen|Umbenennen|Ausgewählt|Benötigt|Gesamt|Quelle|Vergleich|Datenstand|Lokal|gespeichert|Bitte|geladen|Suchen|Rang|Umfang|Kosten|Teilen)\b/;
+  const ALLOWED = ["War Thunder", "JAS39E", "Aviation", "Ground (Army)", "Helikopter", "Helicopters", "1.826", "3.641.000", "10.836.200"];
+  const attributesOf = (text) => {
+    const out = {};
+    for (const m of text.matchAll(/([\w-]+)\s*=\s*("([^"]*)"|'([^']*)')/g)) out[m[1]] = m[3] != null ? m[3] : m[4];
+    return out;
+  };
+  const germanAttrs = [];
+  const germanText = [];
+  for (const [file, html] of htmlSources) {
+    /* Attributes: the German default text stays in the HTML for no-script
+       readers, but every German aria-label/title/placeholder needs the
+       matching data-i18n-title/-aria-label/-placeholder annotation. */
+    for (const m of html.matchAll(/<([a-z][\w-]*)([^>]*)>/g)) {
+      const attrs = attributesOf(m[2]);
+      for (const kind of ["aria-label", "title", "placeholder"]) {
+        if (!attrs[kind] || !GERMAN_WORDS.test(attrs[kind])) continue;
+        if (attrs[`data-i18n-${kind}`]) continue;
+        germanAttrs.push(`${file} <${m[1]}> ${kind}="${attrs[kind]}"`);
+      }
+    }
+    /* Body text: every element whose whole text is German must carry a
+       data-i18n / data-i18n-html annotation (inline <b> fragments inside an
+       annotated parent are replaced with that parent). */
+    const annotatedSpans = [];
+    for (const m of html.matchAll(/<(\w+)([^>]*)>/g)) {
+      if (!/data-i18n(?:-[a-z-]+)?\s*=/.test(m[2])) continue;
+      const close = html.indexOf(`</${m[1]}>`, m.index + m[0].length);
+      if (close > 0) annotatedSpans.push([m.index, close]);
+    }
+    const textOnly = html.replace(/<(script|style|svg)\b[\s\S]*?<\/\1>/gi, (block) => block.replace(/[^<]/g, " "));
+    for (const m of textOnly.matchAll(/<([a-z][\w-]*)([^>]*)>([^<]*)</g)) {
+      const value = m[3].replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+      if (!value || !GERMAN_WORDS.test(value)) continue;
+      if (ALLOWED.some((word) => value.includes(word))) continue;
+      const position = m.index + m[0].length - m[3].length;
+      if (annotatedSpans.some(([start, end]) => position > start && position < end)) continue;
+      germanText.push(`${file} <${m[1]}>: ${value.slice(0, 60)}`);
+    }
+  }
+  i18nOk("deutsche Attribute tragen eine data-i18n-Annotation", germanAttrs.length === 0, germanAttrs.join(" | ") || "ok");
+  i18nOk("deutscher HTML-Klartext trägt eine data-i18n-Annotation", germanText.length === 0, germanText.join(" | ") || "ok");
+
+  /* Texts are never empty and never leak an unresolved {placeholder}. */
+  const empty = deKeys.filter((key) => {
+    const d = String(renderIn(I18N_DE, DE[key], { n: "2", count: 2, raw: 2 }));
+    const e = String(renderIn(I18N_EN, EN[key], { n: "2", count: 2, raw: 2 }));
+    return !d.trim() || !e.trim();
+  });
+  i18nOk("keine leeren Texte", empty.length === 0, empty.join(", ") || `${deKeys.length} Keys`);
+  const EN_SAMPLE = { n: "2", count: 2, name: "JAS39E", nation: "Sweden", type: "Aviation", rank: "IX", br: "14.7",
+    kind: "Premium", status: "purchased", price: "9,270 GE", prices: "9,270 GE", date: "12/09/2026", dataDate: "2026-12-09",
+    commit: "abc", interval: "every 24 h", error: "x", success: "12/08/2026", ge: "9,270", unknown: "", extras: "",
+    key: "sweden:aviation", field: "ids", summary: "x", names: "JAS39E", rest: "", targets: "1 target", update: "Update –",
+    crew: "1,000", path: "13", gates: "6", nodes: "1,826", rp: "3,641,000", sl: "10,836,200", owned: "1", researched: "0",
+    required: "6", current: "6", added: "3", met: "8", needed: "8", trees: "20", premium: "18", event: "1", squadron: "2",
+    hits: "3", total: "56", last: "IX", lines: "4", researchable: "56", plan: "met", lang: "English", state: "owned",
+    reserve: "", target: "", source: "2026-12-09" };
+  /* Optional fragments ({reserve}, {crew}) resolve to "" when absent. */
+  const unresolved = deKeys.filter((key) => /\{[^}]+\}/.test(String(renderIn(I18N_EN, EN[key], EN_SAMPLE))));
+  i18nOk(
+    "englische Texte lösen alle Platzhalter auf",
+    unresolved.length === 0,
+    unresolved.map((key) => `${key}: ${renderIn(I18N_EN, EN[key], EN_SAMPLE)}`).join(" | ") || "ok"
+  );
+
+  /* The German and English placeholder sets are identical (checked above),
+     so an English text with a resolved placeholder set is complete. */
+  const enPlaceholderMismatch = deKeys.filter((key) => {
+    const d = typeof DE[key] === "function" ? DE[key](EN_SAMPLE) : DE[key];
+    const e = typeof EN[key] === "function" ? EN[key](EN_SAMPLE) : EN[key];
+    const setOf = (text) => [...new Set([...String(text).matchAll(/\{(\w+)\}/g)].map((m) => m[1]))].sort().join(",");
+    return setOf(d) !== setOf(e);
+  });
+  i18nOk("Pluraltexte de/en mit denselben Platzhaltern", enPlaceholderMismatch.length === 0, enPlaceholderMismatch.join(", ") || "ok");
+
+  /* Number, price, plural and date formatting per language. */
+  I18N_DE.setLang("de");
+  i18nEq("de: JAS39E RP", I18N_DE.n(3641000), "3.641.000");
+  i18nEq("de: JAS39E SL", I18N_DE.n(10836200), "10.836.200");
+  i18nEq("de: 1826 Fahrzeuge", I18N_DE.n(1826), "1.826");
+  i18nEq("de: Locale", I18N_DE.indexLocale(), "de-DE");
+  i18nEq("de: 1 Spiel", I18N_DE.t("estimate.games", { n: I18N_DE.n(1), raw: 1 }), "1 Spiel");
+  i18nEq("de: 2 Spiele", I18N_DE.t("estimate.games", { n: I18N_DE.n(2), raw: 2 }), "2 Spiele");
+  i18nEq("de: 1 Gate", I18N_DE.t("summary.partGates", { n: I18N_DE.n(1), raw: 1 }), "1 Gate");
+  i18nEq("de: 2 Gates", I18N_DE.t("summary.partGates", { n: I18N_DE.n(2), raw: 2 }), "2 Gates");
+  const priceI18nDe = (node) => {
+    I18N_DE.setLang("de");
+    return I18N_DE.formatPrice(node, { core: coreLib });
+  };
+  i18nEq("de: GE-Preis", priceI18nDe({ priceType: "ge", price: 9270 }), "9.270 GE");
+  i18nEq("de: Preis unbekannt", priceI18nDe({ priceType: "unknown", price: 0 }), "Preis unbekannt");
+  i18nEq("de: Plan-Badge Ziel", I18N_DE.t("node.badgeTarget"), "Ziel");
+  i18nEq("de: Plan-Badge Kauf", I18N_DE.t("node.badgeReady"), "Kauf");
+  i18nEq("de: Plan-Badge nicht im Plan", I18N_DE.t("node.badgeOff"), "nicht im Plan");
+  i18nEq("de: Plan-Badge Gate ✓", I18N_DE.t("node.badgeGateOwned"), "Gate ✓");
+  i18nEq("de: Römisch IX", I18N_DE.roman(9), "IX");
+  i18nOk("de: Datum TT.MM.JJJJ", /^\d{2}\.\d{2}\.\d{4}/.test(I18N_DE.dateTime("2026-12-09T14:30:00Z")), I18N_DE.dateTime("2026-12-09T14:30:00Z"));
+  i18nEq("de: Rank-Gate-Note", I18N_DE.t("gates.notNeeded"), "nicht nötig");
+
+  I18N_EN.setLang("en");
+  i18nEq("en: JAS39E RP", I18N_EN.n(3641000), "3,641,000");
+  i18nEq("en: JAS39E SL", I18N_EN.n(10836200), "10,836,200");
+  i18nEq("en: 1826 Fahrzeuge", I18N_EN.n(1826), "1,826");
+  i18nEq("en: Locale", I18N_EN.indexLocale(), "en-US");
+  i18nEq("en: 1 Spiel", I18N_EN.t("estimate.games", { n: I18N_EN.n(1), raw: 1 }), "1 match");
+  i18nEq("en: 2 Spiele", I18N_EN.t("estimate.games", { n: I18N_EN.n(2), raw: 2 }), "2 matches");
+  I18N_EN.setLang("en");
+  i18nEq("en: GE-Preis", I18N_EN.formatPrice({ priceType: "ge", price: 9270 }, { core: coreLib }), "9,270 GE");
+  i18nEq("en: Preis unbekannt", I18N_EN.formatPrice({ priceType: "unknown", price: 0 }, { core: coreLib }), "Price unknown");
+  i18nEq("en: Plan-Badge Ziel", I18N_EN.t("node.badgeTarget"), "TARGET");
+  i18nEq("en: Plan-Badge Pfad", I18N_EN.t("node.badgePath"), "PATH");
+  i18nEq("en: Plan-Badge Gate", I18N_EN.t("node.badgeGate"), "GATE");
+  i18nEq("en: Plan-Badge Gate ✓", I18N_EN.t("node.badgeGateOwned"), "Gate ✓");
+  i18nEq("en: nicht im Plan", I18N_EN.t("node.badgeOff"), "not in plan");
+  i18nEq("en: Status purchased", I18N_EN.t("status.bought"), "purchased");
+  i18nEq("en: Kind Squadron", I18N_EN.t("kind.squadron"), "Squadron");
+  i18nEq("en: Nation Germany", I18N_EN.t("nation.germany"), "Germany");
+  i18nEq("en: Typ Army", I18N_EN.t("type.army"), "Ground (Army)");
+  i18nOk("en: Datum MM/DD/YYYY", /^\d{2}\/\d{2}\/\d{4}/.test(I18N_EN.dateTime("2026-12-09T14:30:00Z")), I18N_EN.dateTime("2026-12-09T14:30:00Z"));
+
+  /* Unknown keys are reported, never printed as a raw key. */
+  I18N.resetMissing();
+  i18nEq("Fallback: unbekannter Key liefert den Key", I18N.t("key.der.nicht.existiert"), "key.der.nicht.existiert");
+  i18nEq("Fallback: fehlende Keys werden gemeldet", I18N.missingKeys().join(","), "key.der.nicht.existiert");
+
+  /* Language resolution: URL ?lang=/#lang= > stored choice > English.
+     navigator.language never switches to German. */
+  const fresh = (options) => {
+    const i18n = loadI18n(options);
+    i18n.init();
+    return i18n;
+  };
+  i18nEq("Default: Erststart ohne Wahl ist en", fresh({ language: "de-DE" }).getLang(), "en");
+  i18nEq("Default: deutscher Browser startet en", fresh({ language: "de" }).getLang(), "en");
+  i18nEq("Default: Browser de-AT startet en", fresh({ language: "de-AT" }).getLang(), "en");
+  i18nEq("Default: Browser en-GB startet en", fresh({ language: "en-GB" }).getLang(), "en");
+  i18nEq("Default: Browser fr-FR → en", fresh({ language: "fr-FR" }).getLang(), "en");
+  i18nEq("Default: Browser ohne Sprache → en", fresh({}).getLang(), "en");
+  i18nEq("Default: navigator.language schaltet nie auf de", fresh({ language: "de-DE", stored: "en" }).getLang(), "en");
+  i18nEq("Stored: gespeicherte Wahl de schlägt Default en", fresh({ language: "de-DE", stored: "de" }).getLang(), "de");
+  i18nEq("Stored: gespeicherte Wahl en bleibt en", fresh({ language: "de-DE", stored: "en" }).getLang(), "en");
+  i18nEq("Stored: unbekannter Wert fällt auf en", fresh({ language: "de-DE", stored: "fr" }).getLang(), "en");
+  i18nEq("Stored: leerer Wert fällt auf en", fresh({ language: "de-DE", stored: "" }).getLang(), "en");
+
+  const chooser = loadI18n({ language: "en-US" });
+  i18nEq("Wechsel: Start ohne Wahl ist en", chooser.init(), "en");
+  const remembered = fresh({ language: "de-DE", stored: "de" }).getLang();
+  i18nEq("Wechsel: choose('de') setzt Sprache", chooser.choose("de"), "de");
+  i18nEq("Wechsel: Reload behält die Wahl de", remembered, "de");
+  i18nEq("Wechsel: Schalter persistiert de in localStorage", fresh({ language: "en-US", stored: "de" }).getLang(), "de");
+  i18nEq("Wechsel: en bleibt nach Reload", fresh({ language: "de-DE", stored: "en" }).getLang(), "en");
+  i18nEq("Wechsel: unbekannte Sprache wird ignoriert", chooser.choose("fr"), "de");
+  i18nEq("Wechsel: ?lang=de im Query gewinnt", fresh({ language: "en-US", search: "?lang=de" }).getLang(), "de");
+  const afterUrl = loadI18n({ language: "en-US", search: "?lang=de" });
+  afterUrl.init();
+  i18nEq("Wechsel: ?lang=de wird gespeichert", fresh({ language: "en-US", stored: afterUrl.getLang() }).getLang(), "de");
+  i18nEq("Wechsel: #lang=de gewinnt gegen gespeichertes en", fresh({ language: "en-US", stored: "en", hash: "#lang=de" }).getLang(), "de");
+  i18nEq("Wechsel: #lang=en gewinnt gegen gespeichertes de", fresh({ language: "de-DE", stored: "de", hash: "#lang=en" }).getLang(), "en");
+  i18nEq("Wechsel: unbekannter ?lang=fr nimmt die gespeicherte Wahl de", fresh({ language: "en-US", stored: "de", search: "?lang=fr" }).getLang(), "de");
+  i18nEq("Wechsel: unbekannter ?lang=fr ohne Wahl fällt auf en", fresh({ language: "de-DE", search: "?lang=fr" }).getLang(), "en");
+  i18nEq("Wechsel: Share-Hash ohne lang lässt die Wahl de", fresh({ language: "de-DE", stored: "de", hash: "#s=abc" }).getLang(), "de");
+  i18nEq("Wechsel: Share-Hash ohne Wahl startet en", fresh({ language: "de-DE", hash: "#s=abc" }).getLang(), "en");
+  const observer = fresh({ language: "de-DE" });
+  const seen = [];
+  observer.onChange((lang) => seen.push(lang));
+  observer.choose("de");
+  observer.choose("en");
+  i18nEq("Wechsel: Listener sehen jede Sprache", seen.join(","), "de,en");
+
+  /* Meta: every page starts with a static English fallback (html lang, title,
+     description); the dictionary switches it, but the no-script/SEO default
+     is English. */
+  const htmlLang = htmlSources.map(([file, html]) => [file, (html.match(/<html[^>]*\blang="([^"]*)"/) || [])[1]]);
+  i18nOk(
+    "HTML: alle Seiten deklarieren lang=\"en\"",
+    htmlLang.every(([, value]) => value === "en"),
+    htmlLang.map(([file, value]) => `${file}:${value}`).join(", ")
+  );
+  const staticGerman = htmlSources.filter(([, html]) => /<title[^>]*>[^<]*(Forschungsbaum|Planer|Grind-Rechner)/.test(html) || /<meta name="description"[^>]*content="[^"]*(Forschungsbaum|Planer)/.test(html));
+  i18nOk(
+    "HTML: title/meta-Beschreibung ohne Skript auf Englisch",
+    staticGerman.length === 0,
+    staticGerman.map(([file]) => file).join(", ") || "ok"
+  );
+  const staticTitles = htmlSources.map(([file, html]) => [file, (html.match(/<title[^>]*>([^<]*)<\/title>/) || [])[1]]);
+  i18nOk(
+    "HTML: Title-Text entspricht dem englischen meta-Key",
+    staticTitles.every(([file, title]) => {
+      const key = /INDEX|^index/.test(file) ? "meta.index.title" : /tree/.test(file) ? "meta.tree.titleFallback" : "meta.grind.title";
+      return title && title.replace(/&amp;/g, "&").trim() === String(EN[key]).replace(/&amp;/g, "&");
+    }),
+    staticTitles.map(([file, title]) => `${file}: ${title}`).join(" | ")
+  );
+  const indexDesc = htmlSources.find(([file]) => file === "index.html")[1];
+  const indexDescTag = (indexDesc.match(/<meta name="description"[^>]*>/) || [""])[0];
+  const indexDescContent = (/content="([^"]*)"/.exec(indexDescTag) || [])[1];
+  i18nOk(
+    "HTML: index meta description entspricht meta.index.desc",
+    /data-i18n-title="meta.index.desc"/.test(indexDescTag) &&
+      indexDescContent === String(EN["meta.index.desc"]).replace(/&/g, "&amp;"),
+    indexDescContent || "fehlt"
+  );
+  i18nOk(
+    "Meta: DE-Bezeichnungen vorhanden",
+    /Forschungsbaum/.test(DE["meta.index.title"]) && /Forschungsbaum — Alle Nationen/.test(DE["meta.tree.titleFallback"]) && /Forschungsbäume/.test(DE["meta.index.desc"]) && /Grind-Rechner/.test(DE["meta.grind.title"]),
+    DE["meta.index.title"]
+  );
+
+  /* The switch must not touch canonical state: share links and profile
+     exports are identical in both languages. */
+  const payload = {
+    v: 3,
+    tree: "sweden:aviation",
+    t: "saab_jas39e",
+    trees: { "sweden:aviation": { ids: ["saab_jas39e", "saab_105g"], o: "rp" } },
+    c: 1,
+    s: liveCore.applyStatus({}, "saab_105g", 2).status,
+  };
+  const share = coreLib.encodeShare(payload);
+  const switcher = fresh({ language: "de-DE" });
+  switcher.choose("en");
+  i18nEq("State: Share-Link bleibt beim Sprachwechsel gleich", coreLib.encodeShare(coreLib.decodeShare(share)), share);
+  const exported = { owned: ["saab_jas39e"], researched: [], targets: payload.trees };
+  const exportedDe = JSON.stringify(exported);
+  switcher.choose("de");
+  i18nEq("State: Profil-Export bleibt beim Sprachwechsel gleich", JSON.stringify(exported), exportedDe);
+  i18nOk(
+    "State: Share-Link enthält keine Sprachwahl",
+    !/lang=/.test(share) && !/wt-lang/.test(share),
+    `${share.length} Zeichen`
+  );
+
+  /* Re-render without state loss: a tree toast stores keys + params (not the
+     formatted text), so the same entry renders in the new language and keeps
+     vehicle names, IDs and numbers. Mirrors messageText() in tree.js. */
+  const toastEntry = {
+    parts: [
+      { key: "toast.status", params: { name: "JAS39E", statusFrom: "status.researched" } },
+      { key: "toast.targetAdded", params: { name: "JAS39E", count: switcher.n(3) } },
+    ],
+  };
+  const message = (entry) => {
+    const dict = switcher.getLang() === "de" ? DE : EN;
+    const said = (key) => {
+      const value = dict[key];
+      return typeof value === "function" ? value({}) : value;
+    };
+    return entry.parts
+      .map((part) => {
+        const params = { ...part.params };
+        if (params.statusFrom) {
+          params.status = said(params.statusFrom);
+          delete params.statusFrom;
+        }
+        const value = dict[part.key];
+        return typeof value === "function" ? value(params) : switcher.interpolate(value, params);
+      })
+      .join("");
+  };
+  switcher.choose("de");
+  const deToast = message(toastEntry);
+  switcher.choose("en");
+  const enToast = message(toastEntry);
+  i18nOk("Rerender: Toast nach Wechsel neu übersetzt", /JAS39E → erforscht/.test(deToast) && /JAS39E → researched/.test(enToast), `${deToast} | ${enToast}`);
+  i18nOk("Rerender: Toast-Zahlen folgen der Sprache", deToast.includes("· 3 Ziele") && enToast.includes("· 3 targets"), `${deToast} | ${enToast}`);
+  i18nOk("Rerender: Toast behält die Daten (Kanäle/IDs)", deToast.startsWith("JAS39E") && enToast.startsWith("JAS39E"));
+
+  console.log(`\n${i18nChecks} i18n-Checks · ${i18nFailures} Fehler`);
+}
+
 /* ---------- summary ---------- */
 console.log("\nValidierungs-Übersicht");
 console.log(`  (a) leer + JAS39E:        ${num(a.total.rp)} RP / ${num(a.total.sl)} SL / ${a.plan.length} Fahrzeuge / ${a.gatesMet}/${a.gatesRequired} Gates`);
@@ -1668,7 +2122,13 @@ console.log(`${spentChecks} Ausgaben-Checks · ${spentFailures} Fehler`);
 console.log(`${planChecks} Plan-Karten-Checks · ${planFailures} Fehler`);
 console.log(`${multiChecks} Multi-Ziel-/Share-Checks · ${multiFailures} Fehler`);
 console.log(`${extraChecks} Extras-Checks · ${extraFailures} Fehler`);
-if (failures || liveFailures || allFailures || spentFailures || planFailures || multiFailures || extraFailures) {
+console.log(`${i18nChecks} i18n-Checks · ${i18nFailures} Fehler`);
+{
+  const total = checks + liveChecks + allChecks + spentChecks + planChecks + multiChecks + extraChecks + i18nChecks;
+  const failed = failures + liveFailures + allFailures + spentFailures + planFailures + multiFailures + extraFailures + i18nFailures;
+  console.log(`${total} Checks gesamt · ${failed} Fehler`);
+}
+if (failures || liveFailures || allFailures || spentFailures || planFailures || multiFailures || extraFailures || i18nFailures) {
   process.exit(1);
 }
 console.log("Alle Tests bestanden.");
