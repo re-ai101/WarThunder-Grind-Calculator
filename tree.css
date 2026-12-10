@@ -321,17 +321,6 @@
 .extras-table td.researched small { color: oklch(var(--in)); }
 .extras-table td.bought small { color: oklch(var(--su)); }
 
-/* Notes */
-.tree-notes code {
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 0.72rem;
-  color: oklch(var(--p));
-  background: oklch(var(--p) / 0.07);
-  border: 1px solid oklch(var(--bc) / 0.12);
-  border-radius: 4px;
-  padding: 0 4px;
-}
-
 /* Spent overview table. */
 .spent-table .num { text-align: right; font-variant-numeric: tabular-nums; }
 .spent-table tbody tr.is-active {

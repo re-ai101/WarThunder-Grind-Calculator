@@ -2562,6 +2562,51 @@ const I18N_KEYS = {
     grindLeftovers.length === 0,
     grindLeftovers.join(", ") || "ok"
   );
+
+  /* The page footer is visitor-facing and short: no updater internals
+     (commit, interval, last attempt, error log), no storage/container
+     technology and no test/scraper details. Both dictionaries must stay
+     free of them, in German and in English. */
+  const TECHNICAL_KEYS =
+    /^(update\.(standby|none|lastNone|interval|intervalHours|intervalSeconds|disabled|okLabel|okNote|okTitle|starting|startingNote|startingTitle|errorLabel|errorNote|errorTitle|disabledLabel|disabledNote|disabledTitle|unknownTitle|unknownError)|notes\.(title|meta|status\.|cost\.|persist\.|scope\.)|index\.note\.|index\.foot\.static|index\.hero\.readme)$/;
+  const technicalKeys = deKeys.filter((key) => TECHNICAL_KEYS.test(key));
+  i18nOk("keine Technik-/Updater-Keys für die Seiten-Fußzeile", technicalKeys.length === 0, technicalKeys.join(", ") || "ok");
+  const TECHNICAL_WORDS =
+    /localStorage|Datamine|datamine|gszabi99|grind-data|name cache|Name-Cache|<code>|\bCommit\b|UPDATE_INTERVAL|24 Stunden|24 hours|Container|backup|Backup|wpcost|shop\.blkx|file:\/\/|test-tree|test_update|Snapshot/i;
+  /* notes.dataSource is the one allowed source credit; it only links out
+     (no version, no file name, no interval). */
+  const technicalCopy = deKeys.filter(
+    (key) => key !== "notes.dataSource" && (TECHNICAL_WORDS.test(String(DE[key])) || TECHNICAL_WORDS.test(String(EN[key])))
+  );
+  i18nOk(
+    "keine Techniktexte in den UI-Texten (Datamine, Container, localStorage, Update-Intervall, Tests)",
+    technicalCopy.length === 0,
+    technicalCopy.join(", ") || `${deKeys.length} Keys geprüft`
+  );
+  const footerKeys = ["notes.data", "notes.dataSource", "notes.privacy", "notes.legal"];
+  i18nOk(
+    "Fußzeile: Datenstand, Quelle, lokaler Speicher, Disclaimer in de und en",
+    footerKeys.every((key) => key in DE && key in EN) &&
+      /dataDate/.test(String(EN["notes.data"])) &&
+      /browser/i.test(String(EN["notes.privacy"])) &&
+      /Export|export/.test(String(DE["notes.privacy"]) + String(EN["notes.privacy"])),
+    footerKeys.join(", ")
+  );
+  const treePage = htmlSources.find(([file]) => file === "tree.html")[1];
+  i18nOk(
+    "tree.html: keine Verhaltens-/Technik-Hinweisblöcke mehr (notes-grid, notesTests, notesScope, updateStatus)",
+    !/notes-grid|notes\.status\.|notes\.cost\.|notes\.persist\.|notes\.scope\.|id="notesTests"|id="notesScope"|id="updateStatus"|id="sourceDate"|id="updateBadgeText"/.test(treePage) &&
+      /id="dataDate"/.test(treePage) &&
+      /data-i18n="notes\.privacy"/.test(treePage),
+    `${treePage.length} Bytes`
+  );
+  const indexPage = htmlSources.find(([file]) => file === "index.html")[1];
+  i18nOk(
+    "index.html: Datenstand-/Container-Karte und README-Link entfernt, Disclaimer bleibt",
+    !/index\.note\.|index\.foot\.static|index\.hero\.readme|href="README\.md"/.test(indexPage) &&
+      /data-i18n="index\.foot\.legal"/.test(indexPage),
+    `${indexPage.length} Bytes`
+  );
   const EN_SAMPLE = { n: "2", count: 2, name: "JAS39E", nation: "Sweden", type: "Aviation", rank: "IX", br: "14.7",
     kind: "Premium", status: "purchased", price: "9,270 GE", prices: "9,270 GE", date: "12/09/2026", dataDate: "2026-12-09",
     commit: "abc", interval: "every 24 h", error: "x", success: "12/08/2026", ge: "9,270", unknown: "", extras: "",

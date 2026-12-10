@@ -62,9 +62,8 @@
       "index.eyebrow": "Offline-Planer · kein Login · kein Server",
       "index.hero.title": "Vom Forschungsbaum bis zum Zielfahrzeug",
       "index.hero.lead":
-        "Der Planer zeigt alle <b>20 forschbaren Bäume</b> aus dem War-Thunder-Datamine. Fortschritt, Ziele und Profile bleiben ausschließlich in deinem Browser (<code>localStorage</code>). Es gibt kein Backend und keine Datenbank.",
+        "Der Planer zeigt alle <b>20 forschbaren Bäume</b>. Fortschritt, Ziele und Profile bleiben ausschließlich in diesem Browser – ohne Login und ohne Server.",
       "index.hero.openTree": "Forschungsbaum öffnen",
-      "index.hero.readme": "Hinweise & Datenquelle",
       "index.tree.kicker": "Alle Nationen",
       "index.tree.title": "Forschungsbaum",
       "index.tree.copy":
@@ -82,14 +81,6 @@
       "index.cost.li1": "JAS39E ab Rank I: {rp} RP / {sl} SL",
       "index.cost.li2": "{count} Fahrzeuge und {gates} Gates im Plan",
       "index.cost.li3": "Schnellstart wechselt den Baum auf Rank I, Rank II oder minimale SL",
-      "index.cost.note":
-        "Die frühere separate Rechner-Seite leitet hierher weiter; ihre Voreinstellungen stehen im Baum oben als „Schnellstart“.",
-      "index.note.title": "Datenstand & Quelle",
-      "index.note.body":
-        "Die Bäume, Kosten und Rank-Gates kommen aus dem <a href=\"https://github.com/gszabi99/War-Thunder-Datamine\" target=\"_blank\" rel=\"noopener\">War-Thunder-Datamine</a>. Fahrzeugnamen und BRs stammen aus dem mitgelieferten Name-Cache; neue Fahrzeuge ohne Cache-Eintrag erscheinen mit ihrer ID und BR „—“.",
-      "index.note.muted":
-        "Der Container aktualisiert <code>grind-data.js</code> beim Start und danach alle 24 Stunden. Der lokale Fortschritt bleibt davon unberührt.",
-      "index.foot.static": "War Thunder Planer · statische Seite ohne Server",
       "index.foot.legal":
         "War Thunder und zugehörige Marken sind Eigentum von Gaijin Entertainment. Kein offizielles Angebot.",
 
@@ -100,13 +91,12 @@
       "tree.profile.manage": "Profile…",
       "tree.profile.manageTitle": "Profile anlegen, umbenennen, löschen, importieren und exportieren",
       "tree.profile.manageTitleActive": "Aktives Profil: {name} · Profile verwalten",
-      "tree.update.badgeTitle": "Datenstand und letztes automatisches Update",
-      "tree.update.badge":
-        "Stand <b id=\"dataDateTop\">–</b> · <span id=\"updateBadgeText\">{update}</span>",
+      "tree.update.badgeTitle": "Datenstand",
+      "tree.update.badge": "Stand <b id=\"dataDateTop\">–</b>",
+      "tree.update.stale": "Datenstand {date}; die automatische Aktualisierung ist zuletzt fehlgeschlagen.",
       "tree.store.title": "Fortschritt bleibt in diesem Browser; regelmäßig exportieren.",
       "tree.store.text": "Lokal gespeichert",
-      "tree.hint":
-        "Fortschritt bleibt in diesem Browser; regelmäßig exportieren. Backup über <b>Profile… → Aktives Profil exportieren</b> oder <b>Alle Profile exportieren</b>.",
+      "tree.hint": "Fortschritt bleibt in diesem Browser; über Profile… regelmäßig exportieren.",
 
       /* ---- tree: toolbar ---- */
       "tree.toolbar.aria": "Baum-Steuerung",
@@ -240,9 +230,9 @@
       "extras.tableLegend":
         "Rechts im Baum steht jede Premium-, Event- und Staffelfahrzeug-Karte auf ihrer Rang-Zeile. Diese Übersicht ordnet dieselben Fahrzeuge nach Rank; Besitz zählt für das Rank-Gate des jeweiligen Rangs.",
       "extras.noRankRow": "Ohne Rank",
-      "extras.noRankRowNote": "im Datamine kein Rank",
+      "extras.noRankRowNote": "ohne Rank",
       "extras.noRankSummary":
-        "{count} Extras ohne Rank im Datamine: separat gelistet, keinem Rank zugeordnet und ohne Gate-Wirkung.",
+        "{count} Extras ohne Rank: separat gelistet, keinem Rank zugeordnet und ohne Gate-Wirkung.",
       "extras.label": "Extras",
       "extras.targetAddGroup": "Premium · Event · Staffel",
       "extras.researchable": "Forschbar",
@@ -447,76 +437,21 @@
       "plan.moreNames": " … +{n}",
       "plan.emptyNoRest": "Kein Restplan.",
 
-      /* ---- tree: notes ---- */
-      "notes.title": "Verhalten & Hinweise",
-      "notes.meta":
-        "Alle Nationen · Datenstand <span id=\"dataDate\">–</span> · <span id=\"updateStatus\">Letztes Update: –</span>",
-      "notes.status.title": "Status",
-      "notes.status.p1":
-        "Klick auf eine Karte wechselt <b>offen → erforscht → gekauft → offen</b>. Ein Ziel fügst du per Pin-Button, Rechtsklick oder Auswahl hinzu; erneutes Auslösen entfernt es. Mehrere Ziele pro Baum sind erlaubt und erscheinen als goldene Karten und Queue-Chips mit Entfernen-Button.",
-      "notes.status.p2":
-        "<b>Premium, Event, Staffel:</b> Dieselben Klicks gelten auch für die gestrichelten Karten; es gibt aber keine Vorgänger, die automatisch markiert werden. Der Abschnitt „Anzeige“ filtert, welche Extras im Baum und im Panel erscheinen („Alle“ zeigt alles).",
-      "notes.status.p3":
-        "<b>Vorgänger-Normalisierung:</b> Wird ein Knoten erforscht oder gekauft, markiert der Rechner automatisch alle Vorgänger (Hauptkette und optionaler Elternknoten) mindestens im selben Status. Ein Toast und das Aktivitätslog nennen die ergänzten Knoten.",
-      "notes.status.p4":
-        "<b>Zurücknehmen:</b> Wird ein Knoten auf offen gesetzt, entfernt der Rechner ihn und alle transitiv abhängigen Knoten (spätere Hauptknoten und deren optionale Kinder), damit kein ungültiger Zustand bleibt. Toast/Log melden die Anzahl; der Zielpfad wird danach neu berechnet. Vorgänger bleiben dabei erhalten.",
-      "notes.status.p5":
-        "Ein Segmentanfang hat keine Voraussetzung. Folder-Gruppen erscheinen als optionale Kinder; Reserve-Fahrzeuge sind kostenlos und als <b>Reserve</b> markiert. Premium-, Event- und Staffelfahrzeuge stehen als gestrichelte <b>Extras</b> daneben: ohne Vorstufe, ohne RP, ohne Gate.",
-      "notes.cost.title": "Kosten & Gates",
-      "notes.cost.p1":
-        "<b>Gekauft</b> = 0 RP / 0 SL und zählt für Rank-Gates. <b>Erforscht</b> = 0 RP, Kauf-SL bleibt offen, zählt noch nicht für Gates. <b>Offen</b> = RP + SL.",
-      "notes.cost.p2":
-        "<b>Plan im Baum:</b> Ziele gold (auch mehrere), Zielpfad blau, Rank-Gate orange. Die Restzeile nennt RP/SL bzw. „Besitz“; bei genau einem Ziel zeigt die Zielkarte zusätzlich den Gesamtrest des Plans. Die Summary nennt den kombinierten Rest aller Ziele, Fahrzeugzahl, Gates und den Status je Ziel. Die Reihenfolge zeigt ausschließlich die Planliste.",
-      "notes.cost.p3":
-        "Ein gekauftes Fahrzeug setzt den Kauf aller Vorgänger voraus; die SL-Summe enthält daher alle Vorfahren. Der Optimierer füllt die Gates (<span>{gates}</span>) mit den günstigsten Fahrzeugen und plant die Zielpfade. Bei mehreren Zielen werden die optimalen Einzelpläne vereinigt, jeder Knoten zählt einmal. Min. RP und Min. SL sind umschaltbar; Crew-Training ist optional. <b>Start</b> setzt den Rang, ab dem der Restplan gilt: die Gates darunter zählen als erledigt (z. B. „ab Rank II“).",
-      "notes.cost.p4":
-        "<b>Premium, Event, Staffel:</b> Diese Fahrzeuge stehen pro Baum als gestrichelte Karten (in ihrer Rang-Zeile, sofern das Datamine Linie/Position kennt) und im Abschnitt <b>Premium · Event · Staffel</b> unter dem Baum. Sie haben <b>keine RP-Kosten, keine Vorstufe und kein Rank-Gate</b>; ein Klick schaltet offen → gekauft → erforscht → offen (nur der eigene Status, keine Vorgänger). Der Abschnitt „Anzeige“ filtert die Anzeige, im Baum bleiben alle forschbaren Fahrzeuge sichtbar. Als Ziel sind sie <b>direkte Ziele</b>: Der Plan nennt nur den Kauf, der Rest-RP ist 0. Ist der Preis im Datamine vorhanden, steht er als <b>GE</b> an der Karte; Event-, Marktplatz-, Geschenk- und Staffelfahrzeuge zeigen „Preis unbekannt“, weil das Datamine dafür keinen Kaufpreis liefert. Modifikationen sind nicht enthalten. Folder-RP-Rabatte sind in den wpcost-Werten bereits enthalten. Quelle: Datamine <span>{source}</span>.",
-      "notes.cost.gatesNone": "keine",
-      "notes.persist.title": "Persistenz & Teilen",
-      "notes.persist.p1":
-        "Fortschritt, Ziele, Profile und Einstellungen werden ausschließlich im Browser (<b>localStorage</b>) gespeichert. Es gibt keinen Server, kein Login und keine Datenbank; das funktioniert identisch per <code>file://</code> und auf statischem Hosting. Das Badge oben zeigt <b>Lokal gespeichert</b>. Browserdaten löschen, ein anderer Browser oder ein anderes Gerät bedeuten einen leeren Stand – deshalb regelmäßig über <b>Profile…</b> als JSON exportieren.",
-      "notes.persist.p2":
-        "<b>Ziele pro Baum:</b> Jede Nation und jeder Typ speichert eine eigene Zielliste und Optimierung. Ein Wechsel verliert keine Ziele. <b>Reset</b> leert Status und Zielliste des aktiven Baums. <b>Link kopieren</b> schreibt den aktuellen Zustand inklusive aller Ziellisten in die Adresszeile; alte Links mit einem Ziel bleiben gültig.",
-      "notes.persist.p3":
-        "<b>Profile:</b> Der Selector oben und <b>Profile…</b> verwalten mehrere lokale Spielstände. Anlegen, Umbenennen, Löschen und Wechseln isolieren Besitz, Forschung, Ziele und Optimierung; das aktive Profil bleibt in localStorage. <b>default</b> bleibt erhalten. Export/Import schreibt bzw. liest JSON des aktiven Profils oder aller Profile; Import legt ein neues Profil an und validiert die Datei, ohne Code auszuführen.",
-      "notes.scope.title": "Umfang & Validierung",
-      "notes.scope.p1":
-        "20 forschbare Bäume: 10 Nationen × Aviation und Ground (Army) mit {nodes} forschbaren Knoten. Zusätzlich zeigt jeder Baum seine Premium-, Event- und Staffelfahrzeuge (aus denselben Datamine-Shop-Flags); sie zählen nicht zu den forschbaren Invarianten. Helikopter, Marine und Cross-Links folgen später.",
-      "notes.scope.p2":
-        "Tests: <code>node tools/test-tree.js</code> prüft den eingefrorenen 55-Knoten-Snapshot (JAS39E = {rp} RP / {sl} SL / 39 Fahrzeuge / 8/8 Gates), die Live-Invarianten der aktuellen <code>grind-data.js</code> ({nodes} forschbar, Extras separat), Stichproben für alle 20 Bäume, die Plan-Kartenrollen und Restkosten, die Neuberechnung nach Abweichungen, Off-Plan- und Direktziel-Markierungen, Multi-Ziel-Union, Start-Rang-Gates, alte/neue Share-Links und die Übersetzungs-Key-Parität (de/en). <code>python3 tools/test_update_data.py</code> deckt Updater und Premium-/Event-/Staffel-Klassifizierung ab. Server-Tests entfallen, weil die öffentliche Seite ohne Server läuft.",
+      /* ---- tree: footer notes (short, visitor-facing) ---- */
+      "notes.data": "Datenstand: <span id=\"dataDate\">–</span> · <span>20 forschbare Bäume</span>",
+      "notes.dataSource":
+        "War-Thunder-Datamine",
+      "notes.privacy":
+        "Fortschritt, Ziele und Profile liegen nur in diesem Browser. Browserdaten löschen oder ein anderes Gerät bedeuten einen leeren Stand – deshalb regelmäßig über Profile… exportieren.",
+      "notes.legal":
+        "Kein offizielles Angebot von Gaijin Entertainment. War Thunder und zugehörige Marken sind Eigentum von Gaijin Entertainment.",
 
-      /* ---- tree: update status ---- */
-      "update.standby": "Statischer Stand",
-      "update.none": "Update –",
-      "update.standbyTitle":
-        "Update-Status nicht erreichbar (statisches Hosting ohne Updater); Datenstand aus grind-data.js.",
-      "update.noneTitle": "Kein Update-Status verfügbar (z. B. statisches Hosting ohne Updater).",
-      "update.lastNone": "Letztes Update: –",
-      "update.interval": "alle {n}",
-      "update.intervalHours": "{n} h",
-      "update.intervalSeconds": "{n} s",
-      "update.disabled": "deaktiviert",
-      "update.okLabel": "Update {date}",
-      "update.okNote": "Letztes Update: {date}",
-      "update.okTitle":
-        "Letztes erfolgreiches Update: {date}\nDatenstand: {dataDate}\nCommit: {commit}\nIntervall: {interval}",
-      "update.starting": "Update läuft…",
-      "update.startingNote": "Erster Update-Lauf läuft…",
-      "update.startingTitle": "Update gestartet: {date}\nDatenstand: {dataDate}\nIntervall: {interval}",
+      /* ---- tree: first start without complete data ---- */
       "boot.loadingData": "Daten werden noch geladen",
       "boot.loadingDataNote":
-        "Die Fahrzeugdaten werden beim ersten Start aus dem Datamine aufgebaut. Die Seite lädt sich automatisch neu, sobald der Stand bereitsteht.",
+        "Die Fahrzeugdaten werden beim ersten Start aufgebaut. Die Seite lädt sich automatisch neu, sobald der Stand bereitsteht.",
       "boot.loadingDataTitle":
-        "Noch kein vollständiger Datenstand: der erste Update-Lauf baut Namen, BR und Ränge aus dem Datamine. Die Seite lädt nach dem Start alle {n} s neu.",
-      "update.errorLabel": "Update-Fehler",
-      "update.errorNote": "Letztes Update fehlgeschlagen ({date}); alter Stand bleibt online.",
-      "update.errorTitle":
-        "Letzter Versuch: {date}\nFehler: {error}\nAlter Datenstand: {dataDate}\nLetzter Erfolg: {success}",
-      "update.unknownError": "unbekannt",
-      "update.disabledLabel": "Auto-Update aus",
-      "update.disabledNote": "Automatische Updates deaktiviert (UPDATE_INTERVAL=0).",
-      "update.disabledTitle": "Automatische Updates sind deaktiviert.\nDatenstand: {dataDate}",
-      "update.unknownTitle": "Unbekannter Update-Status: {status}",
+        "Noch kein vollständiger Datenstand: der erste Start baut Namen, BR und Ränge auf. Die Seite lädt nach dem Start alle {n} s neu.",
 
       /* ---- tree: profiles ---- */
       "profile.title": "Profile",
@@ -677,9 +612,8 @@
       "index.eyebrow": "Offline planner · no login · no server",
       "index.hero.title": "From the research tree to your target vehicle",
       "index.hero.lead":
-        "The planner covers all <b>20 researchable trees</b> from the War Thunder Datamine. Progress, targets and profiles stay in your browser only (<code>localStorage</code>). There is no backend and no database.",
+        "The planner covers all <b>20 researchable trees</b>. Progress, targets and profiles stay in this browser only – no login and no server.",
       "index.hero.openTree": "Open research tree",
-      "index.hero.readme": "Notes & data source",
       "index.tree.kicker": "All nations",
       "index.tree.title": "Research Tree",
       "index.tree.copy":
@@ -697,14 +631,6 @@
       "index.cost.li1": "JAS39E from rank I: {rp} RP / {sl} SL",
       "index.cost.li2": "{count} vehicles and {gates} gates in the plan",
       "index.cost.li3": "Quick starts switch the tree to rank I, rank II or minimum SL",
-      "index.cost.note":
-        "The former standalone calculator page redirects here; its presets live in the tree toolbar as “Quick start”.",
-      "index.note.title": "Data date & source",
-      "index.note.body":
-        "Trees, costs and rank gates come from the <a href=\"https://github.com/gszabi99/War-Thunder-Datamine\" target=\"_blank\" rel=\"noopener\">War Thunder Datamine</a>. Vehicle names and BRs come from the bundled name cache; new vehicles without a cache entry appear with their ID and BR “—”.",
-      "index.note.muted":
-        "The container updates <code>grind-data.js</code> on start and then every 24 hours. Your local progress is not affected.",
-      "index.foot.static": "War Thunder Planner · static page without a server",
       "index.foot.legal":
         "War Thunder and related trademarks are property of Gaijin Entertainment. Not an official offering.",
 
@@ -715,13 +641,12 @@
       "tree.profile.manage": "Profiles…",
       "tree.profile.manageTitle": "Create, rename, delete, import and export profiles",
       "tree.profile.manageTitleActive": "Active profile: {name} · manage profiles",
-      "tree.update.badgeTitle": "Data date and last automatic update",
-      "tree.update.badge":
-        "Data <b id=\"dataDateTop\">–</b> · <span id=\"updateBadgeText\">{update}</span>",
+      "tree.update.badgeTitle": "Data date",
+      "tree.update.badge": "Data <b id=\"dataDateTop\">–</b>",
+      "tree.update.stale": "Data date {date}; the automatic refresh failed last time.",
       "tree.store.title": "Progress stays in this browser; export regularly.",
       "tree.store.text": "Saved locally",
-      "tree.hint":
-        "Progress stays in this browser; export regularly. Back up via <b>Profiles… → Export active profile</b> or <b>Export all profiles</b>.",
+      "tree.hint": "Progress stays in this browser; export it via Profiles… regularly.",
 
       /* ---- tree: toolbar ---- */
       "tree.toolbar.aria": "Tree controls",
@@ -855,9 +780,9 @@
       "extras.tableLegend":
         "Every premium, event and squadron card stands in the right-hand column on its rank row. This overview groups the same vehicles by rank; owning them counts for that rank's gate.",
       "extras.noRankRow": "No rank",
-      "extras.noRankRowNote": "no rank in the datamine",
+      "extras.noRankRowNote": "no rank",
       "extras.noRankSummary":
-        "{count} extras without a rank in the datamine: listed separately, placed in no rank and no gate effect.",
+        "{count} extras without a rank: listed separately, placed in no rank and no gate effect.",
       "extras.label": "Extras",
       "extras.targetAddGroup": "Premium · Event · Squadron",
       "extras.researchable": "Researchable",
@@ -1062,76 +987,21 @@
       "plan.moreNames": " … +{n}",
       "plan.emptyNoRest": "No remaining plan.",
 
-      /* ---- tree: notes ---- */
-      "notes.title": "Behaviour & notes",
-      "notes.meta": "All nations · data date <span id=\"dataDate\">–</span> · <span id=\"updateStatus\">Last update: –</span>",
-      "notes.status.title": "Status",
-      "notes.status.p1":
-        "Clicking a card cycles <b>open → researched → purchased → open</b>. Add a target with the pin button, right-click or the selector; trigger it again to remove it. Several targets per tree are allowed and appear as gold cards and queue chips with a remove button.",
-      "notes.status.p2":
-        "<b>Premium, event, squadron:</b> The same clicks apply to the dashed cards; they have no prerequisites that are marked automatically. The “Show” section filters which extras appear in the tree and in the panel (“All” shows everything).",
-      "notes.status.p3":
-        "<b>Prerequisite normalisation:</b> When a node is researched or purchased, the planner automatically marks all prerequisites (main chain and optional parent node) at least in the same status. A toast and the activity log report the added nodes.",
-      "notes.status.p4":
-        "<b>Undo:</b> When a node is set back to open, the planner removes it and all transitively dependent nodes (later main nodes and their optional children) so no invalid state remains. Toast/log report the count; the target path is then recomputed. Prerequisites are kept.",
-      "notes.status.p5":
-        "A segment start has no prerequisite. Folder groups appear as optional children; reserve vehicles are free and marked <b>Reserve</b>. Premium, event and squadron vehicles sit next to the tree as dashed <b>extras</b>: no prerequisite, no RP, no gate.",
-      "notes.cost.title": "Costs & gates",
-      "notes.cost.p1":
-        "<b>Purchased</b> = 0 RP / 0 SL and counts toward rank gates. <b>Researched</b> = 0 RP, the purchase SL remain open and they do not count toward gates yet. <b>Open</b> = RP + SL.",
-      "notes.cost.p2":
-        "<b>Plan in the tree:</b> targets gold (several as well), target path blue, rank gate orange. The remaining line states RP/SL or “owned”; with exactly one target the target card also shows the total plan remainder. The summary states the combined remainder of all targets, vehicle count, gates and the status per target. The order follows the plan list only.",
-      "notes.cost.p3":
-        "A purchased vehicle requires all its prerequisites to be purchased; the SL sum therefore includes all ancestors. The optimiser fills the gates (<span>{gates}</span>) with the cheapest vehicles and plans the target paths. With several targets the optimal single plans are merged and every node counts once. Min. RP and Min. SL can be toggled; crew training is optional. <b>Start</b> sets the rank the remaining plan starts at: the gates below it count as done (e.g. “from rank II”).",
-      "notes.cost.p4":
-        "<b>Premium, event, squadron:</b> These vehicles appear per tree as dashed cards (in their rank row if the datamine knows line/position) and in the <b>Premium · Event · Squadron</b> section below the tree. They have <b>no RP cost, no prerequisite and no rank gate</b>; a click cycles open → purchased → researched → open (own status only, no prerequisites). The “Show” section filters the display; all researchable vehicles stay visible in the tree. As targets they are <b>direct targets</b>: the plan states only the purchase, remaining RP is 0. If the datamine has a price it is shown as <b>GE</b> on the card; event, marketplace, gift and squadron vehicles show “Price unknown”, because the datamine has no purchase price for them. Modifications are not included. Folder RP discounts are already included in the wpcost values. Source: datamine <span>{source}</span>.",
-      "notes.cost.gatesNone": "none",
-      "notes.persist.title": "Persistence & sharing",
-      "notes.persist.p1":
-        "Progress, targets, profiles and settings are stored only in the browser (<b>localStorage</b>). There is no server, no login and no database; this works identically via <code>file://</code> and on static hosting. The badge above shows <b>Saved locally</b>. Clearing browser data, another browser or another device means an empty state – so export regularly as JSON via <b>Profiles…</b>.",
-      "notes.persist.p2":
-        "<b>Targets per tree:</b> Each nation and type stores its own target list and optimisation. Switching loses no targets. <b>Reset</b> clears the status and target list of the active tree. <b>Copy link</b> writes the current state including all target lists into the address bar; old links with a single target stay valid.",
-      "notes.persist.p3":
-        "<b>Profiles:</b> The selector above and <b>Profiles…</b> manage several local savegames. Create, rename, delete and switch keep ownership, research, targets and optimisation apart; the active profile stays in localStorage. <b>default</b> is kept. Export/import writes or reads JSON of the active profile or all profiles; import creates a new profile and validates the file without executing code.",
+      /* ---- tree: footer notes (short, visitor-facing) ---- */
+      "notes.data": "Data: <span id=\"dataDate\">–</span> · <span>20 researchable trees</span>",
+      "notes.dataSource":
+        "War Thunder Datamine",
+      "notes.privacy":
+        "Progress, targets and profiles stay in this browser only. Clearing browser data or using another device starts empty, so export regularly via Profiles…",
+      "notes.legal":
+        "Not an official Gaijin Entertainment offering. War Thunder and related trademarks are property of Gaijin Entertainment.",
 
-      "notes.scope.title": "Scope & validation",
-      "notes.scope.p1":
-        "20 researchable trees: 10 nations × Aviation and Ground (Army) with {nodes} researchable nodes. Each tree additionally shows its premium, event and squadron vehicles (from the same datamine shop flags); they are not part of the researchable invariants. Helicopters, naval and cross-links follow later.",
-      "notes.scope.p2":
-        "Tests: <code>node tools/test-tree.js</code> checks the frozen 55-node snapshot (JAS39E = {rp} RP / {sl} SL / 39 vehicles / 8/8 gates), the live invariants of the current <code>grind-data.js</code> ({nodes} researchable, extras separate), samples for all 20 trees, the plan card roles and remaining costs, re-solving after deviations, off-plan and direct-target markers, the multi-target union, start-rank gates, old/new share links and the translation key parity (de/en). <code>python3 tools/test_update_data.py</code> covers the updater and the premium/event/squadron classification. Server tests are not needed because the public page runs without a server.",
-
-      /* ---- tree: update status ---- */
-      "update.standby": "Static data",
-      "update.none": "Update –",
-      "update.standbyTitle":
-        "Update status unreachable (static hosting without updater); data date from grind-data.js.",
-      "update.noneTitle": "No update status available (e.g. static hosting without updater).",
-      "update.lastNone": "Last update: –",
-      "update.interval": "every {n}",
-      "update.intervalHours": "{n} h",
-      "update.intervalSeconds": "{n} s",
-      "update.disabled": "disabled",
-      "update.okLabel": "Update {date}",
-      "update.okNote": "Last update: {date}",
-      "update.okTitle":
-        "Last successful update: {date}\nData date: {dataDate}\nCommit: {commit}\nInterval: {interval}",
-      "update.starting": "Update running…",
-      "update.startingNote": "First update run in progress…",
-      "update.startingTitle": "Update started: {date}\nData date: {dataDate}\nInterval: {interval}",
+      /* ---- tree: first start without complete data ---- */
       "boot.loadingData": "Data is still loading",
       "boot.loadingDataNote":
-        "The vehicle data is built from the datamine on the first start. The page reloads by itself as soon as the stand is ready.",
+        "The vehicle data is built on the first start. The page reloads by itself as soon as the stand is ready.",
       "boot.loadingDataTitle":
-        "No complete data stand yet: the first update run builds names, BRs and ranks from the datamine. The page reloads every {n} s.",
-      "update.errorLabel": "Update error",
-      "update.errorNote": "Last update failed ({date}); the previous data stays online.",
-      "update.errorTitle":
-        "Last attempt: {date}\nError: {error}\nPrevious data date: {dataDate}\nLast success: {success}",
-      "update.unknownError": "unknown",
-      "update.disabledLabel": "Auto-update off",
-      "update.disabledNote": "Automatic updates disabled (UPDATE_INTERVAL=0).",
-      "update.disabledTitle": "Automatic updates are disabled.\nData date: {dataDate}",
-      "update.unknownTitle": "Unknown update status: {status}",
+        "No complete data stand yet: the first start builds names, BRs and ranks. The page reloads every {n} s.",
 
       /* ---- tree: profiles ---- */
       "profile.title": "Profiles",
@@ -1467,9 +1337,13 @@
   }
 
   /* CSS selectors by annotation name. */
+  /* HTML first: a block that carries both a plain fallback (`data-i18n`, whose
+     markup may contain <span> of its own) and an HTML translation
+     (`data-i18n-html`) must get the HTML variant last, otherwise the plain
+     text would replace that text node and leave the child elements behind. */
   const ATTRS = {
-    "data-i18n": ["text"],
     "data-i18n-html": ["html"],
+    "data-i18n": ["text"],
     "data-i18n-title": ["title"],
     "data-i18n-aria-label": ["aria-label"],
     "data-i18n-placeholder": ["placeholder"],
@@ -1505,6 +1379,12 @@
       for (const node of nodes) {
         const key = node.getAttribute(attr);
         if (!key) continue;
+        /* A block may carry both data-i18n (the no-script fallback text,
+           which may contain <span>/<s> elements of its own) and a
+           data-i18n-html key: the HTML variant is the translation. Writing
+           the plain text variant first would replace that text node and
+           leave the child elements behind. */
+        if (kinds[0] === "text" && node.hasAttribute("data-i18n-html")) continue;
         if (node === titleEl && ownsTitle) continue;
         const value = t(key);
         for (const kind of kinds) {

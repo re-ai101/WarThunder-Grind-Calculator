@@ -284,6 +284,56 @@ researchable Ketten, Gates und Kosten bleiben von der Darstellung unberührt.
   ergänzt bei Namenskonflikten ein Suffix (`(Import)`, `(Import 2)`).
   Zusätzlich gibt es ein Gesamtbackup aller Profile.
 
+### Fußzeile (bewusst kurz)
+
+Die Seiten enden absichtlich mit einer kurzen, nutzernahen Fußzeile; die
+früheren technischen Erklärtblöcke sind aus der Oberfläche entfernt. Was
+dort stand, bleibt hier für Betrieb und Entwicklung dokumentiert:
+
+- **`index.html`:** Hero-Satz (20 Bäume, Fortschritt bleibt im Browser, kein
+  Login/kein Server), Tree-Karte, JAS39E-Beispiel, dann nur noch der
+  Disclaimer (`index.foot.legal`). Entfernt: Karte „Datenstand & Quelle“
+  (Datamine-Link, „Namen/BR aus dem Name-Cache, neue Fahrzeuge mit ID und
+  BR „—““, Container aktualisiert `grind-data.js` alle 24 h), der Satz zum
+  früheren Grind-Rechner (`index.cost.note`), der README-Link
+  (`index.hero.readme`) und der Server-Hinweis `index.foot.static`. Die
+  Datamine-Quelle steht jetzt in der Baum-Fußzeile (`notes.data`).
+- **`tree.html`:** `section.tree-notes` enthält drei Zeilen: Datenstand +
+  Quellenlink (`notes.data`: „Data: 09.12.2026 · 20 researchable trees ·
+  War Thunder Datamine“), den Export-Hinweis (`notes.privacy`) und den
+  Disclaimer (`notes.legal`). Entfernt: `notes-grid` mit „Status“, „Costs &
+  gates“, „Persistence & sharing“ und „Scope & validation“ (Klickzyklen,
+  Vorgänger-Normalisierung, Undo, Extras-Ranking, localStorage-Schlüssel,
+  `file://`, Testbefehle, 55-Knoten-Snapshot) samt der dynamischen Einlagen
+  `#notesTests`, `#notesScope`, `#notesCostGates` und `#sourceDate`; die
+  Verhaltensregeln stehen in [Forschungsbaum](#forschungsbaum) und
+  [Fortschritt im Browser](#fortschritt-im-browser).
+- **Hinweis über dem Baum (`tree.hint`) und Badge `Saved locally`:** nur noch
+  ein Satz („Fortschritt bleibt in diesem Browser; über Profile…
+  regelmäßig exportieren“), keine Menüpfade oder JSON-Details.
+- **Update-Badge (`#updateBadge`):** zeigt nur den Datenstand
+  (`Data 09.12.2026` / `Stand 09.12.2026`, mobiles Datum via
+  `I18N.dateTime()`), keinen Commit, kein Intervall und keinen Fehlertext.
+  Bei `status: error` bleibt `Data …` stehen und der Tooltip nennt den letzten
+  erfolgreichen Stand (`tree.update.stale`); der alte Stand wird weiter
+  ausgeliefert. Alle Updater-Details (fertig/erster Start/Fehler, Commit,
+  `UPDATE_INTERVAL`, `lastAttempt`) stehen weiter in `/update-status.json`
+  und in den Container-Logs (`docker logs …`, siehe
+  [Automatisches Datenupdate](#automatisches-datenupdate)).
+- **Erster Start ohne Datenstand:** `boot.loadingData*` bleibt („Daten werden
+  noch geladen“, Reload alle 30 s), nennt aber weder Datamine noch
+  Update-Lauf.
+- **Tests:** `node tools/test-tree.js` hält die Fußzeile fest (keine
+  `update.*`-/`notes.*`-Technik-Keys, keine Technikwörter wie `localStorage`,
+  `Datamine`, `Container`, `Commit`, 24 h, `file://`, Testbefehle; die
+  Quellenzeile `notes.dataSource` ist erlaubt, weil sie nur verlinkt) und
+  `tools/browser_smoke.mjs` prüft live Höhe (~80 px), drei Absätze,
+  Datenstand, Quelle, Export-Hinweis und Disclaimer in EN und DE.
+- **`boot-i18n.js`:** wendet die Übersetzungen sofort und nach
+  `DOMContentLoaded` an; die Fußzeile (und jeder andere annotierte Block
+  unterhalb des `<head>`) ist dadurch schon beim ersten Render in der
+  gewählten Sprache. `tree.js` füllt `#dataDate` nach jedem Sprachwechsel neu.
+
 ### Researchable Fahrzeuge pro Nation/Typ
 
 | Nation | Aviation | Ground (Army) |
@@ -398,7 +448,7 @@ Fähigkeiten sind vollständig übernommen:
 | Tabelle „Nach Rang“ | Rang- und Gate-Kacheln (`6/6/6/3/5/4/5/3` Schweden, dynamisch aus `rank.blkx`), Plan nach Linien und Rang gruppiert |
 | Forschungsplan nach Linien | Plan-Panel mit Ziel/Pfad/Gate-Markern direkt im Baum |
 | Vergleich ganzer Baum / Zielpfad / Plan | Plan-Fußzeile und Restkosten je Karte; ohne Ziel zeigt der Baum die vollen Baumkosten |
-| „Nicht enthalten“-Hinweis | Hinweise in `tree.html` (Kosten & Gates, Scope) |
+| „Nicht enthalten“-Hinweis | Kurze Fußzeile in `tree.html` (`notes.data`/`notes.privacy`); Detailregeln im README ([Forschungsbaum](#forschungsbaum), [Fußzeile](#fußzeile-bewusst-kurz)) |
 
 **Startrang (Solver):** `core.solveMany(status, targets, objective, { startRank })`
 und `core.solve(status, target, objective, { startRank })`. Ränge unterhalb des
@@ -448,8 +498,9 @@ verhält sich gleich.
   aktive Profil zusätzlich unter `wt-tree-profile-v1`. Ein alter Einzelstand
   (`wt-tree-v1`) wird beim ersten Laden als `default` migriert. Die
   Spiele-Schätzung nutzt `wt-tree-estimate-v1`.
-- **Badge/Hinweis:** Oben steht **Lokal gespeichert**; der Hinweis unter dem
-  Header erinnert daran, regelmäßig zu exportieren.
+- **Badge/Hinweis:** Oben stehen **Lokal gespeichert** und der Datenstand
+  (`Data 09.12.2026`); der Hinweis unter dem Header erinnert in einem Satz
+  daran, über **Profile…** regelmäßig zu exportieren.
 - **Profile:** Der Selector im Header und das Modal **Profile…** legen Profile
   an, benennen sie um, löschen sie und wechseln zwischen ihnen. Jedes Profil
   isoliert Besitz, Forschung, Ziellisten und Optimierung. `default` bleibt
@@ -685,7 +736,7 @@ Katalog außerhalb der Auslieferung bauen; er ist nicht Teil des Repositories.
 ```bash
 python3 tools/test_update_data.py   # 59 Tests: Parser, Premium/Event/Staffel-Klassifizierung + Extras, Gates, alle 20 Bäume, Katalog aus dem Datamine, Serialisierung/Diff, Backup/Atomic/Retention, Netzwerk-Mocks
 python3 tools/test_name_cache.py    # 34 Tests: BR/Rank/Name-Validierung, Wirtschaftsrang-Formel, Übernahme-/Verwerfungsregeln, erster Start, unveränderter Commit (kein Download/Schreiben), neuer Commit, leeres/kaputtes Volume, optionaler Seed/Fehlerpfade, update_sync.py, Statusdatei (ohne Netz)
-node tools/test-tree.js             # 1047 Checks: Snapshot, Live-Invarianten, alle 20 Bäume, Solver/Pläne, Ausgaben, Plan-Karten, Multi-Ziel/Share, Extras/Direktziel, Startrang (ab Rank I/II/VII, Ignore-Fälle, JAS39E-Voreinstellungen), i18n (Key-Parität de/en, 524 Keys, keine verwaisten Grind-Keys, Redirect, Erststart en, ?lang=de, Formatierung, State-Erhalt), Tailwind/DaisyUI-Build
+node tools/test-tree.js             # 1052 Checks: Snapshot, Live-Invarianten, alle 20 Bäume, Solver/Pläne, Ausgaben, Plan-Karten, Multi-Ziel/Share, Extras/Direktziel, Startrang (ab Rank I/II/VII, Ignore-Fälle, JAS39E-Voreinstellungen), 96 i18n (Key-Parität de/en, 479 Keys, keine verwaisten Grind-Keys, kurze Fußzeile ohne Technik-Keys/-Texte, Redirect, Erststart en, ?lang=de, Formatierung, State-Erhalt), Tailwind/DaisyUI-Build
 tools/test_docker.sh                # Container: Build, HTTP, /api-404, Header, gzip, Healthcheck, erster Start (Datamine-Fixture -> Volume), No-op-Lauf, Fehlerpfad, Browser-Smoke
 ```
 
@@ -701,9 +752,10 @@ Backend-Server-Tests gibt es nicht, weil die öffentliche Seite ohne Server
 läuft. `tools/test_docker.sh` prüft das statische nginx-Image (kein Backend,
 kein SQLite), den Auto-Updater mit einem lokalen Fixture (kein Netzwerk) und
 führt zusätzlich die Node-/Updater-Tests aus. Die Browser-Prüfung deckt die
-Landingpage (ohne Grind-Link), den Baum als einzigen Rechner (Schnellstart,
-Startrang, Kacheln 3.628.300 RP / 10.832.000 SL / 33 Fahrzeuge / 7/7),
-die `grind.html`-Weiterleitung, die Persistenz und das Update-Badge ab.
+Landingpage (ohne Grind-Link, ohne Datenquellen-Karte/README-Link), den Baum
+als einzigen Rechner (Schnellstart, Startrang, Kacheln 3.628.300 RP /
+10.832.000 SL / 33 Fahrzeuge / 7/7), die `grind.html`-Weiterleitung, die
+Persistenz, das Datenstand-Badge und die kurze Fußzeile ab.
 
 Die exakten Regressionszahlen (3.641.000 RP / 10.836.200 SL / 39 Fahrzeuge)
 liegen im eingefrorenen Snapshot `tools/fixtures/grind-data-snapshot.js`.
@@ -744,8 +796,9 @@ Share-Link (öffnet in der gespeicherten Sprache bzw. ohne Wahl in Englisch),
 Auswahl und die englische Landingpage.
 Für den Update-Test läuft der Container mit einem lokalen
 `grind-data.js`-Fixture (`dataDate 2099-01-02`, Commit `ffffffff…`) und
-`UPDATE_INTERVAL=2`; der Browser prüft, dass das Badge
-**Stand 02.01.2099 · Update …** anzeigt. Die Container-Screenshots heißen
+`UPDATE_INTERVAL=2`; der Browser prüft, dass das Badge nur den Datenstand
+**Data 2099-01-02** (DE: **Stand 2099-01-02**) zeigt und die Fußzeile keine
+Updater-Details enthält. Die Container-Screenshots heißen
 `data/proof/docker-index.png`, `data/proof/docker-tree.png`,
 `data/proof/docker-tree-quick-start.png`, `data/proof/docker-tree-extras.png`,
 `data/proof/docker-tree-extras-column.png`, `data/proof/docker-tree-extras-filter.png`,

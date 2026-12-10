@@ -216,7 +216,6 @@
   let toastTimer = null;
   let bootNote = null;
   let updateStatus = null;
-  let standbyStatus = false;
   let updateRetryTimer = null;
 
   function normalizeTargetIds(ids, key) {
@@ -846,89 +845,43 @@
     }
   }
 
-  function formatUpdateTime(value) {
-    if (!value) return t("misc.dash");
-    return I18N.dateTime(value);
-  }
-
+  /* The header badge only states the age of the data a visitor is looking at.
+   * Updater details (commit, interval, last attempt, errors) stay in
+   * /update-status.json for operators and are deliberately not part of the
+   * page, which keeps the footer free of technical status text. */
   function renderUpdateStatus() {
     const badge = $("#updateBadge");
     const dateTop = $("#dataDateTop");
-    const badgeText = $("#updateBadgeText");
-    const notes = $("#updateStatus");
     const data = activeData();
     const dataDate = (data && data.dataDate) || (updateStatus && updateStatus.dataDate) || t("misc.dash");
     if (dateTop) dateTop.textContent = dataDate;
-    if (!badge || !badgeText) return;
+    if (!badge) return;
 
     if (!updateStatus) {
       badge.dataset.status = "unknown";
-      badgeText.textContent = standbyStatus ? t("update.standby") : t("update.none");
-      badge.title = standbyStatus ? t("update.standbyTitle") : t("update.noneTitle");
-      if (notes) notes.textContent = t("update.lastNone");
+      badge.title = t("tree.update.badgeTitle");
       return;
     }
 
-    const attempted = formatUpdateTime(updateStatus.lastAttempt);
-    const succeeded = formatUpdateTime(updateStatus.lastSuccess);
-    const interval = Number(updateStatus.interval);
-    const intervalText =
-      Number.isFinite(interval) && interval > 0
-        ? t("update.interval", {
-            n:
-              interval >= 3600
-                ? t("update.intervalHours", { n: fmt(Math.round(interval / 3600)) })
-                : t("update.intervalSeconds", { n: fmt(interval) }),
-          })
-        : t("update.disabled");
-    let tone = "unknown";
-    let label = t("update.none");
-    let note = t("update.lastNone");
-    let title = "";
-
-    switch (updateStatus.status) {
-      case "ok":
-        tone = "ok";
-        label = t("update.okLabel", { date: succeeded });
-        note = t("update.okNote", { date: succeeded });
-        title = t("update.okTitle", {
-          date: succeeded,
-          dataDate,
-          commit: updateStatus.sourceCommit || t("misc.dash"),
-          interval: intervalText,
-        });
-        break;
-      case "starting":
-        tone = "starting";
-        label = t("update.starting");
-        note = t("update.startingNote");
-        title = t("update.startingTitle", { date: attempted, dataDate, interval: intervalText });
-        break;
-      case "error":
-        tone = "error";
-        label = t("update.errorLabel");
-        note = t("update.errorNote", { date: attempted });
-        title = t("update.errorTitle", {
-          date: attempted,
-          error: updateStatus.lastError || updateStatus.message || t("update.unknownError"),
-          dataDate,
-          success: succeeded,
-        });
-        break;
-      case "disabled":
-        tone = "disabled";
-        label = t("update.disabledLabel");
-        note = t("update.disabledNote");
-        title = t("update.disabledTitle", { dataDate });
-        break;
-      default:
-        title = t("update.unknownTitle", { status: updateStatus.status || t("misc.dash") });
+    badge.dataset.status = updateStatus.status === "error" ? "error" : updateStatus.status === "ok" ? "ok" : "unknown";
+    badge.title = t("tree.update.badgeTitle");
+    // A failed update keeps serving the previous stand; visitors only need
+    // that the data shown is older than the last successful refresh.
+    if (badge.dataset.status === "error") {
+      const lastSuccess = updateStatus.lastSuccess || updateStatus.dataDate;
+      if (lastSuccess) badge.title = t("tree.update.stale", { date: I18N.dateTime(lastSuccess) });
     }
+  }
 
-    badge.dataset.status = tone;
-    badgeText.textContent = label;
-    badge.title = title;
-    if (notes) notes.textContent = note;
+  /* The data date sits inside the translated footer text (notes.data): the
+   * language pass replaces that text with fresh markup, so the span is filled
+   * again after boot and after every language switch. */
+  function renderFooterDate(data) {
+    const date = $("#dataDate");
+    if (!date) return;
+    const stand = data || activeData();
+    const text = (stand && stand.dataDate) || t("misc.dash");
+    if (date.textContent !== text) date.textContent = text;
   }
 
   async function loadUpdateStatus() {
@@ -937,19 +890,17 @@
     if (window.location.protocol === "file:") return;
     const result = await requestUpdateStatus();
     if (!result.ok) {
-      standbyStatus = result.networkError;
       renderUpdateStatus();
       if (result.networkError) scheduleUpdateStatusRetry();
       return;
     }
     updateStatus = result.payload;
-    standbyStatus = false;
     renderUpdateStatus();
   }
 
   /* The status file only exists next to a container/updater. A static host
    * (or the local preview) answers 404 without a status; that is not an
-   * error, so the page simply keeps "Update –". */
+   * error, so the page simply keeps the data date from grind-data.js. */
   async function requestUpdateStatus() {
     const controller = typeof AbortController === "function" ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), 1500) : null;
@@ -978,12 +929,10 @@
       if (updateStatus) return;
       const result = await requestUpdateStatus();
       if (!result.ok) {
-        standbyStatus = result.networkError;
         renderUpdateStatus();
         return;
       }
       updateStatus = result.payload;
-      standbyStatus = false;
       renderUpdateStatus();
     }, 5000);
   }
@@ -1020,12 +969,8 @@
         key,
       });
     }
-    const dataDate = $("#dataDate");
-    if (dataDate) dataDate.textContent = data.dataDate || t("misc.dash");
-    const sourceDate = $("#sourceDate");
-    if (sourceDate) sourceDate.textContent = data.dataDate || t("misc.dash");
     renderUpdateStatus();
-    renderNotes();
+    renderFooterDate(data);
     document.title = t("meta.tree.title", { nation, type });
   }
 
@@ -2415,29 +2360,6 @@
     return out;
   }
 
-  function renderNotes() {
-    const data = activeData();
-    const core = activeCore();
-    if (!data || !core) return;
-    const gateValues = core.rankRequirements.length
-      ? core.rankRequirements.map((value) => fmt(value)).join("/")
-      : t("notes.cost.gatesNone");
-    const costGates = $("#notesCostGates");
-    if (costGates) costGates.innerHTML = t("notes.cost.p3", { gates: gateValues });
-    const scope = $("#notesScope");
-    if (scope) {
-      scope.innerHTML = t("notes.scope.p1", { nodes: fmt(allResearchableCount()) });
-    }
-    const tests = $("#notesTests");
-    if (tests) {
-      tests.innerHTML = t("notes.scope.p2", {
-        rp: fmt(3641000),
-        sl: fmt(10836200),
-        nodes: fmt(allResearchableCount()),
-      });
-    }
-  }
-
   function allResearchableCount() {
     let total = 0;
     for (const [nation] of NATIONS) {
@@ -3595,10 +3517,8 @@
       const raw = estimateUnit.dataset.raw;
       estimateUnit.textContent = raw ? t("estimate.gamesUnit", { raw, n: raw }) : t("estimate.gamesEmpty");
     }
-    const updateEl = $("#updateBadgeText");
-    if (updateEl && !updateStatus && !ui.booted) {
-      updateEl.textContent = standbyStatus ? t("update.standby") : t("update.none");
-    }
+    renderUpdateStatus();
+    renderFooterDate();
     setStoreBadge();
     buildNationTabs();
     buildTypeButtons();
@@ -3703,6 +3623,18 @@
     if (bootNote) toast(bootNote, "info");
     ui.booted = true;
     I18N.onChange(renderForLanguage);
+    /* boot() doubles as the DOMContentLoaded handler, so it also runs for a
+       document that was parsed under the blocking boot-i18n script. The
+       apply-on-DOMContentLoaded pass runs immediately after this one and
+       rewrites every data-i18n(‑html) block from the templates, which resets
+       the data date inside the footer text: fill it once more at that point
+       (and only there; the onChange re-render handles later switches). */
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", () => {
+        renderFooterDate();
+        renderUpdateStatus();
+      }, { once: true });
+    }
     renderLog();
   }
 

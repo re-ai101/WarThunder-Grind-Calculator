@@ -35,8 +35,8 @@
         <select id="profileSelect" class="select select-bordered select-sm join-item max-w-[11rem]" aria-label="Active profile" data-i18n-aria-label="tree.profile.select"></select>
       </label>
       <button class="btn btn-ghost btn-sm" id="profileManage" type="button" title="Create, rename, delete, import and export profiles" data-i18n-title="tree.profile.manageTitle" data-i18n="tree.profile.manage">Profiles…</button>
-      <span class="badge badge-outline gap-1.5 border-base-300 bg-base-200 px-2.5 py-2 text-[0.68rem] font-semibold text-base-content/70" id="updateBadge" data-status="unknown" title="Data date and last automatic update" data-i18n-title="tree.update.badgeTitle">
-        <i class="h-2 w-2 rounded-full bg-current" aria-hidden="true"></i><span data-i18n-html="tree.update.badge">Data <b id="dataDateTop" class="text-base-content">–</b> · <span id="updateBadgeText">Update –</span></span>
+      <span class="badge badge-outline gap-1.5 border-base-300 bg-base-200 px-2.5 py-2 text-[0.68rem] font-semibold text-base-content/70" id="updateBadge" data-status="unknown" title="Data date" data-i18n-title="tree.update.badgeTitle">
+        <i class="h-2 w-2 rounded-full bg-current" aria-hidden="true"></i><span data-i18n-html="tree.update.badge">Data <b id="dataDateTop" class="text-base-content">–</b></span>
       </span>
       <span class="badge badge-outline gap-1.5 border-base-300 bg-base-200 px-2.5 py-2 text-[0.68rem] font-semibold text-base-content/70" id="storeBadge" data-mode="local" title="Progress stays in this browser; export regularly." data-i18n-title="tree.store.title" role="status">
         <i class="h-2 w-2 rounded-full bg-current" aria-hidden="true"></i><span id="storeBadgeText" data-i18n="tree.store.text">Saved locally</span>
@@ -49,7 +49,7 @@
 <main class="wrap space-y-4 py-5">
   <div class="alert alert-warning border-warning/40 bg-warning/10 text-sm text-base-content/80" id="localHint" role="note">
     <svg viewBox="0 0 24 24" width="18" height="18" class="shrink-0 text-warning" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-    <span data-i18n-html="tree.hint">Progress stays in this browser; export regularly. Back up via <b>Profiles… → Export active profile</b> or <b>Export all profiles</b>.</span>
+    <span data-i18n="tree.hint">Progress stays in this browser; export it via Profiles… regularly.</span>
   </div>
 
   <section class="card tree-toolbar border border-base-300 bg-base-200 shadow-lg" aria-label="Tree controls" data-i18n-aria-label="tree.toolbar.aria">
@@ -212,34 +212,14 @@
   <section class="card tree-extras border border-base-300 bg-base-200 p-4 shadow" id="extrasPanel" aria-label="Premium, event and squadron vehicles" data-i18n-aria-label="tree.extras.aria" hidden></section>
 
   <section class="card tree-notes border border-base-300 bg-base-200 shadow">
-    <div class="section-head flex flex-wrap items-baseline justify-between gap-3 px-4 pb-2 pt-4"><h2 class="text-lg font-semibold" data-i18n="notes.title">Behaviour &amp; notes</h2><span class="muted text-sm text-base-content/60" data-i18n-html="notes.meta">All nations · data date <span id="dataDate">–</span> · <span id="updateStatus">Last update: –</span></span></div>
-    <div class="notes-grid grid gap-4 px-4 pb-4 md:grid-cols-2">
-      <div>
-        <h3 class="mb-1 text-xs font-semibold uppercase tracking-wider text-base-content/60" data-i18n="notes.status.title">Status</h3>
-        <p class="muted text-sm text-base-content/60" data-i18n-html="notes.status.p1">Clicking a card cycles <b>open → researched → purchased → open</b>. Add a target with the pin button, right-click or the selector; trigger it again to remove it. Several targets per tree are allowed and appear as gold cards and queue chips with a remove button.</p>
-        <p class="muted text-sm text-base-content/60" data-i18n-html="notes.status.p2"><b>Premium, event, squadron:</b> The same clicks apply to the dashed cards in the right-hand column; they have no prerequisites that are marked automatically. The “Show” section filters the extras column (“All” shows everything, “Researchable” keeps the column empty), search works on the extras too.</p>
-        <p class="muted text-sm text-base-content/60" data-i18n-html="notes.status.p3"><b>Prerequisite normalisation:</b> When a node is researched or purchased, the planner automatically marks all prerequisites (main chain and optional parent node) at least in the same status. A toast and the activity log report the added nodes.</p>
-        <p class="muted text-sm text-base-content/60" data-i18n-html="notes.status.p4"><b>Undo:</b> When a node is set back to open, the planner removes it and all transitively dependent nodes (later main nodes and their optional children) so no invalid state remains. Toast/log report the count; the target path is then recomputed. Prerequisites are kept.</p>
-        <p class="muted text-sm text-base-content/60" data-i18n-html="notes.status.p5">A segment start has no prerequisite. Folder groups appear as optional children; reserve vehicles are free and marked <b>Reserve</b>. Premium, event and squadron vehicles sit in their own column on the right of the tree, on their rank row: no prerequisite and no RP, but owning them counts for the rank gate.</p>
-      </div>
-      <div>
-        <h3 class="mb-1 text-xs font-semibold uppercase tracking-wider text-base-content/60" data-i18n="notes.cost.title">Costs &amp; gates</h3>
-        <p class="muted text-sm text-base-content/60" data-i18n-html="notes.cost.p1"><b>Purchased</b> = 0 RP / 0 SL and counts toward rank gates. <b>Researched</b> = 0 RP, the purchase SL remain open and they do not count toward gates yet. <b>Open</b> = RP + SL.</p>
-        <p class="muted text-sm text-base-content/60" data-i18n-html="notes.cost.p2"><b>Plan in the tree:</b> targets gold (several as well), target path blue, rank gate orange. The remaining line states RP/SL or “owned”; with exactly one target the target card also shows the total plan remainder. The summary states the combined remainder of all targets, vehicle count, gates and the status per target. The order follows the plan list only.</p>
-        <p class="muted text-sm text-base-content/60" id="notesCostGates"></p>
-        <p class="muted text-sm text-base-content/60" data-i18n-html="notes.cost.p4"><b>Premium, event, squadron:</b> These vehicles stand in the <b>Premium · Event · Squadron</b> column to the right of the tree, one group per rank row, so the tier is visible. They have <b>no RP cost and no prerequisite</b>; a click cycles open → purchased → researched → open (own status only, no prerequisites). Owning them <b>counts for the rank gate of their rank</b>: three owned premiums in rank I reduce the six purchases needed there to three researchable buys. Extras at rank I or in a rank without a gate count for no gate; owned extras beyond the requirement are capped. A vehicle without a rank in the datamine is listed under “No rank”. As targets they are <b>direct targets</b>: the plan states only the purchase, remaining RP is 0. If the datamine has a price it is shown as <b>GE</b> on the card; event, marketplace, gift and squadron vehicles show “Price unknown”. Source: datamine <span id="sourceDate">–</span>.</p>
-      </div>
-      <div>
-        <h3 class="mb-1 text-xs font-semibold uppercase tracking-wider text-base-content/60" data-i18n="notes.persist.title">Persistence &amp; sharing</h3>
-        <p class="muted text-sm text-base-content/60" data-i18n-html="notes.persist.p1">Progress, targets, profiles and settings are stored only in the browser (<b>localStorage</b>). There is no server, no login and no database; this works identically via <code>file://</code> and on static hosting. The badge above shows <b>Saved locally</b>. Clearing browser data, another browser or another device means an empty state – so export regularly as JSON via <b>Profiles…</b>.</p>
-        <p class="muted text-sm text-base-content/60" data-i18n-html="notes.persist.p2"><b>Targets per tree:</b> Each nation and type stores its own target list and optimisation. Switching loses no targets. <b>Reset</b> clears the status and target list of the active tree. <b>Copy link</b> writes the current state including all target lists into the address bar; old links with a single target stay valid.</p>
-        <p class="muted text-sm text-base-content/60" data-i18n-html="notes.persist.p3"><b>Profiles:</b> The selector above and <b>Profiles…</b> manage several local savegames. Create, rename, delete and switch keep ownership, research, targets and optimisation apart; the active profile stays in localStorage. <b>default</b> is kept. Export/import writes or reads JSON of the active profile or all profiles; import creates a new profile and validates the file without executing code.</p>
-      </div>
-      <div>
-        <h3 class="mb-1 text-xs font-semibold uppercase tracking-wider text-base-content/60" data-i18n="notes.scope.title">Scope &amp; validation</h3>
-        <p class="muted text-sm text-base-content/60" id="notesScope"></p>
-        <p class="muted text-sm text-base-content/60" id="notesTests"></p>
-      </div>
+    <div class="flex flex-col gap-1 px-4 py-3 text-xs text-base-content/60">
+      <p class="flex flex-wrap items-baseline gap-x-1 text-base-content/70">
+        <span data-i18n-html="notes.data">Data: <span id="dataDate">–</span> · <span>20 researchable trees</span></span>
+        <span aria-hidden="true">·</span>
+        <a class="link link-primary" href="https://github.com/gszabi99/War-Thunder-Datamine" target="_blank" rel="noopener" data-i18n="notes.dataSource">War Thunder Datamine</a>
+      </p>
+      <p data-i18n="notes.privacy">Progress, targets and profiles stay in this browser only. Clearing browser data or using another device starts empty, so export regularly via Profiles…</p>
+      <p data-i18n="notes.legal">Not an official Gaijin Entertainment offering. War Thunder and related trademarks are property of Gaijin Entertainment.</p>
     </div>
   </section>
 </main>

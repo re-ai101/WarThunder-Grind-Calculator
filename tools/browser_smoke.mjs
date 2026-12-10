@@ -204,7 +204,17 @@ async function main() {
   fs.mkdirSync(outDir, { recursive: true });
   const chrome = findChrome();
   const debugPort = await freePort();
-  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "wt-wiki-chrome-"));
+  // A writable, project-local scratch profile: hosts that leave old headless
+  // profiles behind can fill /tmp, and a full mount makes Chromium's GPU
+  // helper exit. Without a .cache directory os.tmpdir() is used.
+  let profileDir;
+  try {
+    const scratchRoot = path.join(process.cwd(), ".cache", "smoke");
+    fs.mkdirSync(scratchRoot, { recursive: true });
+    profileDir = fs.mkdtempSync(path.join(scratchRoot, "chrome-"));
+  } catch (error) {
+    profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "wt-wiki-chrome-"));
+  }
 
   const args = [
     "--headless=new",
@@ -442,6 +452,22 @@ async function main() {
      * static host without update-status.json does not block the wait. */
     const treeReady =
       "document.readyState === 'complete' && document.querySelectorAll('#treeGrid .node-wrap').length > 0 && document.querySelector('#sumRp') && document.querySelector('#sumRp').textContent.trim() !== '–' && window.WT_TREE_APP";
+    /* The short visitor footer: the text of its paragraphs (direct children's
+     * textContent — Chromium's innerText drops single letters of text runs
+     * that look like tags, the word "researchable" carries <s>), the data date
+     * inside it, its height, the one source link and the language. */
+    const footerState = () => ({
+      text: [...document.querySelectorAll('.tree-notes p')].map((p) => p.textContent.replace(/\s+/g, ' ').trim()).join(' | '),
+      date: (document.querySelector('.tree-notes #dataDate') || { textContent: '' }).textContent.trim(),
+      height: document.querySelector('.tree-notes') ? Math.round(document.querySelector('.tree-notes').getBoundingClientRect().height) : -1,
+      paragraphs: document.querySelectorAll('.tree-notes p').length,
+      links: document.querySelectorAll('.tree-notes a[href]').length,
+      lang: document.documentElement.lang,
+    });
+    /* First start and language switch: the translated footer is applied and
+     * tree.js filled the data date into it again. */
+    const footerReady = (lang) =>
+      `window.WT_I18N && window.WT_I18N.getLang() === "${lang}" && window.WT_TREE_APP && window.WT_TREE_APP.ui.booted && /\\d{4}-\\d{2}-\\d{2}/.test((document.querySelector('.tree-notes #dataDate') || {}).textContent || '')`;
     const treeReadyI18n =
       "document.readyState === 'complete' && document.querySelectorAll('#treeGrid .node-wrap').length > 0 && window.WT_TREE_APP && window.WT_TREE_APP.ui.booted";
 
@@ -458,7 +484,10 @@ async function main() {
       treeLinks: document.querySelectorAll('a[href="tree.html"]').length,
       grindLinks: document.querySelectorAll('a[href="grind.html"]').length,
       cards: document.querySelectorAll('main .card').length,
-      hasFilter: !!document.querySelector('#rows, #features, #stats')
+      hasFilter: !!document.querySelector('#rows, #features, #stats'),
+      readmeLinks: document.querySelectorAll('a[href="README.md"]').length,
+      bodyText: document.body.textContent,
+      footer: document.querySelector('footer') ? document.querySelector('footer').textContent.replace(/\s+/g, ' ').trim() : ''
     }))()`);
     check(/War Thunder Planner/i.test(landing.title), `unexpected landing title: ${landing.title}`);
     check(/War Thunder Planner/i.test(landing.heading), `unexpected landing heading: ${landing.heading}`);
@@ -466,6 +495,11 @@ async function main() {
     check(landing.grindLinks === 0, `landing page still links to the removed grind calculator (${landing.grindLinks})`);
     check(landing.cards >= 2, `landing page has ${landing.cards} cards, expected at least 2`);
     check(!landing.hasFilter, "landing page still contains filter markup");
+    // No data-source/container card and no README link on the landing page
+    // any more; the page ends with the short disclaimer footer.
+    check(!/Data date & source/i.test(landing.bodyText), "landing page still has the data date & source card");
+    check(!landing.readmeLinks, "landing page still links to README.md");
+    check(/Gaijin/.test(landing.footer), "landing footer has no disclaimer");
     assertClean("index.html");
     shots.push(await screenshot("index"));
     console.log(
@@ -504,8 +538,7 @@ async function main() {
         dataDateTop: document.querySelector('#dataDateTop').textContent.trim(),
         updateTone: document.querySelector('#updateBadge').dataset.status,
         badge: document.querySelector('#updateBadge').textContent.trim().replace(/\s+/g, " "),
-        updateText: document.querySelector('#updateBadgeText').textContent.trim(),
-        updateNotes: document.querySelector('#updateStatus').textContent.trim(),
+
         theme: document.documentElement.getAttribute('data-theme'),
         daisy: {
           card: !!document.querySelector('#treeGrid .node.card'),
@@ -540,8 +573,26 @@ async function main() {
     check(tree.trees === 20, `WT_TREES has ${tree.trees} trees instead of 20`);
     check(tree.profileOptions >= 1, "profile selector is empty");
     check(tree.updateTone === "ok", `update badge is '${tree.updateTone}', expected 'ok'`);
-    check(tree.updateText !== "Update –", "update badge text was not populated");
-    check(/Last update/i.test(tree.updateNotes), `update note is '${tree.updateNotes}'`);
+    // The header badge shows the data date only; updater internals stay out
+    // of the page (they live in /update-status.json).
+    check(/^Data \d{4}-\d{2}-\d{2}$/.test(tree.badge), `data badge is '${tree.badge}', expected 'Data YYYY-MM-DD'`);
+    check(!/Update|commit|Last update/i.test(tree.badge), `data badge still shows update details: '${tree.badge}'`);
+    // The footer is a short visitor note: data date, one source link, the
+    // local-storage reminder and the disclaimer - no updater, storage keys,
+    // container or test-suite details.
+    await delay(300);
+    const foot = await evaluate(`(${footerState})()`);
+    check(foot.paragraphs === 3, `footer has ${foot.paragraphs} paragraphs instead of 3`);
+    check(foot.height > 0 && foot.height < 160, `footer is ${foot.height}px high, expected a short block`);
+    check(foot.links === 1, `footer has ${foot.links} links instead of exactly one source link`);
+    check(/^\d{4}-\d{2}-\d{2}$/.test(foot.date), `footer data date is '${foot.date}'`);
+    check(/War Thunder Datamine/.test(foot.text), `footer does not credit the data source: '${foot.text.slice(0, 120)}'`);
+    check(/browser only/i.test(foot.text), `footer does not say the progress stays in the browser: '${foot.text.slice(0, 160)}'`);
+    check(/Gaijin/.test(foot.text), "footer has no disclaimer");
+    check(
+      !/localStorage|grind-data|Commit|interval|UPDATE_INTERVAL|test-tree|tools\/|file:\/\/|Snapshot|name cache/i.test(foot.text),
+      `footer still contains technical details: '${foot.text}'`
+    );
     check(tree.theme === "dark", `theme is '${tree.theme}', expected 'dark'`);
     check(
       tree.daisy.card && tree.daisy.btn && tree.daisy.table && tree.daisy.modal && tree.daisy.alert && tree.daisy.badge,
@@ -555,7 +606,7 @@ async function main() {
     }
     assertClean("tree.html");
     console.log(
-      `PASS  tree.html    ${tree.cards} cards · RP ${tree.rp} · SL ${tree.sl} · ${tree.trees} trees · data ${tree.dataDateTop} · ${tree.updateText}`
+      `PASS  tree.html    ${tree.cards} cards · RP ${tree.rp} · SL ${tree.sl} · ${tree.trees} trees · data ${tree.dataDateTop} · badge "${tree.badge}" · footer ${foot.height}px/${foot.paragraphs} lines`
     );
 
     // 2a) live re-solve after owned/researched, gate, objective and crew changes
@@ -1080,6 +1131,37 @@ async function main() {
     shots.push(await screenshot("tree"));
     console.log("PASS  localStorage survives reload (no server state)");
 
+    // 2b) Footer proof: the bottom of the landing page and the tree in both
+    //     languages, exactly as a visitor scrolls to the end.
+    resetPhase("footers");
+    await waitFor(treeReadyI18n, "tree booted before the footer proof");
+    await waitFor(footerReady("en"), "English footer before the footer proof");
+    for (const [page, lang] of [
+      ["index.html", "en"],
+      ["index.html", "de"],
+      ["tree.html", "en"],
+      ["tree.html", "de"],
+    ]) {
+      const loaded = waitEvent("Page.loadEventFired");
+      await cdp.send("Page.navigate", { url: `${baseUrl}/${page}?lang=${lang}` });
+      await loaded;
+      await waitFor("document.readyState === 'complete'", `footer ${page} ${lang}`);
+      if (page === "tree.html") {
+        await waitFor(footerReady(lang), `footer ${page} ${lang} date`);
+      } else {
+        const closing = lang === "de" ? "Kein offizielles Angebot" : "Not an official";
+        await waitFor(
+          `document.documentElement.lang === "${lang}" && (document.querySelector("footer") || {}).textContent.includes("${closing}")`,
+          `footer ${page} ${lang}`
+        );
+      }
+      await delay(400);
+      shots.push(await screenshot(`footer-${page.replace(".html", "")}-${lang}`, "window.scrollTo(0, document.documentElement.scrollHeight)"));
+    }
+    await evaluate("window.scrollTo(0, 0)");
+    assertClean("footers");
+    console.log("PASS  footers · index/tree x en/de captured at the page end");
+
     // 3) grind.html only redirects old bookmarks to the research tree, and
     //    the tree itself offers the former calculator's quick starts and the
     //    start-rank control (rank I = the pinned JAS39E plan). The earlier
@@ -1185,7 +1267,8 @@ async function main() {
     await cdp.send("Page.reload", { ignoreCache: true });
     await reloadFirst;
     await waitFor(`document.querySelector('#sumRp').textContent.trim() === "3,641,000" && window.WT_TREE_APP && window.WT_TREE_APP.ui.booted`, "clean tree first start");
-    await delay(600);
+    await waitFor(footerReady("en"), "English footer first start");
+    await delay(300);
     const langView = () => evaluate(`(() => {
       const text = (sel) => {
         const el = document.querySelector(sel);
@@ -1215,6 +1298,10 @@ async function main() {
         targets: window.WT_TREE_APP ? window.WT_TREE_APP.targetIds() : [],
         shareHash: location.hash,
         langButtons: [...document.querySelectorAll("[data-lang-set]")].map((b) => b.getAttribute("data-lang-set") + ":" + b.getAttribute("aria-pressed")),
+        footer: [...document.querySelectorAll('.tree-notes p')].map((p) => p.textContent.replace(/\\s+/g, ' ').trim()).join(' | '),
+        footerDate: text(".tree-notes #dataDate"),
+        hint: text("#localHint"),
+        dataBadge: text("#updateBadge"),
       };
     })()`);
     const first = await langView();
@@ -1233,6 +1320,11 @@ async function main() {
     check(!/\b(Rang-Gate|Fahrzeuge|Rest gesamt|Zielpfad)\b/.test(first.planInfo), `German words left in EN plan info: '${first.planInfo}'`);
     check(first.missing.length === 0 && first.i18nMissing.length === 0, `EN missing keys: ${JSON.stringify(first.missing.concat(first.i18nMissing))}`);
     check(/en:true/.test(first.langButtons.join(" ")) && /de:false/.test(first.langButtons.join(" ")), `EN switch state: ${first.langButtons}`);
+    check(/War Thunder Datamine/.test(first.footer) && /browser only/i.test(first.footer) && /Gaijin/.test(first.footer), `EN footer is '${first.footer}'`);
+    check(!/Datenstand|Fortschritt|Forschbare/.test(first.footer), `German text in the EN footer: '${first.footer}'`);
+    check(/^\d{4}-\d{2}-\d{2}$/.test(first.footerDate), `EN footer data date is '${first.footerDate}'`);
+    check(/stays in this browser/i.test(first.hint), `EN hint is '${first.hint}'`);
+    check(/^Data \d{4}-\d{2}-\d{2}$/.test(first.dataBadge), `EN data badge is '${first.dataBadge}'`);
     assertClean("i18n first start");
     shots.push(await screenshot("i18n-tree-en"));
     console.log(`PASS  i18n first start en (navigator ${first.navigatorLanguage}) · ${first.boardCaption} · RP ${first.rp} · ${first.status} · 0 missing keys`);
@@ -1241,6 +1333,8 @@ async function main() {
     resetPhase("i18n toggle de");
     await evaluate(`document.querySelector('[data-lang-set="de"]').click()`);
     await waitFor(`document.documentElement.lang === "de" && document.querySelector('#sumRp').textContent.trim() === "3.641.000"`, "DE toggle");
+    await waitFor(footerReady("de"), "German footer after the DE toggle");
+    await delay(300);
     const de = await langView();
     check(de.lang === "de" && de.stored === "de", `DE language/stored is '${de.lang}/${de.stored}'`);
     check(/^Forschungsbaum — Schweden (Luftwaffe|Aviation)/.test(de.title) && /\| War Thunder$/.test(de.title), `DE title is '${de.title}'`);
@@ -1255,6 +1349,10 @@ async function main() {
     check(JSON.stringify(de.targets) === JSON.stringify(first.targets), `targets changed on switch: ${JSON.stringify(first.targets)} -> ${JSON.stringify(de.targets)}`);
     check(de.shareHash === first.shareHash || de.shareHash === "", `share hash changed on switch: '${first.shareHash}' -> '${de.shareHash}'`);
     check(/de:true/.test(de.langButtons.join(" ")) && /en:false/.test(de.langButtons.join(" ")), `DE switch state: ${de.langButtons}`);
+    check(/War-Thunder-Datamine/.test(de.footer) && /bleibt|liegen/.test(de.footer) && /Gaijin/.test(de.footer), `DE footer is '${de.footer}'`);
+    check(/^\d{4}-\d{2}-\d{2}$/.test(de.footerDate), `DE footer data date is '${de.footerDate}'`);
+    check(/bleibt in diesem Browser/i.test(de.hint), `DE hint is '${de.hint}'`);
+    check(/^Stand \d{4}-\d{2}-\d{2}$/.test(de.dataBadge), `DE data badge is '${de.dataBadge}'`);
     assertClean("i18n toggle de");
     shots.push(await screenshot("i18n-tree-de"));
     console.log(`PASS  i18n toggle de · ${de.boardCaption} · RP ${de.rp} · ${de.status} · 0 missing keys`);
