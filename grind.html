@@ -1,126 +1,37 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta http-equiv="refresh" content="0; url=tree.html">
+<link rel="canonical" href="tree.html">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='M24 3 45 14v20L24 45 3 34V14Z' fill='none' stroke='%23dcb05e' stroke-width='2.2'/%3E%3Cpath d='M24 12v24M14 19l10 5 10-5' fill='none' stroke='%23dcb05e' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E">
-<title data-i18n="meta.grind.title">Grind Calculator — Sweden Air Force | War Thunder</title>
-<link rel="stylesheet" href="style.css?v=2026-12-10b">
-<link rel="stylesheet" href="grind.css?v=2026-12-10b">
-<script src="i18n.js?v=2026-12-10b"></script>
-<script src="grind-data.js?v=2026-12-10"></script>
-<script src="boot-i18n.js?v=2026-12-10b"></script>
+<title>Redirect — War Thunder Planner</title>
+<link rel="stylesheet" href="assets/app.css?v=2026-12-10">
+<link rel="stylesheet" href="style.css?v=2026-12-10">
+<script>location.replace("tree.html");</script>
 </head>
-<body>
-<header class="top">
-  <div class="wrap top-inner">
-    <div class="brand">
-      <div class="mark" aria-hidden="true">
-        <svg viewBox="0 0 48 48" width="34" height="34"><path d="M24 3 45 14v20L24 45 3 34V14Z" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M24 12v24M14 19l10 5 10-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
-      </div>
-      <div>
-        <h1 data-i18n="meta.header.grind">Grind Calculator</h1>
-        <p data-i18n="brand.grindTagline">Sweden · Air Force · RP &amp; SL to the target vehicle</p>
-      </div>
-    </div>
-    <div class="top-actions">
-      <div class="lang-switch" role="group" data-i18n-aria-label="lang.switch" aria-label="Switch language">
-        <button type="button" data-lang-set="de" data-lang-label="lang.de" title="Deutsch" aria-pressed="false">DE</button>
-        <button type="button" data-lang-set="en" data-lang-label="lang.en" title="English" aria-pressed="false">EN</button>
-      </div>
-      <a class="btn" href="index.html" data-i18n="nav.home">Home</a>
-      <a class="btn" href="tree.html" data-i18n="nav.tree">Research Tree</a>
-    </div>
-  </div>
-</header>
-
-<main class="wrap grind-main">
-  <section class="panel grind-controls">
-    <div class="grind-control-grid">
-      <label class="field"><span data-i18n="grind.controls.target">Target vehicle</span>
-        <select id="target"></select>
-      </label>
-      <label class="field"><span data-i18n="grind.controls.start">Start</span>
-        <select id="start">
-          <option value="rank1" data-i18n="grind.start.rank1">Rank I (from BR 1.0, incl. rank I gate)</option>
-          <option value="rank2" data-i18n="grind.start.rank2">Rank II (rank I already done)</option>
-        </select>
-      </label>
-      <label class="field"><span data-i18n="grind.controls.objective">Optimise</span>
-        <select id="objective">
-          <option value="rp" data-i18n="grind.objective.rp">Minimum RP</option>
-          <option value="sl" data-i18n="grind.objective.sl">Minimum SL</option>
-        </select>
-      </label>
-      <label class="field checkfield">
-        <input type="checkbox" id="crew">
-        <span data-i18n="grind.controls.crew">Also show crew training</span>
-      </label>
-    </div>
-    <div class="grind-presets">
-      <button class="btn accent" data-preset="jas-rank1" data-i18n="grind.preset.rank1">JAS39E from rank I</button>
-      <button class="btn" data-preset="jas-rank2" data-i18n="grind.preset.rank2">JAS39E from rank II</button>
-      <button class="btn" data-preset="jas-sl" data-i18n="grind.preset.sl">JAS39E · min. SL</button>
-      <button class="btn ghost" data-preset="reset" data-i18n="grind.preset.reset">Default</button>
-    </div>
-  </section>
-
-  <section class="grind-summary" aria-live="polite">
-    <div class="gcard"><span data-i18n="grind.sum.rp">Research Points</span><b id="sumRp">–</b><small id="sumRpNote"></small></div>
-    <div class="gcard"><span data-i18n="grind.sum.sl">Silver Lions</span><b id="sumSl">–</b><small id="sumSlNote"></small></div>
-    <div class="gcard"><span data-i18n="grind.sum.count">Vehicles</span><b id="sumCount">–</b><small id="sumCountNote"></small></div>
-    <div class="gcard"><span data-i18n="grind.sum.gates">Rank gates</span><b id="sumGates">–</b><small id="sumGatesNote"></small></div>
-  </section>
-
-  <section class="panel">
-    <div class="section-head">
-      <h2 data-i18n="grind.byRank.title">By rank</h2>
-      <span class="muted" id="targetInfo"></span>
-    </div>
-    <div class="tablewrap grind-tablewrap">
-      <table class="grind-table">
-        <thead>
-          <tr><th data-i18n="grind.col.rank">Rank</th><th class="num" data-i18n="grind.col.required">Required</th><th class="num" data-i18n="grind.col.selected">Selected</th><th class="num" data-i18n="grind.col.rp">RP</th><th class="num" data-i18n="grind.col.sl">SL</th><th data-i18n="grind.col.vehicles">Vehicles</th></tr>
-        </thead>
-        <tbody id="rankRows"></tbody>
-        <tfoot id="rankFoot"></tfoot>
-      </table>
-    </div>
-  </section>
-
-  <section class="panel">
-    <div class="section-head">
-      <h2 data-i18n="grind.plan.title">Research plan</h2>
-      <span class="muted" data-i18n="grind.plan.sub">Target path + cheapest vehicles for the rank gates</span>
-    </div>
-    <div id="plan" class="plan"></div>
-  </section>
-
-  <section class="panel grind-notes">
-    <h2 data-i18n="grind.notes.title">Notes &amp; comparison</h2>
-    <div class="notes-grid">
-      <div>
-        <h3 data-i18n="grind.gates.title">Rank gates</h3>
-        <p id="gateList" class="muted"></p>
-        <p class="muted" data-i18n-html="grind.gates.text">The gates count <b>purchased</b> vehicles, not only researched ones. That is why the SL purchase costs are part of the calculation.</p>
-      </div>
-      <div>
-        <h3 data-i18n="grind.compare.title">Comparison</h3>
-        <p id="compare" class="muted"></p>
-        <p class="muted" data-i18n="grind.compare.text">The target path alone is not enough: only the additional gate vehicles unlock the next ranks.</p>
-      </div>
-      <div>
-        <h3 data-i18n="grind.excluded.title">Not included</h3>
-        <p class="muted" data-i18n="grind.excluded.text">Premium, event and squadron vehicles (cost GE or squadron RP), modifications and optional crew training SL. Crew training can be included above.</p>
-      </div>
-      <div>
-        <h3 data-i18n="grind.source.title">Source</h3>
-        <p class="muted" id="source"></p>
-      </div>
+<body class="min-h-screen bg-base-100 text-base-content">
+<main class="wrap flex min-h-screen items-center justify-center py-10">
+  <section class="card max-w-xl border border-base-300 bg-base-200 shadow-lg">
+    <div class="card-body gap-3">
+      <h1 class="card-title text-lg">The grind calculator is part of the research tree now</h1>
+      <p class="text-sm text-base-content/70">
+        The separate grind calculator has been removed. Targets, optimisation (minimum RP or minimum SL),
+        remaining RP/SL, rank gates, crew training and the start rank are all calculated in the research tree,
+        including the JAS39E quick starts.
+      </p>
+      <p lang="de" class="text-sm text-base-content/70">
+        Der separate Grind-Rechner ist entfallen. Ziele, Optimierung (minimale RP oder minimale SL),
+        Rest-RP/SL, Rank-Gates, Crew-Training und der Startrang werden jetzt im Forschungsbaum gerechnet,
+        inklusive der JAS39E-Schnellstarts.
+      </p>
+      <p class="card-actions">
+        <a class="btn btn-primary btn-sm" href="tree.html">Open research tree →</a>
+      </p>
     </div>
   </section>
 </main>
-
-<script src="grind.js?v=2026-12-10b"></script>
 </body>
 </html>

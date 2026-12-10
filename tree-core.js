@@ -38,8 +38,8 @@
   const MAX_RANK = 9;
   const GATE_RANKS = 8;
   const LEVEL = { open: 0, researched: 1, bought: 2 };
-  /* Premium/event/squadron vehicles share their rank row with the
-     researchable nodes in the tree UI. */
+  /* Kept for old share/API payloads that used rank+100 as an extras marker;
+     the current UI puts the extras in their own right-hand column. */
   const EXTRA_RANK_OFFSET = 100;
   const KIND = {
     researchable: "researchable",
@@ -55,6 +55,8 @@
     squadron: "Staffel",
   };
   const PRICE_TYPE_LABELS = { ge: "GE", sl: "SL", unknown: "Preis unbekannt" };
+  /* Rank origin of an extra, as stored in the data (``rankSource``). */
+  const RANK_SOURCES = { datamine: "Datamine (Shop)", cache: "Name-Cache", unknown: "ohne Rank" };
   const TAG_LABELS = {
     marketplace: "Marktplatz",
     promo: "Aktion",
@@ -191,9 +193,15 @@
 
   /* Normalize the premium/event/squadron list of one tree.
    *
-   * Accepts raw ``extras`` entries and only keeps usable ones: known kind,
-   * string id, rank 1..MAX_RANK.  The returned nodes never have prerequisites
-   * and are always kind premium/event/squadron. */
+   * Accepts raw ``extras`` entries and keeps every entry with a known kind and
+   * a string id.  A missing/implausible rank is not dropped silently: the node
+   * is returned with ``rank: null`` so the UI can list it under "no rank"
+   * instead of guessing a wrong tier row.  ``rankSource`` is passed through
+   * ("datamine" when the shop/purchase rank was known at build time,
+   * "cache" when only the name cache had a rank, "unknown" otherwise).
+   *
+   * The returned nodes never have prerequisites and are always kind
+   * premium/event/squadron. */
   function normalizeExtras(data) {
     const out = [];
     if (!data || !Array.isArray(data.extras)) return out;
@@ -202,12 +210,13 @@
       if (typeof raw.id !== "string" || !raw.id) continue;
       const kind = EXTRA_KINDS.includes(raw.kind) ? raw.kind : KIND.premium;
       const rank = Number(raw.rank);
-      if (!Number.isFinite(rank) || rank < 1) continue;
+      const known = Number.isFinite(rank) && rank >= 1;
       const rankPos = Number(raw.rankPos);
       out.push({
         ...raw,
         kind,
-        rank: Math.min(MAX_RANK, Math.trunc(rank)),
+        rank: known ? Math.min(MAX_RANK, Math.trunc(rank)) : null,
+        rankSource: typeof raw.rankSource === "string" && raw.rankSource ? raw.rankSource : "unknown",
         rankPos: Number.isFinite(rankPos) ? Math.trunc(rankPos) : 0,
         price: cost(raw.price),
       });
@@ -234,6 +243,12 @@
     const counts = { premium: 0, event: 0, squadron: 0 };
     for (const node of normalizeExtras(data)) counts[node.kind] += 1;
     return counts;
+  }
+
+  /* Extras without a known rank: listed under "no rank" in the UI and never
+   * counted for a rank gate. */
+  function extrasWithoutRank(data) {
+    return normalizeExtras(data).filter((node) => node.rank == null);
   }
 
   /* Derive the resources already spent from the current progress state.
@@ -440,6 +455,10 @@
     }
 
 
+    const targetExtraOwned = (id) => {
+      const node = lookupNode(id);
+      return !!node && (!!node._extra || node.kind === "premium" || node.kind === "event" || node.kind === "squadron") && levelOf(id, 0) > 0;
+    };
     const levels = resolvedTargets.map((id) => levelOf(id, 0));
     if (result.alreadyOwned || levels.every((level) => level === 2)) {
       info.targetOwned = true;
@@ -451,7 +470,8 @@
           typeof status.entries === "function" ? [...status.entries()] : Object.entries(status);
         for (const [id, rawLevel] of statusEntries) {
           const state = clampLevel(rawLevel);
-          if (state < 1 || targetSet.has(id)) continue;
+          /* A bought extra that is one of the targets still gets its card. */
+          if (state < 1 || (targetSet.has(id) && !targetExtraOwned(id))) continue;
           const node = lookupNode(id);
           if (!node) continue;
           const isExtra =
@@ -552,6 +572,9 @@
       if (!Number.isFinite(rank) || !Array.isArray(result.gates)) return null;
       return result.gates.find((gate) => gate && gate.rank === rank) || null;
     };
+    /* How many of a gate's current slots are covered by owned extras (0 when
+     * the bought researchable vehicles already fill the gate). */
+    const extraCoverOf = (gate) => (gate && Number.isFinite(gate.extra) ? gate.extra : 0);
     const statusEntries =
       status && typeof status.entries === "function"
         ? [...status.entries()]
@@ -561,22 +584,32 @@
       const state = clampLevel(rawLevel);
       if (state < 1 || targetSet.has(id) || info.nodes[id]) continue;
       const node = lookupNode(id);
+      /* Unknown ids (not part of this tree) are ignored. */
       if (!node) continue;
       const isExtra = !!node._extra || node.kind === "premium" || node.kind === "event" || node.kind === "squadron";
       if (isExtra) {
-        /* Premium/event/squadron vehicles never take part in a rank gate, so
-         * an owned extra outside the plan is only ever "not in plan". */
+        /* An owned extra of a ranked gate counts for that rank's gate
+         * ("counts for rank gate") when the bought researchable vehicles alone
+         * would leave the gate short. Extras at rank 1, in a rank without a
+         * gate, or already covered by bought researchable vehicles are "not in
+         * plan". */
+        const rank = node.rank;
+        const gate = state === 2 && Number.isFinite(rank) && rank >= 1 ? gateForRank(rank) : null;
+        const cover = extraCoverOf(gate);
+        /* The extra fills an open slot when the bought researchable vehicles
+         * of the plan would otherwise leave the gate short. */
+        const gateUseful = !!gate && gate.required > 0 && gate.bought < gate.required && cover > 0;
         info.offPlan[id] = {
           id,
           state,
           owned: state === 2,
           researched: state === 1,
           rank: node.rank,
-          gateRank: null,
-          gateUseful: false,
+          gateRank: gateUseful ? rank : null,
+          gateUseful,
           kind: node.kind || "premium",
           extra: true,
-          reason: "owned-extra",
+          reason: gateUseful ? "owned-extra-gate" : "owned-extra",
         };
         info.counts.offPlan += 1;
         continue;
@@ -594,7 +627,7 @@
         state === 2 &&
         !!gate &&
         gate.required > 0 &&
-        gate.current - 1 + gate.added < gate.required;
+        gate.after - 1 < gate.required;
       info.offPlan[id] = {
         id,
         state,
@@ -614,7 +647,7 @@
 
   function create(data) {
     if (!data || !Array.isArray(data.segments)) {
-      throw new Error("WT_GRIND data missing");
+      throw new Error("tree data missing (segments expected)");
     }
 
     const rawNodes = data.segments.flatMap((raw) => [
@@ -666,9 +699,9 @@
       }
     }
 
-    /* Premium/event/squadron vehicles: no prerequisites, no RP, no rank gate.
-     * They share the rank row of the researchable nodes (line/rank bucket) or
-     * live in the separate extras panel. */
+    /* Premium/event/squadron vehicles: no prerequisites, no RP. They sit in
+     * the right-hand column on their rank row; owning is counted separately
+     * for the rank gates (extras never enter the RP plan). */
     const extras = normalizeExtras(data).map((n) => ({
       ...n,
       _seg: null,
@@ -685,6 +718,25 @@
     const isExtra = (id) => extraById.has(id);
     const nodeById = (id) => byId.get(id) || extraById.get(id) || null;
 
+    /* Group the extras for the right-hand column: one bucket per known rank
+     * (1..maxRank) plus a separate null-rank bucket that is never placed in a
+     * tier row. Sorted by shop rank position, then name. */
+    function extrasByRankColumn() {
+      const collator = new Intl.Collator("en");
+      const byRank = new Map();
+      for (const n of extras) {
+        const key = n.rank == null ? null : n.rank;
+        if (!byRank.has(key)) byRank.set(key, []);
+        byRank.get(key).push(n);
+      }
+      for (const list of byRank.values()) {
+        list.sort((a, b) => a._rankPos - b._rankPos || collator.compare(a.name, b.name));
+      }
+      const ranks = [];
+      for (let r = 1; r <= maxRank; r++) ranks.push({ rank: r, extras: byRank.get(r) || [] });
+      return { ranks, withoutRank: byRank.get(null) || [] };
+    }
+
     /* Same id map, now including the extras so UI lookups and target
      * resolution find every vehicle of the tree group. */
     for (const n of extras) {
@@ -700,6 +752,36 @@
 
     function roman(rank) {
       return ROMAN[rank] || String(rank);
+    }
+
+    /* Gate requirement for a solve that starts from a later rank.
+     *
+     * options.startRank (1..maxRank, default 1): the rank the player wants to
+     * begin at. Ranks below it are treated as already finished, exactly as if
+     * the player owned every vehicle of the shorter chains there: their rank
+     * gates are not part of the remaining plan and their researchable
+     * vehicles are not bought a second time. The option is only honoured when
+     * there is still work above it - starting at rank IX for a rank IX target
+     * leaves no plan and is ignored, so the classic "from the beginning" solve
+     * is never replaced by an empty one. Only the gates change: target paths
+     * and the solver itself are untouched (a target card still lists its full
+     * predecessor chain as path, and those vehicles stay part of the rest
+     * cost - the start rank makes the remaining gates cheaper, it does not
+     * claim vehicles as owned). */
+    function startRankApplies(startRank, maxOpenRank) {
+      const start = Number(startRank);
+      if (!Number.isFinite(start) || start <= 1 || start > maxRank) return false;
+      return maxOpenRank > start;
+    }
+
+    /* Disable the gate between rank `startRank - 1` and `startRank`: the
+     * entry with that index describes how many vehicles of rank `startRank - 1`
+     * are needed to open `startRank`, which is already open. Keeping the higher
+     * gates untouched also keeps the "start at rank N" plan identical to
+     * owning the cheapest vehicles below N. */
+    function applyStartRank(req, startRank) {
+      if (startRankApplies(startRank, req.maxOpenRank)) req[startRank - 2] = 0;
+      return req;
     }
 
     function level(status, id) {
@@ -843,17 +925,30 @@
      *
      * ``ownedByRank`` counts every purchased vehicle of the tree group,
      * researchable plus premium/event/squadron. The UI's gate overview uses
-     * possession (ownedByRank) against the same requirement, which is how a
-     * bought extra counts towards the displayed gate coverage. */
+     * possession (ownedByRank) against the same requirement.
+     *
+     * ``gateCountByRank`` is the gate-relevant count: researchable bought plus
+     * owned extras that still fill an open slot of that rank. Extras never
+     * count beyond the requirement and never for a slot that bought
+     * researchable vehicles already fill, so ``gateCountByRank`` equals
+     * ``bought`` plus ``extraGateByRank``.
+     *
+     * ``gateThreshold`` is the first rank that has a gate (typically 2:
+     * research opens after the previous rank). An owned extra at rank 1 or in
+     * a rank without a gate never changes a gate; ``rank == null`` extras are
+     * never counted. */
     function stats(status) {
       const s = normalizeStatus(status);
       const bought = Array(maxRank).fill(0);
       const researched = Array(maxRank).fill(0);
       const ownedByRank = Array(maxRank).fill(0);
       const extrasByRank = Array(maxRank).fill(0);
+      const extraGateByRank = Array(maxRank).fill(0);
+      const gateCountByRank = Array(maxRank).fill(0);
       let owned = 0;
       let researchedCount = 0;
       let extraOwned = 0;
+      let extraWithoutRank = 0;
       for (const n of nodes) {
         if (n._extra) continue;
         const l = s[n.id] || 0;
@@ -866,12 +961,36 @@
           researchedCount += 1;
         }
       }
-      for (const n of extras) {
-        if ((s[n.id] || 0) > 0) {
-          extrasByRank[n.rank - 1] += 1;
-          ownedByRank[n.rank - 1] += 1;
-          extraOwned += 1;
+      let gateThreshold = 1;
+      for (let r = 1; r <= gateRanks; r++) {
+        if ((rankRequirements[r - 1] || 0) > 0) {
+          gateThreshold = r;
+          break;
         }
+      }
+      /* Gate rule, exactly: every owned extra (status researched or bought,
+       * the card is shown as owned) adds exactly ONE vehicle to the gate of
+       * its own rank. Kind, price and subtype never weight it; one vehicle
+       * counts once; an extra without a rank counts for no rank at all. */
+      for (const n of extras) {
+        if (!(s[n.id] || 0)) continue;
+        extraOwned += 1;
+        if (n.rank == null) {
+          extraWithoutRank += 1;
+          continue;
+        }
+        extrasByRank[n.rank - 1] += 1;
+        ownedByRank[n.rank - 1] += 1;
+      }
+      for (let r = 1; r <= maxRank; r++) {
+        const required = r <= gateRanks ? rankRequirements[r - 1] || 0 : 0;
+        const gateActive = r >= gateThreshold && required > 0;
+        /* gate(R) = bought researchable of R + owned extras of R, capped at
+         * needBuy(R): extras beyond the requirement add nothing, and a
+         * rank without a gate is never changed by extras. */
+        const extra = gateActive ? Math.max(0, Math.min(extrasByRank[r - 1], required - bought[r - 1])) : 0;
+        extraGateByRank[r - 1] = extra;
+        gateCountByRank[r - 1] = Math.min(required, bought[r - 1] + extra);
       }
       return {
         status: s,
@@ -881,7 +1000,11 @@
         researchedCount,
         ownedByRank,
         extrasByRank,
+        extraGateByRank,
+        gateCountByRank,
+        gateThreshold,
         extraOwned,
+        extraWithoutRank,
         researchable: nodes.length,
         extraTotal: extras.length,
       };
@@ -1010,18 +1133,30 @@
           if (targetBit < 0) continue;
         }
 
+        /* One entry per subset of the optional children, together with the
+         * main-chain prefix up to L. */
         const n = eligible.length;
-        for (let mask = 0; mask < (1 << n); mask++) {
+        if (n > 20) {
+          /* Defensive limit: an option explosion here would freeze the page. */
+          throw new Error(`segment ${seg.index}: too many optional children (${n})`);
+        }
+        for (let mask = 0; mask < 1 << n; mask++) {
           if (targetBit >= 0 && !(mask & (1 << targetBit))) continue;
           const items = mainItems.slice();
-          for (let j = 0; j < n; j++) {
-            if (mask & (1 << j)) items.push(eligible[j]);
-          }
           const counts = Array(maxRank).fill(0);
           let rp = 0;
           let sl = 0;
           let train = 0;
-          for (const it of items) {
+          for (const it of mainItems) {
+            counts[it.node.rank - 1] += 1;
+            rp += it.rp;
+            sl += it.sl;
+            train += it.train;
+          }
+          for (let j = 0; j < n; j++) {
+            if (!(mask & (1 << j))) continue;
+            const it = eligible[j];
+            items.push(it);
             counts[it.node.rank - 1] += 1;
             rp += it.rp;
             sl += it.sl;
@@ -1058,32 +1193,61 @@
       return out;
     }
 
-    function gateStatus(req, fixed, byRank) {
+    /* Gate tiles.
+     *
+     * ``fixed`` is stats().gateCountByRank: the gate of each rank as covered
+     * by the current state, i.e. the researchable part (researched/planned
+     * vehicles) plus the owned extras of that rank, capped at the
+     * requirement. ``extraCover`` is stats().extraGateByRank, the part of
+     * that count which comes from owned extras.
+     *
+     * The gate rule, exactly: every owned extra counts as ONE vehicle of its
+     * own rank; nothing is weighted by kind or price and no vehicle is ever
+     * counted twice. gate(R) = researchable of R + owned extras of R >=
+     * needBuy(R). One owned extra in rank VII therefore shows 1/5 on a
+     * five-gate, three extras show 3/5.
+     *
+     * current = fixed (extras included once); bought = researchable part;
+     * extra = owned extras inside current; after = current + plan;
+     * needBuy = still missing after the plan. */
+    function gateStatus(req, fixed, byRank, extraCover) {
       const gates = [];
       for (let r = 1; r <= gateRanks; r++) {
         const required = req[r - 1] || 0;
-        const current = fixed[r - 1] || 0;
-        const added = byRank && byRank[r - 1] ? byRank[r - 1].count : 0;
+        const planned = byRank && byRank[r - 1] ? byRank[r - 1].count : 0;
+        const covered = Math.min(required, fixed[r - 1] || 0);
+        const available = extraCover && extraCover[r - 1] ? extraCover[r - 1] : 0;
+        /* An extra is one vehicle: it only fills a slot the researchable part
+         * leaves open and never more slots than the requirement. */
+        const extra = Math.max(0, Math.min(available, covered));
+        const bought = Math.max(0, covered - extra);
+        const current = Math.min(required, bought + extra);
+        const added = planned;
         const after = current + added;
         gates.push({
           rank: r,
           required,
           current,
+          bought,
+          extra,
+          extrasOwned: available,
           added,
           after,
+          needBuy: Math.max(0, required - after),
           met: required === 0 || after >= required,
         });
       }
       return gates;
     }
-
     function nodeOrder(n) {
       if (n._kind === "main") return n._mainIndex * 100;
       return n._parentIndex * 100 + 50 + n._optIndex;
     }
 
-    function solve(statusInput, targetId, objective) {
+    /* options.startRank: see gateRequirement(). Default 1 = classic solve. */
+    function solve(statusInput, targetId, objective, options) {
       objective = objective === "sl" ? "sl" : "rp";
+      const startRank = options && options.startRank ? options.startRank : 1;
       const status = normalizeStatus(statusInput);
       const target = nodeById(targetId);
       if (!target) {
@@ -1094,7 +1258,9 @@
        * yet) or is a zero plan (already owned). */
       if (extraById.has(target.id)) {
         const owned = (status[target.id] || 0) > 0;
-        const gates = gateStatus([], stats(status).bought.slice(0, gateRanks), null);
+        const now = stats(status);
+        const fixed = now.gateCountByRank.slice(0, gateRanks);
+        const gates = gateStatus([], fixed, null, now.extraGateByRank);
         return {
           target,
           alreadyOwned: owned,
@@ -1103,7 +1269,7 @@
           objective,
           status,
           req: [],
-          fixed: stats(status).bought.slice(0, gateRanks),
+          fixed,
           total: {
             rp: 0,
             sl: 0,
@@ -1145,13 +1311,21 @@
       const now = stats(status);
       const targetLevel = status[target.id] || 0;
       const req = rankRequirements.slice(0, gateRanks);
+      /* A gate counts opened/planned vehicles, not bought ones (see
+       * solveMany); only the researchable trees below the target matter, and
+       * an owned extra makes the solver skip researchable vehicles there. */
       for (let i = target.rank - 1; i < gateRanks; i++) req[i] = 0;
-      const fixed = now.bought.slice(0, gateRanks);
+      req.maxOpenRank = target.rank;
+      applyStartRank(req, startRank);
+      /* Owned extras of a rank count for that rank's gate: they reduce the
+       * researchable purchases the solver still has to plan. */
+      const fixed = now.gateCountByRank.slice(0, gateRanks);
+      const extraCover = now.extraGateByRank;
       const targetPath = ancestorsOf(target.id, true);
 
       if (targetLevel === 2) {
         const byRank = emptyByRank();
-        const gates = gateStatus(req, fixed, byRank);
+        const gates = gateStatus(req, fixed, byRank, extraCover);
         const gatesRequired = req.filter((r) => r > 0).length;
         const gatesMet = gates.filter((g) => g.required > 0 && g.after >= g.required).length;
         return {
@@ -1161,6 +1335,7 @@
           status,
           req,
           fixed,
+          extraCover,
           total: { rp: 0, sl: 0, train: 0 },
           selected: [],
           plan: [],
@@ -1292,14 +1467,16 @@
       }
 
       if (cur.rp[goal] === Infinity) {
-        return { error: "no-plan", target, status, req, fixed, targetPath };
+        return { error: "no-plan", target, status, req, fixed, extraCover, targetPath };
       }
 
       let key = goal;
       const chosen = [];
       for (let step = order.length - 1; step >= 0; step--) {
         const packed = parents[step].get(key);
-        if (packed === undefined) return { error: "no-plan", target, status, req, fixed, targetPath };
+        if (packed === undefined) {
+          return { error: "no-plan", target, status, req, fixed, extraCover, targetPath };
+        }
         const prev = Math.floor(packed / 65536);
         const oi = packed % 65536;
         const opt = optionsBySegment[order[step]][oi];
@@ -1355,7 +1532,7 @@
         e.isGate = !e.onPath;
       }
 
-      const gates = gateStatus(req, fixed, byRank);
+      const gates = gateStatus(req, fixed, byRank, extraCover);
       const gatesRequired = req.filter((r) => r > 0).length;
       const gatesMet = gates.filter((g) => g.required > 0 && g.after >= g.required).length;
 
@@ -1366,6 +1543,7 @@
         status,
         req,
         fixed,
+        extraCover,
         total,
         selected: [...selected],
         plan,
@@ -1396,9 +1574,14 @@
      * Per-target totals in targetResults are standalone costs for that target
      * (including the gates it needs), so they can share gate vehicles with
      * another target. The combined total counts every plan vehicle once.
+     *
+     * options.startRank (1..maxRank, default 1) treats the ranks below it as
+     * finished (see gateRequirement()); the result names the honoured value as
+     * startRank (1 when no start rank applies).
      */
-    function solveMany(statusInput, targetIds, objective) {
+    function solveMany(statusInput, targetIds, objective, solveOptions) {
       objective = objective === "sl" ? "sl" : "rp";
+      const startRank = solveOptions && solveOptions.startRank ? solveOptions.startRank : 1;
       const ids = [];
       const addId = (id) => {
         if (typeof id === "string" && id && !ids.includes(id)) ids.push(id);
@@ -1436,20 +1619,30 @@
         };
       }
 
-      const results = targets.map((target) => solve(status, target.id, objective));
+      const results = targets.map((target) => solve(status, target.id, objective, { startRank }));
       const openTargets = targets.filter(
         (target) => (status[target.id] || 0) < 2 && !extraById.has(target.id)
       );
       const maxOpenRank = openTargets.length
         ? Math.max(...openTargets.map((target) => target.rank))
         : 0;
+      /* A rank gate counts opened/planned vehicles, not bought ones: research
+       * starts at rank N+1, so only the ranks below the target need planning.
+       * Owned extras above the target are covered by the target path itself
+       * and must not shrink the plan for other ranks. With options.startRank
+       * the ranks below the chosen start are treated as finished (see
+       * gateRequirement). */
       const req = rankRequirements.slice(0, gateRanks);
       if (maxOpenRank > 0) {
         for (let i = maxOpenRank - 1; i < gateRanks; i++) req[i] = 0;
       } else {
         req.fill(0);
       }
-      const fixed = stats(status).bought.slice(0, gateRanks);
+      req.maxOpenRank = maxOpenRank;
+      applyStartRank(req, startRank);
+      const nowStats = stats(status);
+      const fixed = nowStats.gateCountByRank.slice(0, gateRanks);
+      const extraCover = nowStats.extraGateByRank;
 
       const entryMap = new Map();
       const targetPath = new Set();
@@ -1514,7 +1707,7 @@
         byRank[entry.rank - 1].names.push(entry.node.name);
       }
 
-      const gates = gateStatus(req, fixed, byRank);
+      const gates = gateStatus(req, fixed, byRank, extraCover);
       const gatesRequired = req.filter((required) => required > 0).length;
       const gatesMet = gates.filter((gate) => gate.required > 0 && gate.after >= gate.required).length;
 
@@ -1529,6 +1722,8 @@
         status,
         req,
         fixed,
+        extraCover,
+        startRank: startRankApplies(startRank, maxOpenRank) ? Number(startRank) : 1,
         total,
         selected: [...selected],
         plan,
@@ -1557,6 +1752,7 @@
       normalizeStatus,
       applyStatus,
       stats,
+      extrasByRankColumn,
       solve,
       solveMany,
       estimateGames,
@@ -1571,6 +1767,7 @@
       GATE_RANKS,
       maxRank,
       gateRanks,
+      startRankApplies,
     };
   }
 
@@ -1669,6 +1866,7 @@
     normalizeExtras,
     researchableIds,
     extraCounts,
+    extrasWithoutRank,
     targetIdsFromValue,
     payloadTargets,
     encodeShare,
@@ -1680,6 +1878,7 @@
     KIND_LABELS,
     PRICE_TYPE_LABELS,
     TAG_LABELS,
+    RANK_SOURCES,
     EXTRA_RANK_OFFSET,
     MAX_RANK,
     GATE_RANKS,

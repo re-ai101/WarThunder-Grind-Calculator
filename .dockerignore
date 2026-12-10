@@ -6,6 +6,15 @@
 .cache_*/
 .cache_ground/
 
+# Node build tooling: the builder stage installs from the lockfile.  The
+# compiled assets/app.css is produced inside the image and never copied from
+# the build context.
+node_modules/
+assets/
+pnpm-store/
+.npm/
+*.log
+
 # Python/tooling and tests: only the two updater modules are runtime.
 # The container scripts live in docker/ and are not excluded.
 tools/*

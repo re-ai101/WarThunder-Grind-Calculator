@@ -1,103 +1,108 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='M24 3 45 14v20L24 45 3 34V14Z' fill='none' stroke='%23dcb05e' stroke-width='2.2'/%3E%3Cpath d='M24 12v24M14 19l10 5 10-5' fill='none' stroke='%23dcb05e' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E">
-<title data-i18n="meta.index.title">War Thunder Planner — Research Trees &amp; Grind Calculator</title>
-<meta name="description" data-i18n-title="meta.index.desc" content="All 20 research trees and the grind calculator for War Thunder: offline, without login, progress stays in your browser.">
-<link rel="stylesheet" href="style.css?v=2026-12-10b">
-<script src="i18n.js?v=2026-12-10b"></script>
+<title data-i18n="meta.index.title">War Thunder Planner — Research Trees &amp; Target Plans</title>
+<meta name="description" data-i18n-title="meta.index.desc" content="All 20 research trees with target plans, optimisation and RP/SL costs up to the target vehicle: offline, without login, progress stays in your browser.">
+<link rel="stylesheet" href="assets/app.css?v=2026-12-10">
+<link rel="stylesheet" href="style.css?v=2026-12-10">
+<script src="i18n.js?v=2026-12-10"></script>
 <script src="grind-data.js?v=2026-12-10"></script>
-<script src="tree-core.js?v=2026-12-10b"></script>
-<script src="boot-i18n.js?v=2026-12-10b"></script>
+<script src="tree-core.js?v=2026-12-10"></script>
+<script src="boot-i18n.js?v=2026-12-10"></script>
 </head>
-<body>
-<header class="top">
-  <div class="wrap top-inner">
-    <div class="brand">
-      <div class="mark" aria-hidden="true">
+<body class="min-h-screen bg-base-100 text-base-content">
+<header class="sticky top-0 z-30 border-b border-base-300 bg-base-100/95 backdrop-blur">
+  <div class="wrap flex flex-wrap items-center justify-between gap-3 py-3">
+    <div class="flex min-w-0 items-center gap-3">
+      <div class="grid h-12 w-12 shrink-0 place-items-center rounded-box border border-primary/40 bg-primary/10 text-primary" aria-hidden="true">
         <svg viewBox="0 0 48 48" width="34" height="34"><path d="M24 3 45 14v20L24 45 3 34V14Z" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M24 12v24M14 19l10 5 10-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
       </div>
       <div>
-        <h1 data-i18n="brand.planer">War Thunder Planner</h1>
-        <p data-i18n="brand.tagline">Research trees, targets and grind costs</p>
+        <h1 class="text-xl font-semibold tracking-wide" data-i18n="brand.planer">War Thunder Planner</h1>
+        <p class="text-sm text-base-content/60" data-i18n="brand.tagline">Research trees, targets and RP/SL costs</p>
       </div>
     </div>
-    <div class="top-actions">
-      <div class="lang-switch" role="group" data-i18n-aria-label="lang.switch" aria-label="Switch language">
-        <button type="button" data-lang-set="de" data-lang-label="lang.de" title="Deutsch" aria-pressed="false">DE</button>
-        <button type="button" data-lang-set="en" data-lang-label="lang.en" title="English" aria-pressed="false">EN</button>
+    <div class="flex flex-wrap items-center gap-2">
+      <div class="join" role="group" data-i18n-aria-label="lang.switch" aria-label="Switch language">
+        <button type="button" class="btn btn-xs join-item" data-lang-set="de" data-lang-label="lang.de" title="Deutsch" aria-pressed="false">DE</button>
+        <button type="button" class="btn btn-xs join-item" data-lang-set="en" data-lang-label="lang.en" title="English" aria-pressed="false">EN</button>
       </div>
-      <a class="btn accent" href="tree.html" data-i18n="nav.tree">Research Tree</a>
-      <a class="btn" href="grind.html" data-i18n="nav.grind">Grind Calculator</a>
+      <a class="btn btn-primary btn-sm" href="tree.html" data-i18n="nav.tree">Research Tree</a>
     </div>
   </div>
 </header>
 
-<main class="wrap landing-main">
-  <section class="panel landing-hero">
-    <p class="eyebrow" data-i18n="index.eyebrow">Offline planner · no login · no server</p>
-    <h2 data-i18n="index.hero.title">From the research tree to your target vehicle</h2>
-    <p class="landing-lead" data-i18n-html="index.hero.lead">
-      The planner covers all <b>20 researchable trees</b> from the War Thunder
-      Datamine. Progress, targets and profiles stay in your browser only
-      (<code>localStorage</code>). There is no backend and no database.
-    </p>
-    <div class="landing-actions">
-      <a class="btn accent" href="tree.html" data-i18n="index.hero.openTree">Open research tree</a>
-      <a class="btn" href="grind.html" data-i18n="index.hero.openGrind">Open grind calculator</a>
-      <a class="btn ghost" href="README.md" data-i18n="index.hero.readme">Notes &amp; data source</a>
+<main class="wrap space-y-4 py-6">
+  <section class="card border border-base-300 bg-base-200 shadow-xl">
+    <div class="card-body gap-4 p-6 md:p-10">
+      <p class="text-xs font-semibold uppercase tracking-[0.18em] text-primary" data-i18n="index.eyebrow">Offline planner · no login · no server</p>
+      <h2 class="max-w-3xl text-3xl font-bold leading-tight md:text-4xl" data-i18n="index.hero.title">From the research tree to your target vehicle</h2>
+      <p class="max-w-prose text-base text-base-content/70" data-i18n-html="index.hero.lead">
+        The planner covers all <b class="text-base-content">20 researchable trees</b> from the War Thunder
+        Datamine. Progress, targets and profiles stay in your browser only
+        (<code class="rounded bg-base-300 px-1.5 py-0.5 text-sm text-primary">localStorage</code>). There is no backend and no database.
+      </p>
+      <div class="flex flex-wrap gap-2 pt-2">
+        <a class="btn btn-primary" href="tree.html" data-i18n="index.hero.openTree">Open research tree</a>
+        <a class="btn btn-ghost" href="README.md" data-i18n="index.hero.readme">Notes &amp; data source</a>
+      </div>
     </div>
   </section>
 
-  <div class="landing-grid">
-    <a class="panel landing-card" href="tree.html">
-      <span class="landing-kicker" data-i18n="index.tree.kicker">All nations</span>
-      <h2 data-i18n="index.tree.title">Research Tree</h2>
-      <p data-i18n="index.tree.copy">10 nations × Aviation and Ground (Army). Clicking a card cycles
+  <a class="card border border-base-300 bg-base-200 shadow-lg transition hover:-translate-y-0.5 hover:border-primary/60" href="tree.html">
+    <div class="card-body">
+      <span class="badge badge-outline badge-primary badge-sm" data-i18n="index.tree.kicker">All nations</span>
+      <h2 class="card-title" data-i18n="index.tree.title">Research Tree</h2>
+      <p class="text-sm text-base-content/70" data-i18n="index.tree.copy">10 nations × Aviation and Ground (Army). Clicking a card cycles
         open → researched → purchased. Add targets with the pin, right-click or
         the selector; the plan marks target, target path and rank gates.</p>
-      <ul class="landing-list">
-        <li data-i18n="index.tree.li1">1,826 researchable vehicles</li>
+      <ul class="mt-2 list-disc space-y-1 pl-5 text-sm text-base-content/70 marker:text-primary">
+        <li data-i18n="index.tree.li1">{count} researchable vehicles</li>
         <li data-i18n="index.tree.li2">Optimise for minimum RP or minimum SL</li>
-        <li data-i18n="index.tree.li3">Profiles, JSON export/import and share links</li>
-        <li data-i18n="index.tree.li4">Match estimate and spending overview</li>
+        <li data-i18n="index.tree.li3">Start from any rank, crew training included on request</li>
+        <li data-i18n="index.tree.li4">Profiles, JSON export/import and share links</li>
+        <li data-i18n="index.tree.li5">Match estimate and spending overview</li>
       </ul>
-      <span class="landing-link" data-i18n="index.tree.link">Open tree →</span>
-    </a>
+      <span class="mt-2 text-sm font-semibold text-primary" data-i18n="index.tree.link">Open tree →</span>
+    </div>
+  </a>
 
-    <a class="panel landing-card" href="grind.html">
-      <span class="landing-kicker" data-i18n="index.grind.kicker">Sweden · Aviation</span>
-      <h2 data-i18n="index.grind.title">Grind Calculator</h2>
-      <p data-i18n-html="index.grind.copy">Calculates RP, SL, vehicles and rank gates up to the target
-        vehicle. The default is the <b>JAS39E</b> from rank I; starting from rank
-        II and optimising for minimum SL are also possible.</p>
-      <ul class="landing-list">
-        <li data-i18n-html="index.grind.li1">JAS39E from rank I: 3,641,000 RP / 10,836,200 SL</li>
-        <li data-i18n="index.grind.li2">39 vehicles and 8/8 gates in the plan</li>
-        <li data-i18n="index.grind.li3">Gates count purchased vehicles</li>
-        <li data-i18n="index.grind.li4">Crew training can optionally be included</li>
+  <section class="card border border-primary/40 bg-primary/5 shadow-lg">
+    <div class="card-body gap-2">
+      <span class="badge badge-outline badge-primary badge-sm" data-i18n="index.cost.kicker">Sweden · Aviation</span>
+      <h2 class="card-title text-lg" data-i18n="index.cost.title">All calculations in the tree</h2>
+      <p class="text-sm text-base-content/70" data-i18n-html="index.cost.copy">Targets, optimisation (minimum RP or minimum SL), remaining RP/SL,
+        rank gates, crew training and the start rank are all part of the research tree. Example
+        <b class="text-base-content">JAS39E</b> from rank I:</p>
+      <ul class="mt-1 list-disc space-y-1 pl-5 text-sm text-base-content/70 marker:text-primary">
+        <li data-i18n-html="index.cost.li1">JAS39E from rank I: {rp} RP / {sl} SL</li>
+        <li data-i18n="index.cost.li2">{count} vehicles and {gates} gates in the plan</li>
+        <li data-i18n="index.cost.li3">Quick starts switch the tree to rank I, rank II or minimum SL</li>
       </ul>
-      <span class="landing-link" data-i18n="index.grind.link">Open calculator →</span>
-    </a>
-  </div>
-
-  <section class="panel landing-note">
-    <h2 data-i18n="index.note.title">Data date &amp; source</h2>
-    <p data-i18n-html="index.note.body">Trees, costs and rank gates come from the
-      <a href="https://github.com/gszabi99/War-Thunder-Datamine" target="_blank" rel="noopener">War Thunder Datamine</a>.
-      Vehicle names and BRs come from the bundled name cache; new vehicles
-      without a cache entry appear with their ID and BR “—”.</p>
-    <p class="muted" data-i18n-html="index.note.muted">The container updates <code>grind-data.js</code> on start and then
-      every 24 hours. Your local progress is not affected.</p>
+      <p class="text-sm text-base-content/60" data-i18n="index.cost.note">The old standalone grind calculator now redirects here; its presets live in the tree toolbar as “Quick start”.</p>
+    </div>
   </section>
 
-  <footer class="foot">
+  <section class="card border border-base-300 bg-base-200 shadow-lg">
+    <div class="card-body gap-2">
+      <h2 class="card-title text-lg" data-i18n="index.note.title">Data date &amp; source</h2>
+      <p class="text-sm text-base-content/70" data-i18n-html="index.note.body">Trees, costs and rank gates come from the
+        <a class="link link-primary" href="https://github.com/gszabi99/War-Thunder-Datamine" target="_blank" rel="noopener">War Thunder Datamine</a>.
+        Vehicle names and BRs come from the bundled name cache; new vehicles
+        without a cache entry appear with their ID and BR “—”.</p>
+      <p class="text-sm text-base-content/60" data-i18n-html="index.note.muted">The container updates <code class="rounded bg-base-300 px-1.5 py-0.5 text-xs text-primary">grind-data.js</code> on start and then
+        every 24 hours. Your local progress is not affected.</p>
+    </div>
+  </section>
+
+  <footer class="footer footer-center gap-1 py-4 text-xs text-base-content/50">
     <span data-i18n="index.foot.static">War Thunder Planner · static page without a server</span>
     <span data-i18n="index.foot.legal">War Thunder and related trademarks are property of Gaijin Entertainment. Not an official offering.</span>
   </footer>
 </main>
-<script src="index.js?v=2026-12-10b"></script>
+<script src="index.js?v=2026-12-10"></script>
 </body>
 </html>

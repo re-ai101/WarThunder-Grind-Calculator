@@ -1,13 +1,15 @@
 # War Thunder Planer
 
-Ein kleiner, komplett offline nutzbarer Planer für Forschungsbäume und
-Grind-Kosten in War Thunder. Die Seite zeigt alle **20 researchable Bäume**
+Ein kleiner, komplett offline nutzbarer Planer für Forschungsbäume, Ziele und
+RP-/SL-Kosten in War Thunder. Die Seite zeigt alle **20 researchable Bäume**
 (10 Nationen × Aviation und Ground/Army), verwaltet Besitz, Forschung und
-Ziele im Browser und berechnet für Schweden Aviation die RP-/SL-Kosten bis zum
-Zielfahrzeug.
+Ziele im Browser und rechnet **alle** Kalkulationen im Forschungsbaum: Ziel,
+Optimierung (minimale RP bzw. minimale SL), Rest-RP/SL, Rank-Gates,
+Crew-Training und Startrang. Einen separaten Grind-Rechner gibt es nicht mehr;
+`grind.html` leitet nur noch alte Lesezeichen auf `tree.html` um.
 
 Die frühere Wiki-Feature-Filter-Seite (MAWS, ESA, SARH usw.) und die
-Wiki-Scraper sind entfernt. Es gibt nur noch den Tree-/Grind-Planer. Datenquelle
+Wiki-Scraper sind entfernt. Es gibt nur noch den Tree-Planer. Datenquelle
 ist ausschließlich das [War-Thunder-Datamine](https://github.com/gszabi99/War-Thunder-Datamine);
 Fahrzeugnamen und BRs kommen aus einem mitgelieferten Name-Cache.
 
@@ -18,10 +20,12 @@ bleibt vollständig über den `DE | EN`-Schalter erreichbar (siehe
 ## Öffnen
 
 `index.html` doppelklicken. Es wird kein Webserver, kein Login und keine
-Internetverbindung benötigt. Die Landingpage verlinkt:
+Internetverbindung benötigt. Die Landingpage verlinkt nur noch:
 
-- `tree.html` — Forschungsbaum aller Nationen
-- `grind.html` — Schweden-Aviation-Grind-Rechner
+- `tree.html` — Forschungsbaum aller Nationen inkl. Rechner
+
+`grind.html` bleibt als minimale Weiterleitung (Meta-Refresh + Link, ohne
+Rechner) erhalten, damit alte Lesezeichen nicht ins 404 laufen.
 
 Fortschritt, Profile und Ziele bleiben ausschließlich im Browser
 (`localStorage`); es gibt keinen Server und keine Datenbank. Backup und Umzug
@@ -36,6 +40,33 @@ python3 -m http.server 8765
 
 und <http://127.0.0.1:8765> öffnen. Für ein fertiges nginx-Image siehe
 [Docker / Podman](#docker--podman-container).
+
+## Oberfläche (Tailwind CSS + DaisyUI)
+
+Die Seiten nutzen **Tailwind CSS 3.4** und **DaisyUI 4.12** mit dem
+normalen DaisyUI-Dark-Theme (`<html lang="en" data-theme="dark">`). Es gibt
+kein eigenes Theme, keine eigene Farbpalette, kein CDN und keine externen
+Fonts. Die Komponenten (`btn`, `card`, `badge`, `input`, `select`, `table`,
+`modal`, `alert`, `tabs`, `tooltip`, `progress` usw.) und Utilities stehen im
+gebauten Stylesheet; die früheren eigenen CSS-Dateien enthalten nur noch
+dynamische Zustände und die Tree-Grid-/Verbindungsgeometrie.
+
+Build (einmalig bzw. nach UI-Änderungen):
+
+```bash
+pnpm install
+pnpm build
+```
+
+`pnpm-lock.yaml` pinnt die Toolchain. `node_modules/` ist Build-only und
+gitignored. Das Ergebnis `assets/app.css` wird **eingecheckt**, damit ein
+frischer Clone und `file://` ohne Node/npm funktionieren. Quellen:
+`input.css` (Tailwind-Direktiven), `tailwind.config.js` (DaisyUI-Plugin, nur
+`dark`), `style.css` (Zustände/Status) und `tree.css` (Grid-/Layout-Geometrie).
+Das Dockerfile baut das CSS in einer Node-Stage neu
+(`pnpm install --frozen-lockfile && pnpm build`) und kopiert nur
+`assets/app.css` in die nginx-Runtime; `node_modules` und die package-Dateien
+landen nicht im Image.
 
 ## Sprache (English / Deutsch)
 
@@ -58,7 +89,7 @@ Fortschritt, die Ziele oder ein offenes Formular zu verlieren.
 - **Statisches HTML und SEO:** die Seiten tragen `<html lang="en">` und
   englischen Fallback-Text (`<title>`, `meta description`, Texte). `boot-i18n.js`
   ersetzt Titel/Beschreibung beim Sprachwechsel (DE: „War Thunder Planer —
-  Forschungsbaum & Grind-Rechner“); das `data-i18n`-Attribut auf `<title>`
+  Forschungsbaum & Zielplan“); das `data-i18n`-Attribut auf `<title>`
   bleibt als Seiten-Default erhalten, auch wenn `tree.js` den Titel später
   durch den aktiven Baum ersetzt.
 - **Share-Links und Profile bleiben sprachunabhängig:** Der Link enthält nur
@@ -84,7 +115,7 @@ Fortschritt, die Ziele oder ein offenes Formular zu verlieren.
   HTML‑Annotationen
   (`data-i18n`, `data-i18n-html`, `data-i18n-title`, `data-i18n-aria-label`,
   `data-i18n-placeholder`) an, bevor die Seite sichtbar wird.
-- Seiten‑Skripte (`tree.js`, `grind.js`, `index.js`) rendern alle dynamischen
+- Seiten‑Skripte (`tree.js`, `index.js`) rendern alle dynamischen
   Texte über `t()`/`n()` und registrieren sich mit `WT_I18N.onChange(...)`:
   beim Sprachwechsel werden Plan, Summary, Gates, Badges, Modals, Toasts und
   das Aktivitätslog aus dem unveränderten Zustand neu gerendert. Log‑ und
@@ -94,14 +125,14 @@ Fortschritt, die Ziele oder ein offenes Formular zu verlieren.
   den Key zurück und vermerkt ihn in `WT_I18N.missingKeys()`. Der Browser‑Proof
   schlägt fehl, wenn dort etwas steht.
 - **Key‑Parität ist getestet:** `node tools/test-tree.js` prüft, dass `de` und
-  `en` dieselben 541 Keys mit denselben Platzhaltern haben, dass alle
+  `en` dieselben 513 Keys mit denselben Platzhaltern haben, dass alle
   `data-i18n*`‑Attribute und alle `t()`/`callMessage()`‑Keys existieren, dass
   Deutsch ohne Annotation im HTML‑Körper oder in `aria-label`/`title`/
   `placeholder` vorkommt und dass die Formatierung (Zahlen, GE‑Preise,
   Plural, Datum) pro Sprache stimmt. Zusätzlich: Erststart ohne Wahl ist `en`
   (auch bei `navigator.language=de-DE`), gespeichertes `de` bleibt erhalten,
   `?lang=de`/`#lang=de` gewinnt und wird gespeichert, unbekannte Werte fallen
-  auf `en`, und alle drei Seiten deklarieren `<html lang="en">` mit englischem
+  auf `en`, und alle Seiten deklarieren `<html lang="en">` mit englischem
   `<title>`/`description`. Dadurch gibt es keine Lücke: ein neuer Text
   braucht einen Eintrag in **beiden** Wörterbüchern.
 
@@ -118,21 +149,29 @@ fallen auf `Linie N` zurück. Es wird immer nur der aktive Baum gerendert; die
 übrigen Bäume werden erst beim Wechsel als Kern erzeugt.
 
 Neben den researchable Knoten zeigt jeder Baum seine **Premium-, Event- und
-Staffel-Fahrzeuge** (siehe [Premium, Event, Staffel](#premium-event-staffel)):
-gestrichelte Karten in der jeweiligen Rang-Zeile (wenn das Datamine Linie und
-Rangposition kennt) und ein Abschnitt **Premium · Event · Staffel** unter dem
-gescrollten Baum. (Premium-/Event-/Staffelkarten erscheinen in der
-Rang-Zeile nur dort, wo das Datamine eine Linie und `rankPosXY` liefert —
-bei Schweden Aviation derzeit nirgends; alle Extras stehen dort im Panel.) Die researchable Ketten, Gates und Kosten bleiben davon unberührt.
+Staffel-Fahrzeuge** (siehe [Premium, Event, Staffel](#premium-event-staffel)) in
+einer eigenen Spalte **Premium · Event · Staffel** rechts neben dem
+gescrollten Baum. Die Spalte ist eine **geordnete Liste mit einem festen,
+abgeschlossenen Block pro Rang**: jeder Block trägt seinen eigenen Kopf
+(`I · 6 nötig · 2 Extras`), darunter genau die Karten dieses Rangs und den
+Besitzhinweis fürs Gate. Die Karten liegen also immer unter ihrem
+Rang-Etikett, und ein Block wächst nie in den Nachbarrang hinein (kein
+Ausrichten über Zeilenhöhen, kein Überlappen). Ränge ohne Extras bleiben als
+leerer Block stehen, damit die Rangfolge vollständig bleibt; Extras ohne Rank
+im Datamine landen in einem eigenen Block „Ohne Rank“ und in keinem Rang.
+Auf schmalen Bildschirmen (< 820 px) wandert die Spalte unter den Baum. Die
+researchable Ketten, Gates und Kosten bleiben von der Darstellung unberührt.
 
 - **Nation/Typ:** Die zehn Nationen-Tabs und Aviation/Ground (Army) sind
   aktiv. Helikopter und Marine bleiben als Platzhalter deaktiviert.
 - **Klick** auf eine Karte: offen → erforscht → gekauft → offen. Das gilt auch
-  für Premium-/Event-/Staffelkarten; dort ändert sich nur der eigene Status
-  (keine Vorgänger, kein Gate).
+  für Premium-/Event-/Staffelkarten in der rechten Spalte; dort ändert sich nur
+  der eigene Status (keine Vorgänger). Besitz zählt aber als Fahrzeug für das
+  Rank-Gate seines Rangs (siehe unten).
 - **Anzeige-Filter:** „Alle“, „Researchable“, „Premium“, „Event“ und
-  „Staffel“ filtern, welche Extras im Baum und im Panel erscheinen; die
-  researchable Bäume selbst werden nie ausgeblendet.
+  „Staffel“ filtern, welche Extras in der rechten Spalte erscheinen (die
+  Rang-Blöcke bleiben stehen, nur ihre Karten fehlen); die researchable Bäume
+  selbst werden nie ausgeblendet.
 - **Pin-Button, Rechtsklick oder Auswahl** fügt ein Ziel hinzu bzw. entfernt
   es wieder (Toggle). Mehrere Ziele pro Baum sind erlaubt; die Zielkarten sind
   alle gold markiert, die Queue-Chips über dem Baum zeigen Name, Status und
@@ -155,9 +194,16 @@ bei Schweden Aviation derzeit nirgends; alle Extras stehen dort im Panel.) Die r
   RP + SL. Ein Kauf setzt alle Vorgänger-Käufe voraus; die SL-Summe enthält
   daher alle Vorfahren. Premium/Event/Staffel haben **keine RP-Kosten und
   keine Vorstufe**; ihr Preis steht (falls im Datamine vorhanden) als GE an der
-  Karte, sonst als „Preis unbekannt“. Sie erfüllen kein Rank-Gate; die
-  Gate-Übersicht nennt den Besitz aber zusätzlich, wenn er ein Gate
-  rechnerisch schon deckt.
+  Karte, sonst als „Preis unbekannt“. **Rank-Gate:** Jedes besessene Extra
+  zählt als **genau ein Fahrzeug seines eigenen Rangs**. Für Rang R gilt
+  `(gekaufte researchable Fahrzeuge von R) + (besessene Extras von R) >=
+  needBuy(R)`. Es gibt keine Gewichtung nach Art oder Preis, kein Bonus und
+  keine Doppelzählung; mehr Extras als nötig werden am Gate gekappt (Bedarf
+  bleibt die Obergrenze), und Extras aus Rängen ohne Gate oder ohne Rank
+  zählen nirgends. Beispiel: ein Premium in Rang IV zählt als 1 Fahrzeug von
+  Rang IV — bei `needBuy = 6` fehlen dann noch 5. Gate-Kachel, Plan,
+  Rest-RP/SL und die Off-Plan-Markierung („zählt fürs Rank-Gate“) rechnen alle
+  mit derselben Regel.
 - **Optimierer:** Restplan zu allen Zielen des aktiven Baums inkl. der
   dynamischen Rank-Gates, umschaltbar auf minimale RP oder minimale SL. Die
   Gate-Zahlen kommen aus `needBuyToOpenNextInEraAircraft1..N` bzw.
@@ -169,6 +215,15 @@ bei Schweden Aviation derzeit nirgends; alle Extras stehen dort im Panel.) Die r
   erfüllt, der kombinierte Plan ist gültig und präfix-geschlossen. Diese Union
   ist nicht zwingend das globale Optimum eines Mehrziel-Solvers; die
   Einzelpläne und die kombinierten Kosten sind trotzdem exakt ausgewiesen.
+- **Startrang:** Die Auswahl **Start** („ab Rank I (ganzer Baum)“ bis „ab Rank
+  IX“) setzt pro Baum den Rang, ab dem der Restplan gilt: Die Gates darunter
+  gelten als erledigt (siehe [Startrang im Rechner](#rechner-im-tree-früherer-grind-rechner)).
+  „ab Rank I“ ist der klassische Plan aus dem leeren Baum.
+- **Schnellstart:** Die Buttons **JAS39E ab Rank I**, **JAS39E ab Rank II**,
+  **JAS39E · min. SL** und **Standard** setzen (bei Bedarf nach Wechsel auf
+  Schweden Aviation) Ziel JAS39E, Optimierung und Startrang; „Standard“
+  stellt das Ziel des aktiven Baums, Min. RP und Rank I wieder her. Die
+  Voreinstellungen sind die des früheren Grind-Rechners.
 - **Plan im Baum:** Der kombinierte Restplan wird direkt auf den Karten
   sichtbar. **Ziel** ist gold (auch mehrere), **Zielpfad** blau und
   **Rank-Gate** orange markiert. Jede Plan-Karte zeigt ihre Restkosten
@@ -182,7 +237,8 @@ bei Schweden Aviation derzeit nirgends; alle Extras stehen dort im Panel.) Die r
   Planliste. Die Zusammenfassung nennt für alle Ziele den kombinierten
   Rest-RP/SL, die Fahrzeugzahl, Gates und den Status je Ziel
   (offen/erforscht/gekauft). Alles aktualisiert sich live bei Klick-Zyklus,
-  Ziel-Toggle, Zielwechsel, Min. RP/Min. SL, Crew-Toggle, Nation/Typ-Wechsel,
+  Ziel-Toggle, Zielwechsel, Min. RP/Min. SL, Startrang, Schnellstart,
+  Crew-Toggle, Nation/Typ-Wechsel,
   Reset und Reload. Sind alle Ziele gekauft, sind die Restkosten 0; sind nur
   einige gekauft, enthält der Plan nur die übrigen Ziele.
 - **Direktziel:** Premium/Event/Staffel lassen sich per Pin/Rechtsklick/Auswahl
@@ -209,9 +265,9 @@ bei Schweden Aviation derzeit nirgends; alle Extras stehen dort im Panel.) Die r
   Listenpreise. Die Werte werden bei jedem Öffnen aus den aktuellen States
   berechnet (`WTTreeCore.computeSpent`), nicht gespeichert.
 - **Reset:** leert nur den aktiven Baum (Status, **Zielliste**, Optimierung,
-  Crew, Suche), nicht die anderen Nationen.
-- **Share-Link:** Der Hash enthält den aktiven Baum, alle Ziellisten und den
-  globalen Status. Neue Links speichern `trees[key].ids`; alte v1/v2-Links mit
+  Startrang, Crew, Suche), nicht die anderen Nationen.
+- **Share-Link:** Der Hash enthält den aktiven Baum, alle Ziellisten (IDs,
+  Optimierung, Startrang) und den globalen Status. Neue Links speichern `trees[key].ids`; alte v1/v2-Links mit
   einem `t`/`targetId` werden weiter gelesen und als Einzelziel übernommen.
   Beim Öffnen wird der richtige Baum ausgewählt.
 - **Profile:** Der Profil-Selector im Header und das Modal **Profile…**
@@ -286,38 +342,86 @@ kein Kaufpreis).
 
 **Besitz:** Ein Extra ist „offen“ oder „im Besitz“ (Klick-Zyklus
 offen → erforscht → gekauft → offen; jeder Status > 0 zählt als Besitz). Es
-setzt keine Vorgänger und entfernt keine abhängigen Knoten. Besitz zählt für
-die Gate-Übersicht in der UI, aber **nie** für die RP-Baum-Gates des Solvers:
-`core.stats().bought` zählt nur researchable Fahrzeuge, `ownedByRank` zusätzlich
-die Extras. Die Ausgaben-Übersicht trennt Extras (Anzahl + bekannte GE) von
-den RP/SL-Werten; Extras verändern RP/SL nicht.
+setzt keine Vorgänger und entfernt keine abhängigen Knoten.
 
-## Grind-Rechner
+**Rank-Gates mit Extras (exakte Regel):** Ein besessenes Extra zählt als
+**genau ein Fahrzeug** für das Rank-Gate seiner eigenen Rang-Zeile. Für Rang R:
 
-`grind.html` ist ein eigener Rechner für den **schwedischen Luftwaffen-Baum**:
-Ziel wählen (Standard: JAS39E), Start ab Rank I oder Rank II, Optimierung auf
-minimale RP oder minimale SL. Er berücksichtigt die Rank-Gates
-(`6/6/6/3/5/4/5/3` für Schweden, dynamisch aus `rank.blkx`) und zeigt die
-günstigste Fahrzeugkombination pro Rang sowie den Forschungsplan nach Linien.
-`grind-data.js` enthält alle 20 Bäume als `window.WT_TREES`;
-`window.WT_GRIND` bleibt als Alias auf Schweden Aviation erhalten, damit
-`grind.html` unverändert funktioniert.
+```
+gate(R) = (gekaufte researchable Fahrzeuge von R) + (besessene Extras von R)
+Gate erfüllt, wenn gate(R) >= needBuy(R)
+```
+
+- Ein Extra ist genau **1** Fahrzeug: keine Gewichtung nach Premium/Event/
+  Staffel, nach Preis oder Typ, kein Bonus.
+- Kein Fahrzeug zählt zweimal; dasselbe Extra „doppelt besitzen“ ist
+  unmöglich (Status ist pro ID) und zählt einmal.
+- Mehr Extras als `needBuy` werden gekappt; der Bedarf bleibt die Obergrenze.
+- Extras in Rängen ohne Gate (Bedarf 0) ändern nichts; Extras **ohne Rank**
+  (`rank: null`) zählen für kein Gate und stehen im Block „Ohne Rank“.
+- Beispiel: ein Premium in Rang IV (`extraGateByRank` IV = 1, bei
+  `needBuy = 6` zeigt die Kachel `1/6`), drei Rank-VII-Extras ergeben `3/5`
+  und der Solver plant für Rang VII nur noch zwei Gate-Käufe.
+
+Der Solver arbeitet mit genau dieser Zahl (`stats().gateCountByRank` =
+`bought` + `extraGateByRank`); Plan, Rest-RP/SL, Gate-Kacheln und Begründungen
+nutzen dieselbe Quelle. `core.stats().bought` bleibt die reine
+researchable-Zahl, `extraGateByRank`/`ownedByRank` weisen den Extra-Anteil
+getrennt aus. Die Ausgaben-Übersicht trennt Extras (Anzahl + bekannte GE) von
+den RP/SL-Werten; Extras haben selbst keine RP/SL, senken aber über das Gate
+den researchable Restplan (weniger Gate-Käufe).
+
+**Rang-Zuordnung:** Der Rang kommt aus dem Datamine: zuerst aus dem
+Shop-Eintrag des Fahrzeugs, sonst aus `wpcost` (`rank`), sonst aus dem
+Name-Cache — festgehalten als `rankSource` (`datamine` | `cache` |
+`unknown`). Fehlt der Rang überall, bleibt `rank: null` mit `rankSource:
+"unknown"` erhalten (das Fahrzeug wird nicht verworfen) und erscheint separat
+unter „Ohne Rank“. `rankPos` (aus `rankPosXY`, sonst Position in der
+Shop-Linie) ordnet nur die Karten innerhalb eines Rang-Blocks.
+
+## Rechner im Tree (früherer Grind-Rechner)
+
+Alle Kalkulationen stecken im Forschungsbaum (`tree.html`). Der frühere
+separate Rechner für den schwedischen Luftwaffen-Baum ist entfernt; seine
+Fähigkeiten sind vollständig übernommen:
+
+| Früherer Rechner | Heute im Tree |
+| --- | --- |
+| Ziel wählen (Standard JAS39E) | Pin, Rechtsklick oder „Ziel hinzufügen“; beliebig viele Ziele pro Baum, Standard ist `targetDefault` (Schweden: JAS39E) |
+| Optimierung minimale RP / minimale SL | Umschalter **Min. RP / Min. SL** in der Toolbar (pro Baum gespeichert) |
+| Start ab Rank I oder Rank II | Auswahl **Start** („ab Rank I (ganzer Baum)“ bis „ab Rank IX“) und Schnellstarts |
+| Voreinstellung JAS39E / Schweden Aviation | Schnellstart-Buttons **JAS39E ab Rank I**, **ab Rank II**, **· min. SL**, **Standard** wechseln bei Bedarf auf Schweden Aviation |
+| Crew-Training optional | Checkbox **Crew-Training** (SL-Summe inkl. Crew) |
+| RP/SL/Fahrzeuge/Gates-Summary | Summary-Kacheln **Rest-RP**, **Rest-SL**, **Fahrzeuge**, **Rank-Gates** (plus Ziele/Besitz) |
+| Tabelle „Nach Rang“ | Rang- und Gate-Kacheln (`6/6/6/3/5/4/5/3` Schweden, dynamisch aus `rank.blkx`), Plan nach Linien und Rang gruppiert |
+| Forschungsplan nach Linien | Plan-Panel mit Ziel/Pfad/Gate-Markern direkt im Baum |
+| Vergleich ganzer Baum / Zielpfad / Plan | Plan-Fußzeile und Restkosten je Karte; ohne Ziel zeigt der Baum die vollen Baumkosten |
+| „Nicht enthalten“-Hinweis | Hinweise in `tree.html` (Kosten & Gates, Scope) |
+
+**Startrang (Solver):** `core.solveMany(status, targets, objective, { startRank })`
+und `core.solve(status, target, objective, { startRank })`. Ränge unterhalb des
+Startrangs gelten als erledigt, das heißt genau, wie wenn der Spieler dort die
+günstigsten Fahrzeuge besäße: Das Gate **zwischen** Rank `startRank − 1` und
+`startRank` entfällt, die Gates darüber bleiben unverändert. Ein Startrang auf
+oder über dem höchsten offenen Ziel wird ignoriert (sonst entstünde ein leerer
+Plan); `result.startRank` nennt den tatsächlich angewandten Wert. Der
+Startrang ist Teil der Zielliste (`r`) und damit pro Baum gespeichert, im
+Share-Link (sprachneutral als `r`) und im Export (`startRank`).
 
 Die Gates zählen **gekaufte researchable** Fahrzeuge, nicht nur erforschte.
 Deshalb enthält die SL-Summe die Kaufpreise der Gate-Fahrzeuge.
-Premium-, Event- und Staffelfahrzeuge sind ausgeschlossen (sie kosten GE bzw.
-Staffel-RP), Modifikationen ebenfalls. Crew-Training lässt sich optional
-einrechnen. `grind.html` liest `window.WT_GRIND` (nur `segments`) und bleibt
-dadurch von den Extras unberührt.
+Premium-, Event- und Staffelfahrzeuge sind kein Teil des researchable Plans
+(sie kosten GE bzw. Staffel-RP) und als Ziel reine Direktkäufe; Modifikationen
+sind nicht enthalten. Crew-Training lässt sich optional einrechnen.
 
-Beispiel JAS39E (Datamine-Commit `cf2ddfb1`, Stand 09.12.2026):
+Beispiel JAS39E (Datamine-Commit `cf2ddfb1`, Stand 09.12.2026, ohne Besitz):
 
-| Szenario | RP | SL | Fahrzeuge |
-| --- | ---: | ---: | ---: |
-| ab Rank I (BR 1.0, inkl. Rank-I-Gate) | 3.641.000 | 10.836.200 | 39 |
-| ab Rank II (Rank I erledigt) | 3.628.300 | 10.832.000 | 33 |
-| ab Rank II, minimale SL | 3.637.300 | 10.803.000 | 33 |
-| ganzer Baum (56 researchable) | 6.142.000 | 18.507.700 | 56 |
+| Szenario | RP | SL | Fahrzeuge | Gates |
+| --- | ---: | ---: | ---: | ---: |
+| ab Rank I (BR 1.0, inkl. Rank-I-Gate) | 3.641.000 | 10.836.200 | 39 | 8/8 |
+| ab Rank II (Rank I erledigt) | 3.628.300 | 10.832.000 | 33 | 7/7 |
+| ab Rank II, minimale SL | 3.637.300 | 10.803.000 | 33 | 7/7 |
+| ganzer Baum (56 researchable) | 6.142.000 | 18.507.700 | 56 | — |
 
 Die researchable **F-35A (Finnland)** auf Rang IX: 410.000 RP / 1.100.000 SL.
 Ihr Name und BR stehen im Name-Cache (BR `—`, weil das Datamine keinen BR-Wert
@@ -325,7 +429,7 @@ liefert). Die JAS39E-Zahlen ändern sich dadurch nicht, weil die F-35A nicht auf
 dem Zielpfad oder in einem benötigten Gate liegt.
 
 Datenquelle: War-Thunder-Datamine (`shop.blkx`, `wpcost.blkx`, `rank.blkx`),
-Namen/BRs aus `data/name_cache.json`. Der Rechner wird mit
+Namen/BRs aus `data/name_cache.json`. Die Daten werden mit
 `python3 tools/update_grind_data.py --apply` aktualisiert; der alte Aufruf
 `python3 tools/build_grind.py` ist ein Alias darauf.
 
@@ -474,8 +578,8 @@ weitergegeben).
   (kein `rp`, kein `parent`, kein GE bei Staffel), keine ID-Kollision mit
   researchable Knoten und `extraCounts` = tatsächliche Anzahl. Schweden Aviation muss Ziel `saab_jas39e` behalten.
   Danach wird die exakt geschriebene Datei noch einmal geparst und validiert.
-- Neue Ränge und Linien sind in `tree-core.js`, `tree.js` und `grind.js`
-  datengetrieben; unbekannte Linienlabels fallen auf `Linie N` zurück. Eine
+- Neue Ränge und Linien sind in `tree-core.js` und `tree.js` datengetrieben;
+  der Startrang (`startRank`) rechnet mit jeder Rangzahl; unbekannte Linienlabels fallen auf `Linie N` zurück. Eine
   inkompatible Struktur (z. B. fehlendes `range`, fehlende Gates, fehlendes
   Ziel, Duplikate) bricht ab, ohne die alte Datei zu ersetzen.
 
@@ -524,8 +628,8 @@ weitergegeben).
 ### Tests
 
 ```bash
-python3 tools/test_update_data.py   # 51 Tests: Parser, Premium/Event/Staffel-Klassifizierung + Extras, Gates, alle 20 Bäume, Name-Cache, Serialisierung/Diff, Backup/Atomic/Retention, Netzwerk-Mocks
-node tools/test-tree.js             # 902 Checks: Snapshot, Live-Invarianten, alle 20 Bäume, Solver/Pläne, Ausgaben, Plan-Karten, Multi-Ziel/Share, Extras/Direktziel, i18n (Key-Parität de/en, Erststart en, ?lang=de, Formatierung, State-Erhalt)
+python3 tools/test_update_data.py   # 57 Tests: Parser, Premium/Event/Staffel-Klassifizierung + Extras, Gates, alle 20 Bäume, Name-Cache, Serialisierung/Diff, Backup/Atomic/Retention, Netzwerk-Mocks
+node tools/test-tree.js             # 1047 Checks: Snapshot, Live-Invarianten, alle 20 Bäume, Solver/Pläne, Ausgaben, Plan-Karten, Multi-Ziel/Share, Extras/Direktziel, Startrang (ab Rank I/II/VII, Ignore-Fälle, JAS39E-Voreinstellungen), i18n (Key-Parität de/en, 513 Keys, keine verwaisten Grind-Keys, Redirect, Erststart en, ?lang=de, Formatierung, State-Erhalt), Tailwind/DaisyUI-Build
 tools/test_docker.sh                # Container: Build, HTTP, /api-404, Header, gzip, Healthcheck, Auto-Update/Scheduler/Fehlerpfad, Browser-Smoke
 ```
 
@@ -541,8 +645,9 @@ Backend-Server-Tests gibt es nicht, weil die öffentliche Seite ohne Server
 läuft. `tools/test_docker.sh` prüft das statische nginx-Image (kein Backend,
 kein SQLite), den Auto-Updater mit einem lokalen Fixture (kein Netzwerk) und
 führt zusätzlich die Node-/Updater-Tests aus. Die Browser-Prüfung deckt die
-Landingpage, den Baum, den Grind-Rechner, die Persistenz und das Update-Badge
-ab.
+Landingpage (ohne Grind-Link), den Baum als einzigen Rechner (Schnellstart,
+Startrang, Kacheln 3.628.300 RP / 10.832.000 SL / 33 Fahrzeuge / 7/7),
+die `grind.html`-Weiterleitung, die Persistenz und das Update-Badge ab.
 
 Die exakten Regressionszahlen (3.641.000 RP / 10.836.200 SL / 39 Fahrzeuge)
 liegen im eingefrorenen Snapshot `tools/fixtures/grind-data-snapshot.js`.
@@ -555,7 +660,7 @@ fixiert.
 
 Mit Chromium/ChromeDriver wurde die Seite ohne Server über
 `python3 -m http.server` sowie per `file://` geprüft: Landingpage, Baum und
-Grind-Rechner laden ohne Konsolen-/Seitenfehler, keine `/api`-Requests,
+Weiterleitung laden ohne Konsolen-/Seitenfehler, keine `/api`-Requests,
 Profil anlegen/wechseln/umbenennen/löschen, zwei Ziele in einem Baum,
 kombinierter Plan, Reload, Export/Import-Roundtrip inkl.
 Namenskonflikt-Suffix, Gesamtbackup, v2-/v3-Share-Link, Reset-Persistenz und
@@ -564,42 +669,49 @@ liegen in `data/proof/`; der Ordner ist gitignored und gehört nicht ins
 öffentliche Repo.
 
 Zusätzlich prüft `tools/test_docker.sh` die Seiten gegen das gebaute
-nginx-Image (Port 8080:80): Landingpage mit Tree-/Grind-Links,
-Forschungsbaum mit 56 researchable Schweden-Karten plus 21 Extras (Panel,
-J35XS 9.270 GE, Direktziel, Filter, Gate-Besitz) und JAS39E 3.641.000 RP /
-10.836.200 SL,
-Grind-Rechner mit 39 Fahrzeugen und 8/8 Gates, localStorage über Reload,
-0 Konsolenfehler, 0 fehlgeschlagene Requests, 0 `/api`-Requests und 0 externe
-Requests. Die i18n-Phasen prüfen zusätzlich beide Sprachen: Erststart ohne
+nginx-Image (Port 8080:80): Landingpage nur mit Tree-Links (0 Grind-Links),
+Forschungsbaum mit 56 researchable Schweden-Karten plus 21 Extras in der
+rechten Rang-Spalte (ein Block pro Rang, Karte als Kind ihres Rang-Blocks,
+J35XS 9.270 GE, Direktziel, Filter, Gate-Reduktion live: ein Extra = 1/5,
+drei Extras = 3/5 und Plan 36) und JAS39E 3.641.000 RP / 10.836.200 SL /
+39 Fahrzeuge / 8/8 Gates, `grind.html` als Weiterleitung auf `tree.html`,
+Schnellstart „JAS39E ab Rank II“ (3.628.300 RP / 10.832.000 SL / 33 / 7/7),
+localStorage über Reload, 0 Konsolenfehler, 0 fehlgeschlagene Requests,
+0 `/api`-Requests und 0 externe Requests. Die i18n-Phasen prüfen zusätzlich beide Sprachen: Erststart ohne
 gespeicherte Wahl ist **Englisch**, auch wenn Chromium `de-DE` meldet
 (Titel, Untertitel, Legende, Status, Zahlen `3,641,000`); Umschalten auf DE
 über den Header-Schalter (`3.641.000`, „Forschungsbaum · Schweden · Aviation“)
 ohne State-Verlust, Reload behält `de` aus `localStorage`, `?lang=de` gewinnt
 gegen eine gespeicherte Wahl und setzt Titel/Beschreibung, sprachneutraler
 Share-Link (öffnet in der gespeicherten Sprache bzw. ohne Wahl in Englisch),
-0 fehlende Keys (`WT_I18N.missingKeys()`) und die englische Landingpage/
-Grind-Seite.
+0 fehlende Keys (`WT_I18N.missingKeys()`), die englische Startrang-/Preset-
+Auswahl und die englische Landingpage.
 Für den Update-Test läuft der Container mit einem lokalen
 `grind-data.js`-Fixture (`dataDate 2099-01-02`, Commit `ffffffff…`) und
 `UPDATE_INTERVAL=2`; der Browser prüft, dass das Badge
 **Stand 02.01.2099 · Update …** anzeigt. Die Container-Screenshots heißen
 `data/proof/docker-index.png`, `data/proof/docker-tree.png`,
-`data/proof/docker-tree-extras.png`, `data/proof/docker-tree-extras-filter.png`,
-`data/proof/docker-grind.png`, `data/proof/docker-i18n-tree-de.png`,
-`data/proof/docker-i18n-tree-en.png`, `data/proof/docker-i18n-grind-en.png`,
-`data/proof/docker-i18n-index-en.png` und `data/proof/docker-i18n-index-de.png`.
+`data/proof/docker-tree-quick-start.png`, `data/proof/docker-tree-extras.png`,
+`data/proof/docker-tree-extras-column.png`, `data/proof/docker-tree-extras-filter.png`,
+`data/proof/docker-tree-extras-gates.png`, `data/proof/docker-tree-live-plan.png`,
+`data/proof/docker-i18n-tree-de.png`, `data/proof/docker-i18n-tree-en.png`,
+`data/proof/docker-i18n-index-en.png` und `data/proof/docker-i18n-index-de.png`;
+der Live-Stand im laufenden Container (`warthunder-wiki`, Port 8080) liegt als
+`data/proof/live-no-grind-index.png` (nur Tree-Links) und
+`data/proof/live-no-grind-tree.png` (Startrang + Schnellstart) vor.
 
 ## Statisches Hosting
 
 Die Seite besteht nur aus HTML/CSS/JS und den Datendateien. Es gibt keinen
 Build-Schritt und keine Runtime-Abhängigkeiten. Den Projektordner (oder den
 Inhalt, der veröffentlicht werden soll) hochladen; `index.html` ist der
-Einstieg, `tree.html` und `grind.html` sind direkte Seiten.
+Einstieg, `tree.html` ist die einzige Rechner-Seite; `grind.html` ist nur
+eine Weiterleitung für alte Lesezeichen.
 
 - **GitHub Pages:** Repository veröffentlichen, in den Settings unter Pages
   den Branch/Ordner wählen (z. B. `main` / `/ (root)`). `index.html`,
   `tree.html`, `grind.html`, `grind-data.js`, `tree-core.js`, `tree.js`,
-  `grind.js`, `i18n.js`, `boot-i18n.js`, `index.js` und die CSS-Dateien müssen
+  `i18n.js`, `boot-i18n.js`, `index.js` und die CSS-Dateien müssen
   im veröffentlichten Ordner liegen.
   `data/proof/`, Caches und Backups nicht mitveröffentlichen.
 - **Netlify:** Ordner per Drag-and-drop oder Git-Integration verbinden; kein
@@ -630,9 +742,11 @@ genannten Quelle.
 
 Für statisches Hosting gibt es ein schlankes nginx-Image mit eingebautem
 Datenupdater. Es enthält die Runtime-Dateien (`index.html`, `tree.html`,
-`grind.html`, CSS/JS inklusive `i18n.js`/`boot-i18n.js`/`index.js`,
-`grind-data.js`, `README.md`), die beiden
-Updater-Module und den Name-Cache `data/name_cache.json`. Es gibt **kein
+`grind.html` als Weiterleitung, das gebaute `assets/app.css`, das
+Layout-CSS, JS inklusive `i18n.js`/`boot-i18n.js`/`index.js`, `grind-data.js`,
+`README.md`), die beiden Updater-Module und den Name-Cache
+`data/name_cache.json`. Das CSS wird im Node-Builder neu gebaut; `node_modules`
+und die package-Dateien bleiben außerhalb des finalen Images. Es gibt **kein
 Backend, keine Datenbank, kein SQLite** und keine serverseitigen Nutzerdaten.
 Fortschritt, Profile und Ziele bleiben wie bei `file://` im `localStorage` des
 Browsers.
@@ -674,17 +788,17 @@ und persistentem Cache/Backup:
 ```bash
 docker run --rm -d --name warthunder-wiki -p 8080:80 \
   -e UPDATE_INTERVAL=21600 \
-  -v warthunder-datamine:/opt/warthunder/data/datamine \
-  -v warthunder-backups:/opt/warthunder/data/backups \
+  -v warthunder-update-cache:/opt/warthunder/data/datamine \
+  -v warthunder-update-backups:/opt/warthunder/data/backups \
   warthunder-wiki:latest
 docker logs -f warthunder-wiki
 ```
 
-Danach <http://127.0.0.1:8080> öffnen. Die drei Seiten sind direkt erreichbar:
+Danach <http://127.0.0.1:8080> öffnen. Erreichbar sind:
 
 - <http://127.0.0.1:8080/> bzw. `/index.html` — Landingpage
-- <http://127.0.0.1:8080/tree.html> — Forschungsbaum
-- <http://127.0.0.1:8080/grind.html> — Grind-Rechner
+- <http://127.0.0.1:8080/tree.html> — Forschungsbaum (einziger Rechner)
+- <http://127.0.0.1:8080/grind.html> — Weiterleitung auf `tree.html`
 
 Stoppen: `docker stop warthunder-wiki` bzw. `podman stop warthunder-wiki`.
 
@@ -828,32 +942,37 @@ offline mit `--source-dir` im Container und validiert sein Ergebnis.
 
 Zusätzlich laufen die bestehenden Node-/Updater-Tests und — wenn Chromium
 vorhanden ist — ein Headless-Browser-Smoke-Test mit Screenshots in
-`data/proof/` (`docker-index.png`, `docker-tree.png`, `docker-grind.png`). Der
-Browser-Test prüft auch das Update-Badge/Datenstand. Der Container wird immer
+`data/proof/` (`docker-index.png`, `docker-tree.png`,
+`docker-tree-quick-start.png`). Der Browser-Test prüft auch das
+Update-Badge/Datenstand und dass `grind.html` auf den Baum weiterleitet.
+Der Container wird immer
 entfernt; das Image bleibt zur Inspektion liegen, außer `CLEAN_IMAGE=1` ist
 gesetzt.
 
 ## Dateien
 
 ```
-index.html        Landingpage mit Links zu Tree und Grind
-grind.html        Schweden-Grind-Rechner
-tree.html         Forschungsbaum aller Nationen (Besitz/Forschung/Zielplan)
+index.html        Landingpage, verlinkt nur den Forschungsbaum
+grind.html        Weiterleitung (Meta-Refresh + Link) auf tree.html; kein Rechner
+tree.html         Forschungsbaum aller Nationen (Besitz/Forschung/Zielplan/Schnellstart)
 i18n.js           zentrale Übersetzungen (de/en), t()/n(), Sprachwahl, Header-Schalter
 boot-i18n.js      lädt die Sprache und wendet data-i18n-Annotationen vor dem Rendern an
 index.js          Landingpage-Zahlen (locale-Format, JAS39E-Plan aus dem Solver)
-style.css         gemeinsamer Stil (Landing, Tree, Grind)
-grind.css         Zusatzlayout für den Grind-Rechner
+package.json      Tailwind/DaisyUI-Build (pnpm), Build-Skripte
+pnpm-lock.yaml    gepinnte Build-Toolchain
+tailwind.config.js  Tailwind-Content + DaisyUI-Plugin, nur dark theme
+input.css         Tailwind-Einstieg (@tailwind base/components/utilities)
+assets/app.css    gebautes Tailwind+DaisyUI-Stylesheet (eingecheckt)
+style.css         dynamische Zustände/Status auf Basis der DaisyUI-Tokens
 tree.css          Zusatzlayout für den Forschungsbaum
-grind.js          Rank-Gate-Optimierer und Plan-Anzeige
-tree.js           Baum-UI, Status-Zyklus, Suche, Persistenz, Profile, Import/Export, Share-Link, Plan-Overlay
-tree-core.js      Solver (Einzel- und Multi-Ziel-Union), Präfix-Normalisierung, Ausgaben-Ableitung, Plan-Kartenrollen, Share-Codec (auch in Node nutzbar)
-grind-data.js     alle 20 Bäume als window.WT_TREES + WT_GRIND-Alias (generiert)
+tree.js           Baum-UI, Status-Zyklus, Suche, Startrang/Schnellstart, Persistenz, Profile, Import/Export, Share-Link, Plan-Overlay
+tree-core.js      Solver (Einzel- und Multi-Ziel-Union, Startrang), Präfix-Normalisierung, Ausgaben-Ableitung, Plan-Kartenrollen, Share-Codec (auch in Node nutzbar)
+grind-data.js     alle 20 Bäume als window.WT_TREES (generiert, unverändert)
 data/name_cache.json  Name/BR/Rang-Cache (einzige Namensquelle des Updaters)
-Dockerfile        nginx:1.30.8-alpine + python3/ca-certificates, Runtime-Dateien, Updater, EXPOSE 80, HEALTHCHECK
+Dockerfile        Node-Builder (Tailwind/DaisyUI) + nginx:1.30.8-alpine mit python3/ca-certificates, Runtime-Dateien, Updater, EXPOSE 80, HEALTHCHECK
 nginx.conf        gzip, no-cache für HTML/JS/JSON/CSS, Security-Header, /healthz, /update-status.json, /api -> 404
 docker-compose.yml  Build, Port 8080:80, restart, UPDATE_INTERVAL, Cache-/Backup-Volumes, Healthcheck
-.dockerignore     hält .git, die meisten tools, Caches, Rohdaten, Backups und Proofs aus dem Build-Kontext
+.dockerignore     hält .git, node_modules, den Build-Output, die meisten tools, Caches, Rohdaten, Backups und Proofs aus dem Build-Kontext
 docker/entrypoint.sh  startet nginx (PID 1) und den Update-Loop
 docker/update_loop.sh  erster Lauf sofort, danach alle UPDATE_INTERVAL Sekunden
 docker/update_once.sh  Updater/Fixture -> Staging -> atomarer Publish, Status/Logs

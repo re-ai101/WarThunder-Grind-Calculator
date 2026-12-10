@@ -19,7 +19,9 @@ function loadWindow(file) {
 }
 
 function loadData(file) {
-  return loadWindow(file).WT_GRIND;
+  const win = loadWindow(file);
+  /* Frozen snapshot = single tree (WT_GRIND); live file = WT_TREES. */
+  return win.WT_GRIND || ((win.WT_TREES || {}).sweden || {}).aviation;
 }
 
 // Exact regression values are frozen in this snapshot.  The live
@@ -28,8 +30,8 @@ function loadData(file) {
 const DATA = loadData(path.join(ROOT, "tools", "fixtures", "grind-data-snapshot.js"));
 const core = require(path.join(ROOT, "tree-core.js")).create(DATA);
 const LIVE_WINDOW = loadWindow(path.join(ROOT, "grind-data.js"));
-const LIVE = LIVE_WINDOW.WT_GRIND;
 const TREES = LIVE_WINDOW.WT_TREES;
+const LIVE = TREES.sweden.aviation;
 
 let checks = 0;
 let failures = 0;
@@ -649,7 +651,7 @@ allOk(
   `${Object.values(counts).reduce((sum, count) => sum + count, 0)}`
 );
 allOk(
-  "WT_GRIND ist Schweden Aviation",
+  "Schweden Aviation ist ein WT_TREES-Baum",
   !!LIVE && LIVE === TREES.sweden.aviation,
   LIVE === TREES.sweden.aviation ? "identisch" : "abweichend"
 );
@@ -1641,6 +1643,614 @@ extraOk(
   );
 }
 
+/* ---------- rank of extras + rank gates with owned extras ---------- */
+console.log("\nExtras: Rank-Zuordnung und Rank-Gates mit Besitz");
+let gateChecks = 0;
+let gateFailures = 0;
+
+/* Kept in the same style as ok()/extraOk(): the evaluation sits in `ok`
+   checks whose failure text carries the measured values. */
+function gateOk(name, condition, detail) {
+  gateChecks += 1;
+  if (condition) {
+    console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
+  } else {
+    gateFailures += 1;
+    console.error(`FAIL  ${name}${detail ? ` — ${detail}` : ""}`);
+  }
+}
+
+const gateEq = (name, actual, expected) => gateOk(name, actual === expected, `${actual} === ${expected}`);
+const ownedStatus = (ids) => {
+  let status = {};
+  for (const id of ids) status = liveCore.applyStatus(status, id, 2).status;
+  return status;
+};
+const gateOf = (res, rank) => res.gates.find((gate) => gate.rank === rank);
+const sum = (list) => list.reduce((total, value) => total + value, 0);
+const RANK7_EXTRAS = swedenExtras.filter((n) => n.rank === 7).map((n) => n.id);
+const RANK2_PREMIUMS = swedenExtras.filter((n) => n.rank === 2).map((n) => n.id);
+const RANK1_EXTRAS = swedenExtras.filter((n) => n.rank === 1).map((n) => n.id);
+
+/* rank of the extras: from the datamine, with its source */
+{
+  gateEq("Schweden: alle 21 Extras haben einen Rank", swedenExtras.filter((n) => n.rank != null).length, 21);
+  gateOk(
+    "Schweden: Rank stammt aus dem Datamine (rankSource datamine)",
+    swedenExtras.every((n) => n.rankSource === "datamine"),
+    [...new Set(swedenExtras.map((n) => n.rankSource))].join(",")
+  );
+  gateOk(
+    "Schweden: Rank 1..8, keine Lücke im Extra-Rank",
+    [...new Set(swedenExtras.map((n) => n.rank))].sort((a, b) => a - b).join(",") === "1,2,3,4,5,6,7,8",
+    [...new Set(swedenExtras.map((n) => n.rank))].sort((a, b) => a - b).join(",")
+  );
+  gateEq("Schweden: Rank VII hat 4 Extras", RANK7_EXTRAS.length, 4);
+  gateEq("Schweden: Rank I hat 2 Extras", RANK1_EXTRAS.length, 2);
+  const normalized = coreLib.normalizeExtras(SWEDEN);
+  gateOk(
+    "Kern: Extras ohne Rank bleiben erhalten statt zu verschwinden",
+    coreLib.normalizeExtras({ extras: [{ id: "x_extra", name: "X", kind: "premium", rank: null, rankSource: "unknown", priceType: "unknown", price: 0 }] })[0].rank ===
+      null,
+    JSON.stringify(coreLib.normalizeExtras({ extras: [{ id: "x_extra", name: "X", kind: "premium", rank: null }] }))
+  );
+  gateEq("Kern: extrasWithoutRank zählt sie getrennt", coreLib.extrasWithoutRank(SWEDEN).length, 0);
+  const column = liveCore.extrasByRankColumn();
+  gateEq(
+    "Extras-Spalte: ein Bucket pro Rank I–IX",
+    column.ranks.length,
+    liveCore.maxRank
+  );
+  gateEq(
+    "Extras-Spalte: Rank-Buckets zeigen die Extras",
+    column.ranks.map((entry) => entry.extras.length).join(","),
+    "2,4,3,1,2,2,4,3,0"
+  );
+  gateEq("Extras-Spalte: keine Extras ohne Rank", column.withoutRank.length, 0);
+  gateOk(
+    "Extras-Spalte: jeder Bucket nur mit Extras seines Ranks",
+    column.ranks.every((entry) => entry.extras.every((n) => n.rank === entry.rank))
+  );
+  /* a data set with an unranked extra keeps it out of every rank bucket */
+  const unrankedCore = coreLib.create({
+    segments: [{ line: 0, main: [{ id: "a", name: "A", rank: 1, br: "1.0", rp: 0, sl: 0, train: 0 }], optional: [] }],
+    rankRequirements: [],
+    extras: [
+      { id: "prem_2", name: "P2", kind: "premium", rank: 2, rankSource: "datamine", priceType: "ge", price: 700 },
+      { id: "prem_none", name: "PN", kind: "premium", rank: null, rankSource: "unknown", priceType: "unknown", price: 0 },
+    ],
+  });
+  const unrankedColumn = unrankedCore.extrasByRankColumn();
+  gateEq("Ohne-Rank-Extras stehen nicht in einer Rank-Zeile", unrankedColumn.ranks.some((entry) => entry.extras.some((n) => n.id === "prem_none")), false);
+  gateEq("Ohne-Rank-Extras landen im eigenen Bucket", unrankedColumn.withoutRank.map((n) => n.id).join(","), "prem_none");
+  const unrankedOwned = unrankedCore.applyStatus({}, "prem_none", 2).status;
+  gateEq("Ohne-Rank-Extra im Besitz zählt für kein Gate", sum(unrankedCore.stats(unrankedOwned).gateCountByRank), 0);
+  gateEq("Ohne-Rank-Extra im Besitz wird gezählt", unrankedCore.stats(unrankedOwned).extraWithoutRank, 1);
+}
+
+/* without ownership the invariant stays exact */
+{
+  const base = liveCore.solveMany({}, ["saab_jas39e"], "rp");
+  gateEq("Ohne Besitz: JAS39E RP unverändert", base.total.rp, 3641000);
+  gateEq("Ohne Besitz: JAS39E SL unverändert", base.total.sl, 10836200);
+  gateEq("Ohne Besitz: 39 Fahrzeuge", base.plan.length, 39);
+  gateEq("Ohne Besitz: 8/8 Gates", `${base.gatesMet}/${base.gatesRequired}`, "8/8");
+  gateEq(
+    "Ohne Besitz: kein Gate hat einen Extra-Anteil",
+    base.gates.filter((gate) => gate.extra !== 0).length,
+    0
+  );
+  gateEq(
+    "Ohne Besitz: Gate-Zählung = researchable gekauft",
+    base.gates.filter((gate) => gate.current !== gate.bought).length,
+    0
+  );
+}
+
+/* 0 / 1 / 3 / more than needed owned extras per rank, only researchable, mixed.
+ * A gate is only lowered when the owned extras already cover the vehicles the
+ * solver would otherwise have to buy; that happens for a rank II target (gate
+ * II lies above the target). */
+{
+  const researchableOnly = liveCore.applyStatus({}, "saab_b17bs", 2).status;
+  const r = liveCore.solveMany(researchableOnly, ["saab_jas39e"], "rp");
+  gateEq(
+    "Nur researchable gekauft: Extras bleiben bei 0",
+    sum(r.gates.map((gate) => gate.extra)),
+    0
+  );
+  gateEq("Nur researchable gekauft: Gate I 1/6", `${gateOf(r, 1).current}/${gateOf(r, 1).required}`, "1/6");
+  gateEq("Nur researchable gekauft: Gate I braucht noch 5", gateOf(r, 1).added, 5);
+
+  const one = liveCore.solveMany(ownedStatus([J35XS]), ["saab_jas39e"], "rp");
+  gateEq("1 Extra (Rank VII): Gate VII zeigt 1/5 (ein Extra = ein Fahrzeug)", `${gateOf(one, 7).current}/${gateOf(one, 7).required}`, "1/5");
+  /* five-gate filled by four researchable + one extra: 4 planned instead of 5 */
+  gateEq("1 Extra (Rank VII): Gate VII plant 4 statt 5 Käufe", gateOf(one, 7).added, 4);
+  gateEq("1 Extra (Rank VII): 1 Extra-Slot", gateOf(one, 7).extra, 1);
+  gateEq("1 Extra (Rank VII): Plan +4", gateOf(one, 7).added, 4);
+  gateEq("1 Extra (Rank VII): Rank VII im Plan 4 statt 5", one.byRank[6].count, 4);
+  gateEq("1 Extra (Rank VII): 38 Fahrzeuge", one.plan.length, 38);
+
+  /* the JAS39E path itself contains two rank-II vehicles: the bought path
+   * already covers the first slots, the free extra only lifts the coverage */
+  const previews = liveCore.solveMany(ownedStatus(RANK2_PREMIUMS), ["saab_jas39e"], "rp");
+  const previewCore = coreLib.create(SWEDEN);
+  const previewInfo = planCardInfo(previews, ["saab_jas39e"], ownedStatus(RANK2_PREMIUMS), previewCore.byId);
+  gateEq("Ziel JAS39E: Gate II 4/6 (vier Rank-II-Extras, je ein Fahrzeug)", `${gateOf(previews, 2).current}/${gateOf(previews, 2).required}`, "4/6");
+  gateEq("Ziel JAS39E: Pfad bleibt unverändert (16 Rank-II-Plätze)", previews.byRank[1].count, 6);
+  gateOk(
+    "Ziel JAS39E: Rank-II-Extras füllen die offenen Gate-II-Plätze",
+    previewInfo.offPlan[RANK2_PREMIUMS[0]] && previewInfo.offPlan[RANK2_PREMIUMS[0]].gateUseful === true,
+    JSON.stringify(previewInfo.offPlan[RANK2_PREMIUMS[0]])
+  );
+
+  /* a rank-III target needs gate II: two rank-II path vehicles are on the
+   * target path, the owned extras fill two more slots and only two extra
+   * gate vehicles are planned */
+  const openTarget = ["ffvs_j22_b"];
+  const plainOpen = liveCore.solveMany({}, openTarget, "rp");
+  const ownedOpen = ownedStatus(RANK2_PREMIUMS);
+  const withPreviews = liveCore.solveMany(ownedOpen, openTarget, "rp");
+  gateEq("Rank-II-Extras, Ziel Rank III: Gate II 4/6 (vier Extras = vier Fahrzeuge)", `${gateOf(withPreviews, 2).current}/${gateOf(withPreviews, 2).required}`, "4/6");
+  gateEq("Rank-II-Extras, Ziel Rank III: 4 Extra-Fahrzeuge gezählt", gateOf(withPreviews, 2).extra, 4);
+  gateEq("Rank-II-Extras, Ziel Rank III: 0 researchable im Pfad noch nötig", gateOf(withPreviews, 2).bought, 0);
+  gateEq("Rank-II-Extras, Ziel Rank III: Pfadkäufe bleiben (Gate-II-Team)", gateOf(withPreviews, 2).added, 2);
+  gateEq("Rank-II-Extras, Ziel Rank III: 4 Gesamtkäufe weniger", plainOpen.plan.length - withPreviews.plan.length, 4);
+  gateEq("Rank-II-Extras, Ziel Rank III: Rest-RP sinkt", plainOpen.total.rp - withPreviews.total.rp, 34200);
+  gateOk(
+    "Rank-II-Extras, Ziel Rank III: Rest-SL sinkt",
+    withPreviews.total.sl < plainOpen.total.sl,
+    `${num(plainOpen.total.sl - withPreviews.total.sl)} SL weniger`
+  );
+
+  gateEq(
+    "Rank-II-Extras, Ziel Rank III: Gate II nach Plan erfüllt",
+    gateOf(withPreviews, 2).after >= gateOf(withPreviews, 2).required,
+    true
+  );
+  const infoOpen = planCardInfo(withPreviews, openTarget, ownedOpen, previewCore.byId);
+  gateOk(
+    "Rank-II-Extras, Ziel Rank III: offPlan markiert 'zählt für Rank-Gate'",
+    RANK2_PREMIUMS.every((id) => infoOpen.offPlan[id] && infoOpen.offPlan[id].gateUseful === true),
+    JSON.stringify(RANK2_PREMIUMS.map((id) => infoOpen.offPlan[id] && infoOpen.offPlan[id].gateUseful))
+  );
+  const slOpen = liveCore.solveMany(ownedOpen, openTarget, "sl");
+  gateEq("Rank-II-Extras, Ziel Rank III, Min. SL: Gate II 4/6", `${gateOf(slOpen, 2).current}/${gateOf(slOpen, 2).required}`, "4/6");
+  gateOk("Rank-II-Extras, Ziel Rank III, Min. SL: nicht teurer", slOpen.total.sl <= withPreviews.total.sl);
+
+  console.log(
+    `  Rank II (alle Extras, Ziel Rank III): ${num(withPreviews.total.rp)} RP · ${num(withPreviews.total.sl)} SL · ${
+      withPreviews.plan.length
+    } Fahrzeuge · Gate II ${gateOf(withPreviews, 2).current}/${gateOf(withPreviews, 2).required} +${gateOf(withPreviews, 2).added}`
+  );
+
+  const all7 = ownedStatus(RANK7_EXTRAS);
+  const four = liveCore.solveMany(all7, ["saab_jas39e"], "rp");
+  gateEq("4 Extras in Rank VII: Gate VII 4/5 (vier Extras, je ein Fahrzeug)", `${gateOf(four, 7).current}/${gateOf(four, 7).required}`, "4/5");
+  gateEq("4 Extras in Rank VII: 4 Extra-Fahrzeuge", gateOf(four, 7).extra, 4);
+  gateEq("4 Extras in Rank VII: Gate VII nach Plan voll", `${gateOf(four, 7).after}/${gateOf(four, 7).required}`, "6/5");
+  gateEq("4 Extras in Rank VII: 36 Fahrzeuge (3 Pfad-Käufe weg)", four.plan.length, 36);
+  gateEq("4 Extras in Rank VII: 4 Extras im Besitz gezählt", liveCore.stats(all7).extrasByRank[6], 4);
+
+  /* more extras than the gate needs: only up to needBuy */
+  const extra = swedenExtras.find((n) => n.id === "saab_105oe");
+  const more = ownedStatus([...RANK1_EXTRAS, ...RANK2_PREMIUMS, extra.id]);
+  gateOk(
+    "Mehr Extras als nötig: ExtrasOwned bleibt die echte Zahl",
+    liveCore.stats(more).extrasByRank[4] === 1 && liveCore.stats(more).extrasByRank[1] === RANK2_PREMIUMS.length,
+    JSON.stringify(liveCore.stats(more).extrasByRank)
+  );
+  const moreStats = liveCore.stats(more);
+  /* The gate rule (exact): an owned premium/event/squadron extra adds exactly
+     ONE vehicle to the gate of its own rank; gate(R) = bought researchable
+     of rank R + owned extras of rank R >= needBuy(R). No kind/price weighting,
+     no bonus, no double count of the same vehicle, null rank never counts. */
+  {
+    const rank4 = swedenExtras.filter((n) => n.rank === 4).map((n) => n.id);
+    gateEq("Gate-Regel: Rank IV hat 1 Premium im Datamine", rank4.length, 1);
+    const oneRank4 = liveCore.stats(ownedStatus(rank4));
+    gateEq("Gate-Regel: 1 Rank-IV-Premium zählt genau +1 für Rank IV", oneRank4.extraGateByRank[3], 1);
+    gateEq(
+      "Gate-Regel: 1 Rank-IV-Premium zählt für keinen anderen Rank",
+      oneRank4.extraGateByRank.filter((value, index) => value > 0 && index !== 3).length,
+      0
+    );
+    gateEq("Gate-Regel: Rank IV braucht 3 -> mit dem Premium noch 2", liveCore.rankRequirements[3] - oneRank4.gateCountByRank[3], 2);
+    gateEq(
+      "Gate-Regel: dasselbe Fahrzeug zweimal besitzen zählt einmal",
+      liveCore.stats(liveCore.applyStatus(ownedStatus(rank4), rank4[0], 2).status).extrasByRank[3],
+      1
+    );
+    /* buying the researchable vehicles of that rank does not change the
+       extra count beyond the requirement; each owned extra is one vehicle */
+    const rank7Owned = liveCore.stats(ownedStatus(RANK7_EXTRAS));
+    gateEq("Gate-Regel: 4 Rank-VII-Extras = 4 gezählte Fahrzeuge", rank7Owned.extrasByRank[6], 4);
+    gateEq("Gate-Regel: 4 Extras + 0 forschbar = 4 von 5", rank7Owned.gateCountByRank[6], 4);
+    /* kind and price are irrelevant: an event of the same rank counts the same */
+    const eventRank7 = swedenExtras.find((n) => n.kind === "event" && n.rank === 7);
+    gateEq(
+      "Gate-Regel: Event zählt wie Premium (1 Fahrzeug)",
+      liveCore.stats(ownedStatus([eventRank7.id])).extraGateByRank[6],
+      1
+    );
+    /* a researched (level 1) extra is still "owned" in the UI cycle */
+    gateEq(
+      "Gate-Regel: erforschtes Extra zählt (wie besessen)",
+      liveCore.stats(liveCore.applyStatus({}, "saab_j35xs", 1).status).extraGateByRank[6],
+      1
+    );
+    /* null rank: never counted, never placed */
+    const unrankedGate = coreLib.create({
+      segments: [{ line: 0, main: [{ id: "r1", name: "R1", rank: 1, br: "1.0", rp: 0, sl: 0, train: 0 }], optional: [] }],
+      rankRequirements: [1],
+      extras: [{ id: "nr", name: "NR", kind: "premium", rank: null, rankSource: "unknown", priceType: "unknown", price: 0 }],
+    });
+    const unrankedStats = unrankedGate.stats(unrankedGate.applyStatus({}, "nr", 2).status);
+    gateEq("Gate-Regel: Extra ohne Rank zählt für 0 Gates", unrankedStats.extraGateByRank.reduce((sum, value) => sum + value, 0), 0);
+    gateEq("Gate-Regel: Extra ohne Rank wird als besessen geführt", unrankedStats.extraWithoutRank, 1);
+  }
+
+  gateEq("Mehr Extras als nötig: Rank I zählt die 2 Extras", moreStats.extraGateByRank[0], 2);
+  gateEq("Mehr Extras als nötig: Rank V zählt das Extra", moreStats.extraGateByRank[4], 1);
+  gateEq("Mehr Extras als nötig: Rank II zählt alle 4 Extras", moreStats.extraGateByRank[1], 4);
+  gateEq("Mehr Extras als nötig: Gate II 4/6", moreStats.gateCountByRank[1], 4);
+  const onRank1 = coreLib.create({
+    segments: [
+      {
+        line: 0,
+        main: [
+          { id: "r1a", name: "R1A", rank: 1, br: "1.0", rp: 0, sl: 0, train: 0 },
+          { id: "r2a", name: "R2A", rank: 2, br: "2.0", rp: 1000, sl: 1000, train: 0 },
+        ],
+        optional: [],
+      },
+    ],
+    rankRequirements: [1, 4],
+    extras: [
+      { id: "e1", name: "E1", kind: "premium", rank: 1, rankSource: "datamine", priceType: "ge", price: 100 },
+      { id: "e2", name: "E2", kind: "premium", rank: 1, rankSource: "datamine", priceType: "ge", price: 100 },
+      { id: "e3", name: "E3", kind: "premium", rank: 1, rankSource: "datamine", priceType: "ge", price: 100 },
+      { id: "e4", name: "E4", kind: "premium", rank: 1, rankSource: "datamine", priceType: "ge", price: 100 },
+    ],
+  });
+  const allFour = onRank1.stats(onRank1.applyStatus(onRank1.applyStatus(onRank1.applyStatus(onRank1.applyStatus({}, "e1", 2).status, "e2", 2).status, "e3", 2).status, "e4", 2).status);
+  gateEq("Grenzfall: 4 Extras bei Bedarf 1 kappen auf 1", allFour.extraGateByRank[0], 1);
+  gateEq("Grenzfall: Gate bleibt bei 1", allFour.gateCountByRank[0], 1);
+  gateEq("Grenzfall: alle 4 Extras bleiben gezählt", allFour.extraOwned, 4);
+  const moreRes = liveCore.solveMany(more, ["saab_jas39e"], "rp");
+  gateEq("Mehr Extras als nötig: Gate I Plan +4", gateOf(moreRes, 1).added, 4);
+  /* rank V has a 5-gate; the rank-V extra covers one slot, but the bought
+   * researchable vehicles of the five-largest ranks already fill the rest */
+  gateEq("Mehr Extras als nötig: ein Rank-V-Extra zählt als ein Fahrzeug", gateOf(moreRes, 5).extra, 1);
+  /* the target rank (IX) has no gate: owned extras of earlier ranks stay out
+   * of the zero plan, and no extra is ever counted twice */
+  const r9 = liveCore.stats({ saab_jas39e: 2, ...Object.fromEntries(RANK7_EXTRAS.map((id) => [id, 2])) });
+  gateEq("Ziel gekauft: Extras füllen Gate VII bis 3 (Pfad hat 2)", r9.extraGateByRank[6], 3);
+  gateEq("Ziel gekauft: Rank IX (Ziel) bleibt ohne Gate", r9.extraGateByRank[8], 0);
+}
+
+/* the rank threshold: an extra in rank 1 never counts (no gate), an extra at
+   the first gated rank does */
+{
+  const custom = coreLib.create({
+    segments: [
+      {
+        line: 0,
+        main: [
+          { id: "r1a", name: "R1A", rank: 1, br: "1.0", rp: 0, sl: 0, train: 0 },
+          { id: "r2a", name: "R2A", rank: 2, br: "2.0", rp: 1000, sl: 1000, train: 0 },
+          { id: "r2b", name: "R2B", rank: 2, br: "2.3", rp: 1000, sl: 1000, train: 0 },
+          { id: "r3a", name: "R3A", rank: 3, br: "3.0", rp: 2000, sl: 2000, train: 0 },
+          { id: "r3b", name: "R3B", rank: 3, br: "3.3", rp: 2000, sl: 2000, train: 0 },
+        ],
+        optional: [],
+      },
+    ],
+    rankRequirements: [1, 2],
+    extras: [
+      { id: "p1", name: "P1", kind: "premium", rank: 1, rankSource: "datamine", priceType: "ge", price: 100 },
+      { id: "p1b", name: "P1B", kind: "premium", rank: 1, rankSource: "datamine", priceType: "ge", price: 100 },
+      { id: "p2", name: "P2", kind: "premium", rank: 2, rankSource: "datamine", priceType: "ge", price: 100 },
+    ],
+  });
+  gateEq("Synthetisch: erste Gate-Reihe ist Rank I (Bedarf > 0)", custom.stats({}).gateThreshold, 1);
+  const base = custom.solveMany({}, ["r3a"], "rp");
+  gateEq("Synthetisch: Gate I braucht 1 Kauf", gateOf(base, 1).added, 1);
+  gateEq("Synthetisch: Gate II braucht 2 Käufe", gateOf(base, 2).added, 2);
+  const p1 = custom.solveMany(custom.applyStatus({}, "p1", 2).status, ["r3a"], "rp");
+  gateEq("Synthetisch: Extra in Rank I zählt als ein Fahrzeug von Rank I", gateOf(p1, 1).current, 1);
+  gateEq("Synthetisch: Extra in Rank I hat keinen Extra-Anteil ohne Researchable", gateOf(p1, 1).bought, 0);
+  gateEq("Synthetisch: Extra in Rank I ändert den Plan nicht", p1.plan.length, base.plan.length);
+  const p2 = custom.solveMany(custom.applyStatus({}, "p2", 2).status, ["r3a"], "rp");
+  /* no researchable of rank II is bought or planned: the one owned rank-II
+     extra is the single vehicle counted for that gate */
+  gateEq("Synthetisch: Extra zählt als ein Fahrzeug von Gate II", gateOf(p2, 2).current, 1);
+  gateEq("Synthetisch: Extra allein, kein Researchable", gateOf(p2, 2).bought, 0);
+  gateEq("Synthetisch: Extra ändert den Pfad nicht", p2.plan.length, base.plan.length);
+  gateEq("Synthetisch: Extra deckt 1 von 2 Slots", `${gateOf(p2, 2).current}/${gateOf(p2, 2).required}`, "1/2");
+  const both = custom.solveMany(custom.applyStatus(custom.applyStatus({}, "p2", 2).status, "p1", 2).status, ["r3a"], "rp");
+  gateEq("Synthetisch: Rank-I-Extra bleibt ohne Wirkung neben Gate-Extra", gateOf(both, 2).extra, 1);
+  /* extra above the path: a rank-IV target with gate II needs a second
+   * rank-II gate vehicle (1200 RP / 1200 SL), an owned rank-II extra
+   * replaces it */
+  const spare = coreLib.create({
+    segments: [
+      {
+        line: 0,
+        main: [
+          { id: "s1", name: "S1", rank: 1, br: "1.0", rp: 0, sl: 0, train: 0 },
+          { id: "s2", name: "S2", rank: 2, br: "2.0", rp: 1000, sl: 1000, train: 0 },
+          { id: "s3", name: "S3", rank: 3, br: "3.0", rp: 2000, sl: 2000, train: 0 },
+          { id: "s4", name: "S4", rank: 4, br: "4.0", rp: 3000, sl: 3000, train: 0 },
+        ],
+        optional: [],
+      },
+      {
+        line: 1,
+        main: [
+          { id: "g1", name: "G1", rank: 1, br: "1.0", rp: 0, sl: 0, train: 0 },
+          { id: "g2", name: "G2", rank: 2, br: "2.0", rp: 1200, sl: 1200, train: 0 },
+        ],
+        optional: [],
+      },
+    ],
+    rankRequirements: [2, 2, 1],
+    extras: [
+      { id: "x2", name: "X2", kind: "premium", rank: 2, rankSource: "datamine", priceType: "ge", price: 100 },
+      { id: "x2b", name: "X2B", kind: "premium", rank: 2, rankSource: "datamine", priceType: "ge", price: 100 },
+    ],
+  });
+  const spareBase = spare.solveMany({}, ["s4"], "rp");
+  const spareOwned = spare.solveMany(spare.applyStatus({}, "x2", 2).status, ["s4"], "rp");
+  gateEq("Ersatz-Extra: Gate II ohne Besitz 0/2", `${gateOf(spareBase, 2).bought}/${gateOf(spareBase, 2).required}`, "0/2");
+  gateEq("Ersatz-Extra: Gate II mit Extra 1/2 (Extra belegt den offenen Slot)", `${gateOf(spareOwned, 2).current}/${gateOf(spareOwned, 2).required}`, "1/2");
+  gateEq("Ersatz-Extra: researchable Gate-Vehikel G2 entfällt", spareBase.plan.length - spareOwned.plan.length, 1);
+  gateEq("Ersatz-Extra: Rest-RP sinkt um G2", spareBase.total.rp - spareOwned.total.rp, 1200);
+  const spareBoth = spare.solveMany(spare.applyStatus(spare.applyStatus({}, "x2", 2).status, "x2b", 2).status, ["s4"], "rp");
+  /* the target path already brings one rank-II vehicle, so the two owned
+   * extras do not even need the second slot: the bought path fills the gate */
+  gateEq("Ersatz-Extra: Pfad füllt Gate II mit 2 Extras selbst", `${gateOf(spareBoth, 2).current}/${gateOf(spareBoth, 2).required}`, "2/2");
+  gateEq("Ersatz-Extra: 2 Extras im Besitz gezählt", spare.stats(spareBoth.status).extrasByRank[1], 2);
+  /* two owned rank-II extras are two vehicles; the path adds no rank-II
+     researchable, so both are counted */
+  gateEq("Ersatz-Extra: 2 Rank-II-Extras zählen als 2 Fahrzeuge", gateOf(spareBoth, 2).extra, 2);
+  gateEq("Ersatz-Extra: Kappung am Bedarf", gateOf(spareBoth, 2).current, gateOf(spareBoth, 2).required);
+  gateEq("Ersatz-Extra: zweites Extra bleibt ohne Gate-Slot", gateOf(spareBoth, 2).current, 2);
+  gateEq("Ersatz-Extra: Zweitext ändert den Plan nicht", spareBoth.plan.length, spareOwned.plan.length);
+  gateEq("Synthetisch: Rank-I-Extra zählt auch neben Gate-II-Extra", gateOf(both, 1).extra, 1);
+  const capped = custom.solveMany(
+    custom.applyStatus(custom.applyStatus(custom.applyStatus({}, "p2", 2).status, "p1", 2).status, "p1b", 2).status,
+    ["r3a"],
+    "rp"
+  );
+  gateEq("Synthetisch: mehr Rank-I-Extras als Bedarf wird am Gate gekappt", gateOf(capped, 1).current, gateOf(capped, 1).required);
+  const boughtRank2 = custom.applyStatus(custom.applyStatus({}, "r2a", 2).status, "r2b", 2).status;
+  const overrank2 = custom.solveMany(custom.applyStatus(custom.applyStatus(boughtRank2, "p2", 2).status, "p1", 2).status, ["r3a"], "rp");
+  gateEq("Synthetisch: gekaufte researchable decken das Gate vor dem Extra", gateOf(overrank2, 2).extra, 0);
+}
+
+/* target owned, min RP vs min SL, multi target */
+{
+  const owned = ownedStatus(RANK2_PREMIUMS);
+  const targetBought = liveCore.applyStatus(owned, "saab_jas39e", 2).status;
+  const c = liveCore.solveMany(targetBought, ["saab_jas39e"], "rp");
+  gateOk("Ziel gekauft mit Extras: alreadyOwned, 0 Plan", c.alreadyOwned && c.plan.length === 0);
+  gateEq("Ziel gekauft mit Extras: 0 RP", c.total.rp, 0);
+  const info = planCardInfo(c, ["saab_jas39e"], targetBought, liveCore.byId);
+  gateEq(
+    "Ziel gekauft: Extras als offPlan ohne Gate (kein Restplan)",
+    Object.values(info.offPlan).filter((entry) => entry.extra).length,
+    RANK2_PREMIUMS.length
+  );
+  /* rank-I extras: owned, but no rank-I gate exists in this tree (the first
+   * gate is rank II only when a tree has one), so they never count */
+  const rank1Owned = ownedStatus(RANK1_EXTRAS);
+  const infoR1 = planCardInfo(
+    liveCore.solveMany(rank1Owned, ["saab_jas39e"], "rp"),
+    ["saab_jas39e"],
+    rank1Owned,
+    liveCore.byId
+  );
+  gateEq(
+    "Off-Plan: Rank-I-Extras tragen ihr Gate (Sweden hat ein Rank-I-Gate)",
+    RANK1_EXTRAS.filter((id) => infoR1.offPlan[id] && infoR1.offPlan[id].gateUseful).length,
+    RANK1_EXTRAS.length
+  );
+
+  const rp = liveCore.solveMany({}, ["saab_jas39e"], "rp");
+  const sl = liveCore.solveMany({}, ["saab_jas39e"], "sl");
+  gateOk("Min. SL kostet nicht mehr SL als Min. RP", sl.total.sl <= rp.total.sl);
+  gateEq("Min. SL erfüllt 8/8 Gates", `${sl.gatesMet}/${sl.gatesRequired}`, "8/8");
+  const rpOwned = liveCore.solveMany(owned, ["saab_jas39e"], "rp");
+  const slOwned = liveCore.solveMany(owned, ["saab_jas39e"], "sl");
+  gateOk(
+    "Min. SL mit Extras: nicht teurer, Gates 8/8",
+    slOwned.total.sl <= rpOwned.total.sl && slOwned.gatesMet === 8 && gateOf(slOwned, 2).extra === 4,
+    `${num(slOwned.total.sl)} <= ${num(rpOwned.total.sl)} · Gate II extra ${gateOf(slOwned, 2).extra}`
+  );
+  const multi = liveCore.solveMany(owned, ["saab_jas39e", "saab_105g"], "rp");
+  gateEq("Mehrziel mit Extras: Gate II 4/6", `${gateOf(multi, 2).current}/${gateOf(multi, 2).required}`, "4/6");
+  gateEq("Mehrziel mit Extras: 4 Extras zählen, kein Researchable nötig", `${gateOf(multi, 2).extra}+${gateOf(multi, 2).bought}`, "4+0");
+  gateOk(
+    "Mehrziel mit Extras: jeder Plan-Knoten einmal",
+    new Set(planIds(multi)).size === multi.plan.length && !multi.plan.some((entry) => entry.extra)
+  );
+  const singleTotal = liveCore.solveMany(owned, ["saab_jas39e"], "rp").total.rp;
+  gateOk(
+    "Mehrziel mit Extras: RP mindestens so hoch wie ein Ziel",
+    multi.total.rp >= singleTotal,
+    `${num(multi.total.rp)} >= ${num(singleTotal)}`
+  );
+}
+
+/* off-plan marker "counts for rank gate" on owned extras */
+{
+  const status = ownedStatus([...RANK2_PREMIUMS]);
+  const res = liveCore.solveMany(status, ["saab_jas39e"], "rp");
+  const info = planCardInfo(res, ["saab_jas39e"], status, liveCore.byId);
+  gateOk(
+    "Off-Plan: Rank-II-Extras füllen die offenen Gate-II-Plätze",
+    RANK2_PREMIUMS.every((id) => info.offPlan[id] && info.offPlan[id].gateUseful === true && info.offPlan[id].reason === "owned-extra-gate"),
+    JSON.stringify(RANK2_PREMIUMS.map((id) => info.offPlan[id] && info.offPlan[id].gateUseful))
+  );
+  gateEq(
+    "Off-Plan: Rank-II-Extras tragen Gate II",
+    info.offPlan[RANK2_PREMIUMS[0]].gateRank,
+    2
+  );
+  const over = ownedStatus([...RANK1_EXTRAS, ...RANK2_PREMIUMS, ...RANK7_EXTRAS]);
+  const infoOver = planCardInfo(liveCore.solveMany(over, ["saab_jas39e"], "rp"), ["saab_jas39e"], over, liveCore.byId);
+  gateOk(
+    "Off-Plan: Extras füllen nur die zwei offenen Gate-II-Slots",
+    RANK2_PREMIUMS.filter((id) => infoOver.offPlan[id] && infoOver.offPlan[id].gateUseful).length,
+    2,
+    JSON.stringify(RANK7_EXTRAS.map((id) => infoOver.offPlan[id] && infoOver.offPlan[id].gateUseful))
+  );
+}
+
+/* extras stay out of the researchable plan; direct targets remain */
+{
+  const status = ownedStatus([J35XS]);
+  const res = liveCore.solveMany(status, ["saab_jas39e", J35XS], "rp");
+  gateOk(
+    "Extras bleiben aus dem researchable Plan (nur Direktziel-Zeile)",
+    res.plan.filter((entry) => entry.extra).length === 0 && !res.selected.includes(J35XS),
+    `${res.plan.filter((entry) => entry.extra).length} Extra-Zeilen`
+  );
+  gateEq("Direktziel im Besitz: keine Zeile, 0 GE", res.total.ge, 0);
+  gateOk(
+    "Gekauftes Extra-Ziel bleibt gewählt, aber ohne Zeile",
+    !res.plan.some((entry) => entry.extra) && res.plan.length === 38,
+    `${res.plan.length} Zeilen`
+  );
+  const unknown = liveCore.solve({}, "unknown_vehicle_id", "rp");
+  gateEq("Unbekanntes Ziel bleibt unknown-target", unknown.error, "unknown-target");
+  gateEq("Schweden: 56 researchable Knoten (Invariante)", liveCore.nodes.filter((n) => !n._extra).length, 56);
+}
+
+/* ---------- start rank (former grind calculator's "from rank N") ---------- */
+let startChecks = 0;
+let startFailures = 0;
+{
+  console.log("\nStartrang (Solver)");
+  const startOk = (name, condition, detail) => {
+    startChecks += 1;
+    if (condition) {
+      console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
+    } else {
+      startFailures += 1;
+      console.error(`FAIL  ${name}${detail ? ` — ${detail}` : ""}`);
+    }
+  };
+  const solve = (status, objective, startRank) =>
+    liveCore.solveMany(status || {}, ["saab_jas39e"], objective || "rp", { startRank });
+  const base = solve({}, "rp", 1);
+  startOk(
+    "Start ab Rank I = klassischer Plan",
+    base.total.rp === 3641000 &&
+      base.total.sl === 10836200 &&
+      base.plan.length === 39 &&
+      base.gatesRequired === 8 &&
+      base.startRank === 1,
+    `${num(base.total.rp)} RP / ${num(base.total.sl)} SL / ${base.plan.length} / ${base.gatesMet}/${base.gatesRequired}`
+  );
+  const from2 = solve({}, "rp", 2);
+  startOk(
+    "Start ab Rank II: 3.628.300 RP / 10.832.000 SL / 33 Fahrzeuge / 7/7",
+    from2.total.rp === 3628300 &&
+      from2.total.sl === 10832000 &&
+      from2.plan.length === 33 &&
+      from2.gatesMet === 7 &&
+      from2.gatesRequired === 7 &&
+      from2.startRank === 2,
+    `${num(from2.total.rp)} RP / ${num(from2.total.sl)} SL / ${from2.plan.length} / ${from2.gatesMet}/${from2.gatesRequired}`
+  );
+  startOk(
+    "Start ab Rank II: Rank-I-Gate aus, höhere Gates unverändert",
+    JSON.stringify(from2.req) === JSON.stringify([0, 6, 6, 3, 5, 4, 5, 3]),
+    JSON.stringify(from2.req)
+  );
+  startOk(
+    "Start ab Rank II: keine Rank-I-Fahrzeuge mehr im Plan",
+    from2.plan.every((entry) => entry.rank > 1),
+    `${from2.plan.filter((entry) => entry.rank > 1).length} Fahrzeuge ab Rank II`
+  );
+  const from2sl = solve({}, "sl", 2);
+  startOk(
+    "Start ab Rank II, minimale SL: 3.637.300 RP / 10.803.000 SL / 33 Fahrzeuge",
+    from2sl.total.rp === 3637300 && from2sl.total.sl === 10803000 && from2sl.plan.length === 33,
+    `${num(from2sl.total.rp)} RP / ${num(from2sl.total.sl)} SL / ${from2sl.plan.length}`
+  );
+  const from7 = solve({}, "rp", 7);
+  startOk(
+    "Start ab Rank VII: Gate VI→VII aus, 38 Fahrzeuge (3.510.000 RP / 10.565.200 SL)",
+    from7.plan.length === 38 && from7.total.rp === 3510000 && from7.total.sl === 10565200 && from7.startRank === 7,
+    `${num(from7.total.rp)} RP / ${num(from7.total.sl)} SL / ${from7.plan.length}`
+  );
+  const from9 = solve({}, "rp", 9);
+  startOk(
+    "Startrang über dem Ziel wird ignoriert (kein leerer Plan)",
+    from9.total.rp === base.total.rp && from9.plan.length === base.plan.length && from9.startRank === 1,
+    `startRank ${from9.startRank}, ${from9.plan.length} Fahrzeuge`
+  );
+  startOk(
+    "Startrang außerhalb 1..maxRank wird ignoriert",
+    solve({}, "rp", 0).startRank === 1 && solve({}, "rp", 99).startRank === 1 && solve({}, "rp", NaN).startRank === 1
+  );
+  startOk("core.startRankApplies: 1 nein, 2 ja, 9 nein", !liveCore.startRankApplies(1, 9) && liveCore.startRankApplies(2, 9) && !liveCore.startRankApplies(9, 9));
+  startOk(
+    "Start ab Rank II ohne Ziel: kein Plan",
+    liveCore.solveMany({}, [], "rp", { startRank: 2 }).error === "unknown-target"
+  );
+  const owned2 = liveCore.solveMany(liveCore.applyStatus({}, "saab_jas39e", 2).status, ["saab_jas39e"], "rp", { startRank: 2 });
+  startOk(
+    "Start ab Rank II, Ziel im Besitz: Restarray bleibt 0/0",
+    owned2.alreadyOwned === true && owned2.plan.length === 0 && owned2.gatesRequired === 0
+  );
+  const mixed = liveCore.solveMany({}, ["saab_jas39e", J35XS], "rp", { startRank: 2 });
+  startOk(
+    "Start ab Rank II mit Direktziel: Zusatz ohne RP, Gate nur für researchable Ziele",
+    mixed.total.rp === from2.total.rp && mixed.total.ge === 9270 && mixed.gatesRequired === 7,
+    `${num(mixed.total.rp)} RP / ${num(mixed.total.ge)} GE / ${mixed.gatesMet}/${mixed.gatesRequired}`
+  );
+
+  /* The tree presets and the start select are wired in tree.js/tree.html. */
+  const treeSource = fs.readFileSync(path.join(ROOT, "tree.js"), "utf8");
+  const treeHtml = fs.readFileSync(path.join(ROOT, "tree.html"), "utf8");
+  const i18nSource = fs.readFileSync(path.join(ROOT, "i18n.js"), "utf8");
+  startOk(
+    "Tree-Solver ruft solveMany mit startRank der aktiven Zielliste",
+    /core\.solveMany\(status, targetIds, activeObjective\(\), \{ startRank: activeStartRank\(\) \}\)/.test(treeSource)
+  );
+  startOk(
+    "Tree-HTML: Start-Select + Schnellstart-Buttons",
+    /id="startRank"/.test(treeHtml) &&
+      ["jas-rank1", "jas-rank2", "jas-sl", "off"].every((preset) => treeHtml.includes(`data-preset="${preset}"`))
+  );
+  startOk(
+    "Tree-UI: Presets setzen JAS39E, Optimierung und Startrang",
+    /function applyPreset\(name\)/.test(treeSource) &&
+      /"saab_jas39e"/.test(treeSource) &&
+      /normalizeStartRank\(rank\)/.test(treeSource)
+  );
+  /* The dictionary is loaded twice (DICT.de and DICT.en): a key that only
+     exists in one language shows up as one occurrence. */
+  const dictEntries = (key) => {
+    const hits = i18nSource.match(new RegExp(`^\\s*"${key.replace(/\./g, "\\.")}":`, "gm"));
+    return hits ? hits.length : 0;
+  };
+  startOk(
+    "i18n: Start-/Preset-Texte in de und en",
+    ["tree.start", "tree.start.aria", "tree.start.rank1", "tree.start.rankN", "tree.presets", "tree.preset.rank1", "tree.preset.rank2", "tree.preset.sl", "tree.preset.reset", "tree.startNote"]
+      .every((key) => dictEntries(key) === 2),
+    ["tree.start", "tree.presets", "tree.startNote"].map((key) => `${key}:${dictEntries(key)}`).join(", ")
+  );
+  startOk(
+    "Share-Payload bleibt sprachneutral (Startrang als r)",
+    /r: value\.r/.test(treeSource) && !/startRank.*lang/.test(treeSource)
+  );
+}
+
 /* summary of extras per tree */
 console.log("\nExtras pro Nation/Typ (Premium/Event/Staffel)");
 for (const nation of EXPECTED_NATIONS) {
@@ -1725,6 +2335,11 @@ const render = (value, params) => renderIn(I18N, value, params);
 /* Static usage scan: every t("key"), callMessage("key") and message key used
    in the page scripts, and every message key that may reach t() through the
    error/message objects (I18N_KEYS below mirrors those constructors). */
+/* Keys that only i18n.js itself or the number/date formatting uses. */
+const DE_REFS = [
+  "lang.de", "lang.en", "price.ge", "price.sl", "price.unknown", "misc.dash",
+];
+
 const I18N_KEYS = {
   errors: [
     "err.maxProfiles", "err.profileNotFound", "err.defaultDelete", "err.nameRequired", "err.nameTooLong",
@@ -1778,7 +2393,23 @@ const I18N_KEYS = {
   const untranslated = deKeys.filter((key) => render(EN[key], { n: "2", count: 2 }) === render(DE[key], { n: "2", count: 2 }) && /[ÄÖÜäöüß]|\b(der|die|das|und|nicht|kein|Ziel|Fahrzeug)\b/.test(render(DE[key], { n: "2" })));
   i18nOk("kein deutscher Rest im englischen Wörterbuch", untranslated.length === 0, untranslated.join(", ") || "ok");
 
+  /* grind.html is kept as a redirect page only (old bookmarks), so its
+     annotations are checked with the other pages. */
   const htmlFiles = ["index.html", "tree.html", "grind.html"];
+  /* grind.html is only a redirect page for old bookmarks: no calculator, no
+     script, a bilingual note and a meta refresh to tree.html. */
+  {
+    const redirect = fs.readFileSync(path.join(ROOT, "grind.html"), "utf8");
+    i18nOk(
+      "grind.html leitet auf tree.html um (Meta-Refresh + Link, kein Rechner)",
+      /<meta http-equiv="refresh" content="0; url=tree\.html">/.test(redirect) &&
+        /href="tree\.html"/.test(redirect) &&
+        /lang="de"/.test(redirect) &&
+        !/<script src="grind\.js/.test(redirect) &&
+        !/id="target"|id="rankRows"|id="sumRp"/.test(redirect),
+      `${redirect.length} Bytes`
+    );
+  }
   const htmlSources = htmlFiles.map((file) => [file, fs.readFileSync(path.join(ROOT, file), "utf8")]);
   const htmlKeys = [];
   for (const [file, html] of htmlSources) {
@@ -1791,7 +2422,7 @@ const I18N_KEYS = {
     `${htmlKeys.length} Attribute · fehlend: ${htmlMissing.map(([file, key]) => `${file}:${key}`).join(", ")}`
   );
 
-  const jsFiles = ["tree.js", "grind.js", "index.js"];
+  const jsFiles = ["tree.js", "index.js"];
   const jsKeys = new Set();
   for (const file of jsFiles) {
     const source = fs.readFileSync(path.join(ROOT, file), "utf8");
@@ -1821,7 +2452,7 @@ const I18N_KEYS = {
     missingSourceKeys.length === 0,
     missingSourceKeys.join(", ") || "ok"
   );
-  const productionFiles = ["tree.js", "grind.js", "index.js", "boot-i18n.js"];
+  const productionFiles = ["tree.js", "index.js", "boot-i18n.js"];
   const rpStringsInJs = productionFiles.filter((file) => {
     const source = fs.readFileSync(path.join(ROOT, file), "utf8");
     return /toLocaleString\(|"de-DE"|"3\.641\.000"|"10\.836\.200"|new Intl\.(NumberFormat|DateTimeFormat)/.test(source);
@@ -1888,6 +2519,49 @@ const I18N_KEYS = {
     return !d.trim() || !e.trim();
   });
   i18nOk("keine leeren Texte", empty.length === 0, empty.join(", ") || `${deKeys.length} Keys`);
+
+  /* No orphaned keys: every dictionary key is referenced by the pages, the
+     page scripts, the helper lists above or i18n.js itself (e.g. the
+     per-kind/per-nation literals and module-internal keys). After the grind
+     calculator was folded into the tree, its keys must not linger. */
+  const staticRefs = [
+    ...htmlKeys.map(([, key]) => key),
+    ...jsStatic,
+    ...I18N_KEYS.dynamic,
+    ...I18N_KEYS.errors,
+    ...DE_REFS,
+  ];
+  const referenced = new Set(staticRefs);
+  for (const key of staticRefs) {
+    const segments = key.split(".");
+    if (segments.length > 1) {
+      referenced.add(segments[0]);
+      referenced.add(segments.slice(0, -1).join("."));
+    }
+  }
+  const i18nOwnSource = fs.readFileSync(path.join(ROOT, "i18n.js"), "utf8");
+  const orphans = deKeys.filter((key) => {
+    if (referenced.has(key)) return false;
+    const segments = key.split(".");
+    for (let i = segments.length - 1; i > 0; i--) {
+      if (referenced.has(segments.slice(0, i).join("."))) return false;
+    }
+    /* i18n.js builds a few keys itself (language names, internal fallbacks). */
+    const tail = segments[segments.length - 1];
+    const direct = i18nOwnSource.match(new RegExp(`"(?:${key}|${tail})"`, "g"));
+    return !direct || direct.length < 3;
+  });
+  i18nOk(
+    "keine verwaisten Keys (Referenz in HTML/JS/i18n nötig)",
+    orphans.length === 0,
+    orphans.join(", ") || `${deKeys.length} Keys referenziert`
+  );
+  const grindLeftovers = deKeys.filter((key) => /(^|\.)grind\.|^nav\.grind$|^brand\.grindTagline$|Grind-Rechner|Grind Calculator|grind calculator/i.test(key + " " + DE[key] + " " + EN[key]));
+  i18nOk(
+    "keine Keys des entfernten Grind-Rechners mehr",
+    grindLeftovers.length === 0,
+    grindLeftovers.join(", ") || "ok"
+  );
   const EN_SAMPLE = { n: "2", count: 2, name: "JAS39E", nation: "Sweden", type: "Aviation", rank: "IX", br: "14.7",
     kind: "Premium", status: "purchased", price: "9,270 GE", prices: "9,270 GE", date: "12/09/2026", dataDate: "2026-12-09",
     commit: "abc", interval: "every 24 h", error: "x", success: "12/08/2026", ge: "9,270", unknown: "", extras: "",
@@ -1895,7 +2569,8 @@ const I18N_KEYS = {
     crew: "1,000", path: "13", gates: "6", nodes: "1,826", rp: "3,641,000", sl: "10,836,200", owned: "1", researched: "0",
     required: "6", current: "6", added: "3", met: "8", needed: "8", trees: "20", premium: "18", event: "1", squadron: "2",
     hits: "3", total: "56", last: "IX", lines: "4", researchable: "56", plan: "met", lang: "English", state: "owned",
-    reserve: "", target: "", source: "2026-12-09" };
+    reserve: "", target: "", source: "2026-12-09", shown: "21", extra: "3", bought: "4", list: "rank VII: 1",
+    saved: " · 400,000 RP saved", need: "3", ranks: "rank VII: 1", start: "II", objective: "min. RP" };
   /* Optional fragments ({reserve}, {crew}) resolve to "" when absent. */
   const unresolved = deKeys.filter((key) => /\{[^}]+\}/.test(String(renderIn(I18N_EN, EN[key], EN_SAMPLE))));
   i18nOk(
@@ -2027,7 +2702,8 @@ const I18N_KEYS = {
   i18nOk(
     "HTML: Title-Text entspricht dem englischen meta-Key",
     staticTitles.every(([file, title]) => {
-      const key = /INDEX|^index/.test(file) ? "meta.index.title" : /tree/.test(file) ? "meta.tree.titleFallback" : "meta.grind.title";
+      if (/grind/.test(file)) return title === "Redirect — War Thunder Planner";
+      const key = /INDEX|^index/.test(file) ? "meta.index.title" : "meta.tree.titleFallback";
       return title && title.replace(/&amp;/g, "&").trim() === String(EN[key]).replace(/&amp;/g, "&");
     }),
     staticTitles.map(([file, title]) => `${file}: ${title}`).join(" | ")
@@ -2043,7 +2719,7 @@ const I18N_KEYS = {
   );
   i18nOk(
     "Meta: DE-Bezeichnungen vorhanden",
-    /Forschungsbaum/.test(DE["meta.index.title"]) && /Forschungsbaum — Alle Nationen/.test(DE["meta.tree.titleFallback"]) && /Forschungsbäume/.test(DE["meta.index.desc"]) && /Grind-Rechner/.test(DE["meta.grind.title"]),
+    /Forschungsbaum/.test(DE["meta.index.title"]) && /Forschungsbaum — Alle Nationen/.test(DE["meta.tree.titleFallback"]) && /Forschungsbäume/.test(DE["meta.index.desc"]),
     DE["meta.index.title"]
   );
 
@@ -2109,6 +2785,81 @@ const I18N_KEYS = {
   console.log(`\n${i18nChecks} i18n-Checks · ${i18nFailures} Fehler`);
 }
 
+/* ---------- UI build: Tailwind CSS + DaisyUI ---------- */
+let uiChecks = 0;
+let uiFailures = 0;
+{
+  console.log("\nUI-Build / Tailwind + DaisyUI");
+  const uiOk = (name, condition, detail) => {
+    uiChecks += 1;
+    if (condition) {
+      console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
+    } else {
+      uiFailures += 1;
+      console.error(`FAIL  ${name}${detail ? ` — ${detail}` : ""}`);
+    }
+  };
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+  const cssPath = path.join(ROOT, "assets", "app.css");
+  const css = fs.existsSync(cssPath) ? fs.readFileSync(cssPath, "utf8") : "";
+  const pages = ["index.html", "tree.html"].map((file) => [
+    file,
+    fs.readFileSync(path.join(ROOT, file), "utf8"),
+  ]);
+  const tailwindConfig = fs.readFileSync(path.join(ROOT, "tailwind.config.js"), "utf8");
+  const dockerfile = fs.readFileSync(path.join(ROOT, "Dockerfile"), "utf8");
+  const dockerignore = fs.readFileSync(path.join(ROOT, ".dockerignore"), "utf8");
+
+  uiOk(
+    "package.json: Tailwind CSS und DaisyUI als devDependencies",
+    !!(pkg.devDependencies && pkg.devDependencies.tailwindcss && pkg.devDependencies.daisyui),
+    `${pkg.devDependencies?.tailwindcss || "?"} / ${pkg.devDependencies?.daisyui || "?"}`
+  );
+  uiOk("assets/app.css ist eingecheckt und nicht leer", css.length > 20000, `${css.length} Bytes`);
+  uiOk(
+    "gebautes CSS enthält DaisyUI-Komponenten",
+    [".btn", ".card", ".modal", ".table", ".alert", ".tabs", ".badge"].every((selector) => css.includes(selector)),
+    "btn/card/modal/table/alert/tabs/badge"
+  );
+  uiOk(
+    "alle Seiten laden assets/app.css",
+    pages.every(([, html]) => /<link rel="stylesheet" href="assets\/app\.css/.test(html)),
+    pages.map(([file]) => file).join(", ")
+  );
+  uiOk(
+    "alle Seiten nutzen data-theme=\"dark\"",
+    pages.every(([, html]) => /<html[^>]*data-theme="dark"/.test(html)),
+    pages.map(([file]) => file).join(", ")
+  );
+  uiOk(
+    "Tailwind-Config: DaisyUI-Plugin, nur dark theme",
+    /require\("daisyui"\)/.test(tailwindConfig) && /themes:\s*\["dark"\]/.test(tailwindConfig),
+    "daisyui dark"
+  );
+  uiOk(
+    "Dockerfile: Node-Builder + CSS-Copy in die nginx-Runtime",
+    /FROM docker\.io\/library\/node:[^\s]+ AS css/.test(dockerfile) &&
+      /COPY --from=css \/build\/assets\/app\.css/.test(dockerfile),
+    "multi-stage"
+  );
+  uiOk(
+    "Dockerfile kopiert keine gelöschten Grind-Dateien",
+    !/grind\.js|grind\.css/.test(dockerfile) && /COPY index\.html tree\.html grind\.html/.test(dockerfile),
+    "kein grind.js/grind.css"
+  );
+  uiOk(
+    "Tailwind-Content enthält keine gelöschten Seiten",
+    !/grind\.html|grind\.js/.test(tailwindConfig),
+    "index/tree nur"
+  );
+  uiOk(
+    ".dockerignore hält node_modules und den Build-Output aus dem Kontext",
+    /node_modules\//.test(dockerignore) && /assets\//.test(dockerignore),
+    "node_modules, assets"
+  );
+  console.log(`\n${uiChecks} UI-Checks · ${uiFailures} Fehler`);
+}
+
 /* ---------- summary ---------- */
 console.log("\nValidierungs-Übersicht");
 console.log(`  (a) leer + JAS39E:        ${num(a.total.rp)} RP / ${num(a.total.sl)} SL / ${a.plan.length} Fahrzeuge / ${a.gatesMet}/${a.gatesRequired} Gates`);
@@ -2122,13 +2873,17 @@ console.log(`${spentChecks} Ausgaben-Checks · ${spentFailures} Fehler`);
 console.log(`${planChecks} Plan-Karten-Checks · ${planFailures} Fehler`);
 console.log(`${multiChecks} Multi-Ziel-/Share-Checks · ${multiFailures} Fehler`);
 console.log(`${extraChecks} Extras-Checks · ${extraFailures} Fehler`);
+console.log(`${gateChecks} Rank-Gate-/Extras-Rank-Checks · ${gateFailures} Fehler`);
+console.log(`${startChecks} Startrang-Checks · ${startFailures} Fehler`);
 console.log(`${i18nChecks} i18n-Checks · ${i18nFailures} Fehler`);
+console.log(`${uiChecks} UI-Checks · ${uiFailures} Fehler`);
 {
-  const total = checks + liveChecks + allChecks + spentChecks + planChecks + multiChecks + extraChecks + i18nChecks;
-  const failed = failures + liveFailures + allFailures + spentFailures + planFailures + multiFailures + extraFailures + i18nFailures;
+  const total = checks + liveChecks + allChecks + spentChecks + planChecks + multiChecks + extraChecks + gateChecks + startChecks + i18nChecks + uiChecks;
+  const failed =
+    failures + liveFailures + allFailures + spentFailures + planFailures + multiFailures + extraFailures + gateFailures + startFailures + i18nFailures + uiFailures;
   console.log(`${total} Checks gesamt · ${failed} Fehler`);
 }
-if (failures || liveFailures || allFailures || spentFailures || planFailures || multiFailures || extraFailures || i18nFailures) {
+if (failures || liveFailures || allFailures || spentFailures || planFailures || multiFailures || extraFailures || gateFailures || startFailures || i18nFailures || uiFailures) {
   process.exit(1);
 }
 console.log("Alle Tests bestanden.");

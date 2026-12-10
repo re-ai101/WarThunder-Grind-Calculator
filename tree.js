@@ -8,7 +8,7 @@
 (function () {
   "use strict";
 
-  const TREES = window.WT_TREES || (window.WT_GRIND ? { sweden: { aviation: window.WT_GRIND } } : null);
+  const TREES = window.WT_TREES || null;
   if (!TREES || !window.WTTreeCore || !window.WT_I18N) return;
 
   const I18N = window.WT_I18N;
@@ -140,6 +140,7 @@
     status: {},
     targets: {},
     objective: "rp",
+    startRank: 1,
     crew: false,
     search: "",
     /* "all" | "researchable" | "premium" | "event" | "squadron" */
@@ -201,7 +202,7 @@
       const data = dataFor(key);
       if (!data) return null;
       const fallback = defaultTarget(data, key);
-      ui.targets[key] = { ids: fallback ? [fallback] : [], o: "rp" };
+      ui.targets[key] = { ids: fallback ? [fallback] : [], o: "rp", r: 1 };
     }
     return ui.targets[key];
   }
@@ -211,6 +212,24 @@
     if (!entry) return;
     entry.ids = normalizeTargetIds(entry.ids, key);
     if (entry.o !== "sl") entry.o = "rp";
+    entry.r = normalizeStartRank(entry.r);
+  }
+
+  /* Start rank of a target list: 1 (from the bottom) up to the highest rank of
+   * the active tree. The solver treats the gates below it as done, exactly
+   * like the former standalone calculator's "from rank N". */
+  function normalizeStartRank(value) {
+    const core = activeCore();
+    const max = core ? core.maxRank : 1;
+    const rank = Number(value);
+    if (!Number.isFinite(rank)) return 1;
+    return Math.max(1, Math.min(max, Math.trunc(rank)));
+  }
+
+  function activeStartRank() {
+    const key = activeKey();
+    ensureTarget(key);
+    return ui.targets[key] ? ui.targets[key].r : 1;
   }
 
   function activeTargetIds() {
@@ -284,6 +303,12 @@
     return n._kind === "main" ? n._mainIndex * 100 : n._parentIndex * 100 + 50 + n._optIndex;
   }
 
+  /* "Rank VII" / "no rank" — an extra without a datamine rank must not be
+   * printed as "Rank null" anywhere. */
+  function rankText(n) {
+    return n.rank == null ? t("extras.noRankNote") : t("node.rank", { rank: roman(n.rank) });
+  }
+
   function priceText(node) {
     return I18N.formatPrice(node);
   }
@@ -299,14 +324,16 @@
         ids,
         t: ids[0] || "",
         o: value.o === "sl" ? "sl" : "rp",
+        r: normalizeStartRank(value.r),
       };
     }
-    const active = trees[key] || { ids: [], t: "", o: "rp" };
+    const active = trees[key] || { ids: [], t: "", o: "rp", r: 1 };
     return {
       v: 3,
       tree: key,
       t: active.t,
       o: active.o,
+      r: active.r,
       trees,
       c: ui.crew ? 1 : 0,
       s: ui.status,
@@ -340,6 +367,7 @@
     ui.status = {};
     ui.targets = {};
     ui.objective = "rp";
+    ui.startRank = 1;
     ui.crew = false;
 
     const source =
@@ -359,7 +387,7 @@
         const fallback = defaultTarget(dataFor(key), key);
         ids = fallback ? [fallback] : [];
       }
-      ui.targets[key] = { ids, o: value.objective };
+      ui.targets[key] = { ids, o: value.objective, r: normalizeStartRank(value.startRank) };
     }
 
     // v1 share/local payloads only knew the Swedish aviation tree.
@@ -369,6 +397,7 @@
         ui.targets[DEFAULT_TREE] = {
           ids: [loaded.t],
           o: loaded.o === "sl" ? "sl" : "rp",
+          r: normalizeStartRank(loaded.r),
         };
       }
     }
@@ -404,6 +433,7 @@
 
     ui.crew = !!loaded.c;
     ui.objective = activeObjective();
+    ui.startRank = activeStartRank();
     return true;
   }
 
@@ -717,13 +747,16 @@
   function toast(message, tone) {
     pushLog(message, tone);
     toastState = { message, tone: tone || "info" };
-    const el = $("#toast");
-    if (!el) return;
-    el.textContent = messageText(message);
-    el.className = `toast show ${tone || "info"}`;
+    const box = $("#toastBox");
+    if (!box) return;
+    const toneClass = tone === "buy" ? "alert-success" : tone === "warn" ? "alert-warning" : "alert-info";
+    box.textContent = messageText(message);
+    box.className = `alert ${toneClass} show`;
+    box.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
-      el.className = "toast";
+      box.className = "alert hidden";
+      box.hidden = true;
     }, 4600);
   }
 
@@ -734,14 +767,14 @@
     for (const [key] of NATIONS) {
       const available = !!dataFor(treeKey(key, "aviation")) || !!dataFor(treeKey(key, "army"));
       const btn = document.createElement("button");
-      btn.className = "nation";
+      btn.className = "nation tab";
       btn.type = "button";
       btn.dataset.nation = key;
       btn.textContent = nationLabel(key);
       btn.disabled = !available;
       btn.setAttribute("role", "tab");
       btn.setAttribute("aria-selected", key === ui.nation ? "true" : "false");
-      if (key === ui.nation) btn.classList.add("active");
+      if (key === ui.nation) btn.classList.add("tab-active");
       wrap.appendChild(btn);
     }
   }
@@ -753,13 +786,14 @@
     for (const [key] of TYPES) {
       const available = !!dataFor(treeKey(ui.nation, key));
       const btn = document.createElement("button");
-      btn.className = "type";
+      btn.className = "type btn btn-sm w-full justify-start";
       btn.type = "button";
       btn.dataset.type = key;
       btn.textContent = typeLabel(key);
       btn.disabled = !available;
       btn.setAttribute("aria-pressed", key === ui.type ? "true" : "false");
-      if (key === ui.type) btn.classList.add("active");
+      if (key === ui.type) btn.classList.add("btn-primary");
+      else btn.classList.add("btn-outline");
       wrap.appendChild(btn);
     }
   }
@@ -981,14 +1015,45 @@
       for (const n of extras) {
         const opt = document.createElement("option");
         opt.value = n.id;
-        opt.textContent = `${n.name} · ${kindLabel(n.kind)} · ${t("node.rank", {
-          rank: roman(n.rank),
-        })} · BR ${n.br} · ${priceText(n)}${selected.has(n.id) ? ` · ${t("legend.planTarget")}` : ""}`;
+        opt.textContent = `${n.name} · ${kindLabel(n.kind)} · ${rankText(n)} · BR ${n.br} · ${priceText(
+          n
+        )}${selected.has(n.id) ? ` · ${t("legend.planTarget")}` : ""}`;
         extraGroup.appendChild(opt);
       }
       sel.appendChild(extraGroup);
     }
     sel.value = "";
+  }
+
+  /* Start rank: rank I plus every rank that can still open a later one. The
+   * option and the summary note are built for the active tree. */
+  function buildStartSelect() {
+    const sel = $("#startRank");
+    const core = activeCore();
+    if (!sel || !core) return;
+    const current = activeStartRank();
+    sel.innerHTML = "";
+    for (let rank = 1; rank <= core.maxRank; rank++) {
+      const opt = document.createElement("option");
+      opt.value = String(rank);
+      opt.textContent =
+        rank === 1 ? t("tree.start.rank1") : t("tree.start.rankN", { rank: roman(rank) });
+      sel.appendChild(opt);
+    }
+    sel.value = String(current);
+    sel.title = current > 1 ? t("tree.startNote", { rank: roman(current) }) : t("tree.start.aria");
+  }
+
+  function setStartRank(rank) {
+    const key = activeKey();
+    ensureTarget(key);
+    const next = normalizeStartRank(rank);
+    if (!ui.targets[key] || ui.targets[key].r === next) return;
+    ui.targets[key].r = next;
+    ui.startRank = next;
+    saveState();
+    buildStartSelect();
+    renderAll();
   }
 
   function filterLabel(key) {
@@ -1015,11 +1080,12 @@
     for (const key of FILTERS) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "filter-btn";
+      btn.className = "filter-btn btn btn-xs";
       btn.dataset.filter = key;
       btn.textContent = filterLabel(key);
       btn.setAttribute("aria-pressed", key === ui.filter ? "true" : "false");
-      if (key === ui.filter) btn.classList.add("active");
+      if (key === ui.filter) btn.classList.add("btn-primary");
+      else btn.classList.add("btn-outline");
       wrap.appendChild(btn);
     }
   }
@@ -1046,7 +1112,7 @@
     const role = plan ? plan.role : "";
     const isExtra = !!n._extra;
     const offClass = offPlan ? (offPlan.gateUseful ? "plan-offplan-gate" : "plan-offplan") : "";
-    const cls = ["node", STATUS_CLASS[lvl]];
+    const cls = ["node", "card", STATUS_CLASS[lvl]];
     if (isExtra) cls.push("extra", `kind-${n.kind}`);
     else if (n._kind === "optional") cls.push("optional");
     if (isTarget) cls.push("target");
@@ -1078,7 +1144,7 @@
       : "";
     const title = t("node.aria", {
       name: n.name,
-      rank: roman(n.rank),
+      rank: rankText(n),
       br: n.br,
       kind: kindText,
       status: statusText(lvl),
@@ -1107,8 +1173,16 @@
             : role === "gate"
               ? t(I18N.getLang() === "en" ? "node.badgeGate" : "node.badgeGateLong")
               : "";
+    const badgeTone =
+      role === "path"
+        ? "badge-info"
+        : role === "gate"
+          ? "badge-warning"
+          : "badge-primary";
     const badge = role
-      ? `<span class="plan-badge ${role}${plan.done ? " done" : ""}" title="${
+      ? `<span class="plan-badge badge badge-sm ${badgeTone}${plan.done ? " badge-outline" : ""} ${role}${
+          plan.done ? " done" : ""
+        }" title="${
           plan.done
             ? t("node.badgeDoneTitle")
             : role === "gate"
@@ -1118,7 +1192,9 @@
                 : t("node.badgePathTitle")
         }">${roleLabel}${plan.done ? " ✓" : ""}</span>`
       : offPlan
-        ? `<span class="plan-badge ${offPlan.gateUseful ? "gate-owned" : "offplan"}" title="${
+        ? `<span class="plan-badge badge badge-sm ${
+            offPlan.gateUseful ? "badge-warning badge-outline gate-owned" : "badge-ghost badge-outline offplan"
+          }" title="${
             offPlan.gateUseful
               ? t("node.badgeGateOwnedTitle", { rank: roman(offPlan.rank) })
               : offPlan.state === 1
@@ -1163,23 +1239,25 @@
       <article class="${cls.join(" ")}" data-id="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(title)}">
         <div class="node-head">
           <span class="node-name">${esc(n.name)}</span>
-          ${reserve ? `<span class="reserve-tag">${t("node.reserveTag")}</span>` : ""}
+          ${reserve ? `<span class="badge badge-xs badge-outline badge-info reserve-tag">${t("node.reserveTag")}</span>` : ""}
           ${
             isExtra
-              ? `<span class="kind-tag ${esc(n.kind)}">${esc(kindLabel(n.kind))}</span>`
+              ? `<span class="kind-tag badge badge-xs ${
+                  n.kind === "premium" ? "badge-warning" : n.kind === "event" ? "badge-secondary" : "badge-info"
+                } ${esc(n.kind)}">${esc(kindLabel(n.kind))}</span>`
               : ""
           }
-          ${!isExtra && n._kind === "optional" ? `<span class="opt-tag">${t("node.optionalTag")}</span>` : ""}
-          ${isTarget && !role ? `<span class="target-flag">${t("legend.planTarget")}</span>` : ""}
+          ${!isExtra && n._kind === "optional" ? `<span class="opt-tag badge badge-xs badge-ghost">${t("node.optionalTag")}</span>` : ""}
+          ${isTarget && !role ? `<span class="target-flag badge badge-xs badge-primary">${t("legend.planTarget")}</span>` : ""}
           ${badge}
         </div>
-        <div class="node-meta">${t("node.rank", { rank: roman(n.rank) })} · BR ${esc(n.br)}${
+        <div class="node-meta">${esc(rankText(n))} · BR ${esc(n.br)}${
           isExtra && price ? ` · ${esc(price)}` : ""
         }</div>
         <div class="node-foot"><span class="node-status">${statusText(lvl)}</span><span class="node-cost">${cost}</span></div>
         ${planLine}
       </article>
-      <button class="pinbtn${isTarget ? " active" : ""}" type="button" data-pin="${esc(n.id)}" title="${
+      <button class="pinbtn btn btn-ghost btn-xs btn-square${isTarget ? " active" : ""}" type="button" data-pin="${esc(n.id)}" title="${
         isTarget ? t("node.pinRemove") : t("node.pinAdd")
       }" aria-label="${esc(
         isTarget ? t("node.pinRemoveAria", { name: n.name }) : t("node.pinAddAria", { name: n.name })
@@ -1189,7 +1267,29 @@
 
   function extraVisible(node) {
     if (ui.filter === "all") return true;
+    /* "researchable" hides the extras column content but keeps the column. */
+    if (ui.filter === "researchable") return false;
     return node.kind === ui.filter;
+  }
+
+  /* Gate slot of one rank for the extras column: owned extras that count for
+   * that rank's gate, capped at what the gate needs. */
+  function rankExtraCover(core, rank) {
+    const now = core.stats(treeStatus(core));
+    const gate = rank <= core.gateRanks ? core.rankRequirements[rank - 1] || 0 : 0;
+    const owned = now.extrasByRank[rank - 1] || 0;
+    return { required: gate, owned, counted: now.extraGateByRank[rank - 1] || 0 };
+  }
+
+  function extrasColumnNote(core, rank, list, cover) {
+    if (!rank) return t("extras.noRankNote");
+    if (!cover.required) return t("extras.noGateNote");
+    if (!cover.owned) return t("extras.gateHint", { required: fmt(cover.required) });
+    return t("extras.gateCount", { owned: fmt(cover.owned), required: fmt(cover.required) });
+  }
+
+  function extrasColumnCards(list, core, planInfo) {
+    return list.map((n) => cardHTML(n, core, planInfo)).join("");
   }
 
   function renderTree(res, planInfo) {
@@ -1199,30 +1299,16 @@
     const focusId = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.id;
     const lines = [...new Set(core.segments.map((s) => s.line))].sort((a, b) => a - b);
     const cellMap = new Map();
-    const extraCellMap = new Map();
     for (const n of core.nodes) {
       if (n._extra) continue;
       const key = `${n._line}:${n.rank}`;
       if (!cellMap.has(key)) cellMap.set(key, []);
       cellMap.get(key).push(n);
     }
-    /* Premium/event/squadron vehicles with a shop line and rank position are
-     * shown inside their rank row, below the researchable chain of that line. */
-    for (const n of core.extras) {
-      if (!extraVisible(n)) continue;
-      if (n._line == null || !lines.includes(n._line)) continue;
-      const key = `${n._line}:${n.rank}`;
-      if (!extraCellMap.has(key)) extraCellMap.set(key, []);
-      extraCellMap.get(key).push(n);
-    }
     for (const list of cellMap.values()) {
       list.sort((a, b) => nodeOrder(a) - nodeOrder(b));
     }
-    const collator = new Intl.Collator(I18N.indexLocale());
-    for (const list of extraCellMap.values()) {
-      list.sort((a, b) => a._rankPos - b._rankPos || collator.compare(a.name, b.name));
-    }
-    grid.style.gridTemplateColumns = `58px repeat(${lines.length}, minmax(210px, 1fr))`;
+    grid.style.gridTemplateColumns = `58px repeat(${lines.length}, minmax(200px, 1fr))`;
 
     const parts = [`<div class="tree-corner">${t("tree.rankCorner")}</div>`];
     for (const line of lines) {
@@ -1241,14 +1327,10 @@
       );
       for (const line of lines) {
         const list = cellMap.get(`${line}:${rank}`) || [];
-        const extras = extraCellMap.get(`${line}:${rank}`) || [];
-        const html = [
-          ...list.map((n) => cardHTML(n, core, planInfo)),
-          ...extras.map((n) => cardHTML(n, core, planInfo)),
-        ].join("");
         parts.push(
-          `<div class="tree-cell${extras.length ? " has-extras" : ""}" data-line="${line}" data-rank="${rank}">${
-            html || '<span class="cell-empty" aria-hidden="true">·</span>'
+          `<div class="tree-cell" data-line="${line}" data-rank="${rank}">${
+            list.map((n) => cardHTML(n, core, planInfo)).join("") ||
+            '<span class="cell-empty" aria-hidden="true">·</span>'
           }</div>`
         );
       }
@@ -1259,30 +1341,66 @@
       const el = [...grid.querySelectorAll(".node")].find((node) => node.dataset.id === focusId);
       if (el) el.focus({ preventScroll: true });
     }
+    renderExtrasColumn(core, planInfo);
     renderExtrasPanel(core, planInfo);
   }
 
-  function extraChip(node) {
-    const lvl = ui.status[node.id] || 0;
-    const price = priceText(node);
-    return `<span class="extra-chip ${esc(node.kind)} ${STATUS_CLASS[lvl]}" data-id="${esc(node.id)}" title="${esc(
-      t("extras.chipTitle", {
-        name: node.name,
-        rank: roman(node.rank),
-        kind: kindLabel(node.kind),
-        price,
-      })
-    )}"><b>${esc(node.name)}</b><small>${esc(price)}</small></span>`;
+  /* Right-hand extras list: one fixed, self-contained block per rank beside the
+   * tree. Every block carries its own header ("VII · 6 needed"), so a card can
+   * never leave its tier and a block never depends on its neighbours' height. */
+  function renderExtrasColumn(core, planInfo) {
+    const host = $("#extrasColumn");
+    if (!host) return;
+    const column = core.extrasByRankColumn();
+    const visibleByRank = new Map();
+    for (const entry of column.ranks) {
+      visibleByRank.set(entry.rank, entry.extras.filter(extraVisible));
+    }
+    const withoutRank = column.withoutRank.filter(extraVisible);
+    const shown = [...visibleByRank.values()].reduce((sum, list) => sum + list.length, 0) + withoutRank.length;
+    const blocks = [];
+    for (let rank = 1; rank <= core.maxRank; rank++) {
+      const extras = visibleByRank.get(rank) || [];
+      const cover = rankExtraCover(core, rank);
+      const req = rank <= core.gateRanks ? core.rankRequirements[rank - 1] || 0 : 0;
+      const coverClass = cover.required && cover.owned ? (cover.owned >= cover.required ? " full" : " partial") : "";
+      blocks.push(
+        `<section class="extra-rank-block${extras.length ? " has-extras" : ""}" id="extras-rank-${rank}" data-rank="${rank}" data-extra-block="${rank}" aria-label="${esc(
+          t("extras.blockAria", { rank: roman(rank), n: fmt(extras.length) })
+        )}">
+          <header class="extra-rank-head"><b>${roman(rank)}</b><small>${
+            req ? t("tree.rankNeeded", { n: fmt(req) }) : t("tree.rankNoGate")
+          }${extras.length ? t("extras.blockCount", { n: fmt(extras.length) }) : ""}</small></header>
+          <div class="extra-rank-body">${extrasColumnCards(extras, core, planInfo)}</div>
+          <div class="extra-cell-note${coverClass}">${esc(extrasColumnNote(core, rank, extras, cover))}</div>
+        </section>`
+      );
+    }
+    /* Extras the datamine cannot place never enter a rank block. */
+    blocks.push(
+      `<section class="extra-rank-block extra-rank-none" id="extras-rank-none" data-extra-block="none" aria-label="${esc(
+        t("extras.noRankRow")
+      )}"${withoutRank.length ? "" : " hidden"}>
+        <header class="extra-rank-head"><b>${t("extras.noRankRow")}</b><small>${t("extras.noRankRowNote")}</small></header>
+        <div class="extra-rank-body">${extrasColumnCards(withoutRank, core, planInfo)}</div>
+        <div class="extra-cell-note">${esc(t("extras.noRankNote"))}</div>
+      </section>`
+    );
+    host.innerHTML = `<div class="extra-rank-head main"><span class="kind-dot-strip" aria-hidden="true"><i class="kind-premium"></i><i class="kind-event"></i><i class="kind-squadron"></i></span><b>${t(
+      "extras.columnTitle"
+    )}</b><small>${t("extras.columnMeta", { shown: fmt(shown), total: fmt(core.extras.length) })}</small></div>${blocks.join("")}`;
+    host.hidden = false;
   }
 
+  /* Extras table for the note below the tree; content is rendered inside the
+   * tree board so the right-hand column stays the only place for the cards. */
   function renderExtrasPanel(core, planInfo) {
     const panel = $("#extrasPanel");
     if (!panel) return;
     const collator = new Intl.Collator(I18N.indexLocale());
     const visible = core.extras
-      .filter((n) => extraVisible(n))
-      .filter((n) => n._line == null || !core.segments.some((s) => s.line === n._line))
-      .sort((a, b) => a.rank - b.rank || a._rankPos - b._rankPos || collator.compare(a.name, b.name));
+      .filter(extraVisible)
+      .sort((a, b) => (a.rank || 0) - (b.rank || 0) || a._rankPos - b._rankPos || collator.compare(a.name, b.name));
     const counts = window.WTTreeCore.extraCounts(activeData());
     const meta = $("#extrasMeta");
     if (meta) {
@@ -1293,28 +1411,60 @@
       });
     }
     if (!visible.length) {
-      panel.hidden = ui.filter === "researchable";
+      panel.hidden = true;
       panel.innerHTML = "";
       return;
     }
-    const groups = ["premium", "event", "squadron"]
-      .map((kind) => {
-        const list = visible.filter((n) => n.kind === kind);
-        if (!list.length) return "";
-        return `<div class="extra-group"><span class="extra-group-title">${t("extras.group", {
-          kind: esc(kindLabel(kind)),
-          count: fmt(list.length),
-        })}</span><div class="extra-chips">${list.map((n) => extraChip(n)).join("")}</div></div>`;
+    const byRank = new Map();
+    for (const n of visible) {
+      const key = n.rank == null ? "none" : String(n.rank);
+      if (!byRank.has(key)) byRank.set(key, []);
+      byRank.get(key).push(n);
+    }
+    const rankKeys = [...byRank.keys()].sort((a, b) => {
+      if (a === "none") return 1;
+      if (b === "none") return -1;
+      return Number(a) - Number(b);
+    });
+    const rows = rankKeys
+      .map((key) => {
+        const list = byRank.get(key);
+        const label = key === "none" ? esc(t("extras.noRankRow")) : roman(Number(key));
+        return `<tr><th scope="row"${key === "none" ? ` class="no-rank"` : ""}>${label}${
+          key === "none" ? `<small>${esc(t("extras.noRankRowNote"))}</small>` : ""
+        }</th>${list
+          .map(
+            (n) =>
+              `<td class="${STATUS_CLASS[ui.status[n.id] || 0]}"><b>${esc(n.name)}</b><small>${esc(
+                kindLabel(n.kind)
+              )} · ${esc(priceText(n))}</small></td>`
+          )
+          .join("")}</tr>`;
       })
       .join("");
+    const withoutRankCount = byRank.get("none")?.length || 0;
     panel.hidden = false;
-    panel.innerHTML = `<div class="extras-head">${t("extras.panelHead")}</div>${groups}`;
+    panel.innerHTML = `<div class="section-head"><h2>${t("extras.tableTitle")}</h2><span class="muted">${t("extras.tableIntro", {
+      count: fmt(visible.length),
+      total: fmt(core.extras.length),
+    })}</span></div>
+      <div class="extras-notes">
+        <p class="muted">${t("extras.tableLegend")}</p>
+        ${
+          withoutRankCount
+            ? `<p class="muted extras-no-rank">${t("extras.noRankSummary", { count: fmt(withoutRankCount) })}</p>`
+            : ""
+        }
+      </div>
+      <div class="extras-table-wrap"><table class="table table-xs extras-table"><tbody>${rows}</tbody></table></div>`;
   }
 
   function updateObjectiveButtons() {
     document.querySelectorAll("[data-obj]").forEach((btn) => {
       const active = btn.dataset.obj === activeObjective();
       btn.classList.toggle("active", active);
+      btn.classList.toggle("btn-active", active);
+      btn.classList.toggle("btn-primary", active);
       btn.setAttribute("aria-pressed", active ? "true" : "false");
     });
   }
@@ -1476,7 +1626,8 @@
     $("#sumRp").textContent = fmt(res.total.rp);
     $("#sumRpNote").textContent =
       (res.objective === "sl" ? t("summary.slOptimized") : t("summary.minRp")) +
-      (targets.length > 1 ? t("summary.combined") : "");
+      (targets.length > 1 ? t("summary.combined") : "") +
+      (res.startRank > 1 ? t("summary.startRank", { rank: roman(res.startRank) }) : "");
     $("#sumSl").textContent = fmt(sl);
     const slNote = ui.crew
       ? t("summary.crewIncluded", { crew: fmt(res.total.train) })
@@ -1485,8 +1636,19 @@
       res.total.ge > 0 ? `${slNote}${t("summary.geSuffix", { ge: fmt(res.total.ge) })}` : slNote;
     $("#sumCount").textContent = fmt(res.plan.length);
     const parts = [];
+    const saved = savedAgainstBaseline(core, res, activeObjective());
     if (pathCount) parts.push(t("summary.partPath", { n: fmt(pathCount), raw: pathCount }));
-    if (gateCount) parts.push(t("summary.partGates", { n: fmt(gateCount), raw: gateCount }));
+    if (gateCount) {
+      const covered = gatesCoveredByExtras(core, res.gates).reduce((sum, entry) => sum + entry.count, 0);
+      parts.push(
+        t("summary.partGates", {
+          n: fmt(gateCount),
+          raw: gateCount,
+          extra: covered ? t("summary.extraSuffix", { n: fmt(covered) }) : "",
+          saved: saved && saved.rp ? t("summary.savedSuffix", { rp: fmt(saved.rp) }) : "",
+        })
+      );
+    }
     if (directCount) parts.push(t("summary.partDirect", { n: fmt(directCount), raw: directCount }));
     $("#sumCountNote").textContent = `${parts.join(" · ") || t("summary.noVehicle")}${
       ownedTargets
@@ -1763,7 +1925,9 @@
         if (!target) return "";
         const lvl = ui.status[id] || 0;
         const kindChip = target._extra
-          ? `<span class="chip-kind ${esc(target.kind)}">${esc(kindLabel(target.kind))}</span>`
+          ? `<span class="chip-kind badge badge-xs ${
+              target.kind === "premium" ? "badge-warning" : target.kind === "event" ? "badge-secondary" : "badge-info"
+            } ${esc(target.kind)}">${esc(kindLabel(target.kind))}</span>`
           : "";
         const price = target._extra ? priceText(target) : "";
         return `<span class="target-chip${target._extra ? " is-extra" : ""}" title="${esc(
@@ -1776,7 +1940,9 @@
           })
         )}">
           ${kindChip}<span class="chip-name">${esc(target.name)}</span>
-          <span class="chip-state ${STATUS_CLASS[lvl]}">${statusText(lvl)}</span>
+          <span class="chip-state badge badge-xs ${
+            lvl === 2 ? "badge-success" : lvl === 1 ? "badge-info" : "badge-ghost"
+          } ${STATUS_CLASS[lvl]}">${statusText(lvl)}</span>
           <button class="chip-remove" type="button" data-remove-target="${esc(id)}" aria-label="${esc(
             t("targets.removeAria", { name: target.name })
           )}" title="${t("targets.remove")}">×</button>
@@ -1854,11 +2020,14 @@
     return req.map((required, i) => ({
       rank: i + 1,
       required,
-      current: now.bought[i],
+      current: now.gateCountByRank[i],
+      bought: now.bought[i],
+      extra: now.extraGateByRank[i],
       owned: now.ownedByRank[i],
       added: 0,
-      after: now.bought[i],
-      met: required === 0 || now.bought[i] >= required,
+      after: now.gateCountByRank[i],
+      needBuy: Math.max(0, required - now.gateCountByRank[i]),
+      met: required === 0 || now.gateCountByRank[i] >= required,
     }));
   }
 
@@ -1874,49 +2043,65 @@
     const targetOwned = !!(res && res.alreadyOwned) && targets.length > 0;
     const extrasOnly = targets.length > 0 && targets.every((target) => target._extra);
     const parts = gates.map((g) => {
+      /* g.current counts bought researchable + owned extras (capped at the
+       * requirement); g.bought is the researchable-only part. The tile shows
+       * "Besitz x/y" including extras and the reduction. */
+      const bought = Number.isFinite(g.bought) ? g.bought : g.current;
+      const extra = Number.isFinite(g.extra) ? g.extra : 0;
+      const extraOwnedAtRank = now.extrasByRank[g.rank - 1] || 0;
       const needed = g.required > 0 && !targetOwned && !extrasOnly;
       const met = !needed || g.after >= g.required;
-      const owned = now.ownedByRank[g.rank - 1] || 0;
-      const ownedMet = needed && g.required > 0 && owned + Math.max(0, g.added) >= g.required;
+      const boughtOnlyMet = needed && g.required > 0 && bought + Math.max(0, g.added) >= g.required;
       const cls = ["gate"];
       if (!needed) cls.push("not-needed");
       else if (met) cls.push("met");
-      else if (ownedMet) cls.push("owned");
+      else if (boughtOnlyMet) cls.push("owned");
       else cls.push("pending");
-      const extraOwnedAtRank = now.extrasByRank[g.rank - 1] || 0;
+      if (extra > 0 && needed) cls.push("has-extra");
       const count = g.required > 0 ? `${g.current}/${g.required}` : `${g.current}/${t("misc.dash")}`;
+      const extraText = extra
+        ? t("gates.extraPart", {
+            extra: fmt(extra),
+            n: fmt(extra),
+            kind: t(extra === 1 ? "gates.extraOne" : "gates.extraMany", { n: fmt(extra) }),
+          })
+        : "";
+      const needBuy = Number.isFinite(g.needBuy) ? g.needBuy : Math.max(0, g.required - g.after);
+      const addedText = extra
+        ? t("gates.planAdded", { n: fmt(g.added), extra: t("gates.planAddedReduced", { extra: fmt(extra) }) })
+        : t("gates.planAdded", { n: fmt(g.added), extra: "" });
       const plan = targetOwned || extrasOnly
         ? t("misc.dash")
         : !targets.length
           ? t("gates.noTargets")
           : needed
             ? g.added > 0
-              ? t("gates.planAdded", { n: fmt(g.added) })
+              ? addedText
               : g.current >= g.required
                 ? t("gates.met")
-                : ownedMet
-                  ? t("gates.ownedCovers")
-                  : t("gates.missing")
+                : t("gates.missing", { n: fmt(needBuy) })
             : t("gates.notNeeded");
       const title = t("gates.titleAttr", {
         rank: roman(g.rank),
         current: fmt(g.current),
+        required: g.required ? fmt(g.required) : t("misc.dash"),
+        bought: fmt(bought),
         owned: extraOwnedAtRank
-          ? t("gates.titleOwned", { owned: fmt(owned), extras: fmt(extraOwnedAtRank) })
+          ? t("gates.titleOwned", { owned: fmt(g.current), extras: fmt(extraOwnedAtRank) })
           : "",
         added: fmt(g.added),
       });
-      const ownedNote =
-        extraOwnedAtRank > 0
-          ? `<span class="gate-owned">${t("gates.ownedNote", {
-              owned: fmt(owned),
-              required: g.required ? fmt(g.required) : t("misc.dash"),
-            })}</span>`
-          : "";
-      return `<div class="${cls.join(" ")}" data-rank="${g.rank}" title="${esc(title)}" role="group" aria-label="${esc(
-        t("gates.ariaOne", { rank: roman(g.rank), count, plan })
+      const ownedNote = extraOwnedAtRank
+        ? `<span class="gate-owned">${t("gates.ownedNote", {
+            owned: fmt(g.current),
+            required: g.required ? fmt(g.required) : t("misc.dash"),
+            extra: extra ? t("gates.ownedNoteReduced", { extra: fmt(extra), need: fmt(needBuy) }) : "",
+          })}</span>`
+        : "";
+      return `<div class="${cls.join(" ")} card bg-base-100" data-rank="${g.rank}" title="${esc(title)}" role="group" aria-label="${esc(
+        t("gates.ariaOne", { rank: roman(g.rank), count, plan, extra: extraText })
       )}">
-        <span class="gate-rank">${roman(g.rank)}</span>
+        <span class="gate-rank badge badge-sm badge-outline badge-primary">${roman(g.rank)}</span>
         <span class="gate-count">${count}</span>
         <span class="gate-plan">${plan}</span>
         ${ownedNote}
@@ -1939,25 +2124,28 @@
               met: fmt(met),
               needed: fmt(needed),
               rank: roman(maxOpenRank),
+              extra: gates.reduce((sum, g) => sum + (Number.isFinite(g.extra) ? g.extra : 0), 0)
+                ? t("gates.infoExtra", { extra: fmt(gates.reduce((sum, g) => sum + g.extra, 0)) })
+                : "",
             });
   }
 
   function planRow(e, core) {
     const tags = [];
-    if (e.extra) tags.push(`<span class="tag2 kind">${esc(kindLabel(e.kind))}</span>`);
-    if (e.isTarget) tags.push(`<span class="tag2 target">${t("plan.tagTarget")}</span>`);
-    if (e.onPath && !e.isTarget && !e.extra) tags.push(`<span class="tag2 path">${t("plan.tagPath")}</span>`);
-    if (e.isGate) tags.push(`<span class="tag2 gate">${t("plan.tagGate")}</span>`);
-    if (e.extra) tags.push(`<span class="tag2 direct">${t("plan.tagDirect")}</span>`);
-    if (e.was === 1) tags.push(`<span class="tag2 researched">${t("plan.tagResearched")}</span>`);
+    if (e.extra) tags.push(`<span class="tag2 kind badge badge-sm badge-outline">${esc(kindLabel(e.kind))}</span>`);
+    if (e.isTarget) tags.push(`<span class="tag2 target badge badge-sm badge-primary">${t("plan.tagTarget")}</span>`);
+    if (e.onPath && !e.isTarget && !e.extra) tags.push(`<span class="tag2 path badge badge-sm badge-info">${t("plan.tagPath")}</span>`);
+    if (e.isGate) tags.push(`<span class="tag2 gate badge badge-sm badge-warning">${t("plan.tagGate")}</span>`);
+    if (e.extra) tags.push(`<span class="tag2 direct badge badge-sm badge-outline badge-primary">${t("plan.tagDirect")}</span>`);
+    if (e.was === 1) tags.push(`<span class="tag2 researched badge badge-sm badge-info badge-outline">${t("plan.tagResearched")}</span>`);
     if (!e.extra && e.node._kind === "optional")
-      tags.push(`<span class="tag2 opt">${t("plan.tagOptional")}</span>`);
+      tags.push(`<span class="tag2 opt badge badge-sm badge-ghost">${t("plan.tagOptional")}</span>`);
     const rp = e.extra ? "0 <small>RP</small>" : `${fmt(e.rp)} <small>RP</small>`;
     const sl = `${fmt(e.sl)} <small>SL</small>`;
     const price = e.extra ? `<span class="plan-price">${esc(priceText(e.node))}</span>` : "";
     const crew = ui.crew && !e.extra ? `<span class="plan-crew">${t("plan.crew", { n: fmt(e.train) })}</span>` : "";
     return `<div class="plan-row${e.extra ? " is-extra" : ""}">
-      <div class="plan-name"><b>${esc(e.node.name)}</b><span>${t("node.rank", { rank: roman(e.rank) })} · BR ${esc(e.node.br)}${
+      <div class="plan-name"><b>${esc(e.node.name)}</b><span>${esc(rankText(e.node))} · BR ${esc(e.node.br)}${
         !e.extra && e.node._kind === "optional" ? t("plan.subOptional") : ""
       }</span></div>
       <div class="plan-costs">${rp} · ${sl}${price}${crew}</div>
@@ -2011,6 +2199,7 @@
     });
 
     const lines = [...new Set(core.segments.map((s) => s.line))].sort((a, b) => a - b);
+    const extraCovers = gatesCoveredByExtras(core, res.gates);
     const groups = [];
     for (const line of lines) {
       const entries = regular.filter((e) => e.line === line);
@@ -2026,14 +2215,17 @@
         .sort((a, b) => a - b)
         .map((rank) => {
           const list = byRank.get(rank);
+          const cover = extraCovers.find((entry) => entry.rank === rank);
           return `<div class="plan-rank"><div class="plan-rank-label">${t("plan.rankLabel", {
             rank: roman(rank),
             n: fmt(list.length),
-          })}</div>${list.map((e) => planRow(e, core)).join("")}</div>`;
+          })}${cover ? t("plan.rankExtraNote", { n: fmt(cover.count) }) : ""}</div>${list
+            .map((e) => planRow(e, core))
+            .join("")}</div>`;
         })
         .join("");
       const name = lineName(line);
-      groups.push(`<div class="plan-line">
+      groups.push(`<div class="plan-line card bg-base-100">
         <div class="plan-line-head"><span>${t("plan.lineHead", {
           n: fmt(line + 1),
           name: name ? ` · ${esc(name)}` : "",
@@ -2055,7 +2247,7 @@
         0
       );
       const unknown = extras.filter((e) => e.priceType !== "ge" && e.priceType !== "sl").length;
-      groups.push(`<div class="plan-line plan-line-extras">
+      groups.push(`<div class="plan-line plan-line-extras card bg-base-100">
         <div class="plan-line-head"><span>${t("plan.extrasHead")}</span><span>${t("plan.extrasSum", {
           count: fmt(extras.length),
           ge: ge ? t("plan.ge", { ge: fmt(ge) }) : "",
@@ -2065,12 +2257,12 @@
         <div class="plan-rank">${extras.map((e) => planRow(e, core)).join("")}</div>
       </div>`);
     }
-    const offPlanGate = offPlan
-      .filter((entry) => entry.gateUseful)
-      .sort((a, b) => a.rank - b.rank || String(a.id).localeCompare(String(b.id)));
+    const byRankId = (a, b) => (a.rank || 0) - (b.rank || 0) || String(a.id).localeCompare(String(b.id));
+    const offPlanGate = offPlan.filter((entry) => entry.gateUseful).sort(byRankId);
+    const offPlanExtras = offPlan.filter((entry) => entry.extra && !entry.gateUseful).sort(byRankId);
     const offPlanOther = offPlan
-      .filter((entry) => !entry.gateUseful)
-      .sort((a, b) => a.rank - b.rank || String(a.id).localeCompare(String(b.id)));
+      .filter((entry) => !entry.gateUseful && !entry.extra)
+      .sort(byRankId);
     const names = (list) =>
       list
         .slice(0, 8)
@@ -2078,15 +2270,101 @@
         .join(", ") + (list.length > 8 ? t("plan.moreNames", { n: fmt(list.length - 8) }) : "");
     const notes = [];
     if (offPlanGate.length) {
-      notes.push(t("plan.offPlanGateNote", { names: names(offPlanGate) }));
+      const extraGates = offPlanGate.filter((entry) => entry.extra);
+      const researchGates = offPlanGate.filter((entry) => !entry.extra);
+      if (extraGates.length) {
+        /* Rank VII: 3 extras count — the plan needs them for the gate. */
+        const cover = gatesCoveredByExtras(core, res.gates);
+        const ranks = [...new Set(extraGates.map((entry) => entry.rank))].sort((a, b) => a - b);
+        notes.push(
+          t("plan.offPlanExtraGateNote", {
+            names: names(extraGates),
+            ranks: ranks
+              .map((rank) => {
+                const counted = cover.find((entry) => entry.rank === rank);
+                return t("plan.gateExtraItem", { rank: roman(rank), n: fmt(counted ? counted.count : 0) });
+              })
+              .join(", "),
+          })
+        );
+      }
+      if (researchGates.length) {
+        notes.push(t("plan.offPlanGateNote", { names: names(researchGates) }));
+      }
+    }
+    if (offPlanExtras.length) {
+      notes.push(t("plan.offPlanExtraNote", { names: names(offPlanExtras) }));
     }
     if (offPlanOther.length) {
       notes.push(t("plan.offPlanOtherNote", { names: names(offPlanOther) }));
+    }
+    /* Which extras already cover a gate, so the shorter plan is explained.
+     * The per-rank labels in the plan show the same number, so only the
+     * extras at a rank the remaining plan no longer touches are listed. */
+    const plannedRanks = new Set(regular.map((entry) => entry.rank));
+    const gateExtras = gatesCoveredByExtras(core, res.gates).filter(
+      (entry) => !plannedRanks.has(entry.rank)
+    );
+    if (gateExtras.length) {
+      notes.push(
+        t("plan.gateExtraNote", {
+          list: gateExtras
+            .map((entry) => t("plan.gateExtraItem", { rank: roman(entry.rank), n: fmt(entry.count) }))
+            .join(", "),
+        })
+      );
     }
     const footer = notes.length
       ? `<p class="plan-offplan-note">${notes.join("<br>")}</p>`
       : "";
     planEl.innerHTML = (groups.join("") || `<p class="plan-empty">${t("plan.emptyNoRest")}</p>`) + footer;
+  }
+
+  /* Rest cost of the same targets without any owned extras, for the summary
+   * ("… RP saved"). Cached per tree/status/targets/objective key; one extra
+   * solve only when an extra is owned. */
+  const baselineCache = new Map();
+  function savedAgainstBaseline(core, res, objective) {
+    if (!res || res.error || res.alreadyOwned) return null;
+    const status = treeStatus(core);
+    const targetIds = activeTargetIds();
+    const baseStatus = {};
+    let extrasOwned = false;
+    for (const [id, level] of Object.entries(status)) {
+      if (core.isExtra(id)) extrasOwned = true;
+      else baseStatus[id] = level;
+    }
+    const researchOpen = targetIds.some((id) => !core.isExtra(id) && (status[id] || 0) < 2);
+    if (!extrasOwned || !researchOpen) return null;
+    const key = `${activeKey()}|${objective}|${targetIds.join(",")}|${JSON.stringify(baseStatus)}`;
+    if (baselineCache.has(key)) return baselineCache.get(key);
+    const base = core.solveMany(baseStatus, targetIds, objective, { startRank: activeStartRank() });
+    const out =
+      base && !base.error
+        ? {
+            rp: Math.max(0, base.total.rp - res.total.rp),
+            sl: Math.max(0, base.total.sl - res.total.sl),
+          }
+        : null;
+    if (baselineCache.size > 80) baselineCache.clear();
+    baselineCache.set(key, out);
+    return out;
+  }
+
+  /* Ranks where owned extras cover part of the gate. The number is the gate
+   * reduction (extras that count because the bought researchable vehicles do
+   * not already fill the gate). */
+  function gatesCoveredByExtras(core, gates) {
+    const now = core.stats(treeStatus(core));
+    const out = [];
+    for (let rank = 1; rank <= core.gateRanks; rank++) {
+      const gate = Array.isArray(gates) ? gates.find((g) => g.rank === rank) : null;
+      const counted = gate
+        ? Math.min(Math.max(0, gate.required - (Number.isFinite(gate.bought) ? gate.bought : gate.current)), Math.max(0, gate.extra))
+        : Math.min(now.extraGateByRank[rank - 1] || 0, core.rankRequirements[rank - 1] || 0);
+      if (counted > 0) out.push({ rank, count: counted });
+    }
+    return out;
   }
 
   function renderNotes() {
@@ -2128,7 +2406,7 @@
     if (!core) return;
     const targetIds = activeTargetIds();
     const status = treeStatus(core);
-    const res = core.solveMany(status, targetIds, activeObjective());
+    const res = core.solveMany(status, targetIds, activeObjective(), { startRank: activeStartRank() });
     const planInfo = window.WTTreeCore.planCardInfo(res, targetIds, status, core.byId);
     ui.lastResult = res;
     renderTree(res, planInfo);
@@ -2150,6 +2428,8 @@
     updateObjectiveButtons();
     const crew = $("#crew");
     if (crew) crew.checked = ui.crew;
+    const startSel = $("#startRank");
+    if (startSel) startSel.value = String(activeStartRank());
     const sel = $("#targetSelect");
     if (sel) sel.value = "";
     updateTreeChrome();
@@ -2192,10 +2472,12 @@
     if (search) search.value = "";
     ensureTarget(nextKey);
     ui.objective = activeObjective();
+    ui.startRank = activeStartRank();
     buildNationTabs();
     buildTypeButtons();
     buildFilterButtons();
     buildTargetSelect();
+    buildStartSelect();
     renderAll();
     toast(treeLoadedMessage(), "info");
     saveState();
@@ -2308,13 +2590,80 @@
     renderAll();
   }
 
+  /* Quick starts (the former grind calculator's presets) act on the active
+   * tree: targets, objective, start rank and crew. The tree switch happens
+   * first when the preset names one, so a preset always lands where it says. */
+  function applyPreset(name) {
+    if (!name) return;
+    if (name === "off") {
+      const key = activeKey();
+      ensureTarget(key);
+      const fallback = defaultTarget(activeData(), key);
+      if (ui.targets[key]) {
+        ui.targets[key] = { ids: fallback ? [fallback] : [], o: "rp", r: 1 };
+      }
+      ui.objective = "rp";
+      ui.startRank = 1;
+      ui.crew = false;
+      const crew = $("#crew");
+      if (crew) crew.checked = false;
+      saveState();
+      updateObjectiveButtons();
+      buildStartSelect();
+      renderAll();
+      toast(callMessage("toast.presetReset"), "info");
+      return;
+    }
+    if (name.startsWith("jas")) {
+      const want = "sweden:aviation";
+      const parts = splitKey(want);
+      if (dataFor(want) && activeKey() !== want) {
+        ui.nation = parts.nation;
+        ui.type = parts.type;
+        ui.search = "";
+        const search = $("#search");
+        if (search) search.value = "";
+        ensureTarget(want);
+      }
+      const key = activeKey();
+      ensureTarget(key);
+      const core = activeCore();
+      const targetId = core && core.byId.has("saab_jas39e") ? "saab_jas39e" : defaultTarget(activeData(), key);
+      if (ui.targets[key]) {
+        ui.targets[key].ids = targetId ? [targetId] : [];
+        ui.targets[key].o = name === "jas-sl" ? "sl" : "rp";
+      }
+      ui.objective = name === "jas-sl" ? "sl" : "rp";
+      const rank = name === "jas-rank2" ? 2 : 1;
+      if (ui.targets[key]) ui.targets[key].r = normalizeStartRank(rank);
+      ui.startRank = normalizeStartRank(rank);
+      buildNationTabs();
+      buildTypeButtons();
+      buildFilterButtons();
+      updateObjectiveButtons();
+      buildStartSelect();
+      saveState();
+      renderAll();
+      buildTargetSelect();
+      toast(
+        callMessage("toast.preset", {
+          name: targetId && core ? core.byId.get(targetId).name : t("misc.dash"),
+          start: roman(activeStartRank()),
+          objective: t(activeObjective() === "sl" ? "tree.objective.sl" : "tree.objective.rp"),
+        }),
+        "info"
+      );
+    }
+  }
+
   function resetActiveTree() {
     const core = activeCore();
     const key = activeKey();
     if (!core) return;
     for (const id of [...core.byId.keys()]) delete ui.status[id];
-    ui.targets[key] = { ids: [], o: "rp" };
+    ui.targets[key] = { ids: [], o: "rp", r: 1 };
     ui.objective = "rp";
+    ui.startRank = 1;
     ui.crew = false;
     ui.search = "";
     const search = $("#search");
@@ -2420,7 +2769,7 @@
             ${esc(profile.name)}<small>${esc(profile.id)}${isDefault ? t("profile.notDeletable") : ""}</small>
           </button>
           ${active ? `<span class="profile-active-tag">${t("profile.active")}</span>` : ""}
-          <button class="btn ghost profile-delete" type="button" data-profile-delete="${esc(
+          <button class="btn btn-ghost btn-xs profile-delete" type="button" data-profile-delete="${esc(
             profile.id
           )}" ${isDefault ? "disabled" : ""} title="${
             isDefault ? t("profile.defaultStays") : t("profile.deleteTitle")
@@ -2481,6 +2830,7 @@
       ui.status = {};
       ui.targets = {};
       ui.objective = "rp";
+      ui.startRank = 1;
       ui.crew = false;
       if (!dataFor(activeKey())) {
         const parts = splitKey(DEFAULT_TREE) || { nation: "sweden", type: "aviation" };
@@ -2489,11 +2839,13 @@
       }
       ensureTarget(activeKey());
       ui.objective = activeObjective();
+      ui.startRank = activeStartRank();
     }
     buildNationTabs();
     buildTypeButtons();
     buildFilterButtons();
     buildTargetSelect();
+    buildStartSelect();
     const crew = $("#crew");
     if (crew) crew.checked = ui.crew;
     ProgressStore.writeLocal(ui.profileId, payload());
@@ -2647,6 +2999,7 @@
       targets[key] = {
         targetIds: normalizeTargetIds(value.ids, key),
         objective: value.objective === "sl" ? "sl" : "rp",
+        startRank: normalizeStartRank(value.startRank),
       };
     }
     return { owned, researched, targets };
@@ -2820,6 +3173,7 @@
       targets[key] = {
         ids: normalizeTargetIds(value.ids, key),
         o: value.objective === "sl" ? "sl" : "rp",
+        r: normalizeStartRank(value.startRank),
       };
     }
     const importedTargetTotal = Object.values(targets).reduce(
@@ -2835,14 +3189,14 @@
     for (const id of researched) if (!status[id]) status[id] = 1;
     const trees = {};
     for (const [key, value] of Object.entries(targets)) {
-      trees[key] = { ids: value.ids, t: value.ids[0] || "", o: value.o };
+      trees[key] = { ids: value.ids, t: value.ids[0] || "", o: value.o, r: value.r };
     }
     let tree = DEFAULT_TREE;
     if (!trees[DEFAULT_TREE]) {
       const first = Object.keys(trees)[0];
       if (first) tree = first;
     }
-    const active = trees[tree] || { ids: [], t: "", o: "rp" };
+    const active = trees[tree] || { ids: [], t: "", o: "rp", r: 1 };
     const crewValue = source.crew != null ? source.crew : raw.crew;
     const avgRp = source.avgRp != null ? source.avgRp : raw.avgRp;
     const avgSl = source.avgSl != null ? source.avgSl : raw.avgSl;
@@ -2934,7 +3288,7 @@
       const text = await file.text();
       let data;
       try {
-        data = JSON.parse(text);
+        data = JSON.parse(text.replace(/^\uFEFF/, ""));
       } catch (err) {
         throw i18nError("imp.badJson");
       }
@@ -3045,27 +3399,52 @@
       });
     }
 
+    /* The extras live in their own right-hand column; they behave exactly
+       like the cards in the tree (click cycles, right-click/pin toggles the
+       target). The variable name differs from `$` (the query helper), so
+       nothing shadows it. */
+    const extrasColumnEl = $("#extrasColumn");
+    if (extrasColumnEl) {
+      extrasColumnEl.addEventListener("click", (e) => {
+        const pin = e.target.closest("[data-pin]");
+        if (pin) {
+          e.preventDefault();
+          e.stopPropagation();
+          toggleTarget(pin.dataset.pin);
+          return;
+        }
+        const card = e.target.closest(".node");
+        if (card) cycleNode(card.dataset.id);
+      });
+
+      extrasColumnEl.addEventListener("contextmenu", (e) => {
+        const wrap = e.target.closest(".node-wrap");
+        if (!wrap) return;
+        e.preventDefault();
+        toggleTarget(wrap.dataset.id);
+      });
+
+      extrasColumnEl.addEventListener("keydown", (e) => {
+        const card = e.target.closest(".node");
+        if (!card) return;
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          cycleNode(card.dataset.id);
+        } else if (e.key === "p" || e.key === "P") {
+          e.preventDefault();
+          toggleTarget(card.dataset.id);
+        }
+      });
+    } else {
+      console.error("extrasColumn: extras cards would not react to clicks");
+    }
+
     const kindFilter = $("#kindFilter");
     if (kindFilter) {
       kindFilter.addEventListener("click", (e) => {
         const btn = e.target.closest("[data-filter]");
         if (!btn) return;
         setFilter(btn.dataset.filter);
-      });
-    }
-
-    const extrasPanel = $("#extrasPanel");
-    if (extrasPanel) {
-      extrasPanel.addEventListener("click", (e) => {
-        const chip = e.target.closest(".extra-chip");
-        if (!chip) return;
-        cycleNode(chip.dataset.id);
-      });
-      extrasPanel.addEventListener("contextmenu", (e) => {
-        const chip = e.target.closest(".extra-chip");
-        if (!chip) return;
-        e.preventDefault();
-        toggleTarget(chip.dataset.id);
       });
     }
 
@@ -3113,6 +3492,15 @@
         renderAll();
       });
     }
+
+    const startSelect = $("#startRank");
+    if (startSelect) {
+      startSelect.addEventListener("change", () => setStartRank(startSelect.value));
+    }
+
+    document.querySelectorAll("[data-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => applyPreset(btn.dataset.preset));
+    });
 
     for (const [sel, key] of [
       ["#avgRp", "avgRp"],
@@ -3168,12 +3556,13 @@
     buildTypeButtons();
     buildFilterButtons();
     buildTargetSelect();
+    buildStartSelect();
     buildProfileChrome();
     if (!ui.booted) return;
     renderAll();
     renderLog();
-    if (toastState && $("#toast") && $("#toast").classList.contains("show")) {
-      $("#toast").textContent = messageText(toastState.message);
+    if (toastState && $("#toastBox") && $("#toastBox").classList.contains("show")) {
+      $("#toastBox").textContent = messageText(toastState.message);
     }
     if (bootNote) bootNote = callMessage("msg.shareLoaded");
     const nameInput = $("#profileNameInput");
@@ -3232,12 +3621,14 @@
       ui.type = parts.type;
       ensureTarget(activeKey());
       ui.objective = activeObjective();
+      ui.startRank = activeStartRank();
     }
 
     buildNationTabs();
     buildTypeButtons();
     buildFilterButtons();
     buildTargetSelect();
+    buildStartSelect();
     buildProfileChrome();
     ProgressStore.writeLocal(ui.profileId, payload());
     const crew = $("#crew");

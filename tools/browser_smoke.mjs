@@ -5,7 +5,8 @@
  * Usage: node tools/browser_smoke.mjs http://127.0.0.1:8080 data/proof
  *
  * Uses only Node built-ins (global WebSocket + fetch) and a local Chromium.
- * It loads the landing page, tree.html and grind.html, checks the rendered
+ * It loads the landing page, tree.html (the only calculator) and the
+ * grind.html redirect, checks the rendered
  * data and links, checks localStorage across a reload, captures screenshots
  * and fails on console errors, failed requests, /api requests or external
  * requests.
@@ -448,7 +449,7 @@ async function main() {
     resetPhase("index.html");
     await navigate(`${baseUrl}/index.html`);
     await waitFor(
-      "document.readyState === 'complete' && document.querySelectorAll('a[href=\"tree.html\"]').length > 0 && document.querySelectorAll('a[href=\"grind.html\"]').length > 0",
+      "document.readyState === 'complete' && document.querySelectorAll('a[href=\"tree.html\"]').length > 0",
       "landing links"
     );
     const landing = await evaluate(`(() => ({
@@ -456,17 +457,19 @@ async function main() {
       heading: document.querySelector('h1') ? document.querySelector('h1').textContent.trim() : '',
       treeLinks: document.querySelectorAll('a[href="tree.html"]').length,
       grindLinks: document.querySelectorAll('a[href="grind.html"]').length,
+      cards: document.querySelectorAll('main .card').length,
       hasFilter: !!document.querySelector('#rows, #features, #stats')
     }))()`);
     check(/War Thunder Planner/i.test(landing.title), `unexpected landing title: ${landing.title}`);
     check(/War Thunder Planner/i.test(landing.heading), `unexpected landing heading: ${landing.heading}`);
     check(landing.treeLinks >= 1, "landing page does not link to tree.html");
-    check(landing.grindLinks >= 1, "landing page does not link to grind.html");
+    check(landing.grindLinks === 0, `landing page still links to the removed grind calculator (${landing.grindLinks})`);
+    check(landing.cards >= 2, `landing page has ${landing.cards} cards, expected at least 2`);
     check(!landing.hasFilter, "landing page still contains filter markup");
     assertClean("index.html");
     shots.push(await screenshot("index"));
     console.log(
-      `PASS  index.html   landing · tree ${landing.treeLinks}× · grind ${landing.grindLinks}×`
+      `PASS  index.html   landing · tree ${landing.treeLinks}× · 0 grind links · ${landing.cards} cards`
     );
 
     // 2) Research tree page — first start without a stored choice is English,
@@ -486,9 +489,12 @@ async function main() {
         cards: document.querySelectorAll('#treeGrid .node-wrap').length,
         researchable: document.querySelectorAll('#treeGrid .node-wrap:not(.is-extra)').length,
         extras: window.WT_TREES.sweden.aviation.extras.length,
-        extraCards: document.querySelectorAll('#treeGrid .node-wrap.is-extra').length,
-        extraPanelChips: document.querySelectorAll('#extrasPanel .extra-chip').length,
-        extrasPanel: document.querySelector('#extrasPanel') ? document.querySelector('#extrasPanel').innerText : '',
+        extraCards: document.querySelectorAll('#extrasColumn .node-wrap.is-extra').length,
+        extraColumnHead: (document.querySelector('#extrasColumn .extra-rank-head.main') || { textContent: '' }).textContent.replace(/\\s+/g, ' ').trim(),
+        extraColumnRanks: [...document.querySelectorAll('#extrasColumn .extra-rank-block')]
+          .map((block) => block.dataset.extraBlock + ':' + block.querySelectorAll('.node-wrap.is-extra').length)
+          .join(','),
+        extrasTableRows: document.querySelectorAll('#extrasPanel .extras-table tr').length,
         rp: document.querySelector('#sumRp').textContent.trim(),
         sl: document.querySelector('#sumSl').textContent.trim(),
         nations: Object.keys(trees).length,
@@ -499,7 +505,16 @@ async function main() {
         updateTone: document.querySelector('#updateBadge').dataset.status,
         badge: document.querySelector('#updateBadge').textContent.trim().replace(/\s+/g, " "),
         updateText: document.querySelector('#updateBadgeText').textContent.trim(),
-        updateNotes: document.querySelector('#updateStatus').textContent.trim()
+        updateNotes: document.querySelector('#updateStatus').textContent.trim(),
+        theme: document.documentElement.getAttribute('data-theme'),
+        daisy: {
+          card: !!document.querySelector('#treeGrid .node.card'),
+          btn: !!document.querySelector('#treeGrid .pinbtn.btn, #treeToolbar .btn, #share.btn'),
+          table: !!document.querySelector('#spentModal table.table'),
+          modal: !!document.querySelector('#spentModal.modal'),
+          alert: !!document.querySelector('#localHint.alert'),
+          badge: !!document.querySelector('#treeGrid .node .badge')
+        }
       };
     })()`);
     check(/Research Tree/i.test(tree.title), `unexpected tree title: ${tree.title}`);
@@ -508,11 +523,16 @@ async function main() {
     check(tree.cards >= 56, `tree rendered ${tree.cards} cards, expected at least 56`);
     check(tree.researchable === 56, `tree has ${tree.researchable} researchable vehicles instead of 56`);
     check(tree.extras === 21, `tree has ${tree.extras} premium/event/squadron vehicles instead of 21`);
+    check(tree.extraCards === 21, `extras column shows ${tree.extraCards} cards instead of 21`);
     check(
-      tree.extraCards === 0 && tree.extraPanelChips > 0,
-      `extras: ${tree.extraCards} in rank rows, ${tree.extraPanelChips} in the panel (expected 0/21 for Sweden)`
+      /Premium · Event · Squadron/.test(tree.extraColumnHead) && /21\/21/.test(tree.extraColumnHead),
+      `extras column header is '${tree.extraColumnHead}'`
     );
-    check(/Premium · Event · Squadron/.test(tree.extrasPanel), `extras panel missing: '${tree.extrasPanel.slice(0, 80)}'`);
+    check(
+      tree.extraColumnRanks === "1:2,2:4,3:3,4:1,5:2,6:2,7:4,8:3,9:0,none:0",
+      `extras per rank row is '${tree.extraColumnRanks}', expected 1:2,2:4,3:3,4:1,5:2,6:2,7:4,8:3,9:0,none:0`
+    );
+    check(tree.extrasTableRows === 8, `extras table has ${tree.extrasTableRows} rank rows instead of 8`);
     check(tree.badge !== "Static data", `badge shows the standby fallback: ${tree.badge}`);
     check(tree.rp === "3,641,000", `tree JAS39E RP is ${tree.rp}, expected 3,641,000`);
     check(tree.sl === "10,836,200", `tree JAS39E SL is ${tree.sl}, expected 10,836,200`);
@@ -522,6 +542,11 @@ async function main() {
     check(tree.updateTone === "ok", `update badge is '${tree.updateTone}', expected 'ok'`);
     check(tree.updateText !== "Update –", "update badge text was not populated");
     check(/Last update/i.test(tree.updateNotes), `update note is '${tree.updateNotes}'`);
+    check(tree.theme === "dark", `theme is '${tree.theme}', expected 'dark'`);
+    check(
+      tree.daisy.card && tree.daisy.btn && tree.daisy.table && tree.daisy.modal && tree.daisy.alert && tree.daisy.badge,
+      `DaisyUI components missing: ${JSON.stringify(tree.daisy)}`
+    );
     if (expectedDataDate) {
       check(
         tree.dataDateTop === expectedDataDate,
@@ -660,14 +685,14 @@ async function main() {
 
     await evaluate(`document.querySelector('[data-nation="usa"]').click()`);
     await waitFor(
-      `document.querySelector('#boardTitle').textContent.includes('USA') && document.querySelectorAll('#treeGrid .node-wrap').length === 134`,
+      `document.querySelector('#boardTitle').textContent.includes('USA') && document.querySelectorAll('#treeGrid .node-wrap:not(.is-extra)').length === 134`,
       "USA tree after nation switch"
     );
     const usaTree = await readLiveTree();
     check(usaTree.planRows > 0 && usaTree.rp !== "–", `USA tree has no plan: ${JSON.stringify(usaTree)}`);
     await evaluate(`document.querySelector('[data-nation="sweden"]').click()`);
     await waitFor(
-      `document.querySelector('#boardTitle').textContent.includes('Sweden') && document.querySelectorAll('#treeGrid .node-wrap').length === 56 && document.querySelector('#sumCount').textContent.trim() === '26'`,
+      `document.querySelector('#boardTitle').textContent.includes('Sweden') && document.querySelectorAll('#treeGrid .node-wrap:not(.is-extra)').length === 56 && document.querySelector('#sumCount').textContent.trim() === '26'`,
       "Sweden tree restored after nation switch"
     );
     const restored = await readLiveTree();
@@ -717,68 +742,191 @@ async function main() {
       `PASS  tree.html live ${afterNoop.count} vehicles · RP ${afterNoop.rp} · SL ${afterNoop.sl} · off-plan ${afterNoop.j21a2.badge}`
     );
 
-    // 2a2) premium/event/squadron extras: own cycle, direct target, filter
-    resetPhase("tree.html extras");
-    const readExtras = () =>
-      evaluate(`(() => {
-        const chip = document.querySelector('#extrasPanel .extra-chip[data-id="saab_j35xs"]');
-        const panel = document.querySelector('#extrasPanel');
-        const targetChips = [...document.querySelectorAll('#targetBar .target-chip')].map((el) => el.textContent.trim().replace(/\\s+/g, " "));
-        const planRows = [...document.querySelectorAll('#plan .plan-row.is-extra')].map((el) => el.textContent.trim().replace(/\\s+/g, " "));
-        return {
-          chip: chip ? { cls: chip.className, text: chip.textContent.trim().replace(/\\s+/g, " ") } : null,
-          chips: panel ? panel.querySelectorAll('.extra-chip').length : 0,
-          panelHidden: panel ? panel.hidden : null,
-          targetChips,
-          planRows,
-          planRowsAny: [...document.querySelectorAll('#plan .plan-row')].map((el) => el.textContent.trim().replace(/\\s+/g, " ")),
-          planInfo: document.querySelector('#planInfo').textContent.trim().replace(/\\s+/g, " "),
-          sumRp: document.querySelector('#sumRp').textContent.trim(),
-          sumRpNote: document.querySelector('#sumRpNote').textContent.trim(),
-          sumCount: document.querySelector('#sumCount').textContent.trim(),
-          sumOwned: document.querySelector('#sumOwned').textContent.trim(),
-          sumOwnedNote: document.querySelector('#sumOwnedNote').textContent.trim(),
-          spentNote: document.querySelector('#spentNote').textContent.trim(),
-          gateOwned: [...document.querySelectorAll('#gateGrid .gate')].map((g) => g.className + ':' + g.querySelector('.gate-plan').textContent.trim()),
-        gateOwnedNotes: [...document.querySelectorAll('#gateGrid .gate .gate-owned')].map((el) => el.parentElement.dataset.rank + ':' + el.textContent.trim())
-        };
-      })()`);
+    function extrasSnapshot() {
+      const WS = /\s+/g;
+      const column = document.querySelector('#extrasColumn');
+      const blocks = [...document.querySelectorAll('#extrasColumn .extra-rank-block')];
+      const cards = [...document.querySelectorAll('#extrasColumn .node-wrap.is-extra')];
+      const card = document.querySelector('#extrasColumn [data-id="saab_j35xs"]');
+      const block = card ? card.closest('.extra-rank-block') : null;
+      /* A card belongs to its rank block only when it is a descendant of that
+         rank's block and of no other one. */
+      const cardInRankBlock = !!block && !!card && block.dataset.extraBlock === card.closest('.extra-rank-block').dataset.extraBlock;
+      const cardsInOwnBlock = cards.every((el) => !!el.closest('.extra-rank-block'));
+      const blockByRule = (rule) => {
+        const found = {};
+        for (const el of cards) {
+          const owner = el.closest('.extra-rank-block');
+          if (!owner) continue;
+          const list = found[owner.dataset.extraBlock] || (found[owner.dataset.extraBlock] = []);
+          list.push(el.dataset.id);
+        }
+        return found;
+      };
+      const cardsPerBlock = blockByRule();
+      const idsFor = (blockName) => (cardsPerBlock[blockName] || []).join(',');
+      /* Right of the researchable tree: the column starts at or after the
+         board's right edge (or below it on narrow screens). */
+      const board = document.querySelector('.tree-board');
+      const boardRect = board.getBoundingClientRect();
+      const columnRect = column ? column.getBoundingClientRect() : null;
+      const rightOfTree = !!columnRect && columnRect.left >= boardRect.right - 1;
+      const blockHeads = blocks.map((b) => b.dataset.extraBlock + ':' + b.querySelectorAll('.node-wrap.is-extra').length + ':' + b.querySelector('.extra-rank-head b').textContent.trim());
+      const gate = (rank) => {
+        const el = document.querySelector('#gateGrid .gate[data-rank="' + rank + '"]');
+        return el ? {
+          count: el.querySelector('.gate-count').textContent.trim(),
+          plan: el.querySelector('.gate-plan').textContent.trim().replace(WS, ' '),
+          owned: el.querySelector('.gate-owned') ? el.querySelector('.gate-owned').textContent.trim().replace(WS, ' ') : '',
+          title: el.getAttribute('title'),
+        } : null;
+      };
+      return {
+        hidden: column ? column.hidden : true,
+        cards: cards.length,
+        inRankBlocks: cards.filter((el) => el.closest('.extra-rank-block')).length,
+        cardsInOwnBlock,
+        cardInRankBlock,
+        cardRankRow: block ? block.dataset.extraBlock : null,
+        rankSevenIds: idsFor('7'),
+        blockHead7: (document.querySelector('#extrasColumn .extra-rank-block[data-extra-block="7"] .extra-rank-head') || { textContent: '' }).textContent.replace(WS, ' ').trim(),
+        blockHeads,
+        rows: blocks.map((b) => b.dataset.extraBlock + ':' + b.querySelectorAll('.node-wrap.is-extra').length).join(','),
+        headText: (document.querySelector('#extrasColumn .extra-rank-head.main') || { textContent: '' }).textContent.trim().replace(WS, ' '),
+        headRightOfLines: rightOfTree,
+        boardRect: { left: Math.round(boardRect.left), right: Math.round(boardRect.right), width: Math.round(boardRect.width) },
+        columnRect: columnRect ? { left: Math.round(columnRect.left), width: Math.round(columnRect.width) } : null,
+        cardText: card ? card.textContent.trim().replace(WS, ' ') : null,
+        cellNote7: block && block.querySelector('.extra-cell-note') ? block.querySelector('.extra-cell-note').textContent.trim() : '',
+        targetChips: [...document.querySelectorAll('#targetBar .target-chip')].map((el) => el.textContent.trim().replace(WS, ' ')),
+        planRows: [...document.querySelectorAll('#plan .plan-row.is-extra')].map((el) => el.textContent.trim().replace(WS, ' ')),
+        planRowsAny: [...document.querySelectorAll('#plan .plan-row')].map((el) => el.textContent.trim().replace(WS, ' ')),
+        planInfo: document.querySelector('#planInfo').textContent.trim().replace(WS, ' '),
+        planFooter: document.querySelector('#plan .plan-offplan-note') ? document.querySelector('#plan .plan-offplan-note').textContent.trim().replace(WS, ' ') : '',
+        sumRp: document.querySelector('#sumRp').textContent.trim(),
+        sumRpNote: document.querySelector('#sumRpNote').textContent.trim(),
+        sumSl: document.querySelector('#sumSl').textContent.trim(),
+        sumCount: document.querySelector('#sumCount').textContent.trim(),
+        sumCountNote: document.querySelector('#sumCountNote').textContent.trim(),
+        sumOwned: document.querySelector('#sumOwned').textContent.trim(),
+        sumOwnedNote: document.querySelector('#sumOwnedNote').textContent.trim(),
+        spentNote: document.querySelector('#spentNote').textContent.trim(),
+        gateI: gate(1),
+        gateVII: gate(7),
+      };
+    }
 
+    const readExtras = () => evaluate(`(${extrasSnapshot.toString()})()`);
+
+    /* State classes and clicks address the card article (.node) inside the
+       extras column; the wrapper only carries the is-extra marker. */
+    const extraCard = (id) => `#extrasColumn .node-wrap[data-id="${id}"] .node`;
+    const extraState = (id) => evaluate(`document.querySelector('${extraCard(id)}').className`);
+    const clickExtra = async (id) => {
+      await evaluate(`document.querySelector('${extraCard(id)}').click()`);
+      await delay(120);
+    };
+    /* Click the card until it is open (a researched card needs two clicks:
+       researched -> open; the cycle is open -> researched -> bought -> open). */
+    const resetExtra = async (id) => {
+      for (let step = 0; step < 3; step++) {
+        if (/\bopen\b/.test(await extraState(id))) return true;
+        await clickExtra(id);
+      }
+      return /\bopen\b/.test(await extraState(id));
+    };
+
+    resetPhase("tree.html extras");
+    /* Deterministic start: clear the active tree (the live-update phase left
+       JAS39A and Fokker bought) and put the JAS39E target back. */
+    await evaluate(`document.querySelector('#reset').click()`);
+    await waitFor(
+      `document.querySelector('#sumRp').textContent.trim() === '–' && document.querySelectorAll('#treeGrid .node.bought').length === 0`,
+      "reset before extras"
+    );
+    await evaluate(`document.querySelector('[data-pin="saab_jas39e"]').click()`);
+    await waitFor(
+      `document.querySelectorAll('#targetBar .target-chip').length === 1 && document.querySelector('#sumRp').textContent.trim() === '3,641,000'`,
+      "JAS39E target after reset"
+    );
     const extrasInitial = await readExtras();
     const ownedBefore = extrasInitial.sumOwned;
-    check(extrasInitial.chips === 21, `extras panel shows ${extrasInitial.chips} chips instead of 21`);
-    check(/9,270 GE/.test(extrasInitial.chip?.text || ""), `J35XS chip has no GE price: ${JSON.stringify(extrasInitial.chip)}`);
+    const rpBefore = extrasInitial.sumRp;
+    check(extrasInitial.hidden === false, "the extras column is hidden");
+    check(extrasInitial.cards === 21, `extras column shows ${extrasInitial.cards} cards instead of 21`);
+    check(
+      extrasInitial.inRankBlocks === 21 && extrasInitial.cardsInOwnBlock,
+      `extras not all inside a rank block: ${extrasInitial.inRankBlocks}/21 (${JSON.stringify(extrasInitial.rows)})`
+    );
+    check(
+      extrasInitial.rows === "1:2,2:4,3:3,4:1,5:2,6:2,7:4,8:3,9:0,none:0",
+      `extras per rank block is '${extrasInitial.rows}'`
+    );
+    check(
+      extrasInitial.headRightOfLines,
+      `the extras column does not start right of the research tree: ${JSON.stringify({ board: extrasInitial.boardRect, column: extrasInitial.columnRect })}`
+    );
+    check(/Premium · Event · Squadron/.test(extrasInitial.headText), `extras column head is '${extrasInitial.headText}'`);
+    check(/21\/21/.test(extrasInitial.headText), `extras column counter is '${extrasInitial.headText}'`);
+    check(/9,270 GE/.test(extrasInitial.cardText || ""), `J35XS card has no GE price: ${JSON.stringify(extrasInitial.cardText)}`);
+    check(
+      extrasInitial.cardRankRow === "7" && extrasInitial.cardInRankBlock,
+      `J35XS is not a card of the rank-VII block (${extrasInitial.cardRankRow}, in block ${extrasInitial.cardInRankBlock}): ${JSON.stringify(
+        extrasInitial.rankSevenIds
+      )}`
+    );
+    check(
+      extrasInitial.rankSevenIds.includes("saab_j35xs") && !extrasInitial.rankSevenIds.includes("saab_b17bs"),
+      `rank-VII block holds the wrong cards: '${extrasInitial.rankSevenIds}'`
+    );
+    check(/VII/.test(extrasInitial.blockHead7), `rank-VII block head is '${extrasInitial.blockHead7}'`);
+    /* Rank VII needs five purchases (the rank-VII pair is on the JAS39E path). */
+    check(/5 needed/.test(extrasInitial.cellNote7), `rank-VII extras note is '${extrasInitial.cellNote7}'`);
 
-    await evaluate(`document.querySelector('#extrasPanel .extra-chip[data-id="saab_j35xs"]').click()`);
-    await waitFor(
-      `document.querySelector('#extrasPanel .extra-chip[data-id="saab_j35xs"]').className.includes('researched')`,
-      "extra researched"
-    );
-    await evaluate(`document.querySelector('#extrasPanel .extra-chip[data-id="saab_j35xs"]').click()`);
-    await waitFor(
-      `document.querySelector('#extrasPanel .extra-chip[data-id="saab_j35xs"]').className.includes('bought')`,
-      "extra bought"
-    );
+    // a premium on its rank row: open -> researched -> purchased
+    await evaluate(`document.querySelector('#extrasColumn .node-wrap[data-id="saab_j35xs"] .node').click()`);
+    await waitFor(`document.querySelector('#extrasColumn .node-wrap[data-id="saab_j35xs"] .node').className.includes('researched')`, "extra researched");
+    await evaluate(`document.querySelector('#extrasColumn .node-wrap[data-id="saab_j35xs"] .node').click()`);
+    await waitFor(`document.querySelector('#extrasColumn .node-wrap[data-id="saab_j35xs"] .node').className.includes('bought')`, "extra bought");
     const extraBought = await readExtras();
     check(
       Number(extraBought.sumOwned) === Number(ownedBefore) + 1 && /1\/21 extras/.test(extraBought.sumOwnedNote),
       `extra purchase did not count as owned: ${extraBought.sumOwned} (${extraBought.sumOwnedNote})`
     );
+    /* A bought extra has no RP of its own, but it fills a rank-gate slot, so
+       the solver may drop a researchable gate vehicle: rest RP only falls. */
+    const rpNum = (value) => Number(String(value).replace(/[^0-9]/g, ""));
     check(
-      extraBought.gateOwnedNotes.some((entry) => /^7:Owned \d+\/5$/.test(entry)),
-      `rank-VII gate does not show ownership coverage: ${JSON.stringify(extraBought.gateOwnedNotes)}`
+      rpNum(extraBought.sumRp) <= rpNum(rpBefore),
+      `extra purchase raised rest RP: ${extraBought.sumRp} vs ${rpBefore}`
+    );
+    /* one owned rank-VII extra = one gate vehicle: the JAS39E plan drops
+       from 39 to 38 vehicles */
+    check(
+      Number(extraBought.sumCount) === 38,
+      `extra purchase did not lower the plan to 38: ${extraBought.sumCount} vehicles`
+    );
+    /* One owned rank-VII extra is exactly ONE vehicle of rank VII: the gate
+       reads 1/5 (no researchable of that rank is bought or planned yet). */
+    check(
+      extraBought.gateVII && extraBought.gateVII.count === "1/5" && /1 extras count/.test(extraBought.gateVII.plan),
+      `rank-VII gate does not count the extra: ${JSON.stringify(extraBought.gateVII)}`
     );
     check(
-      extraBought.sumRp === afterNoop.rp,
-      `extra purchase changed rest RP: ${extraBought.sumRp} vs ${afterNoop.rp}`
+      /Owned 1\/5 · 1 premium\/event\/squadron/.test(extraBought.gateVII.owned || ""),
+      `rank-VII gate ownership note is '${extraBought.gateVII.owned}'`
     );
+    check(/1 owned · 5 needed/.test(extraBought.cellNote7), `rank-VII extras note after buying is '${extraBought.cellNote7}'`);
     check(/extras/.test(extraBought.spentNote), `spent note does not mention extras: '${extraBought.spentNote}'`);
 
-    // bring the extra back to "open" (two more clicks after the purchase)
+    // the gate reduction in the plan: the summary names it
+    check(/1 covered by extras/.test(extraBought.sumCountNote), `summary does not mention the extra gate slot: '${extraBought.sumCountNote}'`);
+
+    // bring the extra back to "open" (two more clicks)
     for (let step = 0; step < 3; step++) {
-      const cls = await evaluate(`document.querySelector('#extrasPanel .extra-chip[data-id="saab_j35xs"]').className`);
+      const cls = await evaluate(`document.querySelector('#extrasColumn .node-wrap[data-id="saab_j35xs"] .node').className`);
       if (/\bopen\b/.test(cls)) break;
-      await evaluate(`document.querySelector('#extrasPanel .extra-chip[data-id="saab_j35xs"]').click()`);
+      await evaluate(`document.querySelector('#extrasColumn .node-wrap[data-id="saab_j35xs"] .node').click()`);
       await delay(150);
     }
 
@@ -789,9 +937,9 @@ async function main() {
       "target cleared for direct target test"
     );
     await evaluate(`(() => {
-      const chip = document.querySelector('#extrasPanel .extra-chip[data-id="saab_j35xs"]');
-      const rect = chip.getBoundingClientRect();
-      chip.dispatchEvent(new MouseEvent('contextmenu', {
+      const card = document.querySelector('#extrasColumn [data-id="saab_j35xs"]');
+      const rect = card.getBoundingClientRect();
+      card.dispatchEvent(new MouseEvent('contextmenu', {
         bubbles: true,
         cancelable: true,
         clientX: rect.left + rect.width / 2,
@@ -812,49 +960,101 @@ async function main() {
       `target chip is not marked as premium: ${JSON.stringify(directTarget.targetChips)}`
     );
 
-    // filter: only event extras are shown
+    // filter: only event extras stay in the column
     await evaluate(`document.querySelector('[data-filter="event"]').click()`);
     await waitFor(
-      `document.querySelectorAll('#extrasPanel .extra-chip').length === 1`,
+      `document.querySelectorAll('#extrasColumn .node-wrap.is-extra').length === 1`,
       "event filter"
     );
     const filtered = await readExtras();
-    const filteredText = await evaluate("document.querySelector('#extrasPanel').innerText");
-    check(filtered.chips === 1 && /F-5A\(G\)/.test(filteredText), `event filter shows '${filteredText.replace(/\s+/g, " ").slice(0, 120)}'`);
+    check(
+      filtered.cards === 1 && /F-5A\(G\)/.test(await evaluate("document.querySelector('#extrasColumn').innerText")),
+      `event filter shows ${filtered.cards} extras instead of 1`
+    );
     await evaluate(`document.querySelector('[data-filter="all"]').click()`);
     await waitFor(
-      `document.querySelectorAll('#extrasPanel .extra-chip').length === 21`,
+      `document.querySelectorAll('#extrasColumn .node-wrap.is-extra').length === 21`,
       "filter reset"
     );
     // restore: remove the direct target and the bought extra
-    await evaluate(`document.querySelector('#targetBar .chip-remove').click()`);
+    await evaluate(`(() => { const chip = document.querySelector('#targetBar .chip-remove'); if (chip) chip.click(); })()`);
     await waitFor(`document.querySelectorAll('#targetBar .target-chip').length === 0`, "direct target removed");
     for (let step = 0; step < 3; step++) {
-      const cls = await evaluate(`document.querySelector('#extrasPanel .extra-chip[data-id="saab_j35xs"]').className`);
+      const cls = await evaluate(`document.querySelector('#extrasColumn .node-wrap[data-id="saab_j35xs"] .node').className`);
       if (/\bopen\b/.test(cls)) break;
-      await evaluate(`document.querySelector('#extrasPanel .extra-chip[data-id="saab_j35xs"]').click()`);
+      await evaluate(`document.querySelector('#extrasColumn .node-wrap[data-id="saab_j35xs"] .node').click()`);
       await delay(150);
     }
-    await waitFor(`document.querySelector('#extrasPanel .extra-chip[data-id="saab_j35xs"]').className.includes('open')`, "extra reset");
-    check(
-      (await readExtras()).sumOwned === ownedBefore,
-      `extra reset did not restore ownership: ${(await readExtras()).sumOwned} vs ${ownedBefore}`
+    await waitFor(`document.querySelector('#extrasColumn .node-wrap[data-id="saab_j35xs"] .node').className.includes('open')`, "extra reset");
+    const restoredExtras = await readExtras();
+    check(restoredExtras.sumOwned === ownedBefore, `extra reset did not restore ownership: ${restoredExtras.sumOwned} vs ${ownedBefore}`);
+
+    // live gate reduction: three owned rank-VII extras are three vehicles of
+    // rank VII (3/5); the plan has to add only two rank-VII gate vehicles
+    for (const id of ["saab_j35xs", "saab_f35_wdns", "f-5ag_norway"]) {
+      await clickExtra(id);
+      await clickExtra(id);
+      check(/\bbought\b/.test(await extraState(id)), `${id} is not purchased after two clicks`);
+    }
+    await evaluate(`document.querySelector('[data-pin="saab_jas39e"]').click()`);
+    await waitFor(
+      `document.querySelectorAll('#targetBar .target-chip').length === 1 && document.querySelector('#gateGrid .gate[data-rank="7"] .gate-count').textContent.trim() === '3/5'`,
+      "rank-VII gate from three extras"
     );
+    const reduced = await readExtras();
+    check(
+      /^3\/5/.test(reduced.gateVII.count) && /3 extras count/.test(reduced.gateVII.plan),
+      `three extras in rank VII should read 3/5: '${reduced.gateVII.count}', '${reduced.gateVII.plan}'`
+    );
+    check(
+      /Owned 3\/5 · 3 premium\/event\/squadron/.test(reduced.gateVII.owned || ""),
+      `rank-VII gate ownership note is '${reduced.gateVII.owned}'`
+    );
+    check(/incl\. 3 extras/.test(reduced.gateVII.title || ""), `gate title is '${reduced.gateVII.title}'`);
+    /* 39 - 3 = 36 vehicles: one gate vehicle per owned extra less */
+    check(reduced.sumCount === "36", `plan has ${reduced.sumCount} vehicles instead of 36`);
+    check(reduced.sumRp === "3,086,000" && reduced.sumSl === "8,996,200", `rest costs are ${reduced.sumRp}/${reduced.sumSl}`);
+    check(/3 covered by extras/.test(reduced.sumCountNote), `summary gate note is '${reduced.sumCountNote}'`);
+    check(/Extras counting for a rank gate/.test(reduced.planFooter), `plan footer is '${reduced.planFooter}'`);
+    check(/3 owned · 5 needed/.test(reduced.cellNote7), `rank-VII extras note is '${reduced.cellNote7}'`);
+    /* Rank VII is fully covered by the extras, so its plan rows carry no
+       "covered" note; the header states the reduced plan itself. */
+    check(
+      /36 vehicles/.test(reduced.planInfo) && /3,086,000 RP/.test(reduced.planInfo),
+      `plan header is '${reduced.planInfo}'`
+    );
+
+    // and back to a clean tree for the next phase
+    for (const id of ["saab_j35xs", "saab_f35_wdns", "f-5ag_norway"]) {
+      check(await resetExtra(id), `${id} is not open again`);
+    }
+    await waitFor(`document.querySelector('#sumRp').textContent.trim() === '3,641,000'`, "extras restored");
+    check((await readExtras()).sumOwned === ownedBefore, "extras reset did not restore ownership");
     assertClean("tree.html extras");
     shots.push(await screenshot("tree-extras"));
     shots.push(
       await screenshot(
-        "tree-extras-filter",
-        "document.querySelector('#extrasPanel').scrollIntoView({ block: 'center' })"
+        "tree-extras-column",
+        "document.querySelector('#extrasColumn').scrollIntoView({ block: 'start' })"
+      )
+    );
+    shots.push(
+      await screenshot(
+        "tree-extras-gates",
+        "document.querySelector('#gateGrid').scrollIntoView({ block: 'start' })"
       )
     );
     console.log(
-      `PASS  tree.html extras  21 extras · J35XS 9,270 GE · direct target · filter · gates from ownership`
+      `PASS  tree.html extras  21 extras in the right column by rank · 3 rank-VII extras lower the gate · J35XS 9,270 GE · direct target · filter`
     );
 
     // 2b) localStorage survives a reload (progress stays in the browser)
     resetPhase("tree.html reload");
     await evaluate("localStorage.setItem('wt-docker-smoke', 'ok')");
+    /* Make the profile carry real progress, so the reload can prove that the
+       browser keeps it (the extras phase ends on a reset tree). */
+    await evaluate(`document.querySelector('#treeGrid .node[data-id="saab_b17bs"]').click()`);
+    await delay(250);
     // A real reload with a fresh document. The update-status stub is disabled
     // first so served pages are the plain static files (as on static hosting).
     await cdp.send("Fetch.disable").catch(() => {});
@@ -880,32 +1080,79 @@ async function main() {
     shots.push(await screenshot("tree"));
     console.log("PASS  localStorage survives reload (no server state)");
 
-    // 3) Grind calculator page
+    // 3) grind.html only redirects old bookmarks to the research tree, and
+    //    the tree itself offers the former calculator's quick starts and the
+    //    start-rank control (rank I = the pinned JAS39E plan). The earlier
+    //    phases leave owned extras behind, so start from a clean profile.
     resetPhase("grind.html");
+    await evaluate(`(() => {
+      localStorage.removeItem("wt-tree-profiles-v1");
+      localStorage.removeItem("wt-tree-profile-v1");
+      localStorage.removeItem("wt-tree-v1");
+      localStorage.removeItem("wt-lang-v1");
+    })()`);
     await navigate(`${baseUrl}/grind.html`);
     await waitFor(
-      "document.readyState === 'complete' && document.querySelectorAll('#rankRows tr').length > 0 && document.querySelector('#sumRp').textContent.trim() !== '–'",
-      "grind summary"
+      "document.readyState === 'complete' && /tree\\.html$/.test(location.pathname)",
+      "grind.html redirect"
     );
-    const grind = await evaluate(`(() => ({
+    const redirect = await evaluate(`(() => ({
+      path: location.pathname,
       title: document.title,
+      hasRedirectNote: /The grind calculator is part of the research tree now/.test(document.body.textContent),
+    }))()`);
+    check(/tree\.html$/.test(redirect.path), `grind.html did not redirect, path is ${redirect.path}`);
+    check(/Research Tree/i.test(redirect.title), `redirect target title is '${redirect.title}'`);
+    check(!redirect.hasRedirectNote, "grind.html did not redirect (the redirect note is still shown)");
+    await waitFor(treeReadyI18n, "tree grid after the grind redirect");
+    const quick = await evaluate(`(() => {
+      const text = (sel) => {
+        const el = document.querySelector(sel);
+        return el ? el.textContent.trim().replace(/\\s+/g, " ") : "";
+      };
+      return {
+        startOptions: [...document.querySelectorAll('#startRank option')].map((o) => o.value).join(","),
+        start: document.querySelector('#startRank').value,
+        presets: [...document.querySelectorAll('[data-preset]')].map((b) => b.dataset.preset).join(","),
+        gridLinks: document.querySelectorAll('a[href="grind.html"]').length,
+        rp: text('#sumRp'),
+        sl: text('#sumSl'),
+        count: text('#sumCount'),
+        gates: text('#sumGates'),
+      };
+    })()`);
+    check(quick.startOptions === "1,2,3,4,5,6,7,8,9", `start-rank options are '${quick.startOptions}'`);
+    check(quick.start === "1", `tree start rank is '${quick.start}', expected 1`);
+    check(quick.presets === "jas-rank1,jas-rank2,jas-sl,off", `tree presets are '${quick.presets}'`);
+    check(quick.gridLinks === 0, "tree header still links to the removed grind calculator");
+    check(quick.rp === "3,641,000" && quick.sl === "10,836,200", `tree JAS39E numbers are ${quick.rp}/${quick.sl}`);
+    check(quick.count === "39" && quick.gates === "8/8", `tree plan is ${quick.count} vehicles / ${quick.gates} gates`);
+    // Quick start "JAS39E from rank II" = the former calculator's rank-II plan.
+    await evaluate(`document.querySelector('[data-preset="jas-rank2"]').click()`);
+    await waitFor(
+      "document.querySelector('#startRank').value === '2' && document.querySelector('#sumRp').textContent.trim() === '3,628,300'",
+      "quick start rank II"
+    );
+    const from2 = await evaluate(`(() => ({
       rp: document.querySelector('#sumRp').textContent.trim(),
       sl: document.querySelector('#sumSl').textContent.trim(),
       count: document.querySelector('#sumCount').textContent.trim(),
       gates: document.querySelector('#sumGates').textContent.trim(),
-      target: document.querySelector('#target').value,
-      rows: document.querySelectorAll('#rankRows tr').length
+      note: document.querySelector('#sumRpNote').textContent.trim(),
     }))()`);
-    check(/Grind Calculator/i.test(grind.title), `unexpected grind title: ${grind.title}`);
-    check(grind.target === "saab_jas39e", `grind default target is ${grind.target}`);
-    check(grind.rp === "3,641,000", `grind JAS39E RP is ${grind.rp}, expected 3,641,000`);
-    check(grind.sl === "10,836,200", `grind JAS39E SL is ${grind.sl}, expected 10,836,200`);
-    check(grind.count === "39", `grind vehicle count is ${grind.count}, expected 39`);
-    check(grind.gates === "8/8", `grind gates are ${grind.gates}, expected 8/8`);
-    assertClean("grind.html");
-    shots.push(await screenshot("grind"));
+    check(from2.rp === "3,628,300" && from2.sl === "10,832,000", `rank-II quick start is ${from2.rp}/${from2.sl}`);
+    check(from2.count === "33" && from2.gates === "7/7", `rank-II quick start is ${from2.count} vehicles / ${from2.gates}`);
+    check(/from rank II/.test(from2.note), `rank-II note is '${from2.note}'`);
+    // and back to the default for later phases
+    await evaluate(`document.querySelector('[data-preset="off"]').click()`);
+    await waitFor(
+      "document.querySelector('#startRank').value === '1' && document.querySelector('#sumRp').textContent.trim() === '3,641,000'",
+      "quick start reset"
+    );
+    assertClean("grind.html redirect + quick start");
+    shots.push(await screenshot("tree-quick-start"));
     console.log(
-      `PASS  grind.html   ${grind.count} vehicles · RP ${grind.rp} · SL ${grind.sl} · Gates ${grind.gates}`
+      `PASS  grind.html redirects to the tree · quick start rank II ${from2.rp} RP / ${from2.sl} SL / ${from2.count} vehicles / ${from2.gates}`
     );
 
     console.log(`PASS  0 console errors · 0 failed requests · 0 /api requests · 0 external requests`);
@@ -1041,13 +1288,15 @@ async function main() {
     check(urlDe.h1 === "War Thunder Planer", `?lang=de landing h1 is '${urlDe.h1}'`);
     check(/Forschungsbäume/.test(urlDe.description), `?lang=de meta description is '${urlDe.description}'`);
     check(urlDe.missing.length === 0, `?lang=de missing keys: ${JSON.stringify(urlDe.missing)}`);
-    await navigate(`${baseUrl}/grind.html?lang=de`);
-    await waitFor(`document.readyState === 'complete' && document.documentElement.lang === "de" && document.querySelector('#sumRp').textContent.trim() === '3.641.000'`, "?lang=de grind");
-    const urlGrindDe = await evaluate(`(() => ({ lang: document.documentElement.lang, title: document.title, missing: window.WT_I18N.missingKeys() }))()`);
-    check(urlGrindDe.lang === "de" && /Grind-Rechner/.test(urlGrindDe.title), `?lang=de grind title is '${urlGrindDe.title}'`);
-    check(urlGrindDe.missing.length === 0, `?lang=de grind missing keys: ${JSON.stringify(urlGrindDe.missing)}`);
+    await navigate(`${baseUrl}/tree.html?lang=de`);
+    await waitFor(treeReadyI18n, "?lang=de tree");
+    await waitFor(`document.documentElement.lang === "de" && document.querySelector('#sumRp').textContent.trim() === "3.641.000"`, "?lang=de tree numbers");
+    const urlTreeDe = await evaluate(`(() => ({ lang: document.documentElement.lang, title: document.title, start: document.querySelector('#startRank').value, startOption: document.querySelector('#startRank option:checked').textContent.trim(), missing: window.WT_I18N.missingKeys() }))()`);
+    check(urlTreeDe.lang === "de" && /Forschungsbaum/.test(urlTreeDe.title), `?lang=de tree title is '${urlTreeDe.title}'`);
+    check(urlTreeDe.start === "1" && /Rank I/.test(urlTreeDe.startOption), `?lang=de start option is '${urlTreeDe.startOption}'`);
+    check(urlTreeDe.missing.length === 0, `?lang=de tree missing keys: ${JSON.stringify(urlTreeDe.missing)}`);
     assertClean("i18n url lang");
-    console.log(`PASS  i18n ?lang=de wins and is stored (${urlGrindDe.title})`);
+    console.log(`PASS  i18n ?lang=de wins and is stored (${urlTreeDe.title})`);
 
     // share link: language-neutral payload, the recipient's language wins
     resetPhase("i18n share");
@@ -1088,30 +1337,26 @@ async function main() {
     assertClean("i18n share default");
     console.log("PASS  i18n share link without a stored choice opens in English");
 
-    // landing and grind in English, then back to German for the screenshots
+    // the tree in English offers the same start-rank control and presets
     resetPhase("i18n pages");
     await evaluate(`localStorage.setItem("wt-lang-v1", "en")`);
-    await navigate(`${baseUrl}/grind.html`);
-    await waitFor("document.querySelectorAll('#rankRows tr').length > 0 && document.querySelector('#sumRp').textContent.trim() === '3,641,000'", "grind EN");
-    const grindEn = await evaluate(`(() => ({
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "tree EN start control");
+    const startEn = await evaluate(`(() => ({
       lang: document.documentElement.lang,
-      title: document.title,
+      startLabel: document.querySelector('#startRank').labels && document.querySelector('#startRank').labels.length ? document.querySelector('#startRank').labels[0].textContent.trim() : '',
+      startOption: document.querySelector('#startRank option:checked').textContent.trim(),
+      preset: document.querySelector('[data-preset="jas-rank2"]').textContent.trim(),
       rp: document.querySelector('#sumRp').textContent.trim(),
-      sl: document.querySelector('#sumSl').textContent.trim(),
-      target: document.querySelector('#target').value,
-      targetOption: document.querySelector('#target option:checked').textContent.trim(),
-      row: document.querySelector('#rankRows tr').textContent.replace(/\\s+/g, " ").trim(),
-      gateList: document.querySelector('#gateList').textContent.trim(),
       missing: window.WT_I18N.missingKeys(),
     }))()`);
-    check(grindEn.lang === "en" && /Grind Calculator/.test(grindEn.title), `grind EN title is '${grindEn.title}'`);
-    check(grindEn.rp === "3,641,000" && grindEn.sl === "10,836,200", `grind EN numbers are ${grindEn.rp}/${grindEn.sl}`);
-    check(/rank IX/.test(grindEn.targetOption) && grindEn.target === "saab_jas39e", `grind EN target option is '${grindEn.targetOption}'`);
-    check(/J8A/.test(grindEn.row) && !/Rang/.test(grindEn.row), `grind EN row is '${grindEn.row}'`);
-    check(grindEn.missing.length === 0, `grind missing keys: ${JSON.stringify(grindEn.missing)}`);
-    assertClean("i18n grind");
-    shots.push(await screenshot("i18n-grind-en"));
-    console.log(`PASS  i18n grind.html en · ${grindEn.rp} RP / ${grindEn.sl} SL`);
+    check(startEn.lang === "en" && /^Start/.test(startEn.startLabel), `tree EN start label is '${startEn.startLabel}'`);
+    check(/From rank I/.test(startEn.startOption), `tree EN start option is '${startEn.startOption}'`);
+    check(startEn.preset === "JAS39E from rank II", `tree EN preset is '${startEn.preset}'`);
+    check(startEn.rp === "3,641,000", `tree EN RP is '${startEn.rp}'`);
+    check(startEn.missing.length === 0, `tree EN missing keys: ${JSON.stringify(startEn.missing)}`);
+    assertClean("i18n tree start");
+    console.log(`PASS  i18n tree en · start '${startEn.startOption}' · preset '${startEn.preset}'`);
 
     await navigate(`${baseUrl}/index.html`);
     await waitFor("document.querySelectorAll('a[href=\"tree.html\"]').length > 0", "landing EN");
@@ -1119,12 +1364,14 @@ async function main() {
       lang: document.documentElement.lang,
       title: document.title,
       h1: document.querySelector('h1').textContent.trim(),
-      rp: document.querySelector('[data-i18n-html="index.grind.li1"]').textContent.trim(),
+      rp: document.querySelector('[data-i18n-html="index.cost.li1"]').textContent.trim(),
       vehicles: document.querySelector('[data-i18n="index.tree.li1"]').textContent.trim(),
+      grindLinks: document.querySelectorAll('a[href="grind.html"]').length,
       missing: window.WT_I18N.missingKeys(),
     }))()`);
     check(indexEn.lang === "en" && indexEn.h1 === "War Thunder Planner", `landing EN h1 is '${indexEn.h1}'`);
-    check(indexEn.title === "War Thunder Planner — Research Trees & Grind Calculator", `landing EN title is '${indexEn.title}'`);
+    check(indexEn.title === "War Thunder Planner — Research Trees & Target Plans", `landing EN title is '${indexEn.title}'`);
+    check(indexEn.grindLinks === 0, "landing page still links to the removed grind calculator");
     check(/3,641,000 RP \/ 10,836,200 SL/.test(indexEn.rp), `landing EN RP line is '${indexEn.rp}'`);
     check(indexEn.vehicles === "1,826 researchable vehicles", `landing EN vehicle line is '${indexEn.vehicles}'`);
     check(indexEn.missing.length === 0, `landing missing keys: ${JSON.stringify(indexEn.missing)}`);
@@ -1136,7 +1383,7 @@ async function main() {
     await delay(250);
     const indexDe = await evaluate(`(() => ({
       lang: document.documentElement.lang,
-      rp: document.querySelector('[data-i18n-html="index.grind.li1"]').textContent.trim(),
+      rp: document.querySelector('[data-i18n-html="index.cost.li1"]').textContent.trim(),
       vehicles: document.querySelector('[data-i18n="index.tree.li1"]').textContent.trim(),
       missing: window.WT_I18N.missingKeys(),
     }))()`);
@@ -1145,6 +1392,62 @@ async function main() {
     check(indexDe.missing.length === 0, `landing DE missing keys: ${JSON.stringify(indexDe.missing)}`);
     shots.push(await screenshot("i18n-index-de"));
     console.log(`PASS  i18n index.html de · ${indexDe.vehicles}`);
+
+    // narrow screen: the extras column moves below the researchable tree
+    resetPhase("extras mobile");
+    await evaluate(`localStorage.removeItem("wt-lang-v1")`);
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor("document.readyState === 'complete' && window.WT_TREE_APP && window.WT_TREE_APP.ui.booted", "tree before mobile check");
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 1,
+      mobile: true,
+    });
+    await delay(400);
+    const mobile = await evaluate(`(() => {
+      const board = document.querySelector('.tree-board');
+      const extras = document.querySelector('#extrasColumn');
+      const scroll = document.querySelector('.tree-scroll');
+      const boardRect = board.getBoundingClientRect();
+      const extrasRect = extras.getBoundingClientRect();
+      return {
+        docScroll: document.documentElement.scrollWidth,
+        viewport: innerWidth,
+        boardScroll: scroll.scrollWidth,
+        extrasBelow: extrasRect.top >= boardRect.bottom - 1 && extrasRect.width > innerWidth / 2,
+        extrasWidth: Math.round(extrasRect.width),
+        blocks: document.querySelectorAll('#extrasColumn .extra-rank-block').length,
+        cards: document.querySelectorAll('#extrasColumn .node-wrap.is-extra').length,
+      };
+    })()`);
+    check(mobile.cards === 21, `mobile: ${mobile.cards} extras instead of 21`);
+    check(mobile.blocks >= 9, `mobile: ${mobile.blocks} rank blocks instead of at least 9`);
+    check(mobile.extrasBelow, `mobile: extras column is not below the tree (${mobile.extrasWidth}px, viewport ${mobile.viewport}px)`);
+    check(mobile.boardScroll <= mobile.viewport + 1, `mobile: tree still scrolls horizontally (${mobile.boardScroll}px > ${mobile.viewport}px)`);
+    check(mobile.docScroll <= mobile.viewport + 1, `mobile: page scrolls horizontally (${mobile.docScroll}px > ${mobile.viewport}px)`);
+    await evaluate(`document.querySelector('#extrasColumn').scrollIntoView({ block: 'start' })`);
+    await delay(300);
+    shots.push(
+      await screenshot(
+        "tree-extras-mobile",
+        "document.querySelector('#extrasColumn').scrollIntoView({ block: 'start' })"
+      )
+    );
+    await evaluate(`document.querySelector('#toast').style.display = "none"`);
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1440,
+      height: 1000,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await delay(250);
+    await evaluate(`document.querySelector('#extrasColumn').scrollIntoView({ block: 'start' })`);
+    await delay(250);
+    shots.push(await screenshot("tree-extras-column"));
+    assertClean("extras mobile");
+    console.log("PASS  extras column moves below the tree on a narrow screen (no horizontal page scroll)");
+
     console.log(`PASS  i18n 0 missing keys · first start en · toggle + reload + ?lang=de + share link · de-DE vs en-US numbers`);
     console.log("Browser smoke passed.");
   } catch (error) {

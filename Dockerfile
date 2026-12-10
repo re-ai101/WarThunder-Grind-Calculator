@@ -1,22 +1,35 @@
 # syntax=docker/dockerfile:1
 #
 # Static War Thunder planner with an automatic datamine data update:
-# nginx serves the landing page, research tree and grind calculator; python3
-# refreshes grind-data.js on start and every UPDATE_INTERVAL seconds (default
-# 86400, 0 disables it).  Progress stays in the browser; there is no
-# application backend and no server-side user data.
+# nginx serves the landing page and the research tree (the only calculator;
+# grind.html is a small redirect to it); python3 refreshes grind-data.js on
+# start and every UPDATE_INTERVAL seconds (default 86400, 0 disables it).
+# Progress stays in the browser; there is no application backend and no
+# server-side user data.
 #
 # Build:  docker build -t warthunder-wiki:latest .
 # Run:    docker run --rm -p 8080:80 warthunder-wiki:latest
 #
-# The nginx patch version is pinned for reproducible rebuilds. Only runtime
-# assets, the two updater modules and the name cache are copied; raw datamine
-# caches, backups, proofs and the other tools stay out.
+# Tailwind CSS + DaisyUI are compiled in a Node builder stage.  The generated
+# assets/app.css is also checked in so the repository works from file://
+# without a local build; the container always rebuilds it from the lockfile.
+FROM docker.io/library/node:22-alpine AS css
+
+WORKDIR /build
+RUN corepack enable && corepack prepare pnpm@12.23.0 --activate
+
+COPY package.json pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+
+COPY tailwind.config.js input.css ./
+COPY index.html tree.html grind.html tree.js index.js ./
+RUN pnpm build
+
 FROM docker.io/nginx:1.30.8-alpine
 
 LABEL org.opencontainers.image.title="War Thunder Planer" \
-      org.opencontainers.image.description="Static War Thunder research-tree and grind planner with a 24h datamine auto-updater (localStorage only)" \
-      org.opencontainers.image.version="2026-12-09-auto-update" \
+      org.opencontainers.image.description="Static War Thunder research-tree and target planner with a 24h datamine auto-updater (localStorage only)" \
+      org.opencontainers.image.version="2026-12-10-tailwind-daisyui" \
       org.opencontainers.image.licenses="NOASSERTION"
 
 # python3 runs the updater; ca-certificates is required for GitHub HTTPS.
@@ -27,11 +40,15 @@ RUN apk add --no-cache python3 ca-certificates \
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 
 COPY index.html tree.html grind.html \
-     style.css tree.css grind.css \
-     tree.js tree-core.js grind.js \
+     style.css tree.css \
+     tree.js tree-core.js \
      i18n.js boot-i18n.js index.js \
      grind-data.js README.md \
      /usr/share/nginx/html/
+
+# Built by the Node stage above; no node_modules or package files reach the
+# runtime image.
+COPY --from=css /build/assets/app.css /usr/share/nginx/html/assets/app.css
 
 # Updater modules and their read-only name/BR cache.  The datamine cache,
 # backups and the staged output live in writable /opt/warthunder directories.

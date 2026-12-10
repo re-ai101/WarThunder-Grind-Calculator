@@ -4,6 +4,7 @@
 .cache_datamine/
 .cache_ground/
 .openchamber/
+node_modules/
 __pycache__/
 *.pyc
 data/proof/

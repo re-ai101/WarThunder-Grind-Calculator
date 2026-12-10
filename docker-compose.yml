@@ -18,8 +18,8 @@ services:
     volumes:
       # Keep the datamine cache and backups across container recreation.
       # name_cache.json stays in the image, not in these mounts.
-      - warthunder-datamine:/opt/warthunder/data/datamine
-      - warthunder-backups:/opt/warthunder/data/backups
+      - warthunder-update-cache:/opt/warthunder/data/datamine
+      - warthunder-update-backups:/opt/warthunder/data/backups
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthz"]
       interval: 30s
@@ -28,5 +28,5 @@ services:
       retries: 3
 
 volumes:
-  warthunder-datamine:
-  warthunder-backups:
+  warthunder-update-cache:
+  warthunder-update-backups:

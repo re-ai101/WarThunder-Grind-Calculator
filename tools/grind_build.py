@@ -94,6 +94,9 @@ AIR_LINE_NAMES = {
     "Naval Aircraft": "Marineflugzeuge",
 }
 SWEDEN_AVIATION_LINES = ["Jakt", "Attack", "Bomber", "Finnland"]
+# Where an extra's tier row comes from: the shop entry (``unit_id.rank``),
+# the name cache, wpcost's rank, or nothing usable ("unknown" -> null rank).
+RANK_SOURCES = ("datamine", "cache", "unknown")
 
 
 class GrindError(Exception):
@@ -532,6 +535,7 @@ def _extra_node(
         {unit_id: cost} if isinstance(cost, dict) else {},
         warnings,
         loc_names=loc_names,
+        allow_unknown_rank=True,
     )
     node.pop("rp", None)
     node.pop("train", None)
@@ -549,6 +553,8 @@ def _extra_node(
                 node["rankPos"] = first
         elif rank_pos is not None:
             node["rankPos"] = rank_pos
+        # ``rankPos`` only orders the cards inside one rank row; the row itself
+        # comes from ``rank``/``rankSource`` (shop, cache, wpcost or unknown).
     if tag:
         node["tag"] = tag
     return node
@@ -578,21 +584,35 @@ def _make_node(
     warnings: list[str],
     *,
     loc_names: dict[str, str] | None = None,
+    allow_unknown_rank: bool = False,
 ) -> dict:
+    """Researchable/extras node with name, BR, rank and costs.
+
+    The rank is taken from the shop entry first, then from the name cache and
+    finally from wpcost. With ``allow_unknown_rank`` (extras only) a missing
+    rank is not an error: the node gets ``rank: None``/``rankSource:
+    "unknown"`` so the UI can list it separately instead of guessing.
+    """
     if not isinstance(meta, dict):
         meta = {}
 
+    source = "datamine"
     rank = meta.get("rank")
-    if isinstance(rank, bool) or not isinstance(rank, int):
+    if isinstance(rank, bool) or not isinstance(rank, int) or rank < 1:
+        source = "cache"
         rank = cached.get("rank") if cached else None
     if isinstance(rank, bool) or not isinstance(rank, int) or rank < 1:
+        source = "datamine"
         cost_rank = costs.get(unit_id, {}).get("rank") if isinstance(costs.get(unit_id), dict) else None
         rank = cost_rank
     if isinstance(rank, bool) or not isinstance(rank, int) or rank < 1:
-        raise ValidationError(
-            f"Fahrzeug {unit_id!r} hat keinen gültigen Rang "
-            f"(shop={meta.get('rank')!r}, cache={cached.get('rank') if cached else None!r})"
-        )
+        if not allow_unknown_rank:
+            raise ValidationError(
+                f"Fahrzeug {unit_id!r} hat keinen gültigen Rang "
+                f"(shop={meta.get('rank')!r}, cache={cached.get('rank') if cached else None!r})"
+            )
+        rank = None
+        source = "unknown"
 
     name = ""
     if cached is not None and cached.get("name"):
@@ -645,11 +665,17 @@ def _make_node(
         "id": unit_id,
         "name": name,
         "rank": rank,
+        "rankSource": source,
         "br": br,
         "rp": cost_value("reqExp"),
         "sl": cost_value("value"),
         "train": cost_value("trainCost"),
     }
+    if rank is None:
+        warnings.append(
+            f"Fahrzeug {unit_id!r} hat in shop, Name-Cache und wpcost keinen Rang; "
+            "wird als Extra ohne Rank geführt."
+        )
     # A missing BR on a non-reserve vehicle is worth a warning; reserve
     # vehicles legitimately show "—" (aviation) or "1.0" (ground).
     if br == "—" and (node["rp"] > 0 or node["sl"] > 0):
@@ -906,8 +932,8 @@ def build_payload(
                 tag=tag,
             )
         except ValidationError as exc:
-            # An extra without a usable rank cannot be placed; keep the
-            # researchable trees untouched and report it.
+            # Structurally broken extras (e.g. a squadron price) are skipped;
+            # the researchable trees stay untouched and the warning says so.
             warnings.append(f"{exc.message}; {unit_id!r} als Extra übersprungen.")
             continue
         tags = _extra_tags(value, meta)
@@ -1186,7 +1212,20 @@ def _validate_extra_node(node: Any, label: str, ids: set[str]) -> str:
     if "optional" in node:
         raise ValidationError(f"{label}.optional: Extras sind keine Folder-Kinder")
     _require_str(node.get("name"), f"{label}.name")
-    _require_int(node.get("rank"), f"{label}.rank", 1)
+    # Rank 1..N with a source, or null/"unknown" for an extra that the
+    # datamine cannot place. Only extras may have no rank; the UI lists them
+    # separately and they never count for a gate.
+    rank = node.get("rank")
+    source = node.get("rankSource")
+    if source is not None and source not in RANK_SOURCES:
+        raise ValidationError(f"{label}.rankSource muss datamine/cache/unknown sein, ist {source!r}")
+    if rank is None:
+        if source not in (None, "unknown"):
+            raise ValidationError(f"{label}: rank null braucht rankSource unknown")
+    else:
+        _require_int(rank, f"{label}.rank", 1)
+        if source == "unknown":
+            raise ValidationError(f"{label}: rank {rank} passt nicht zu rankSource unknown")
     _require_str(node.get("br"), f"{label}.br")
     # No RP research path and no purchase SL from the RP tree.
     if node.get("rp", 0) != 0:
@@ -1472,6 +1511,7 @@ def _extra_map(payload: dict | None) -> dict[str, dict]:
 EXTRA_DIFF_FIELDS = (
     "name",
     "rank",
+    "rankSource",
     "br",
     "kind",
     "priceType",

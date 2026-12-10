@@ -355,6 +355,59 @@ class ExtrasClassificationTest(unittest.TestCase):
         self.assertEqual(payload["fullTree"]["count"], 4)
         self.assertEqual(payload["fullTree"]["rp"], 100 + 200 + 300 + 400)
 
+    def test_extra_rank_comes_from_shop_and_is_marked(self):
+        payload, _ = build_fixture()
+        extras = self._extras(payload)
+        self.assertEqual(extras["prem"]["rank"], 1)
+        self.assertEqual(extras["prem"]["rankSource"], "datamine")
+        self.assertEqual(extras["squad"]["rank"], 2)
+        self.assertEqual(extras["event"]["rankSource"], "datamine")
+
+    def test_extra_rank_falls_back_to_name_cache(self):
+        shop = base_shop()
+        # remove the shop rank; the name cache still knows the premium rank
+        shop["country_sweden"]["aviation"]["range"][1]["prem"] = {"reqAir": ""}
+        payload, _ = build_fixture(shop=shop)
+        premium = self._extras(payload)["prem"]
+        self.assertEqual((premium["rank"], premium["rankSource"]), (1, "cache"))
+
+    def test_extra_rank_falls_back_to_wpcost(self):
+        shop = base_shop()
+        shop["country_sweden"]["aviation"]["range"][1]["prem"] = {"reqAir": ""}
+        units = [u for u in base_units() if u["slug"] != "prem"]
+        costs = base_costs()
+        costs["prem"] = dict(costs["prem"], rank=2)
+        payload, _ = build_fixture(shop=shop, costs=costs, units=units)
+        premium = self._extras(payload)["prem"]
+        self.assertEqual((premium["rank"], premium["rankSource"]), (2, "datamine"))
+
+    def test_unranked_extra_is_kept_without_rank(self):
+        shop = base_shop()
+        shop["country_sweden"]["aviation"]["range"][1]["prem"] = {"reqAir": ""}
+        units = [u for u in base_units() if u["slug"] != "prem"]
+        payload, warnings = build_fixture(shop=shop, units=units)
+        premium = self._extras(payload)["prem"]
+        self.assertIsNone(premium["rank"])
+        self.assertEqual(premium["rankSource"], "unknown")
+        self.assertTrue(any("'prem'" in w and "ohne Rank" in w for w in warnings))
+        # the researchable tree and the extras count are untouched
+        self.assertEqual(payload["fullTree"]["count"], 4)
+        self.assertEqual(payload["extraCounts"], {"premium": 1, "event": 1, "squadron": 1})
+        gb.validate_payload(payload, expected_target=None)
+
+    def test_rank_source_is_validated(self):
+        payload, _ = build_fixture()
+        for mutate, message in (
+            (lambda extra: extra.__setitem__("rankSource", "wiki"), "rankSource"),
+            (lambda extra: extra.__setitem__("rankSource", "unknown"), "rankSource unknown"),
+            (lambda extra: (extra.__setitem__("rank", None), extra.__setitem__("rankSource", "datamine")), "rankSource unknown"),
+        ):
+            broken = json.loads(json.dumps(payload))
+            mutate(broken["extras"][0])
+            with self.assertRaises(gb.ValidationError) as ctx:
+                gb.validate_payload(broken, expected_target=None)
+            self.assertIn(message, str(ctx.exception))
+
     def test_extra_rank_position_and_tags_are_kept(self):
         shop = base_shop()
         shop["country_sweden"]["aviation"]["range"][1]["prem"] = {
@@ -749,6 +802,25 @@ class NameCacheTest(unittest.TestCase):
         with self.assertRaises(gb.SourceError) as ctx:
             gb.load_name_cache("/does/not/exist/name_cache.json")
         self.assertIn("nicht gefunden", str(ctx.exception))
+
+
+class LiveExtrasRankTest(unittest.TestCase):
+    """The built trees give every premium/event/squadron vehicle a rank row."""
+
+    def test_live_extras_have_rank_and_source(self):
+        trees = gb.parse_trees_text((ROOT / "grind-data.js").read_text(encoding="utf-8"))
+        sweden = trees["sweden"]["aviation"]
+        extras = sweden["extras"]
+        self.assertEqual(len(extras), 21)
+        self.assertTrue(all(isinstance(n["rank"], int) and n["rank"] >= 1 for n in extras))
+        self.assertTrue(all(n["rankSource"] == "datamine" for n in extras))
+        self.assertTrue(all(1 <= n["rank"] <= 8 for n in extras))
+        # the researchable tree stays untouched by the rank field
+        self.assertEqual(sweden["fullTree"], {"count": 56, "rp": 6142000, "sl": 18507700})
+        self.assertEqual(sweden["rankRequirements"], [6, 6, 6, 3, 5, 4, 5, 3])
+        all_extras = [n for types in trees.values() for tree in types.values() for n in tree["extras"]]
+        self.assertEqual(len(all_extras), 836)
+        self.assertTrue(all(n.get("rankSource") in gb.RANK_SOURCES for n in all_extras))
 
 
 class LiveNameCacheTest(unittest.TestCase):

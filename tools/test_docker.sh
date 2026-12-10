@@ -317,8 +317,8 @@ assert_status() {
 log "Pages and runtime assets"
 for path in \
   / /index.html /tree.html /grind.html \
-  /style.css /tree.css /grind.css \
-  /tree.js /tree-core.js /grind.js /i18n.js /boot-i18n.js /index.js \
+  /assets/app.css /style.css /tree.css \
+  /tree.js /tree-core.js /i18n.js /boot-i18n.js /index.js \
   /grind-data.js /README.md /healthz /update-status.json; do
   assert_status "$path" 200
 done
@@ -335,25 +335,47 @@ done
 curl -fsS --max-time 10 "http://127.0.0.1:$PORT/index.html" -o "$TMP/index.html"
 grep -q 'War Thunder Planner' "$TMP/index.html" \
   || fail "index.html content check failed"
-grep -q '<html lang="en">' "$TMP/index.html" \
+grep -q '<html lang="en"' "$TMP/index.html" \
   || fail "index.html does not declare lang=\"en\""
+grep -q 'data-theme="dark"' "$TMP/index.html" \
+  || fail "index.html does not opt into the DaisyUI dark theme"
+grep -q 'assets/app.css' "$TMP/index.html" \
+  || fail "index.html does not load the built Tailwind/DaisyUI stylesheet"
 grep -q '<meta name="description"[^>]*content="All 20 research trees' "$TMP/index.html" \
   || fail "index.html meta description is not the English default"
 curl -fsS --max-time 10 "http://127.0.0.1:$PORT/tree.html" -o "$TMP/tree.html"
 grep -q 'Research Tree' "$TMP/tree.html" \
   || fail "tree.html content check failed"
-grep -q '<html lang="en">' "$TMP/tree.html" \
+grep -q '<html lang="en"' "$TMP/tree.html" \
   || fail "tree.html does not declare lang=\"en\""
+grep -q 'data-theme="dark"' "$TMP/tree.html" \
+  || fail "tree.html does not opt into the DaisyUI dark theme"
+grep -q 'assets/app.css' "$TMP/tree.html" \
+  || fail "tree.html does not load the built Tailwind/DaisyUI stylesheet"
 grep -q '<title data-i18n="meta.tree.titleFallback">Research Tree' "$TMP/tree.html" \
   || fail "tree.html title is not the English default"
+# grind.html now only redirects old bookmarks to the research tree: it must
+# be a static redirect (meta refresh + JS), carry no calculator markup and
+# link to tree.html. The removed calculator files must be gone.
 curl -fsS --max-time 10 "http://127.0.0.1:$PORT/grind.html" -o "$TMP/grind.html"
-grep -q 'Grind Calculator' "$TMP/grind.html" \
-  || fail "grind.html content check failed"
-grep -q '<html lang="en">' "$TMP/grind.html" \
-  || fail "grind.html does not declare lang=\"en\""
-grep -q '<title data-i18n="meta.grind.title">Grind Calculator' "$TMP/grind.html" \
-  || fail "grind.html title is not the English default"
-if grep -qE '<title[^>]*>(Forschungsbaum|Grind-Rechner|War Thunder Planer)' "$TMP/index.html" "$TMP/tree.html" "$TMP/grind.html"; then
+grep -q '<meta http-equiv="refresh" content="0; url=tree.html">' "$TMP/grind.html" \
+  || fail "grind.html does not redirect to tree.html (meta refresh)"
+grep -q 'location.replace("tree.html")' "$TMP/grind.html" \
+  || fail "grind.html does not redirect to tree.html (script)"
+grep -q 'href="tree.html"' "$TMP/grind.html" \
+  || fail "grind.html has no tree.html link"
+grep -q 'lang="en"' "$TMP/grind.html" && grep -q 'lang="de"' "$TMP/grind.html" \
+  || fail "grind.html hint is not bilingual"
+if grep -qE 'id="target"|id="rankRows"|id="sumRp"|grind\.js|grind\.css|Grind Calculator' "$TMP/grind.html"; then
+  fail "grind.html still contains calculator markup or scripts"
+fi
+if grep -qE 'grind\.js|grind\.css' "$TMP/index.html" "$TMP/tree.html"; then
+  fail "a page still references the removed grind.js/grind.css"
+fi
+if grep -qE 'href="grind\.html"' "$TMP/index.html" "$TMP/tree.html"; then
+  fail "a page still links to the removed grind calculator"
+fi
+if grep -qE '<title[^>]*>(Forschungsbaum|Grind-Rechner|War Thunder Planer)' "$TMP/index.html" "$TMP/tree.html"; then
   fail "a page still ships a German static <title>"
 fi
 pass "Page content markers (English defaults: lang, title, meta)"
@@ -402,11 +424,17 @@ if "$ENGINE" exec "$CONTAINER" sh -c '
   test -f /usr/share/nginx/html/index.html &&
   test -f /usr/share/nginx/html/tree.html &&
   test -f /usr/share/nginx/html/grind.html &&
+  test ! -e /usr/share/nginx/html/grind.js &&
+  test ! -e /usr/share/nginx/html/grind.css &&
+  test -f /usr/share/nginx/html/assets/app.css &&
   test -f /usr/share/nginx/html/grind-data.js &&
   test -f /usr/share/nginx/html/i18n.js &&
   test -f /usr/share/nginx/html/boot-i18n.js &&
   test -f /usr/share/nginx/html/index.js &&
   test -f /usr/share/nginx/html/README.md &&
+  test ! -e /usr/share/nginx/html/node_modules &&
+  test ! -e /usr/share/nginx/html/package.json &&
+  test ! -e /build &&
   test ! -e /usr/share/nginx/html/units.js &&
   test ! -e /usr/share/nginx/html/app.js &&
   test ! -e /usr/share/nginx/html/data &&
