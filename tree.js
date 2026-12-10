@@ -55,6 +55,10 @@
   const treeData = new Map();
   const nodeIds = new Map();
   const allNodeIds = new Set();
+  /* Premium/event/squadron vehicles are kept apart from the researchable
+     nodes so chains, rank gates and the solver never see them. */
+  const extraNodes = new Map();
+  const extraIds = new Map();
   for (const [nation] of NATIONS) {
     const types = TREES[nation];
     if (!types) continue;
@@ -73,6 +77,14 @@
         }
       }
       nodeIds.set(key, ids);
+      const extras = window.WTTreeCore.normalizeExtras(data);
+      const extraSet = new Set();
+      for (const node of extras) {
+        extraSet.add(node.id);
+        allNodeIds.add(node.id);
+      }
+      extraNodes.set(key, extras);
+      extraIds.set(key, extraSet);
     }
   }
 
@@ -111,6 +123,8 @@
     objective: "rp",
     crew: false,
     search: "",
+    /* "all" | "researchable" | "premium" | "event" | "squadron" */
+    filter: "all",
     avgRp: "",
     avgSl: "",
     log: [],
@@ -121,17 +135,29 @@
     profiles: [],
     profileBusy: false,
   };
+  const FILTERS = [
+    ["all", "Alle"],
+    ["researchable", "Researchable"],
+    ["premium", "Premium"],
+    ["event", "Event"],
+    ["squadron", "Staffel"],
+  ];
+  const KIND_LABELS = { premium: "Premium", event: "Event", squadron: "Staffel" };
 
   let toastTimer = null;
   let bootNote = "";
   let updateStatus = null;
+  let standbyStatus = false;
+  let updateRetryTimer = null;
 
-  function normalizeTargetIds(ids, key) {
+    function normalizeTargetIds(ids, key) {
     const valid = nodeIds.get(key);
+    const extras = extraIds.get(key);
     const out = [];
+    const known = (id) => (valid && valid.has(id)) || (extras && extras.has(id));
     if (!valid || !Array.isArray(ids)) return out;
     for (const id of ids) {
-      if (typeof id !== "string" || !valid.has(id) || out.includes(id)) continue;
+      if (typeof id !== "string" || !known(id) || out.includes(id)) continue;
       out.push(id);
       if (out.length >= MAX_TARGETS_PER_TREE) break;
     }
@@ -708,8 +734,10 @@
 
     if (!updateStatus) {
       badge.dataset.status = "unknown";
-      badgeText.textContent = "Update –";
-      badge.title = "Kein Update-Status verfügbar (z. B. statisches Hosting ohne Updater).";
+      badgeText.textContent = standbyStatus ? "Statischer Stand" : "Update –";
+      badge.title = standbyStatus
+        ? "Update-Status nicht erreichbar (statisches Hosting ohne Updater); Datenstand aus grind-data.js."
+        : "Kein Update-Status verfügbar (z. B. statisches Hosting ohne Updater).";
       if (notes) notes.textContent = "Letztes Update: –";
       return;
     }
@@ -767,16 +795,57 @@
     // file:// cannot fetch a sibling file in every browser; skip it so the
     // offline page stays free of console errors.
     if (window.location.protocol === "file:") return;
-    try {
-      const response = await fetch("update-status.json", { cache: "no-store" });
-      if (!response.ok) return;
-      const payload = await response.json();
-      if (!payload || typeof payload !== "object") return;
-      updateStatus = payload;
+    const result = await requestUpdateStatus();
+    if (!result.ok) {
+      standbyStatus = result.networkError;
       renderUpdateStatus();
-    } catch {
-      // Static hosting without the updater has no status file.
+      if (result.networkError) scheduleUpdateStatusRetry();
+      return;
     }
+    updateStatus = result.payload;
+    standbyStatus = false;
+    renderUpdateStatus();
+  }
+
+  /* The status file only exists next to a container/updater. A static host
+   * (or the local preview) answers 404 without a status; that is not an
+   * error, so the page simply keeps "Update –". */
+  async function requestUpdateStatus() {
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 1500) : null;
+    try {
+      const response = await fetch("update-status.json", {
+        cache: "no-store",
+        signal: controller ? controller.signal : undefined,
+      });
+      if (!response.ok) return { ok: false, networkError: false };
+      const payload = await response.json();
+      if (!payload || typeof payload !== "object") return { ok: false, networkError: false };
+      return { ok: true, payload };
+    } catch (err) {
+      return { ok: false, networkError: true };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  /* One retry after a network error, so a transient failure does not leave
+   * the badge unknown forever. The page never polls a missing file. */
+  function scheduleUpdateStatusRetry() {
+    if (updateRetryTimer) return;
+    updateRetryTimer = setTimeout(async () => {
+      updateRetryTimer = null;
+      if (updateStatus) return;
+      const result = await requestUpdateStatus();
+      if (!result.ok) {
+        standbyStatus = result.networkError;
+        renderUpdateStatus();
+        return;
+      }
+      updateStatus = result.payload;
+      standbyStatus = false;
+      renderUpdateStatus();
+    }, 5000);
   }
 
   function updateTreeChrome() {
@@ -795,7 +864,12 @@
     const boardMeta = $("#treeBoardMeta");
     if (boardMeta) {
       const lines = [...new Set(core.segments.map((s) => s.line))].sort((a, b) => a - b);
-      boardMeta.textContent = `${core.nodes.length} researchable Fahrzeuge · Ränge I–${core.roman(core.maxRank)} · ${lines.length} Linien · ${key}`;
+      const extras = core.extras.length
+        ? ` · ${core.extras.length} Premium/Event/Staffel (ohne RP)`
+        : "";
+      boardMeta.textContent = `${core.nodes.filter((n) => !n._extra).length} researchable Fahrzeuge · Ränge I–${core.roman(
+        core.maxRank
+      )} · ${lines.length} Linien${extras} · ${key}`;
     }
     const dataDate = $("#dataDate");
     if (dataDate) dataDate.textContent = data.dataDate || "–";
@@ -815,20 +889,61 @@
     const sel = $("#targetSelect");
     const core = activeCore();
     if (!sel || !core) return;
-    const sorted = [...core.nodes].sort(
-      (a, b) => a.rank - b.rank || brNum(a) - brNum(b) || a.name.localeCompare(b.name, "de")
-    );
+    const researchable = core.nodes
+      .filter((n) => !n._extra)
+      .sort((a, b) => a.rank - b.rank || brNum(a) - brNum(b) || a.name.localeCompare(b.name, "de"));
+    const extras = core.extras
+      .slice()
+      .sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name, "de"));
     const selected = new Set(activeTargetIds());
     sel.innerHTML = '<option value="">+ Ziel hinzufügen …</option>';
-    for (const n of sorted) {
+    const group = document.createElement("optgroup");
+    group.label = "Researchable";
+    for (const n of researchable) {
       const opt = document.createElement("option");
       opt.value = n.id;
       opt.textContent = `${n.name} · Rang ${core.roman(n.rank)} · BR ${n.br}${
         selected.has(n.id) ? " · Ziel" : ""
       }`;
-      sel.appendChild(opt);
+      group.appendChild(opt);
+    }
+    sel.appendChild(group);
+    if (extras.length) {
+      const extraGroup = document.createElement("optgroup");
+      extraGroup.label = "Premium · Event · Staffel";
+      for (const n of extras) {
+        const opt = document.createElement("option");
+        opt.value = n.id;
+        opt.textContent = `${n.name} · ${KIND_LABELS[n.kind] || n.kind} · Rang ${core.roman(n.rank)} · BR ${
+          n.br
+        } · ${window.WTTreeCore.priceText(n)}${selected.has(n.id) ? " · Ziel" : ""}`;
+        extraGroup.appendChild(opt);
+      }
+      sel.appendChild(extraGroup);
     }
     sel.value = "";
+  }
+
+  function buildFilterButtons() {
+    const wrap = $("#kindFilter");
+    if (!wrap) return;
+    wrap.innerHTML = "";
+    for (const [key, label] of FILTERS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "filter-btn";
+      btn.dataset.filter = key;
+      btn.textContent = label;
+      btn.setAttribute("aria-pressed", key === ui.filter ? "true" : "false");
+      if (key === ui.filter) btn.classList.add("active");
+      wrap.appendChild(btn);
+    }
+  }
+
+  function setFilter(filter) {
+    ui.filter = FILTERS.some(([key]) => key === filter) ? filter : "all";
+    buildFilterButtons();
+    renderAll();
   }
 
   function lineName(line) {
@@ -845,19 +960,28 @@
     const plan = planInfo && planInfo.nodes ? planInfo.nodes[n.id] : null;
     const offPlan = planInfo && planInfo.offPlan ? planInfo.offPlan[n.id] : null;
     const role = plan ? plan.role : "";
+    const isExtra = !!n._extra;
     const offClass = offPlan ? (offPlan.gateUseful ? "plan-offplan-gate" : "plan-offplan") : "";
     const cls = ["node", STATUS_CLASS[lvl]];
-    if (n._kind === "optional") cls.push("optional");
+    if (isExtra) cls.push("extra", `kind-${n.kind}`);
+    else if (n._kind === "optional") cls.push("optional");
     if (isTarget) cls.push("target");
     if (role) cls.push(`plan-${role}`);
     if (plan && plan.done) cls.push("plan-done");
     if (offClass) cls.push(offClass);
-    const reserve = n.rank === 1 && n.rp === 0 && n.sl === 0;
+    const reserve = !isExtra && n.rank === 1 && n.rp === 0 && n.sl === 0;
     if (reserve) cls.push("reserve");
+    const price = isExtra ? window.WTTreeCore.priceText(n) : "";
     const planTitle = role
-      ? ` · ${role === "target" ? "Plan-Ziel" : role === "path" ? "Zielpfad" : "Rank-Gate"}${
-          plan.done ? ", bereits erledigt" : ""
-        }`
+      ? ` · ${
+          role === "target"
+            ? "Plan-Ziel"
+            : role === "path"
+              ? "Zielpfad"
+              : role === "ready"
+                ? "Ziel · Kauf direkt"
+                : "Rank-Gate"
+        }${plan.done ? ", bereits erledigt" : ""}`
       : offPlan
         ? ` · ${
             offPlan.gateUseful
@@ -865,23 +989,32 @@
               : "nicht im Plan"
           }`
         : "";
-    const title = `${n.name} · Rang ${core.roman(n.rank)} · BR ${n.br} · ${STATUS[lvl]}${
+    const kindText = isExtra ? ` · ${KIND_LABELS[n.kind] || n.kind}${price ? ` · ${price}` : ""}` : "";
+    const title = `${n.name} · Rang ${core.roman(n.rank)} · BR ${n.br}${kindText} · ${STATUS[lvl]}${
       reserve ? " · Reserve" : ""
     }${isTarget ? " · Ziel" : ""}${planTitle}`;
     const cost =
-      lvl === 2
+      lvl > 0
         ? "im Besitz"
-        : reserve
-          ? "Reserve · 0 RP / 0 SL"
-          : lvl === 1
-            ? `0 RP · ${fmt(n.sl)} SL`
-            : `${fmt(n.rp)} RP · ${fmt(n.sl)} SL`;
+        : isExtra
+          ? `${KIND_LABELS[n.kind] || n.kind} · ${price}`
+          : reserve
+            ? "Reserve · 0 RP / 0 SL"
+            : lvl === 1
+              ? `0 RP · ${fmt(n.sl)} SL`
+              : `${fmt(n.rp)} RP · ${fmt(n.sl)} SL`;
 
     const roleLabel =
-      role === "target" ? "Ziel" : role === "path" ? "Pfad" : role === "gate" ? "Gate" : "";
+      role === "target" ? "Ziel" : role === "path" ? "Pfad" : role === "ready" ? "Kauf" : role === "gate" ? "Gate" : "";
     const badge = role
       ? `<span class="plan-badge ${role}${plan.done ? " done" : ""}" title="${
-          plan.done ? "Bereits erledigter Zielpfad" : role === "gate" ? "Rank-Gate" : "Zielpfad"
+          plan.done
+            ? "Bereits erledigter Zielpfad"
+            : role === "gate"
+              ? "Rank-Gate"
+              : role === "ready"
+                ? "Direktes Ziel ohne Vorstufe"
+                : "Zielpfad"
         }">${roleLabel}${plan.done ? " ✓" : ""}</span>`
       : offPlan
         ? `<span class="plan-badge ${offPlan.gateUseful ? "gate-owned" : "offplan"}" title="${
@@ -889,13 +1022,22 @@
               ? `Bereits im Besitz · zählt für Rank-Gate ${core.roman(offPlan.rank)}`
               : offPlan.state === 1
                 ? "Erforscht · Kauf nicht im aktuellen Restplan"
-                : "Im Besitz · für den aktuellen Restplan nicht nötig"
+                : isExtra
+                  ? "Im Besitz · für den aktuellen Restplan nicht nötig"
+                  : "Im Besitz · für den aktuellen Restplan nicht nötig"
           }">${offPlan.gateUseful ? "Gate ✓" : "nicht im Plan"}</span>`
         : "";
 
     let planLine = "";
     if (plan) {
-      if (plan.done || plan.state === 2) {
+      if (isExtra) {
+        planLine =
+          plan.state === 2 || plan.done
+            ? `<div class="node-plan-rest is-owned"><span class="plan-rest-label">Kauf</span><b>Besitz</b><span class="plan-rest-zero">0 RP · 0 SL</span></div>`
+            : `<div class="node-plan-rest is-direct"><span class="plan-rest-label">Kauf</span><b>${esc(
+                price
+              )}</b><span class="plan-rest-zero">direkt · kein RP</span></div>`;
+      } else if (plan.done || plan.state === 2) {
         planLine = `<div class="node-plan-rest is-owned"><span class="plan-rest-label">Rest</span><b>Besitz</b><span class="plan-rest-zero">0 RP · 0 SL</span></div>`;
       } else {
         planLine = `<div class="node-plan-rest"><span class="plan-rest-label">${
@@ -904,7 +1046,7 @@
           plan.restSl
         )}</b> SL</span></div>`;
       }
-      if (role === "target" && planInfo.total && targetIds.length === 1) {
+      if (role === "target" && planInfo.total && targetIds.length === 1 && !isExtra) {
         const totalSl = planInfo.total.sl + (ui.crew ? planInfo.total.train : 0);
         planLine += `<div class="node-plan-total">Plan gesamt: <b>${fmt(
           planInfo.total.rp
@@ -918,18 +1060,25 @@
           }</span></div>`;
     }
 
-    return `<div class="node-wrap${isTarget ? " is-target" : ""}${role ? ` plan-${role}` : ""}${
-      offClass ? ` ${offClass}` : ""
-    }" data-id="${esc(n.id)}">
+    return `<div class="node-wrap${isExtra ? " is-extra" : ""}${isTarget ? " is-target" : ""}${
+      role ? ` plan-${role}` : ""
+    }${offClass ? ` ${offClass}` : ""}" data-id="${esc(n.id)}">
       <article class="${cls.join(" ")}" data-id="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(title)}">
         <div class="node-head">
           <span class="node-name">${esc(n.name)}</span>
           ${reserve ? '<span class="reserve-tag">Reserve</span>' : ""}
-          ${n._kind === "optional" ? '<span class="opt-tag">optional</span>' : ""}
+          ${
+            isExtra
+              ? `<span class="kind-tag ${esc(n.kind)}">${esc(KIND_LABELS[n.kind] || n.kind)}</span>`
+              : ""
+          }
+          ${!isExtra && n._kind === "optional" ? '<span class="opt-tag">optional</span>' : ""}
           ${isTarget && !role ? '<span class="target-flag">Ziel</span>' : ""}
           ${badge}
         </div>
-        <div class="node-meta">Rang ${core.roman(n.rank)} · BR ${esc(n.br)}</div>
+        <div class="node-meta">Rang ${core.roman(n.rank)} · BR ${esc(n.br)}${
+          isExtra && price ? ` · ${esc(price)}` : ""
+        }</div>
         <div class="node-foot"><span class="node-status">${STATUS[lvl]}</span><span class="node-cost">${cost}</span></div>
         ${planLine}
       </article>
@@ -939,6 +1088,11 @@
     </div>`;
   }
 
+  function extraVisible(node) {
+    if (ui.filter === "all") return true;
+    return node.kind === ui.filter;
+  }
+
   function renderTree(res, planInfo) {
     const grid = $("#treeGrid");
     const core = activeCore();
@@ -946,13 +1100,27 @@
     const focusId = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.id;
     const lines = [...new Set(core.segments.map((s) => s.line))].sort((a, b) => a - b);
     const cellMap = new Map();
+    const extraCellMap = new Map();
     for (const n of core.nodes) {
+      if (n._extra) continue;
       const key = `${n._line}:${n.rank}`;
       if (!cellMap.has(key)) cellMap.set(key, []);
       cellMap.get(key).push(n);
     }
+    /* Premium/event/squadron vehicles with a shop line and rank position are
+     * shown inside their rank row, below the researchable chain of that line. */
+    for (const n of core.extras) {
+      if (!extraVisible(n)) continue;
+      if (n._line == null || !lines.includes(n._line)) continue;
+      const key = `${n._line}:${n.rank}`;
+      if (!extraCellMap.has(key)) extraCellMap.set(key, []);
+      extraCellMap.get(key).push(n);
+    }
     for (const list of cellMap.values()) {
       list.sort((a, b) => nodeOrder(a) - nodeOrder(b));
+    }
+    for (const list of extraCellMap.values()) {
+      list.sort((a, b) => a._rankPos - b._rankPos || a.name.localeCompare(b.name, "de"));
     }
     grid.style.gridTemplateColumns = `58px repeat(${lines.length}, minmax(210px, 1fr))`;
 
@@ -975,9 +1143,14 @@
       );
       for (const line of lines) {
         const list = cellMap.get(`${line}:${rank}`) || [];
+        const extras = extraCellMap.get(`${line}:${rank}`) || [];
+        const html = [
+          ...list.map((n) => cardHTML(n, core, planInfo)),
+          ...extras.map((n) => cardHTML(n, core, planInfo)),
+        ].join("");
         parts.push(
-          `<div class="tree-cell" data-line="${line}" data-rank="${rank}">${
-            list.length ? list.map((n) => cardHTML(n, core, planInfo)).join("") : '<span class="cell-empty" aria-hidden="true">·</span>'
+          `<div class="tree-cell${extras.length ? " has-extras" : ""}" data-line="${line}" data-rank="${rank}">${
+            html || '<span class="cell-empty" aria-hidden="true">·</span>'
           }</div>`
         );
       }
@@ -988,6 +1161,46 @@
       const el = [...grid.querySelectorAll(".node")].find((node) => node.dataset.id === focusId);
       if (el) el.focus({ preventScroll: true });
     }
+    renderExtrasPanel(core, planInfo);
+  }
+
+  function extraChip(node) {
+    const lvl = ui.status[node.id] || 0;
+    const isTarget = activeTargetIds().includes(node.id);
+    const price = window.WTTreeCore.priceText(node);
+    return `<span class="extra-chip ${esc(node.kind)} ${STATUS_CLASS[lvl]}" data-id="${esc(node.id)}" title="${esc(
+      `${node.name} · Rang ${activeCore().roman(node.rank)} · ${KIND_LABELS[node.kind] || node.kind} · ${price}`
+    )}"><b>${esc(node.name)}</b><small>${esc(price)}</small></span>`;
+  }
+
+  function renderExtrasPanel(core, planInfo) {
+    const panel = $("#extrasPanel");
+    if (!panel) return;
+    const visible = core.extras
+      .filter((n) => extraVisible(n))
+      .filter((n) => n._line == null || !core.segments.some((s) => s.line === n._line))
+      .sort((a, b) => a.rank - b.rank || a._rankPos - b._rankPos || a.name.localeCompare(b.name, "de"));
+    const counts = window.WTTreeCore.extraCounts(activeData());
+    const meta = $("#extrasMeta");
+    if (meta) {
+      meta.textContent = `${counts.premium} Premium · ${counts.event} Event · ${counts.squadron} Staffel · 0 RP, ohne Gates`;
+    }
+    if (!visible.length) {
+      panel.hidden = ui.filter === "researchable";
+      panel.innerHTML = "";
+      return;
+    }
+    const groups = ["premium", "event", "squadron"]
+      .map((kind) => {
+        const list = visible.filter((n) => n.kind === kind);
+        if (!list.length) return "";
+        return `<div class="extra-group"><span class="extra-group-title">${KIND_LABELS[kind]} <small>${list.length}</small></span><div class="extra-chips">${list
+          .map((n) => extraChip(n))
+          .join("")}</div></div>`;
+      })
+      .join("");
+    panel.hidden = false;
+    panel.innerHTML = `<div class="extras-head"><b>Premium · Event · Staffel</b><span class="muted">ohne RP-Baum und ohne Rank-Gate · Klick auf die Karte im Baum oder hier kauft/entfernt</span></div>${groups}`;
   }
 
   function updateObjectiveButtons() {
@@ -1008,14 +1221,20 @@
       const n = core.byId.get(wrap.dataset.id);
       if (!n) continue;
       const lvl = ui.status[n.id] || 0;
-      const hay = `${n.name} ${n.id} ${core.roman(n.rank)} ${n.rank} ${n.br} ${STATUS[lvl]} linie ${n._line + 1}`.toLowerCase();
+      const kindText = n._extra
+        ? `${KIND_LABELS[n.kind] || n.kind} ${n.kind} ${window.WTTreeCore.priceText(n)} extra`
+        : "researchable";
+      const hay = `${n.name} ${n.id} ${core.roman(n.rank)} ${n.rank} ${n.br} ${STATUS[lvl]} linie ${
+        n._line + 1
+      } ${kindText}`.toLowerCase();
       const hit = !q || hay.includes(q);
       wrap.classList.toggle("dim", !!q && !hit);
       wrap.classList.toggle("hit", !!q && hit);
       if (hit) hits += 1;
     }
+    const total = core.nodes.length;
     const count = $("#searchCount");
-    if (count) count.textContent = q ? `${hits}/${core.nodes.length} Treffer` : "";
+    if (count) count.textContent = q ? `${hits}/${total} Treffer` : "";
   }
 
   function renderSummary(res, planInfo) {
@@ -1026,12 +1245,15 @@
     const targetIds = activeTargetIds();
     const targets = targetIds.map((id) => core.byId.get(id)).filter(Boolean);
     const levels = targets.map((target) => ui.status[target.id] || 0);
-    const ownedTargets = levels.filter((level) => level === 2).length;
+    const ownedTargets = levels.filter((level) => level > 0).length;
     const researchedTargets = levels.filter((level) => level === 1).length;
     const openTargets = levels.filter((level) => level === 0).length;
+    const extraTargets = targets.filter((target) => target._extra).length;
 
-    $("#sumOwned").textContent = now.owned;
-    $("#sumOwnedNote").textContent = `von ${core.nodes.length} researchable`;
+    $("#sumOwned").textContent = now.owned + now.extraOwned;
+    $("#sumOwnedNote").textContent = `von ${core.nodes.filter((n) => !n._extra).length} researchable${
+      core.extras.length ? ` + ${now.extraOwned}/${core.extras.length} Extras` : ""
+    }`;
 
     if (!targets.length) {
       $("#sumTarget").textContent = "–";
@@ -1067,6 +1289,31 @@
       return;
     }
 
+    const onlyExtras = extraTargets === targets.length;
+    if (onlyExtras) {
+      /* Direct targets have no RP tree plan; show their GE/SL purchase. */
+      const pending = targets.filter((target) => !(ui.status[target.id] || 0));
+      const ge = pending.reduce(
+        (sum, target) => sum + (target.priceType === "ge" ? Number(target.price) || 0 : 0),
+        0
+      );
+      const sl = pending.reduce(
+        (sum, target) => sum + (target.priceType === "sl" ? Number(target.price) || 0 : 0),
+        0
+      );
+      $("#sumRp").textContent = "0";
+      $("#sumRpNote").textContent = "Direktkauf ohne RP";
+      $("#sumSl").textContent = fmt(sl);
+      $("#sumSlNote").textContent = ge > 0 ? `+ ${fmt(ge)} GE · kein RP` : "kein RP, Preis unbekannt";
+      $("#sumCount").textContent = pending.length;
+      $("#sumCountNote").textContent = pending.length
+        ? `${pending.length} Direktkauf${pending.length === 1 ? "" : "e"}`
+        : "alle Ziele im Besitz";
+      $("#sumGates").textContent = "0/0";
+      $("#sumGatesNote").textContent = "Direktziele ohne Rank-Gate";
+      return;
+    }
+
     if (!res || res.error) {
       $("#sumRp").textContent = "–";
       $("#sumRpNote").textContent = res && res.error === "no-plan" ? "kein gültiger Plan" : "Fehler";
@@ -1079,7 +1326,7 @@
       return;
     }
 
-    if (res.alreadyOwned) {
+    if (res.alreadyOwned || (targets.length && !res.plan.length)) {
       $("#sumRp").textContent = "0";
       $("#sumRpNote").textContent = targets.length === 1 ? "Ziel bereits im Besitz" : "alle Ziele im Besitz";
       $("#sumSl").textContent = "0";
@@ -1092,20 +1339,29 @@
     }
 
     const sl = res.total.sl + (ui.crew ? res.total.train : 0);
-    const pathCount = res.plan.filter((p) => p.onPath).length;
-    const gateCount = res.plan.filter((p) => !p.onPath).length;
+    const pathCount = res.plan.filter((p) => p.onPath && !p.extra).length;
+    const gateCount = res.plan.filter((p) => !p.onPath && !p.extra).length;
+    const directCount = res.plan.filter((p) => p.extra).length;
     $("#sumRp").textContent = fmt(res.total.rp);
     $("#sumRpNote").textContent =
       (res.objective === "sl" ? "SL-optimiert" : "minimale RP") +
       (targets.length > 1 ? " · kombiniert" : "");
     $("#sumSl").textContent = fmt(sl);
-    $("#sumSlNote").textContent = ui.crew ? `inkl. Crew ${fmt(res.total.train)}` : "Kauf-SL ohne Crew";
+    const slNote = ui.crew ? `inkl. Crew ${fmt(res.total.train)}` : "Kauf-SL ohne Crew";
+    $("#sumSlNote").textContent =
+      res.total.ge > 0 ? `${slNote} · + ${fmt(res.total.ge)} GE` : slNote;
     $("#sumCount").textContent = res.plan.length;
-    $("#sumCountNote").textContent = `${pathCount} Zielpfad · ${gateCount} Gates${
+    const parts = [];
+    if (pathCount) parts.push(`${pathCount} Zielpfad`);
+    if (gateCount) parts.push(`${gateCount} Gates`);
+    if (directCount) parts.push(`${directCount} Direktkauf`);
+    $("#sumCountNote").textContent = `${parts.join(" · ") || "kein Fahrzeug"}${
       ownedTargets ? ` · ${ownedTargets} Ziel${ownedTargets === 1 ? "" : "e"} erledigt` : ""
     }${offPlanCount ? ` · ${offPlanCount} außerhalb des Plans` : ""}`;
     $("#sumGates").textContent = `${res.gatesMet}/${res.gatesRequired}`;
-    $("#sumGatesNote").textContent = res.gatesMet === res.gatesRequired ? "nach Plan erfüllt" : "Plan unvollständig";
+    $("#sumGatesNote").textContent =
+      (res.gatesMet === res.gatesRequired ? "nach Plan erfüllt" : "Plan unvollständig") +
+      (extraTargets ? ` · ${extraTargets} Direktziel ohne Gate` : "");
   }
 
   function spentData() {
@@ -1128,8 +1384,15 @@
     slEl.textContent = fmt(entry ? entry.sl : 0);
     const note = $("#spentNote");
     if (note) {
+      const extras = entry && entry.extras ? entry.extras : null;
+      const extraText =
+        extras && extras.owned
+          ? ` · ${fmt(extras.owned)} Extras${
+              extras.ge ? ` (${fmt(extras.ge)} GE)` : ""
+            }${extras.unknownPrice ? ` (${fmt(extras.unknownPrice)} ohne Preisangabe)` : ""}`
+          : "";
       note.textContent = entry
-        ? `${fmt(entry.owned)} gekauft · ${fmt(entry.researched)} erforscht`
+        ? `${fmt(entry.owned)} gekauft · ${fmt(entry.researched)} erforscht${extraText}`
         : "";
     }
   }
@@ -1146,12 +1409,16 @@
         const key = treeKey(nation, type);
         const entry = data.perTree[key];
         const isActive = key === active;
+        const extras = entry && entry.extras ? entry.extras : { owned: 0, ge: 0, unknownPrice: 0 };
         rows.push(
           `<tr${isActive ? ' class="is-active" aria-current="true"' : ""}>
             <td>${esc(nationLabel)}${isActive ? ' <span class="spent-active-tag">aktiv</span>' : ""}</td>
             <td>${esc(typeLabel)}</td>
             <td class="num">${fmt(entry ? entry.owned : 0)}</td>
             <td class="num">${fmt(entry ? entry.researched : 0)}</td>
+            <td class="num">${fmt(extras.owned)}${extras.ge ? ` · ${fmt(extras.ge)} GE` : ""}${
+              extras.unknownPrice ? ` · ${fmt(extras.unknownPrice)} ?` : ""
+            }</td>
             <td class="num">${fmt(entry ? entry.rp : 0)}</td>
             <td class="num">${fmt(entry ? entry.sl : 0)}</td>
           </tr>`
@@ -1159,10 +1426,14 @@
       }
     }
     body.innerHTML = rows.join("");
+    const totalExtras = data.total.extras || { owned: 0, ge: 0, unknownPrice: 0 };
     foot.innerHTML = `<tr>
       <th scope="row" colspan="2">Gesamt (${fmt(data.total.trees)} Bäume)</th>
       <td class="num">${fmt(data.total.owned)}</td>
       <td class="num">${fmt(data.total.researched)}</td>
+      <td class="num">${fmt(totalExtras.owned)}${
+        totalExtras.ge ? ` · ${fmt(totalExtras.ge)} GE` : ""
+      }${totalExtras.unknownPrice ? ` · ${fmt(totalExtras.unknownPrice)} ?` : ""}</td>
       <td class="num">${fmt(data.total.rp)}</td>
       <td class="num">${fmt(data.total.sl)}</td>
     </tr>`;
@@ -1170,7 +1441,9 @@
     if (meta) {
       meta.textContent = `${data.total.trees} Bäume · ${fmt(data.total.owned)} gekauft · ${fmt(
         data.total.researched
-      )} erforscht · Listenpreise, ohne Crew/Mods`;
+      )} erforscht · ${fmt(totalExtras.owned)} Extras ohne RP/SL${
+        totalExtras.ge ? ` · ${fmt(totalExtras.ge)} GE` : ""
+      }${totalExtras.unknownPrice ? ` · ${fmt(totalExtras.unknownPrice)} Extras ohne Preisangabe` : ""} · Listenpreise, ohne Crew/Mods`;
     }
   }
 
@@ -1242,6 +1515,24 @@
       return;
     }
 
+    const coreForEstimate = activeCore();
+    const targetNodes = activeTargetIds()
+      .map((id) => coreForEstimate && coreForEstimate.byId.get(id))
+      .filter(Boolean);
+    if (res && !res.error && targetNodes.length && targetNodes.every((node) => node._extra)) {
+      const pending = targetNodes.filter((node) => !(ui.status[node.id] || 0));
+      show(
+        pending.length ? "keine RP" : "0 Spiele",
+        pending.length ? "(Direktkauf ohne RP)" : "(Ziel bereits im Besitz)",
+        pending.length
+          ? `Premium/Event/Staffel kosten kein RP – Kauf mit ${pending
+              .map((node) => window.WTTreeCore.priceText(node))
+              .join(", ")}.`
+          : "Keine Restkosten – keine Spiele nötig."
+      );
+      return;
+    }
+
     if (res && res.alreadyOwned) {
       show(
         "0 Spiele",
@@ -1301,10 +1592,14 @@
         const target = core.byId.get(id);
         if (!target) return "";
         const lvl = ui.status[id] || 0;
-        return `<span class="target-chip" title="${esc(target.name)} · Rang ${core.roman(
+        const kindChip = target._extra
+          ? `<span class="chip-kind ${esc(target.kind)}">${esc(KIND_LABELS[target.kind] || target.kind)}</span>`
+          : "";
+        const price = target._extra ? window.WTTreeCore.priceText(target) : "";
+        return `<span class="target-chip${target._extra ? " is-extra" : ""}" title="${esc(target.name)} · Rang ${core.roman(
           target.rank
-        )} · BR ${esc(target.br)} · ${esc(targetStatusText(lvl))}">
-          <span class="chip-name">${esc(target.name)}</span>
+        )} · BR ${esc(target.br)}${price ? ` · ${esc(price)}` : ""} · ${esc(targetStatusText(lvl))}">
+          ${kindChip}<span class="chip-name">${esc(target.name)}</span>
           <span class="chip-state ${STATUS_CLASS[lvl]}">${STATUS[lvl]}</span>
           <button class="chip-remove" type="button" data-remove-target="${esc(id)}" aria-label="${esc(
             target.name
@@ -1314,16 +1609,33 @@
       .join("");
     let rest = "";
     let restText = "";
-    if (res && !res.error) {
-      if (res.alreadyOwned) {
+    const extrasOnly =
+      targetIds.length && targetIds.every((id) => core.byId.get(id) && core.byId.get(id)._extra);
+    if (extrasOnly) {
+      const pending = targetIds
+        .map((id) => core.byId.get(id))
+        .filter((target) => target && !(ui.status[target.id] || 0));
+      const ge = pending.reduce(
+        (sum, target) => sum + (target.priceType === "ge" ? Number(target.price) || 0 : 0),
+        0
+      );
+      rest = `<span class="tb-rest">Direktkauf: <b>${pending.length}</b> Fahrzeug${
+        pending.length === 1 ? "" : "e"
+      }${ge ? ` · <b>${fmt(ge)} GE</b>` : ""} · kein RP</span>`;
+      restText = `${pending.length} Direktkäufe${ge ? `, ${fmt(ge)} GE` : ""}`;
+    } else if (res && !res.error) {
+      if (res.alreadyOwned || !res.plan.length) {
         rest = '<span class="tb-rest">Rest gesamt: <b>0 RP</b> · <b>0 SL</b> · im Besitz</span>';
         restText = "alle Ziele im Besitz, 0 RP, 0 SL";
       } else {
         const sl = res.total.sl + (ui.crew ? res.total.train : 0);
-        rest = `<span class="tb-rest">Rest gesamt: <b>${fmt(res.total.rp)} RP</b> · <b>${fmt(
-          sl
-        )} SL</b> · ${res.plan.length} Fahrzeuge</span>`;
-        restText = `Rest gesamt ${fmt(res.total.rp)} RP, ${fmt(sl)} SL, ${res.plan.length} Fahrzeuge`;
+        const ge = res.total.ge ? ` · <b>${fmt(res.total.ge)} GE</b>` : "";
+        rest = `<span class="tb-rest">Rest gesamt: <b>${fmt(res.total.rp)} RP</b> · <b>${fmt(sl)} SL</b>${ge} · ${
+          res.plan.length
+        } Fahrzeuge</span>`;
+        restText = `Rest gesamt ${fmt(res.total.rp)} RP, ${fmt(sl)} SL${
+          res.total.ge ? `, ${fmt(res.total.ge)} GE` : ""
+        }, ${res.plan.length} Fahrzeuge`;
       }
     }
     bar.setAttribute(
@@ -1340,7 +1652,7 @@
     const targets = activeTargetIds()
       .map((id) => core.byId.get(id))
       .filter(Boolean);
-    const openTargets = targets.filter((target) => (ui.status[target.id] || 0) < 2);
+    const openTargets = targets.filter((target) => (ui.status[target.id] || 0) < 2 && !target._extra);
     const maxOpenRank = openTargets.length
       ? Math.max(...openTargets.map((target) => target.rank))
       : 0;
@@ -1354,6 +1666,7 @@
       rank: i + 1,
       required,
       current: now.bought[i],
+      owned: now.ownedByRank[i],
       added: 0,
       after: now.bought[i],
       met: required === 0 || now.bought[i] >= required,
@@ -1364,19 +1677,26 @@
     const core = activeCore();
     if (!core) return;
     const now = core.stats(treeStatus(core));
-    const gates = res && Array.isArray(res.gates) && res.gates.length ? res.gates : fallbackGates(now);
+    const emptyReq = Array.isArray(res && res.req) && res.req.every((value) => !value);
+    const gates =
+      res && Array.isArray(res.gates) && res.gates.length && !emptyReq ? res.gates : fallbackGates(now);
     const targetIds = activeTargetIds();
     const targets = targetIds.map((id) => core.byId.get(id)).filter(Boolean);
     const targetOwned = !!(res && res.alreadyOwned) && targets.length > 0;
+    const extrasOnly = targets.length > 0 && targets.every((target) => target._extra);
     const parts = gates.map((g) => {
-      const needed = g.required > 0 && !targetOwned;
+      const needed = g.required > 0 && !targetOwned && !extrasOnly;
       const met = !needed || g.after >= g.required;
+      const owned = now.ownedByRank[g.rank - 1] || 0;
+      const ownedMet = needed && g.required > 0 && owned + Math.max(0, g.added) >= g.required;
       const cls = ["gate"];
       if (!needed) cls.push("not-needed");
       else if (met) cls.push("met");
+      else if (ownedMet) cls.push("owned");
       else cls.push("pending");
+      const extraOwnedAtRank = now.extrasByRank[g.rank - 1] || 0;
       const count = g.required > 0 ? `${g.current}/${g.required}` : `${g.current}/–`;
-      const plan = targetOwned
+      const plan = targetOwned || extrasOnly
         ? "—"
         : !targets.length
           ? "keine Ziele"
@@ -1385,18 +1705,28 @@
               ? `→ Plan +${g.added}`
               : g.current >= g.required
                 ? "erfüllt"
-                : "fehlt"
+                : ownedMet
+                  ? "Besitz deckt"
+                  : "fehlt"
             : "nicht nötig";
-      return `<div class="${cls.join(" ")}" data-rank="${g.rank}" role="group" aria-label="Rang ${core.roman(g.rank)}: ${count} gekauft, ${plan}">
+      const title = `Rank ${core.roman(g.rank)}: ${g.current} researchable gekauft${
+        extraOwnedAtRank ? `, ${owned} Fahrzeuge im Besitz (inkl. ${extraOwnedAtRank} Extras)` : ""
+      }, Plan +${g.added}`;
+      const ownedNote =
+        extraOwnedAtRank > 0
+          ? `<span class="gate-owned">Besitz ${owned}/${g.required || "–"}</span>`
+          : "";
+      return `<div class="${cls.join(" ")}" data-rank="${g.rank}" title="${esc(title)}" role="group" aria-label="Rang ${core.roman(g.rank)}: ${count} gekauft, ${plan}">
         <span class="gate-rank">${core.roman(g.rank)}</span>
         <span class="gate-count">${count}</span>
         <span class="gate-plan">${plan}</span>
+        ${ownedNote}
       </div>`;
     });
     $("#gateGrid").innerHTML = parts.join("");
     const needed = gates.filter((g) => g.required > 0).length;
     const met = gates.filter((g) => g.required > 0 && g.after >= g.required).length;
-    const openTargets = targets.filter((target) => (ui.status[target.id] || 0) < 2);
+    const openTargets = targets.filter((target) => (ui.status[target.id] || 0) < 2 && !target._extra);
     const maxOpenRank = openTargets.length
       ? Math.max(...openTargets.map((target) => target.rank))
       : 0;
@@ -1404,24 +1734,29 @@
       ? "keine Ziele"
       : targetOwned
         ? "Ziele im Besitz · Gates nicht nötig"
-        : `${met}/${needed} Gates nach Plan · höchstes offenes Ziel Rang ${core.roman(maxOpenRank)}`;
+        : extrasOnly
+          ? "Direktziele · keine Gates nötig"
+          : `${met}/${needed} Gates nach Plan · höchstes offenes Ziel Rang ${core.roman(maxOpenRank)}`;
   }
 
   function planRow(e, core) {
     const tags = [];
+    if (e.extra) tags.push(`<span class="tag2 kind">${esc(KIND_LABELS[e.kind] || e.kind || "Extra")}</span>`);
     if (e.isTarget) tags.push('<span class="tag2 target">Ziel</span>');
-    if (e.onPath && !e.isTarget) tags.push('<span class="tag2 path">Zielpfad</span>');
+    if (e.onPath && !e.isTarget && !e.extra) tags.push('<span class="tag2 path">Zielpfad</span>');
     if (e.isGate) tags.push('<span class="tag2 gate">Rank-Gate</span>');
+    if (e.extra) tags.push('<span class="tag2 direct">Direktkauf</span>');
     if (e.was === 1) tags.push('<span class="tag2 researched">bereits erforscht</span>');
-    if (e.node._kind === "optional") tags.push('<span class="tag2 opt">optional</span>');
-    const rp = `${fmt(e.rp)} <small>RP</small>`;
+    if (!e.extra && e.node._kind === "optional") tags.push('<span class="tag2 opt">optional</span>');
+    const rp = e.extra ? "0 <small>RP</small>" : `${fmt(e.rp)} <small>RP</small>`;
     const sl = `${fmt(e.sl)} <small>SL</small>`;
-    const crew = ui.crew ? `<span class="plan-crew">+${fmt(e.train)} Crew</span>` : "";
-    return `<div class="plan-row">
+    const price = e.extra ? `<span class="plan-price">${esc(window.WTTreeCore.priceText(e.node))}</span>` : "";
+    const crew = ui.crew && !e.extra ? `<span class="plan-crew">+${fmt(e.train)} Crew</span>` : "";
+    return `<div class="plan-row${e.extra ? " is-extra" : ""}">
       <div class="plan-name"><b>${esc(e.node.name)}</b><span>Rang ${core.roman(e.rank)} · BR ${esc(e.node.br)}${
-        e.node._kind === "optional" ? " · optional" : ""
+        !e.extra && e.node._kind === "optional" ? " · optional" : ""
       }</span></div>
-      <div class="plan-costs">${rp} · ${sl}${crew}</div>
+      <div class="plan-costs">${rp} · ${sl}${price}${crew}</div>
       <div class="plan-tags">${tags.join("")}</div>
     </div>`;
   }
@@ -1450,7 +1785,7 @@
       return;
     }
 
-    if (res.alreadyOwned) {
+    if (res.alreadyOwned || !res.plan.length) {
       info.textContent = "0 RP · 0 SL";
       planEl.innerHTML = `<div class="plan-success"><b>${
         targets.length === 1 ? "Ziel bereits im Besitz." : "Alle Ziele bereits im Besitz."
@@ -1458,14 +1793,12 @@
       return;
     }
 
-    if (!res.plan.length) {
-      info.textContent = "0 Fahrzeuge";
-      planEl.innerHTML = '<p class="plan-empty">Kein Restplan nötig.</p>';
-      return;
-    }
-
     const sl = res.total.sl + (ui.crew ? res.total.train : 0);
-    info.textContent = `${res.plan.length} Fahrzeuge · ${fmt(res.total.rp)} RP · ${fmt(sl)} SL · ${
+    const extras = res.plan.filter((e) => e.extra);
+    const regular = res.plan.filter((e) => !e.extra);
+    info.textContent = `${res.plan.length} Fahrzeug${res.plan.length === 1 ? "" : "e"} · ${fmt(
+      res.total.rp
+    )} RP · ${fmt(sl)} SL${res.total.ge ? ` · ${fmt(res.total.ge)} GE` : ""} · ${
       targets.length
     } Ziel${targets.length === 1 ? "" : "e"}${
       offPlan.length ? ` · ${offPlan.length} außerhalb des Plans` : ""
@@ -1474,7 +1807,7 @@
     const lines = [...new Set(core.segments.map((s) => s.line))].sort((a, b) => a - b);
     const groups = [];
     for (const line of lines) {
-      const entries = res.plan.filter((e) => e.line === line);
+      const entries = regular.filter((e) => e.line === line);
       if (!entries.length) continue;
       const lineRp = entries.reduce((sum, e) => sum + e.rp, 0);
       const lineSl = entries.reduce((sum, e) => sum + e.sl, 0);
@@ -1496,6 +1829,23 @@
       groups.push(`<div class="plan-line">
         <div class="plan-line-head"><span><b>Linie ${line + 1}</b>${name ? ` · ${esc(name)}` : ""}</span><span>${entries.length} Fahrzeuge · ${fmt(lineRp)} RP · ${fmt(lineSl)} SL</span></div>
         ${rankParts}
+      </div>`);
+    }
+    if (extras.length) {
+      const ge = extras.reduce(
+        (sum, e) => sum + (e.priceType === "ge" ? Number(e.price) || 0 : 0),
+        0
+      );
+      const slExtra = extras.reduce(
+        (sum, e) => sum + (e.priceType === "sl" ? Number(e.price) || 0 : 0),
+        0
+      );
+      const unknown = extras.filter((e) => e.priceType !== "ge" && e.priceType !== "sl").length;
+      groups.push(`<div class="plan-line plan-line-extras">
+        <div class="plan-line-head"><span><b>Premium · Event · Staffel</b> · Direktkauf ohne RP und ohne Gate</span><span>${extras.length} Fahrzeuge${
+          ge ? ` · ${fmt(ge)} GE` : ""
+        }${slExtra ? ` · ${fmt(slExtra)} SL` : ""}${unknown ? ` · ${unknown} ohne Preisangabe` : ""}</span></div>
+        <div class="plan-rank">${extras.map((e) => planRow(e, core)).join("")}</div>
       </div>`);
     }
     const offPlanGate = offPlan
@@ -1531,6 +1881,10 @@
     const planInfo = window.WTTreeCore.planCardInfo(res, targetIds, status, core.byId);
     ui.lastResult = res;
     renderTree(res, planInfo);
+    const searchCount = $("#searchCount");
+    if (searchCount && !ui.search.trim()) {
+      searchCount.textContent = `${core.nodes.filter((n) => !n._extra).length} researchable · ${core.extras.length} Extras`;
+    }
     renderSummary(res, planInfo);
     renderEstimate(res);
     renderTargetBar(res);
@@ -1561,6 +1915,7 @@
     ui.objective = activeObjective();
     buildNationTabs();
     buildTypeButtons();
+    buildFilterButtons();
     buildTargetSelect();
     renderAll();
     const core = activeCore();
@@ -1593,6 +1948,12 @@
       if (dep.length) msg += ` ${dep.length} abhängige${dep.length === 1 ? "r" : ""} Knoten entfernt.`;
       if (targetAffected) msg += " Mindestens ein Ziel ist jetzt offen.";
       toast(msg, dep.length ? "warn" : "info");
+    } else if (n._extra) {
+      const price = window.WTTreeCore.priceText(n);
+      toast(
+        `${n.name} → ${STATUS[next]}. ${KIND_LABELS[n.kind] || n.kind} · ${price} · ohne RP / Vorstufe / Rank-Gate.`,
+        next === 2 ? "buy" : "research"
+      );
     } else {
       let msg = `${n.name} → ${STATUS[next]}.`;
       if (res.raised.length) {
@@ -1840,6 +2201,7 @@
     }
     buildNationTabs();
     buildTypeButtons();
+    buildFilterButtons();
     buildTargetSelect();
     const crew = $("#crew");
     if (crew) crew.checked = ui.crew;
@@ -2387,6 +2749,30 @@
       });
     }
 
+    const kindFilter = $("#kindFilter");
+    if (kindFilter) {
+      kindFilter.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-filter]");
+        if (!btn) return;
+        setFilter(btn.dataset.filter);
+      });
+    }
+
+    const extrasPanel = $("#extrasPanel");
+    if (extrasPanel) {
+      extrasPanel.addEventListener("click", (e) => {
+        const chip = e.target.closest(".extra-chip");
+        if (!chip) return;
+        cycleNode(chip.dataset.id);
+      });
+      extrasPanel.addEventListener("contextmenu", (e) => {
+        const chip = e.target.closest(".extra-chip");
+        if (!chip) return;
+        e.preventDefault();
+        toggleTarget(chip.dataset.id);
+      });
+    }
+
     const targetBar = $("#targetBar");
     if (targetBar) {
       targetBar.addEventListener("click", (e) => {
@@ -2470,6 +2856,7 @@
   async function boot() {
     buildNationTabs();
     buildTypeButtons();
+    buildFilterButtons();
     bind();
     loadEstimate();
     applyEstimateInputs();
@@ -2516,6 +2903,7 @@
 
     buildNationTabs();
     buildTypeButtons();
+    buildFilterButtons();
     buildTargetSelect();
     buildProfileChrome();
     ProgressStore.writeLocal(ui.profileId, payload());

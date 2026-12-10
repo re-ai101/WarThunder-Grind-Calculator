@@ -275,14 +275,14 @@ class ParserAndFilterTest(unittest.TestCase):
         self.assertEqual([n["id"] for n in payload["segments"][1]["main"]], ["b_start", "saab_jas39e"])
         self.assertEqual(payload["rankRequirements"], [2, 1])
         self.assertEqual(payload["targetDefault"], "saab_jas39e")
-        self.assertTrue(any("3 Premium-/Event-/Staffel-Fahrzeuge" in w for w in warnings))
+        self.assertTrue(any("3 Premium-/Event-/Staffel-Fahrzeuge als Extras" in w for w in warnings))
         self.assertTrue(any("1 reine Premium-Linie" in w for w in warnings))
 
-    def test_premium_event_squadron_are_excluded(self):
+    def test_premium_event_squadron_are_excluded_from_segments(self):
         payload, warnings = build_fixture()
         ids = {n["id"] for segment in payload["segments"] for n in segment["main"] + segment["optional"]}
         self.assertEqual(ids, {"a_main", "a_opt", "b_start", "saab_jas39e"})
-        self.assertTrue(any("Premium-/Event-/Staffel-Fahrzeuge übersprungen" in w for w in warnings))
+        self.assertTrue(any("Extras" in w for w in warnings))
         self.assertTrue(any("Premium-Linie" in w for w in warnings))
 
     def test_premium_optional_child_is_excluded(self):
@@ -292,6 +292,115 @@ class ParserAndFilterTest(unittest.TestCase):
         payload, _ = build_fixture(shop=shop, units=units)
         first = payload["segments"][0]
         self.assertEqual([n["id"] for n in first["optional"]], ["a_opt"])
+        extra_ids = {n["id"] for n in payload["extras"]}
+        self.assertIn("prem_opt", extra_ids)
+
+
+class ExtrasClassificationTest(unittest.TestCase):
+    """Premium/event/squadron classification and the ``extras`` group."""
+
+    def _extras(self, payload: dict) -> dict[str, dict]:
+        return {n["id"]: n for n in payload["extras"]}
+
+    def test_classify_entry_rules(self):
+        self.assertEqual(gb.classify_entry({}, {"reqExp": 100}), gb.KIND_RESEARCHABLE)
+        self.assertEqual(gb.classify_entry({}, {}), gb.KIND_RESEARCHABLE)
+        self.assertEqual(
+            gb.classify_entry({"isClanVehicle": True}, {"costGold": 100}), gb.KIND_SQUADRON
+        )
+        self.assertEqual(
+            gb.classify_entry({"reqFeature": "ClanVehicles"}, {}), gb.KIND_SQUADRON
+        )
+        self.assertEqual(
+            gb.classify_entry({"event": "winter_2020"}, {"costGold": 700}), gb.KIND_PREMIUM
+        )
+        self.assertEqual(gb.classify_entry({"event": "winter_2020"}, {}), gb.KIND_EVENT)
+        self.assertEqual(
+            gb.classify_entry({"marketplaceItemdefId": 50001}, {"value": 10000}), gb.KIND_EVENT
+        )
+        self.assertEqual(
+            gb.classify_entry({"showOnlyWhenBought": True}, {"value": 700}), gb.KIND_EVENT
+        )
+        self.assertEqual(gb.classify_entry({"gift": "msi_notebook"}, {}), gb.KIND_EVENT)
+        self.assertEqual(gb.classify_entry({}, {"costGold": 250}), gb.KIND_PREMIUM)
+        # A GE price always wins over a missing flag, a pure flag never wins over GE.
+        self.assertEqual(gb.classify_entry({"event": "x"}, {"costGold": 0}), gb.KIND_EVENT)
+
+    def test_classify_price_rules(self):
+        self.assertEqual(gb.classify_price(gb.KIND_PREMIUM, {}, {"costGold": 9270}), ("ge", 9270))
+        self.assertEqual(
+            gb.classify_price(gb.KIND_PREMIUM, {}, {"costGold": 0, "value": 10000}),
+            ("unknown", 0),
+        )
+        self.assertEqual(
+            gb.classify_price(gb.KIND_EVENT, {"event": "x"}, {"value": 10000}), ("unknown", 0)
+        )
+        self.assertEqual(gb.classify_price(gb.KIND_SQUADRON, {}, {}), ("unknown", 0))
+
+    def test_extras_are_built_without_rp_parent_or_gate(self):
+        payload, _ = build_fixture()
+        extras = self._extras(payload)
+        self.assertEqual(set(extras), {"prem", "squad", "event"})
+        premium = extras["prem"]
+        self.assertEqual(premium["kind"], gb.KIND_PREMIUM)
+        self.assertEqual((premium["priceType"], premium["price"]), ("ge", 250))
+        self.assertNotIn("rp", premium)
+        self.assertNotIn("parent", premium)
+        self.assertEqual(premium["sl"], 0)
+        self.assertEqual(extras["squad"]["kind"], gb.KIND_SQUADRON)
+        self.assertEqual(extras["squad"]["priceType"], "unknown")
+        self.assertEqual(extras["event"]["kind"], gb.KIND_EVENT)
+        self.assertEqual(payload["extraCounts"], {"premium": 1, "event": 1, "squadron": 1})
+        # Researchable tree data is unchanged by the extras.
+        self.assertEqual(payload["fullTree"]["count"], 4)
+        self.assertEqual(payload["fullTree"]["rp"], 100 + 200 + 300 + 400)
+
+    def test_extra_rank_position_and_tags_are_kept(self):
+        shop = base_shop()
+        shop["country_sweden"]["aviation"]["range"][1]["prem"] = {
+            "rank": 1,
+            "reqAir": "",
+            "rankPosXY": [3, 1],
+        }
+        costs = base_costs()
+        costs["prem"]["hideFeature"] = "!Marketplace"
+        payload, _ = build_fixture(shop=shop, costs=costs)
+        premium = self._extras(payload)["prem"]
+        self.assertEqual(premium["rankPos"], 3)
+
+    def test_squadron_vehicle_is_never_ge(self):
+        payload, _ = build_fixture()
+        squadron = self._extras(payload)["squad"]
+        self.assertEqual(squadron["priceType"], "unknown")
+        broken = json.loads(json.dumps(payload))
+        for node in broken["extras"]:
+            if node["id"] == "squad":
+                node["priceType"] = "ge"
+                node["price"] = 500
+        with self.assertRaises(gb.ValidationError):
+            gb.validate_payload(broken, expected_target=None)
+
+    def test_validation_rejects_bad_extras(self):
+        payload, _ = build_fixture()
+        for mutate, message in (
+            (lambda extras: extras[0].__setitem__("parent", 0), "Vorstufe"),
+            (lambda extras: extras[0].__setitem__("rp", 100), "rp"),
+            (lambda extras: extras[0].__setitem__("priceType", "cash"), "priceType"),
+            (lambda extras: extras[0].__setitem__("kind", "gift"), "kind"),
+            (lambda extras: extras.append(dict(extras[0])), "Doppelte Fahrzeug-ID"),
+        ):
+            broken = json.loads(json.dumps(payload))
+            mutate(broken["extras"])
+            with self.assertRaises(gb.ValidationError) as ctx:
+                gb.validate_payload(broken, expected_target=None)
+            self.assertIn(message, str(ctx.exception))
+
+    def test_extra_counts_must_match(self):
+        payload, _ = build_fixture()
+        payload["extraCounts"]["premium"] = 99
+        with self.assertRaises(gb.ValidationError) as ctx:
+            gb.validate_payload(payload, expected_target=None)
+        self.assertIn("extraCounts.premium", str(ctx.exception))
 
     def test_new_unknown_vehicle_gets_fallback_name_and_warning(self):
         shop = base_shop()
@@ -322,6 +431,11 @@ class ParserAndFilterTest(unittest.TestCase):
         self.assertEqual((node["rp"], node["sl"], node["train"]), (0, 0, 0))
         self.assertTrue(any("Keine wpcost-Daten" in w and "b_start" in w for w in warnings))
 
+
+    def test_reserve_detection(self):
+        self.assertTrue(gb.is_reserve({"rank": 1}, {"reqExp": 0, "value": 0}))
+        self.assertFalse(gb.is_reserve({"rank": 2}, {"reqExp": 0, "value": 0}))
+        self.assertFalse(gb.is_reserve({"rank": 1}, {"reqExp": 1, "value": 0}))
 
 class ValidationTest(unittest.TestCase):
     def test_duplicate_id_is_rejected(self):
@@ -417,6 +531,41 @@ class SerializationAndDiffTest(unittest.TestCase):
         lines = "\n".join(gb.format_diff(diff))
         self.assertIn("new_vehicle", lines)
         self.assertIn("Gates", lines)
+
+    def test_diff_reports_extra_changes(self):
+        old, _ = build_fixture()
+        new = json.loads(json.dumps(old))
+        new["extras"].append(
+            {
+                "id": "new_premium",
+                "name": "New Premium",
+                "rank": 2,
+                "br": "3.0",
+                "sl": 0,
+                "kind": "premium",
+                "priceType": "ge",
+                "price": 1500,
+            }
+        )
+        new["extraCounts"]["premium"] += 1
+        new["extras"][0]["price"] = 9999
+        diff = gb.diff_payloads(old, new)
+        self.assertTrue(diff["has_changes"])
+        self.assertEqual(diff["extras"]["added"], ["new_premium"])
+        self.assertTrue(any(item["id"] == diff["new"]["extras"][0]["id"] for item in diff["extras"]["changed"]))
+        lines = "\n".join(gb.format_trees_diff({"per_tree": {"sweden:aviation": diff}, "has_changes": True, "added_trees": [], "removed_trees": [], "new": {}, "old": {}}))
+        self.assertIn("Extras: 3 -> 4", lines)
+        self.assertIn("new_premium", lines)
+
+    def test_extras_do_not_change_researchable_semantics(self):
+        """A pure extras change must not alter segments, gates or fullTree."""
+        old, _ = build_fixture()
+        new = json.loads(json.dumps(old))
+        new["extras"][0]["price"] = 1234
+        self.assertNotEqual(gb.semantic_hash(old), gb.semantic_hash(new))
+        self.assertEqual(old["segments"], new["segments"])
+        self.assertEqual(old["fullTree"], new["fullTree"])
+        self.assertEqual(old["rankRequirements"], new["rankRequirements"])
 
     def test_parse_rejects_non_grind_file(self):
         with self.assertRaises(gb.ValidationError):
@@ -606,17 +755,23 @@ class LiveNameCacheTest(unittest.TestCase):
     def test_live_cache_matches_grind_data(self):
         trees = gb.parse_trees_text((ROOT / "grind-data.js").read_text(encoding="utf-8"))
         cache = gb.load_name_cache(str(ROOT / "data" / "name_cache.json"))
-        expected = {}
-        for types in trees.values():
-            for tree in types.values():
-                for segment in tree["segments"]:
-                    for node in segment["main"] + segment["optional"]:
-                        expected[node["id"]] = {
-                            "name": node["name"],
-                            "br": node["br"],
-                            "rank": node["rank"],
-                        }
-        self.assertEqual(cache, expected)
+        # The cache is generated by tools/build_name_cache.py from the same
+        # file, so --check must be identical to what the cache builder writes.
+        sys.path.insert(0, str(TOOLS))
+        import build_name_cache
+
+        expected = build_name_cache.collect_units(trees, build_name_cache.load_existing(str(ROOT / "data" / "name_cache.json")))
+        normalize = lambda entry: {
+            "name": entry["name"],
+            "br": entry.get("br", "—"),
+            "rank": entry.get("rank"),
+        }
+        self.assertEqual(cache, {unit_id: normalize(entry) for unit_id, entry in expected.items()})
+        researchable = build_name_cache.researchable_ids(trees)
+        self.assertEqual(len(researchable), 1826)
+        self.assertTrue(researchable.issubset(set(cache)), "alle researchable IDs im Cache")
+        extras = {n["id"] for types in trees.values() for tree in types.values() for n in tree.get("extras") or []}
+        self.assertTrue(extras.issubset(set(cache)), "alle Extras im Cache")
 
 
 class SourceSafetyTest(unittest.TestCase):

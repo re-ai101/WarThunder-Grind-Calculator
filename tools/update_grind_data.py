@@ -108,7 +108,7 @@ EXIT_WRITE = 5
 
 # Bump when the generated file shape or builder semantics change, so the
 # commit-based fast path rebuilds instead of trusting an old output hash.
-FORMAT_VERSION = 7
+FORMAT_VERSION = 8
 
 
 def warn(message: str) -> None:

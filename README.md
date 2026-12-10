@@ -41,9 +41,22 @@ Zahl der Linien, Ränge und Gates kommt aus den Daten. Unbekannte Liniennamen
 fallen auf `Linie N` zurück. Es wird immer nur der aktive Baum gerendert; die
 übrigen Bäume werden erst beim Wechsel als Kern erzeugt.
 
+Neben den researchable Knoten zeigt jeder Baum seine **Premium-, Event- und
+Staffel-Fahrzeuge** (siehe [Premium, Event, Staffel](#premium-event-staffel)):
+gestrichelte Karten in der jeweiligen Rang-Zeile (wenn das Datamine Linie und
+Rangposition kennt) und ein Abschnitt **Premium · Event · Staffel** unter dem
+gescrollten Baum. (Premium-/Event-/Staffelkarten erscheinen in der
+Rang-Zeile nur dort, wo das Datamine eine Linie und `rankPosXY` liefert —
+bei Schweden Aviation derzeit nirgends; alle Extras stehen dort im Panel.) Die researchable Ketten, Gates und Kosten bleiben davon unberührt.
+
 - **Nation/Typ:** Die zehn Nationen-Tabs und Aviation/Ground (Army) sind
   aktiv. Helikopter und Marine bleiben als Platzhalter deaktiviert.
-- **Klick** auf eine Karte: offen → erforscht → gekauft → offen.
+- **Klick** auf eine Karte: offen → erforscht → gekauft → offen. Das gilt auch
+  für Premium-/Event-/Staffelkarten; dort ändert sich nur der eigene Status
+  (keine Vorgänger, kein Gate).
+- **Anzeige-Filter:** „Alle“, „Researchable“, „Premium“, „Event“ und
+  „Staffel“ filtern, welche Extras im Baum und im Panel erscheinen; die
+  researchable Bäume selbst werden nie ausgeblendet.
 - **Pin-Button, Rechtsklick oder Auswahl** fügt ein Ziel hinzu bzw. entfernt
   es wieder (Toggle). Mehrere Ziele pro Baum sind erlaubt; die Zielkarten sind
   alle gold markiert, die Queue-Chips über dem Baum zeigen Name, Status und
@@ -64,7 +77,11 @@ fallen auf `Linie N` zurück. Es wird immer nur der aktive Baum gerendert; die
 - **Kosten:** Gekauft = 0 RP / 0 SL und zählt für Rank-Gates. Erforscht =
   0 RP, Kauf-SL bleibt offen und zählt erst nach dem Kauf für Gates. Offen =
   RP + SL. Ein Kauf setzt alle Vorgänger-Käufe voraus; die SL-Summe enthält
-  daher alle Vorfahren.
+  daher alle Vorfahren. Premium/Event/Staffel haben **keine RP-Kosten und
+  keine Vorstufe**; ihr Preis steht (falls im Datamine vorhanden) als GE an der
+  Karte, sonst als „Preis unbekannt“. Sie erfüllen kein Rank-Gate; die
+  Gate-Übersicht nennt den Besitz aber zusätzlich, wenn er ein Gate
+  rechnerisch schon deckt.
 - **Optimierer:** Restplan zu allen Zielen des aktiven Baums inkl. der
   dynamischen Rank-Gates, umschaltbar auf minimale RP oder minimale SL. Die
   Gate-Zahlen kommen aus `needBuyToOpenNextInEraAircraft1..N` bzw.
@@ -92,6 +109,12 @@ fallen auf `Linie N` zurück. Es wird immer nur der aktive Baum gerendert; die
   Ziel-Toggle, Zielwechsel, Min. RP/Min. SL, Crew-Toggle, Nation/Typ-Wechsel,
   Reset und Reload. Sind alle Ziele gekauft, sind die Restkosten 0; sind nur
   einige gekauft, enthält der Plan nur die übrigen Ziele.
+- **Direktziel:** Premium/Event/Staffel lassen sich per Pin/Rechtsklick/Auswahl
+  als **direktes Ziel** setzen. Der Plan enthält dann nur den Kauf (kein RP,
+  kein Pfad, kein Gate); bei gemischten Zielen steht das Extra als eigener
+  „Direktkauf“-Abschnitt im Plan und die RP/SL-Summe bleibt die des
+  researchable Plans. Ist das Extra im Besitz, ist es „Ziel bereits im
+  Besitz“.
 - **Spiele-Schätzung:** Unter der Zusammenfassung lassen sich **Ø RP** und
   **Ø SL pro Spiel** eintragen. Der Planer teilt die aktuell angezeigten
   Restkosten (inkl. gewählter Optimierung und Crew-Training) durch die
@@ -103,8 +126,8 @@ fallen auf `Linie N` zurück. Es wird immer nur der aktive Baum gerendert; die
   Share-Link und werden vom Reset nicht gelöscht.
 - **Ausgaben:** Die Zusammenfassung zeigt für den aktiven Baum kompakt
   „Ausgegeben: X RP / Y SL“. Der Button **Ausgaben** öffnet eine Übersicht
-  aller 20 Bäume mit Nation, Typ, Besitz, Erforscht sowie ausgegebenen RP und
-  SL, Gesamtzeile und hervorgehobenem aktiven Baum. Die Tabelle ist auf
+  aller 20 Bäume mit Nation, Typ, Besitz, Erforscht, **Extras (GE)** sowie
+  ausgegebenen RP und SL, Gesamtzeile und hervorgehobenem aktiven Baum. Die Tabelle ist auf
   schmalen Bildschirmen scrollbar. Formel: **RP = erforscht + gekauft; SL =
   gekauft**; Crew, Mods und Teil-Forschung zählen nicht, es gelten
   Listenpreise. Die Werte werden bei jedem Öffnen aus den aktuellen States
@@ -142,8 +165,56 @@ fallen auf `Linie N` zurück. Es wird immer nur der aktive Baum gerendert; die
 | Schweden | 56 | 76 |
 | Israel | 39 | 50 |
 
-Stand: Datamine-Commit `cf2ddfb1`, 09.12.2026. Premium-, Event- und
-Staffelfahrzeuge sind nicht enthalten.
+Stand: Datamine-Commit `cf2ddfb1`, 09.12.2026. Die researchable Zahlen sind
+gegenüber früher unverändert; Premium-, Event- und Staffelfahrzeuge stehen
+zusätzlich als Extras in den Daten (siehe unten).
+
+### Premium, Event, Staffel
+
+Jeder Baum enthält neben `segments` (researchable) eine Liste `extras` mit
+`kind` (`premium` | `event` | `squadron`), `priceType` (`ge` | `sl` |
+`unknown`) und `price`. Extras haben kein `rp`, keine Vorstufe (`parent`), kein
+`train` und kein Gate; `extraCounts` zählt sie pro Baum. Die researchable
+Invarianten (1.826 Knoten, Schweden 56 / 3.641.000 RP / 10.836.200 SL) gelten
+unverändert.
+
+| Nation | Aviation (P/E/S) | Ground (P/E/S) |
+| --- | --- | --- |
+| USA | 59 / 23 / 2 | 44 / 20 / 2 |
+| Deutschland | 48 / 12 / 2 | 47 / 19 / 1 |
+| UdSSR | 61 / 21 / 3 | 63 / 17 / 3 |
+| Großbritannien | 43 / 12 / 3 | 38 / 8 / 2 |
+| Japan | 34 / 5 / 1 | 15 / 1 / 1 |
+| China | 20 / 3 / 1 | 19 / 7 / 3 |
+| Italien | 23 / 2 / 0 | 22 / 1 / 2 |
+| Frankreich | 26 / 6 / 1 | 23 / 2 / 1 |
+| Schweden | 18 / 1 / 2 | 18 / 4 / 2 |
+| Israel | 8 / 3 / 1 | 6 / 0 / 1 |
+
+Summe: **635 Premium, 167 Event, 34 Staffel** = 836 Extras (P/E/S =
+Premium/Event/Staffel). Alle 635 Premiums haben einen GE-Preis aus
+`wpcost.blkx`; die 167 Event-/Marktplatz-/Geschenkfahrzeuge und die 34
+Staffelfahrzeuge zeigen „Preis unbekannt“, weil das Datamine dafür keinen
+Kaufpreis liefert (der SL-Wert in `wpcost.blkx` ist der Reparatur-/Ökonomiewert,
+kein Kaufpreis).
+
+**Klassifizierung (erste Regel gewinnt):**
+
+1. **Staffel** (`squadron`): Shop `isClanVehicle` oder
+   `reqFeature == "ClanVehicles"`. Immer `priceType` `unknown` (nie GE).
+2. **Event** (`event`): Shop `event`, `gift`, `marketplaceItemdefId` oder
+   `showOnlyWhenBought`/`showOnlyWhenAvailableForPurchase` **ohne** GE-Preis.
+3. **Premium** (`premium`): `costGold > 0` in `wpcost.blkx` (direkter GE-Kauf,
+   `priceType: "ge"`, `price = costGold`).
+4. **Researchable**: alles andere.
+
+**Besitz:** Ein Extra ist „offen“ oder „im Besitz“ (Klick-Zyklus
+offen → erforscht → gekauft → offen; jeder Status > 0 zählt als Besitz). Es
+setzt keine Vorgänger und entfernt keine abhängigen Knoten. Besitz zählt für
+die Gate-Übersicht in der UI, aber **nie** für die RP-Baum-Gates des Solvers:
+`core.stats().bought` zählt nur researchable Fahrzeuge, `ownedByRank` zusätzlich
+die Extras. Die Ausgaben-Übersicht trennt Extras (Anzahl + bekannte GE) von
+den RP/SL-Werten; Extras verändern RP/SL nicht.
 
 ## Grind-Rechner
 
@@ -156,10 +227,12 @@ günstigste Fahrzeugkombination pro Rang sowie den Forschungsplan nach Linien.
 `window.WT_GRIND` bleibt als Alias auf Schweden Aviation erhalten, damit
 `grind.html` unverändert funktioniert.
 
-Die Gates zählen **gekaufte** Fahrzeuge, nicht nur erforschte. Deshalb enthält
-die SL-Summe die Kaufpreise der Gate-Fahrzeuge. Premium-, Event- und
-Staffelfahrzeuge sind ausgeschlossen (sie kosten GE bzw. Staffel-RP),
-Modifikationen ebenfalls. Crew-Training lässt sich optional einrechnen.
+Die Gates zählen **gekaufte researchable** Fahrzeuge, nicht nur erforschte.
+Deshalb enthält die SL-Summe die Kaufpreise der Gate-Fahrzeuge.
+Premium-, Event- und Staffelfahrzeuge sind ausgeschlossen (sie kosten GE bzw.
+Staffel-RP), Modifikationen ebenfalls. Crew-Training lässt sich optional
+einrechnen. `grind.html` liest `window.WT_GRIND` (nur `segments`) und bleibt
+dadurch von den Extras unberührt.
 
 Beispiel JAS39E (Datamine-Commit `cf2ddfb1`, Stand 09.12.2026):
 
@@ -226,10 +299,13 @@ verhält sich gleich.
 - **Bäume/Kosten:** `shop.blkx`, `wpcost.blkx` und `rank.blkx` aus
   [gszabi99/War-Thunder-Datamine](https://github.com/gszabi99/War-Thunder-Datamine).
   Premium-, Event-, Marketplace- und Staffelfahrzeuge werden anhand der
-  Shop-Flags und des GE-Preises (`costGold > 0` in `wpcost.blkx`) erkannt.
+  Shop-Flags und des GE-Preises (`costGold > 0` in `wpcost.blkx`) erkannt und
+  als `extras` samt Klassifizierung (`kind`, `priceType`, `price`) mit
+  ausgegeben; nur `researchable` Fahrzeuge bilden `segments` und Gates.
 - **Namen/BRs:** `data/name_cache.json` ist die einzige Namens-/BR-Quelle. Der
   Cache wird aus dem aktuellen `grind-data.js` erzeugt und enthält pro ID
-  `name`, `br` und `rank`. Es werden keine Wiki-Seiten mehr geladen.
+  `name`, `br` und `rank` — für die 1.826 researchable Knoten **und** für alle
+  Extras (2.662 Einträge, Format 2). Es werden keine Wiki-Seiten mehr geladen.
 - **Neue IDs ohne Cache:** Der Updater behält das Fahrzeug mit der ID als
   Namen, BR `—` und einer Warnung. Optional nutzt er die
   Datamine-Lokalisierung (`units.csv`, `*_shop`) für den Namen. Es gibt keinen
@@ -300,10 +376,12 @@ weitergegeben).
   `needBuyToOpenNextInEraTank1..N`; eine Lücke in der Reihe oder ein Gate
   oberhalb der verfügbaren researchable Fahrzeuge bricht ab.
 - Premium-, Event-, Marketplace- und Staffelfahrzeuge werden anhand der
-  Shop-Flags und des GE-Preises (`costGold > 0`) ausgeschlossen. Reine
-  Premium-Linien werden übersprungen. Folder-/Gruppen-Objekte (auch ohne
-  `image`) werden erkannt: erstes researchable Kind ist Hauptknoten, weitere
-  Kinder werden optionale Knoten mit `parent`; ein `slaveUnit`-System
+  Shop-Flags und des GE-Preises (`costGold > 0`) erkannt: sie kommen **nicht**
+  in `segments` und in kein Rank-Gate, sondern in `extras` (mit `kind`,
+  `priceType`, `price`). Reine Premium-Linien haben kein researchable Segment,
+  ihre Fahrzeuge landen ebenfalls unter `extras`. Folder-/Gruppen-Objekte (auch
+  ohne `image`) werden erkannt: erstes researchable Kind ist Hauptknoten,
+  weitere Kinder werden optionale Knoten mit `parent`; ein `slaveUnit`-System
   (z. B. CLAWS/NASAMS) wird als FCS-Hauptknoten plus optionaler Launcher
   abgebildet. Metadaten wie `rank` oder `slaveUnit` werden nie zu
   Fahrzeug-IDs.
@@ -316,7 +394,9 @@ weitergegeben).
   10 Nationen × 2 Typen, keine global doppelten IDs, alle Knoten mit
   `id/name/rank/br/rp/sl/train`, gültige `parent`-Indizes, konsistente
   Hauptketten, plausible Gates, passende `fullTree`-Summen und ein gültiges
-  `targetDefault` pro Baum. Schweden Aviation muss Ziel `saab_jas39e` behalten.
+  `targetDefault` pro Baum. Für `extras`: gültige `kind`/`priceType`/`price`
+  (kein `rp`, kein `parent`, kein GE bei Staffel), keine ID-Kollision mit
+  researchable Knoten und `extraCounts` = tatsächliche Anzahl. Schweden Aviation muss Ziel `saab_jas39e` behalten.
   Danach wird die exakt geschriebene Datei noch einmal geparst und validiert.
 - Neue Ränge und Linien sind in `tree-core.js`, `tree.js` und `grind.js`
   datengetrieben; unbekannte Linienlabels fallen auf `Linie N` zurück. Eine
@@ -368,9 +448,17 @@ weitergegeben).
 ### Tests
 
 ```bash
-python3 tools/test_update_data.py   # 41 Tests: Parser, Premium/Gates, alle 20 Bäume, Name-Cache, Serialisierung/Diff, Backup/Atomic/Retention, Netzwerk-Mocks
-node tools/test-tree.js             # 757 Checks: Snapshot, Live-Invarianten, alle 20 Bäume, Solver/Pläne, Ausgaben, Plan-Karten, Multi-Ziel/Share
+python3 tools/test_update_data.py   # 51 Tests: Parser, Premium/Event/Staffel-Klassifizierung + Extras, Gates, alle 20 Bäume, Name-Cache, Serialisierung/Diff, Backup/Atomic/Retention, Netzwerk-Mocks
+node tools/test-tree.js             # 814 Checks: Snapshot, Live-Invarianten, alle 20 Bäume, Solver/Pläne, Ausgaben, Plan-Karten, Multi-Ziel/Share, Extras/Direktziel
 tools/test_docker.sh                # Container: Build, HTTP, /api-404, Header, gzip, Healthcheck, Auto-Update/Scheduler/Fehlerpfad, Browser-Smoke
+```
+
+Für eine lokale Browser-Prüfung ohne Container (statische Vorschau) gibt es
+den Standalone-Modus mit einer Status-Stub für `update-status.json`:
+
+```bash
+python3 -m http.server 8767 &
+SMOKE_STANDALONE_STATUS=1 node tools/browser_smoke.mjs http://127.0.0.1:8767 data/proof
 ```
 
 Backend-Server-Tests gibt es nicht, weil die öffentliche Seite ohne Server
@@ -401,15 +489,18 @@ liegen in `data/proof/`; der Ordner ist gitignored und gehört nicht ins
 
 Zusätzlich prüft `tools/test_docker.sh` die Seiten gegen das gebaute
 nginx-Image (Port 8080:80): Landingpage mit Tree-/Grind-Links,
-Forschungsbaum mit 56 Schweden-Karten und JAS39E 3.641.000 RP / 10.836.200 SL,
+Forschungsbaum mit 56 researchable Schweden-Karten plus 21 Extras (Panel,
+J35XS 9.270 GE, Direktziel, Filter, Gate-Besitz) und JAS39E 3.641.000 RP /
+10.836.200 SL,
 Grind-Rechner mit 39 Fahrzeugen und 8/8 Gates, localStorage über Reload,
 0 Konsolenfehler, 0 fehlgeschlagene Requests, 0 `/api`-Requests und 0 externe
 Requests. Für den Update-Test läuft der Container mit einem lokalen
 `grind-data.js`-Fixture (`dataDate 2099-01-02`, Commit `ffffffff…`) und
 `UPDATE_INTERVAL=2`; der Browser prüft, dass das Badge
 **Stand 02.01.2099 · Update …** anzeigt. Die Container-Screenshots heißen
-`data/proof/docker-index.png`, `data/proof/docker-tree.png` und
-`data/proof/docker-grind.png`.
+`data/proof/docker-index.png`, `data/proof/docker-tree.png`,
+`data/proof/docker-tree-extras.png`, `data/proof/docker-tree-extras-filter.png`
+und `data/proof/docker-grind.png`.
 
 ## Statisches Hosting
 

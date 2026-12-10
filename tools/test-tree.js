@@ -372,7 +372,7 @@ function liveOk(name, condition, detail) {
 }
 
 const liveCore = require(path.join(ROOT, "tree-core.js")).create(LIVE);
-const liveNodes = liveCore.nodes;
+const liveNodes = liveCore.nodes.filter((n) => !n._extra);
 liveOk("Live: Ziel JAS39E vorhanden", liveCore.byId.has("saab_jas39e"));
 liveOk("Live: mindestens 55 Knoten", liveNodes.length >= 55, `${liveNodes.length} Knoten`);
 liveOk(
@@ -405,6 +405,17 @@ liveOk(
   "Live: fullTree.count passt",
   LIVE.fullTree.count === liveNodes.length,
   `${LIVE.fullTree.count} === ${liveNodes.length}`
+);
+liveOk(
+  "Live: 1.826 researchable Knoten im Schweden-Baum unverändert",
+  liveNodes.length === 56 && LIVE.fullTree.count === 56,
+  `${liveNodes.length} Knoten`
+);
+liveOk(
+  "Live: Extras sind kein Teil der Segmente",
+  liveCore.extras.every((n) => !liveNodes.some((m) => m.id === n.id)) &&
+    (LIVE.extras || []).length === liveCore.extras.length,
+  `${liveCore.extras.length} Extras`
 );
 liveOk(
   "Live: fullTree.rp passt",
@@ -470,6 +481,10 @@ function treeNodes(tree) {
     out.push(...segment.main, ...segment.optional);
   }
   return out;
+}
+
+function treeExtras(tree) {
+  return Array.isArray(tree.extras) ? tree.extras : [];
 }
 
 function treeKey(nation, type) {
@@ -541,6 +556,33 @@ for (const nation of EXPECTED_NATIONS) {
         full.sl === nodes.reduce((sum, n) => sum + n.sl, 0),
       JSON.stringify(full)
     );
+    const extras = treeExtras(tree);
+    const declared = tree.extraCounts || {};
+    const extraKinds = { premium: 0, event: 0, squadron: 0 };
+    for (const extra of extras) extraKinds[extra.kind] += 1;
+    allOk(
+      `${key}: extras plausibel`,
+      extras.every(
+        (n) =>
+          typeof n.id === "string" &&
+          n.id &&
+          ["premium", "event", "squadron"].includes(n.kind) &&
+          !("parent" in n) &&
+          !("rp" in n && n.rp !== 0) &&
+          !("sl" in n && n.sl !== 0) &&
+          Number.isInteger(n.rank) &&
+          n.rank >= 1 &&
+          ["ge", "sl", "unknown"].includes(n.priceType) &&
+          Number.isInteger(n.price) &&
+          (n.priceType === "unknown" ? n.price === 0 : n.price > 0) &&
+          (n.kind !== "squadron" || n.priceType !== "ge")
+      ) &&
+        !extras.some((n) => nodes.some((m) => m.id === n.id)) &&
+        declared.premium === extraKinds.premium &&
+        declared.event === extraKinds.event &&
+        declared.squadron === extraKinds.squadron,
+      `${extras.length} Extras (${extraKinds.premium}/${extraKinds.event}/${extraKinds.squadron})`
+    );
     const treeCore = require(path.join(ROOT, "tree-core.js")).create(tree);
     allOk(`${key}: targetDefault vorhanden`, treeCore.byId.has(tree.targetDefault), tree.targetDefault);
     const targetNode = treeCore.byId.get(tree.targetDefault);
@@ -600,6 +642,11 @@ allOk(
   "IDs global eindeutig",
   allIds.size === Object.values(counts).reduce((sum, count) => sum + count, 0),
   `${allIds.size} IDs`
+);
+allOk(
+  "1.826 researchable Knoten über alle 20 Bäume",
+  Object.values(counts).reduce((sum, count) => sum + count, 0) === 1826,
+  `${Object.values(counts).reduce((sum, count) => sum + count, 0)}`
 );
 allOk(
   "WT_GRIND ist Schweden Aviation",
@@ -1337,6 +1384,277 @@ multiEq("targetIdsFromValue: targetIds", coreLib.targetIdsFromValue({ targetIds:
 multiEq("targetIdsFromValue: t", coreLib.targetIdsFromValue({ t: "a" }).join(","), "a");
 multiEq("targetIdsFromValue: targetId", coreLib.targetIdsFromValue({ targetId: "a" }).join(","), "a");
 
+/* ---------- premium / event / squadron extras ---------- */
+console.log("\nPremium / Event / Staffel (Extras)");
+let extraChecks = 0;
+let extraFailures = 0;
+
+function extraOk(name, condition, detail) {
+  extraChecks += 1;
+  if (condition) {
+    console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
+  } else {
+    extraFailures += 1;
+    console.error(`FAIL  ${name}${detail ? ` — ${detail}` : ""}`);
+  }
+}
+
+function extraEq(name, actual, expected) {
+  extraOk(name, actual === expected, `${actual} === ${expected}`);
+}
+
+const SWEDEN = TREES.sweden.aviation;
+const swedenExtras = treeExtras(SWEDEN);
+const premiumIds = swedenExtras.filter((n) => n.kind === "premium").map((n) => n.id);
+const J35XS = "saab_j35xs";
+const SQUADRON = "saab_f35_wdns";
+const EVENT = "f-5ag_norway";
+
+extraEq("Schweden: 21 Extras", swedenExtras.length, 21);
+extraEq(
+  "Schweden: 18 Premium / 1 Event / 2 Staffel",
+  `${SWEDEN.extraCounts.premium}/${SWEDEN.extraCounts.event}/${SWEDEN.extraCounts.squadron}`,
+  "18/1/2"
+);
+extraOk(
+  "Schweden: researchable Invarianten unverändert",
+  SWEDEN.fullTree.count === 56 && SWEDEN.fullTree.rp === 6142000 && SWEDEN.fullTree.sl === 18507700,
+  JSON.stringify(SWEDEN.fullTree)
+);
+{
+  const j35xs = swedenExtras.find((n) => n.id === J35XS);
+  extraOk(
+    "Premium-Preis in GE (J35XS 9.270 GE)",
+    j35xs && j35xs.kind === "premium" && j35xs.priceType === "ge" && j35xs.price === 9270,
+    j35xs ? `${j35xs.kind}/${j35xs.priceType}/${j35xs.price}` : "fehlt"
+  );
+  extraOk(
+    "Premium ohne Vorstufe, ohne RP",
+    j35xs && !("parent" in j35xs) && !("rp" in j35xs) && j35xs.sl === 0,
+    JSON.stringify({ parent: j35xs && j35xs.parent, rp: j35xs && j35xs.rp })
+  );
+  const squadron = swedenExtras.find((n) => n.id === SQUADRON);
+  extraOk(
+    "Staffel: Preis unbekannt, nie GE",
+    squadron && squadron.kind === "squadron" && squadron.priceType === "unknown" && squadron.price === 0,
+    squadron ? JSON.stringify(squadron) : "fehlt"
+  );
+  const event = swedenExtras.find((n) => n.id === EVENT);
+  extraOk(
+    "Event/Marktplatz: Preis unbekannt + Tag",
+    event && event.kind === "event" && event.priceType === "unknown",
+    event ? JSON.stringify({ kind: event.kind, tags: event.tags }) : "fehlt"
+  );
+}
+
+extraOk("Extras sind keine Segmente", !liveCore.nodes.filter((n) => !n._extra).some((n) => n.id === J35XS));
+extraOk(
+  "Kern kennt Extras (byId + isExtra)",
+  liveCore.byId.has(J35XS) && liveCore.isExtra(J35XS) && !liveCore.isExtra("saab_jas39e")
+);
+
+/* owning an extra */
+const extraOwned = liveCore.applyStatus({}, J35XS, 2).status;
+extraOk(
+  "Extra-Kauf setzt keine Vorgänger",
+  Object.keys(extraOwned).length === 1 && extraOwned[J35XS] === 2,
+  JSON.stringify(extraOwned)
+);
+extraOk(
+  "Extra-Kauf erfüllt kein Rank-Gate",
+  liveCore.stats(extraOwned).bought.every((count) => count === 0),
+  JSON.stringify(liveCore.stats(extraOwned).bought)
+);
+extraOk(
+  "Extra-Besitz zählt für Gate-Übersicht (Besitz)",
+  liveCore.stats(extraOwned).ownedByRank[6] === 1 && liveCore.stats(extraOwned).extraOwned === 1,
+  JSON.stringify(liveCore.stats(extraOwned).ownedByRank)
+);
+{
+  const researchedExtra = liveCore.applyStatus({}, J35XS, 1).status;
+  extraOk(
+    "Extra erforscht bleibt eigener Status",
+    researchedExtra[J35XS] === 1 && liveCore.stats(researchedExtra).extraOwned === 1
+  );
+  const resetExtra = liveCore.applyStatus(extraOwned, J35XS, 0).status;
+  extraOk("Extra offen entfernt nur sich selbst", Object.keys(resetExtra).length === 0);
+  const plusExtra = liveCore.applyStatus(extraOwned, "saab_jas39e", 2).status;
+  extraOk(
+    "JAS39E-Kauf lässt Extra-Besitz stehen",
+    plusExtra[J35XS] === 2 && plusExtra.saab_jas39e === 2,
+    `${Object.keys(plusExtra).length} Knoten`
+  );
+  const removeJas = liveCore.applyStatus(plusExtra, "saab_jas39e", 0).status;
+  extraOk("JAS39E offen lässt Extra-Besitz stehen", removeJas[J35XS] === 2);
+}
+
+/* direct target */
+{
+  const direct = liveCore.solve({}, J35XS, "rp");
+  extraOk(
+    "Direktziel: gültiger Plan ohne RP, nur Kauf",
+    !direct.error &&
+      direct.direct === true &&
+      direct.plan.length === 1 &&
+      direct.plan[0].id === J35XS &&
+      direct.plan[0].extra === true &&
+      direct.total.rp === 0 &&
+      direct.total.sl === 0 &&
+      direct.total.ge === 9270,
+    JSON.stringify({ plan: direct.plan.length, total: direct.total })
+  );
+  extraEq("Direktziel: keine Gates", `0/${direct.gatesRequired}`, "0/0");
+  const directOwned = liveCore.solve(extraOwned, J35XS, "rp");
+  extraOk(
+    "Direktziel im Besitz: 0 Restkosten",
+    directOwned.alreadyOwned === true && directOwned.plan.length === 0 && directOwned.total.ge === 0
+  );
+  const mixed = liveCore.solveMany({}, ["saab_jas39e", J35XS], "rp");
+  extraOk(
+    "Mix researchable + Extra: RP unverändert, Extra als Direktkauf",
+    mixed.total.rp === 3641000 &&
+      mixed.total.sl === 10836200 &&
+      mixed.total.ge === 9270 &&
+      mixed.plan.some((entry) => entry.id === J35XS && entry.extra) &&
+      mixed.plan.length === 40,
+    JSON.stringify({ rp: mixed.total.rp, sl: mixed.total.sl, ge: mixed.total.ge, plan: mixed.plan.length })
+  );
+  extraOk(
+    "Mix: Extra kauft keinen Zielpfad",
+    mixed.plan.filter((entry) => !entry.extra).length === 39,
+    `${mixed.plan.filter((entry) => !entry.extra).length} researchable`
+  );
+  const mixedExtras = liveCore.solveMany({}, [J35XS, SQUADRON], "rp");
+  extraOk(
+    "Nur Extras: kein RP-Baum im Plan",
+    mixedExtras.plan.length === 2 &&
+      mixedExtras.plan.every((entry) => entry.extra) &&
+      mixedExtras.total.rp === 0 &&
+      mixedExtras.gatesMet === 0,
+    `${mixedExtras.plan.length} Direktziele`
+  );
+}
+
+/* plan cards */
+{
+  const direct = liveCore.solve({}, J35XS, "rp");
+  const info = planCardInfo(direct, J35XS, {}, liveCore.byId);
+  extraOk(
+    "Direktziel-Karte: Rolle target, Rest 0/0",
+    info.nodes[J35XS] &&
+      info.nodes[J35XS].role === "target" &&
+      info.nodes[J35XS].restRp === 0 &&
+      info.nodes[J35XS].restSl === 0 &&
+      info.nodes[J35XS].extra === true &&
+      info.total.ge === 9270,
+    JSON.stringify(info.nodes[J35XS])
+  );
+  const mixed = liveCore.solveMany({}, ["saab_jas39e", J35XS], "rp");
+  const mixedInfo = planCardInfo(mixed, ["saab_jas39e", J35XS], {}, liveCore.byId);
+  extraOk(
+    "Mix-Karten: JAS39E-Ziel 400.000 RP + 1.080.000 SL, Extra 0/0",
+    mixedInfo.nodes.saab_jas39e.restRp === 400000 &&
+      mixedInfo.nodes.saab_jas39e.restSl === 1080000 &&
+      mixedInfo.nodes[J35XS].restRp === 0 &&
+      mixedInfo.nodes[J35XS].restSl === 0 &&
+      mixedInfo.total.rp === 3641000,
+    JSON.stringify({ jas: mixedInfo.total, extra: mixedInfo.nodes[J35XS] })
+  );
+  extraOk(
+    "Mix-Karten: Extra nicht als Gate oder Pfad",
+    mixedInfo.counts.gate === 26 && mixedInfo.counts.ready === 0,
+    JSON.stringify(mixedInfo.counts)
+  );
+  const jasOwnedStatus = liveCore.applyStatus(extraOwned, "saab_jas39e", 2).status;
+  const jasOwnedPlan = liveCore.solveMany(jasOwnedStatus, ["saab_jas39e"], "rp");
+  const offInfo = planCardInfo(jasOwnedPlan, ["saab_jas39e"], jasOwnedStatus, liveCore.byId);
+  extraOk(
+    "Gekauftes Extra außerhalb des Restplans: offPlan ohne Gate",
+    offInfo.offPlan[J35XS] &&
+      offInfo.offPlan[J35XS].gateUseful === false &&
+      offInfo.offPlan[J35XS].reason === "owned-extra" &&
+      offInfo.offPlan[J35XS].extra === true,
+    JSON.stringify(offInfo.offPlan[J35XS])
+  );
+  const onlyExtrasOwned = liveCore.solve(extraOwned, J35XS, "rp");
+  const infoOwnedTarget = planCardInfo(onlyExtrasOwned, J35XS, extraOwned, liveCore.byId);
+  extraOk(
+    "Gekauftes Extra als Ziel: target-owned",
+    infoOwnedTarget.active === false && infoOwnedTarget.reason === "target-owned"
+  );
+}
+
+/* spent overview */
+{
+  const spentBase = coreLib.computeSpent(TREES, [], []).perTree["sweden:aviation"];
+  extraEq("Ausgaben: Extras 0 ohne Besitz", spentBase.extras.owned, 0);
+  const spent = coreLib.computeSpent(TREES, [J35XS, SQUADRON, EVENT], []).perTree["sweden:aviation"];
+  extraOk(
+    "Ausgaben: Extras zählen getrennt mit GE",
+    spent.extras.owned === 3 &&
+      spent.extras.premium === 1 &&
+      spent.extras.squadron === 1 &&
+      spent.extras.event === 1 &&
+      spent.extras.ge === 9270 &&
+      spent.extras.unknownPrice === 2,
+    JSON.stringify(spent.extras)
+  );
+  extraOk(
+    "Ausgaben: RP/SL bleiben 0 durch Extras",
+    spent.rp === 0 && spent.sl === 0,
+    `${spent.rp} RP / ${spent.sl} SL`
+  );
+  const mixedSpent = coreLib.computeSpent(TREES, ["saab_jas39e", J35XS], []).perTree["sweden:aviation"];
+  const liveJas = liveCore.applyStatus({}, "saab_jas39e", 2).status;
+  const liveJasPath = Object.keys(liveJas);
+  const liveSpent = coreLib.computeSpent(TREES, liveJasPath, []).perTree["sweden:aviation"];
+  extraOk(
+    "Ausgaben: RP/SL nur aus researchable, Extra separat",
+    liveSpent.owned === liveJasPath.length &&
+      liveSpent.rp === 2088100 &&
+      liveSpent.sl === 5738000 &&
+      liveSpent.extras.owned === 0,
+    `${num(liveSpent.rp)} RP / ${num(liveSpent.sl)} SL / ${liveSpent.extras.ge} GE`
+  );
+  const withJ35xs = coreLib.computeSpent(TREES, [...liveJasPath, J35XS], []).perTree["sweden:aviation"];
+  extraOk(
+    "Ausgaben: Extra zusätzlich ändert RP/SL nicht",
+    withJ35xs.rp === liveSpent.rp && withJ35xs.sl === liveSpent.sl && withJ35xs.extras.ge === 9270,
+    `${num(withJ35xs.rp)} RP / ${num(withJ35xs.sl)} SL / ${withJ35xs.extras.ge} GE`
+  );
+  const totals = coreLib.computeSpent(TREES, premiumIds, []);
+  extraOk(
+    "Ausgaben: Summe aller Schweden-Premiums GE",
+    totals.total.extras.premium === premiumIds.length && totals.total.extras.ge > 0,
+    `${totals.total.extras.premium} Premium · ${num(totals.total.extras.ge)} GE`
+  );
+}
+
+/* share links with extras */
+{
+  const share = { v: 3, tree: "sweden:aviation", trees: { "sweden:aviation": { ids: ["saab_jas39e", J35XS], o: "rp" } }, s: { [J35XS]: 2 } };
+  const decoded = coreLib.decodeShare(coreLib.encodeShare(share));
+  extraOk(
+    "Share-Link: Extra-Ziel und Extra-Status bleiben erhalten",
+    coreLib.targetIdsFromValue(decoded.trees["sweden:aviation"]).join(",") === `saab_jas39e,${J35XS}` &&
+      decoded.s[J35XS] === 2
+  );
+}
+
+/* summary of extras per tree */
+console.log("\nExtras pro Nation/Typ (Premium/Event/Staffel)");
+for (const nation of EXPECTED_NATIONS) {
+  for (const type of EXPECTED_TYPES) {
+    const tree = TREES[nation][type];
+    const counts = tree.extraCounts || { premium: 0, event: 0, squadron: 0 };
+    console.log(
+      `  ${treeKey(nation, type).padEnd(18)} ${String(counts.premium).padStart(3)} Premium · ${String(
+        counts.event
+      ).padStart(3)} Event · ${String(counts.squadron).padStart(2)} Staffel`
+    );
+  }
+}
+
 /* ---------- summary ---------- */
 console.log("\nValidierungs-Übersicht");
 console.log(`  (a) leer + JAS39E:        ${num(a.total.rp)} RP / ${num(a.total.sl)} SL / ${a.plan.length} Fahrzeuge / ${a.gatesMet}/${a.gatesRequired} Gates`);
@@ -1349,7 +1667,8 @@ console.log(`${allChecks} Baum-Checks · ${allFailures} Fehler`);
 console.log(`${spentChecks} Ausgaben-Checks · ${spentFailures} Fehler`);
 console.log(`${planChecks} Plan-Karten-Checks · ${planFailures} Fehler`);
 console.log(`${multiChecks} Multi-Ziel-/Share-Checks · ${multiFailures} Fehler`);
-if (failures || liveFailures || allFailures || spentFailures || planFailures || multiFailures) {
+console.log(`${extraChecks} Extras-Checks · ${extraFailures} Fehler`);
+if (failures || liveFailures || allFailures || spentFailures || planFailures || multiFailures || extraFailures) {
   process.exit(1);
 }
 console.log("Alle Tests bestanden.");

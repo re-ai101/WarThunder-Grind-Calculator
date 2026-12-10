@@ -1108,3 +1108,131 @@
   .target-queue { justify-content: flex-start; }
   .target-chip .chip-name { max-width: 110px; }
 }
+
+/* ---------- premium / event / squadron extras ---------- */
+/* Extras live in the rank row of their shop line (a quieter card) or in the
+ * separate panel below the tree. They have no RP, no predecessor and never
+ * count for a rank gate. */
+.node.extra {
+  border-style: dashed;
+  border-left-width: 3px;
+  background: #101416;
+  opacity: .96;
+}
+.node.extra.kind-premium { border-left-color: #c9a24a; }
+.node.extra.kind-event { border-left-color: #9b7bc4; }
+.node.extra.kind-squadron { border-left-color: #5f9e9e; }
+.node.extra.bought,
+.node.extra.researched {
+  opacity: 1;
+  background: rgba(127, 192, 138, .05);
+}
+.node.extra.target {
+  border-color: var(--gold);
+  border-style: solid;
+}
+.kind-tag {
+  font-size: .5rem;
+  font-weight: 800;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  border-radius: 3px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+}
+.kind-tag.premium { color: #f0d895; border-color: rgba(201, 162, 74, .55); background: rgba(201, 162, 74, .12); }
+.kind-tag.event { color: #dcc9f5; border-color: rgba(155, 123, 196, .55); background: rgba(155, 123, 196, .14); }
+.kind-tag.squadron { color: #bde6e6; border-color: rgba(95, 158, 158, .55); background: rgba(95, 158, 158, .14); }
+.plan-badge.ready { color: #17130a; background: var(--gold); border-color: var(--gold-2); }
+.node-plan-rest.is-direct b { color: var(--gold-2); font-weight: 700; }
+.tree-cell.has-extras { background: rgba(16, 20, 22, .7); }
+
+.extras-panel { border-top: 1px dashed var(--line-soft); padding: 10px 14px 12px; background: rgba(16, 20, 22, .55); max-height: 240px; overflow: auto; }
+.extras-panel[hidden] { display: none; }
+.extras-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: .72rem;
+  margin-bottom: 8px;
+}
+.extras-head b { color: var(--text); }
+.extra-group { display: flex; gap: 8px; align-items: baseline; margin: 6px 0; flex-wrap: wrap; }
+.extra-group-title {
+  min-width: 82px;
+  font-size: .62rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--muted);
+}
+.extra-group-title small { color: var(--faint); font-weight: 400; }
+.extra-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.extra-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 3px 7px;
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+  background: #121619;
+  color: var(--text);
+  font-size: .66rem;
+  cursor: pointer;
+  user-select: none;
+}
+.extra-chip:hover { border-color: var(--gold); }
+.extra-chip.premium { border-left: 3px solid #c9a24a; }
+.extra-chip.event { border-left: 3px solid #9b7bc4; }
+.extra-chip.squadron { border-left: 3px solid #5f9e9e; }
+.extra-chip.researched,
+.extra-chip.bought { background: rgba(127, 192, 138, .08); border-style: solid; color: #d9ecc4; }
+.extra-chip small { color: var(--faint); font-size: .58rem; font-variant-numeric: tabular-nums; }
+.extra-chip.bought small,
+.extra-chip.researched small { color: var(--green); }
+
+.kind-filter { display: flex; flex-wrap: wrap; gap: 5px; }
+.filter-btn {
+  font: inherit;
+  font-size: .68rem;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.filter-btn:hover { border-color: var(--gold-2); color: var(--text); }
+.filter-btn[aria-pressed="true"] {
+  background: rgba(220, 176, 94, .16);
+  border-color: var(--gold-2);
+  color: var(--gold-2);
+}
+
+.chip-kind {
+  font-size: .48rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  border-radius: 3px;
+  padding: 0 3px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.chip-kind.premium { color: #f0d895; border-color: rgba(201, 162, 74, .55); }
+.chip-kind.event { color: #dcc9f5; border-color: rgba(155, 123, 196, .55); }
+.chip-kind.squadron { color: #bde6e6; border-color: rgba(95, 158, 158, .55); }
+.target-chip.is-extra { border-style: dashed; }
+
+.tag2.kind { color: var(--muted); background: rgba(255, 255, 255, .04); border-color: var(--line); }
+.tag2.direct { color: #f0d895; background: rgba(201, 162, 74, .1); border-color: rgba(201, 162, 74, .35); }
+.plan-price { color: var(--gold-2); font-size: .62rem; white-space: nowrap; }
+.plan-row.is-extra .plan-name b { font-weight: 600; }
+.plan-line-extras .plan-line-head b { color: var(--gold-2); }
+.gate.owned { border-color: rgba(143, 164, 115, .5); background: rgba(143, 164, 115, .07); }
+.gate.owned .gate-plan { color: var(--olive); }
+.sw.kind-premium { background: #c9a24a; }
+.sw.kind-event { background: #9b7bc4; }
+.sw.kind-squadron { background: #5f9e9e; }

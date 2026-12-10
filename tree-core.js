@@ -38,6 +38,27 @@
   const MAX_RANK = 9;
   const GATE_RANKS = 8;
   const LEVEL = { open: 0, researched: 1, bought: 2 };
+  /* Premium/event/squadron vehicles share their rank row with the
+     researchable nodes in the tree UI. */
+  const EXTRA_RANK_OFFSET = 100;
+  const KIND = {
+    researchable: "researchable",
+    premium: "premium",
+    event: "event",
+    squadron: "squadron",
+  };
+  const EXTRA_KINDS = [KIND.premium, KIND.event, KIND.squadron];
+  const KIND_LABELS = {
+    researchable: "Researchable",
+    premium: "Premium",
+    event: "Event",
+    squadron: "Staffel",
+  };
+  const PRICE_TYPE_LABELS = { ge: "GE", sl: "SL", unknown: "Preis unbekannt" };
+  const TAG_LABELS = {
+    marketplace: "Marktplatz",
+    promo: "Aktion",
+  };
 
   /* Estimate how many games the remaining costs take. Both resources are
    * earned in the same game, so the limiting resource sets the total.
@@ -152,14 +173,82 @@
     return Number.isFinite(n) ? n : 0;
   }
 
+  /* Label helpers shared by the UI and the tests. */
+  function kindLabel(kind) {
+    return KIND_LABELS[kind] || KIND_LABELS.researchable;
+  }
+
+  function priceText(node) {
+    if (!node || typeof node !== "object") return "";
+    if (node.priceType === "ge") return `${cost(node.price).toLocaleString("de-DE")} GE`;
+    if (node.priceType === "sl") return `${cost(node.price).toLocaleString("de-DE")} SL`;
+    return PRICE_TYPE_LABELS.unknown;
+  }
+
+  /* Normalize the premium/event/squadron list of one tree.
+   *
+   * Accepts raw ``extras`` entries and only keeps usable ones: known kind,
+   * string id, rank 1..MAX_RANK.  The returned nodes never have prerequisites
+   * and are always kind premium/event/squadron. */
+  function normalizeExtras(data) {
+    const out = [];
+    if (!data || !Array.isArray(data.extras)) return out;
+    for (const raw of data.extras) {
+      if (!raw || typeof raw !== "object") continue;
+      if (typeof raw.id !== "string" || !raw.id) continue;
+      const kind = EXTRA_KINDS.includes(raw.kind) ? raw.kind : KIND.premium;
+      const rank = Number(raw.rank);
+      if (!Number.isFinite(rank) || rank < 1) continue;
+      const rankPos = Number(raw.rankPos);
+      out.push({
+        ...raw,
+        kind,
+        rank: Math.min(MAX_RANK, Math.trunc(rank)),
+        rankPos: Number.isFinite(rankPos) ? Math.trunc(rankPos) : 0,
+        price: cost(raw.price),
+      });
+    }
+    return out;
+  }
+
+  /* Researchable ids of a tree (segments only). Extras are not researchable. */
+  function researchableIds(data) {
+    const ids = [];
+    if (!data || !Array.isArray(data.segments)) return ids;
+    for (const segment of data.segments) {
+      for (const node of [
+        ...(Array.isArray(segment.main) ? segment.main : []),
+        ...(Array.isArray(segment.optional) ? segment.optional : []),
+      ]) {
+        if (node && typeof node.id === "string") ids.push(node.id);
+      }
+    }
+    return ids;
+  }
+
+  function extraCounts(data) {
+    const counts = { premium: 0, event: 0, squadron: 0 };
+    for (const node of normalizeExtras(data)) counts[node.kind] += 1;
+    return counts;
+  }
+
   /* Derive the resources already spent from the current progress state.
    *
-   * spentRP = sum of rp for every vehicle that is owned or researched.
-   * spentSL = sum of sl for owned vehicles only (researched but not bought
-   *           costs 0 SL). Only researchable tree nodes count; crew training
-   *           and modifications are not part of the tree data. A vehicle that
-   *           is listed in both sets counts once as owned. Unknown ids are
-   *           ignored. All prices are list prices.
+   * spentRP = sum of rp for every researchable vehicle that is owned or
+   *           researched. Premium/event/squadron vehicles have no RP cost.
+   * spentSL = sum of sl for owned researchable vehicles only (researched but
+   *           not bought costs 0 SL). Only researchable tree nodes count;
+   *           crew training and modifications are not part of the tree data.
+   *           A vehicle that is listed in both sets counts once as owned.
+   *           Unknown ids are ignored. All prices are list prices.
+   *
+   * Extras (premium/event/squadron) keep the totals untouched because they
+   * have neither RP nor SL in the RP tree. They are reported separately:
+   * ``ge`` (Gold Eagle purchases counted from ``price``), ``unknownPrice``
+   * (owned extras whose purchase price the datamine does not state) and
+   * ``premium``/``event``/``squadron`` owned counters. An extra set to level 1
+   * ("researched" in the cycle) still counts as owned: these vehicles have no
+   * research of their own.
    *
    * trees: window.WT_TREES (nation -> type -> tree) or an array of trees.
    * owned/researched: array, Set, Map or object map of vehicle ids.
@@ -169,7 +258,14 @@
     const ownedIds = idSet(owned);
     const researchedIds = idSet(researched);
     const perTree = {};
-    const total = { rp: 0, sl: 0, owned: 0, researched: 0, trees: 0 };
+    const total = {
+      rp: 0,
+      sl: 0,
+      owned: 0,
+      researched: 0,
+      trees: 0,
+      extras: { owned: 0, premium: 0, event: 0, squadron: 0, ge: 0, unknownPrice: 0 },
+    };
 
     for (const { data, nationKey, typeKey } of treeEntries(trees)) {
       const key =
@@ -186,6 +282,7 @@
         researched: 0,
         rp: 0,
         sl: 0,
+        extras: { owned: 0, premium: 0, event: 0, squadron: 0, ge: 0, unknownPrice: 0 },
       };
       for (const segment of data.segments) {
         const nodes = [
@@ -204,12 +301,23 @@
           }
         }
       }
+      for (const node of normalizeExtras(data)) {
+        if (!ownedIds.has(node.id) && !researchedIds.has(node.id)) continue;
+        entry.extras.owned += 1;
+        entry.extras[node.kind] += 1;
+        if (node.priceType === "ge") entry.extras.ge += cost(node.price);
+        else if (node.priceType === "sl") entry.sl += cost(node.price);
+        else entry.extras.unknownPrice += 1;
+      }
       perTree[key] = entry;
       total.rp += entry.rp;
       total.sl += entry.sl;
       total.owned += entry.owned;
       total.researched += entry.researched;
       total.trees += 1;
+      for (const field of ["owned", "premium", "event", "squadron", "ge", "unknownPrice"]) {
+        total.extras[field] += entry.extras[field];
+      }
     }
 
     return { perTree, total };
@@ -263,8 +371,8 @@
       targetIds: [],
       targetOwned: false,
       reason: null,
-      total: { rp: 0, sl: 0, train: 0 },
-      counts: { target: 0, path: 0, gate: 0, donePath: 0, offPlan: 0 },
+      total: { rp: 0, sl: 0, train: 0, ge: 0 },
+      counts: { target: 0, path: 0, gate: 0, ready: 0, donePath: 0, offPlan: 0 },
       nodes: {},
       offPlan: {},
     };
@@ -302,7 +410,21 @@
     info.targetIds = resolvedTargets;
     info.targetId = resolvedTargets[0];
 
+    const status = states && typeof states === "object" ? states : result.status || null;
+    const levelOf = (id, fallback) => {
+      if (status) {
+        if (typeof status.get === "function") return clampLevel(status.get(id));
+        return clampLevel(status[id]);
+      }
+      return clampLevel(fallback);
+    };
     const targetSet = new Set(resolvedTargets);
+    const lookupNode = (id) => {
+      if (!nodeLookup) return null;
+      if (typeof nodeLookup.get === "function") return nodeLookup.get(id) || null;
+      if (typeof nodeLookup === "object") return nodeLookup[id] || null;
+      return null;
+    };
     const resultTargets = Array.isArray(result.targets) ? result.targets.filter(Boolean) : [];
     if (result.error === "unknown-target" || (!result.target && !resultTargets.length)) {
       info.reason = "no-target";
@@ -313,18 +435,38 @@
       return info;
     }
 
-    const status = states && typeof states === "object" ? states : result.status || null;
-    const levelOf = (id, fallback) => {
-      if (status) {
-        if (typeof status.get === "function") return clampLevel(status.get(id));
-        return clampLevel(status[id]);
-      }
-      return clampLevel(fallback);
-    };
 
     const levels = resolvedTargets.map((id) => levelOf(id, 0));
     if (result.alreadyOwned || levels.every((level) => level === 2)) {
       info.targetOwned = true;
+      /* The targets are done, but owned vehicles outside them may still be
+       * worth reporting (e.g. a premium vehicle next to a bought researchable
+       * target). Collect them before the early return. */
+      if (nodeLookup && status) {
+        const statusEntries =
+          typeof status.entries === "function" ? [...status.entries()] : Object.entries(status);
+        for (const [id, rawLevel] of statusEntries) {
+          const state = clampLevel(rawLevel);
+          if (state < 1 || targetSet.has(id)) continue;
+          const node = lookupNode(id);
+          if (!node) continue;
+          const isExtra =
+            !!node._extra || node.kind === "premium" || node.kind === "event" || node.kind === "squadron";
+          info.offPlan[id] = {
+            id,
+            state,
+            owned: state === 2,
+            researched: state === 1,
+            rank: node.rank,
+            gateRank: null,
+            gateUseful: false,
+            kind: isExtra ? node.kind : null,
+            extra: isExtra,
+            reason: isExtra ? "owned-extra" : state === 2 ? "owned" : "researched",
+          };
+          info.counts.offPlan += 1;
+        }
+      }
       info.reason = "target-owned";
       return info;
     }
@@ -347,14 +489,17 @@
       const id = entry.id;
       const node = entry.node || {};
       const state = levelOf(id, entry.was);
+      const isExtraEntry = !!entry.extra || !!node._extra || node.kind === "premium" || node.kind === "event" || node.kind === "squadron";
       const role =
         entry.isTarget || targetSet.has(id)
           ? "target"
-          : entry.onPath || pathIds.has(id)
-            ? "path"
-            : "gate";
-      const restRp = state === 0 ? cost(node.rp != null ? node.rp : entry.rp) : 0;
-      const restSl = state === 2 ? 0 : cost(node.sl != null ? node.sl : entry.sl);
+          : isExtraEntry
+            ? "ready"
+            : entry.onPath || pathIds.has(id)
+              ? "path"
+              : "gate";
+      const restRp = state === 0 && !isExtraEntry ? cost(node.rp != null ? node.rp : entry.rp) : 0;
+      const restSl = state === 2 || isExtraEntry ? 0 : cost(node.sl != null ? node.sl : entry.sl);
       planIds.add(id);
       info.nodes[id] = {
         id,
@@ -365,9 +510,13 @@
         state,
         owned: state === 2,
         done: false,
+        extra: isExtraEntry,
+        priceType: isExtraEntry ? node.priceType || null : null,
+        price: isExtraEntry ? cost(node.price) : 0,
       };
       info.total.rp += restRp;
       info.total.sl += restSl;
+      if (isExtraEntry) info.total.ge += node.priceType === "ge" ? cost(node.price) : 0;
       if (state !== 2) info.total.train += cost(entry.train);
       info.counts[role] += 1;
     }
@@ -395,12 +544,6 @@
      * of the solver; they are already paid for and either cover a gate or are
      * irrelevant to it. Marking them explicitly keeps a correct no-op from
      * looking like a stale plan. */
-    const lookupNode = (id) => {
-      if (!nodeLookup) return null;
-      if (typeof nodeLookup.get === "function") return nodeLookup.get(id) || null;
-      if (typeof nodeLookup === "object") return nodeLookup[id] || null;
-      return null;
-    };
     const gateForRank = (rank) => {
       if (!Number.isFinite(rank) || !Array.isArray(result.gates)) return null;
       return result.gates.find((gate) => gate && gate.rank === rank) || null;
@@ -409,11 +552,34 @@
       status && typeof status.entries === "function"
         ? [...status.entries()]
         : Object.entries(status || {});
+    const sideEntries = [];
     for (const [id, rawLevel] of statusEntries) {
       const state = clampLevel(rawLevel);
       if (state < 1 || targetSet.has(id) || info.nodes[id]) continue;
       const node = lookupNode(id);
       if (!node) continue;
+      const isExtra = !!node._extra || node.kind === "premium" || node.kind === "event" || node.kind === "squadron";
+      if (isExtra) {
+        /* Premium/event/squadron vehicles never take part in a rank gate, so
+         * an owned extra outside the plan is only ever "not in plan". */
+        info.offPlan[id] = {
+          id,
+          state,
+          owned: state === 2,
+          researched: state === 1,
+          rank: node.rank,
+          gateRank: null,
+          gateUseful: false,
+          kind: node.kind || "premium",
+          extra: true,
+          reason: "owned-extra",
+        };
+        info.counts.offPlan += 1;
+        continue;
+      }
+      sideEntries.push([id, state, node]);
+    }
+    for (const [id, state, node] of sideEntries) {
       const gate = gateForRank(node.rank);
       /* A bought off-plan vehicle is only provably needed for a gate when
        * removing one bought vehicle at that rank would break it. If the
@@ -496,7 +662,32 @@
       }
     }
 
-    const dependents = new Map(nodes.map((n) => [n.id, []]));
+    /* Premium/event/squadron vehicles: no prerequisites, no RP, no rank gate.
+     * They share the rank row of the researchable nodes (line/rank bucket) or
+     * live in the separate extras panel. */
+    const extras = normalizeExtras(data).map((n) => ({
+      ...n,
+      _seg: null,
+      _line: Number.isFinite(Number(n.line)) ? Math.trunc(Number(n.line)) : null,
+      _kind: n.kind,
+      _extra: true,
+      _rankPos: Number.isFinite(Number(n.rankPos)) ? Math.trunc(Number(n.rankPos)) : 0,
+      prereq: [],
+    }));
+    const extraById = new Map();
+    for (const n of extras) {
+      extraById.set(n.id, n);
+    }
+    const isExtra = (id) => extraById.has(id);
+    const nodeById = (id) => byId.get(id) || extraById.get(id) || null;
+
+    /* Same id map, now including the extras so UI lookups and target
+     * resolution find every vehicle of the tree group. */
+    for (const n of extras) {
+      nodes.push(n);
+      byId.set(n.id, n);
+    }
+    const dependents = new Map(nodes.filter((n) => !n._extra).map((n) => [n.id, []]));
     for (const n of nodes) {
       for (const p of n.prereq) dependents.get(p).push(n.id);
     }
@@ -560,7 +751,7 @@
     function normalizeStatus(status) {
       const next = cloneStatus(status);
       for (const id of Object.keys(next)) {
-        if (!byId.has(id)) {
+        if (!byId.has(id) && !extraById.has(id)) {
           delete next[id];
           continue;
         }
@@ -598,12 +789,22 @@
 
     /* Set one node to open/researched/bought and return the normalized state.
      * - researched/bought automatically raise every predecessor.
-     * - open removes the node and every transitive dependent. */
+     * - open removes the node and every transitive dependent.
+     * Premium/event/squadron vehicles have no predecessors and no dependents;
+     * they only ever change their own level. */
     function applyStatus(status, id, targetLevel) {
       const before = cloneStatus(status);
       const next = cloneStatus(status);
       if (!byId.has(id)) {
-        return { status: normalizeStatus(next), changed: [], raised: [], removed: [] };
+        const wantExtra = Math.max(0, Math.min(2, targetLevel | 0));
+        if (extraById.has(id) && wantExtra > 0) next[id] = wantExtra;
+        return {
+          status: normalizeStatus(next),
+          changed: [id],
+          raised: [],
+          removed: [],
+          extra: extraById.has(id),
+        };
       }
       const want = Math.max(0, Math.min(2, targetLevel | 0));
 
@@ -626,26 +827,60 @@
       for (const x of Object.keys(before)) {
         if ((before[x] || 0) > 0 && !(after[x] || 0)) removed.push(x);
       }
-      return { status: after, changed: [id], raised, removed };
+      return { status: after, changed: [id], raised, removed, extra: false };
     }
 
+    /* Rank-gate counters.
+     *
+     * ``bought``/``researched`` count researchable vehicles only: the RP tree
+     * gates stay exactly as before and are solved from these arrays. A
+     * premium/event/squadron vehicle never fills a rank gate, because a gate
+     * measures the RP vehicles bought at that rank.
+     *
+     * ``ownedByRank`` counts every purchased vehicle of the tree group,
+     * researchable plus premium/event/squadron. The UI's gate overview uses
+     * possession (ownedByRank) against the same requirement, which is how a
+     * bought extra counts towards the displayed gate coverage. */
     function stats(status) {
       const s = normalizeStatus(status);
       const bought = Array(maxRank).fill(0);
       const researched = Array(maxRank).fill(0);
+      const ownedByRank = Array(maxRank).fill(0);
+      const extrasByRank = Array(maxRank).fill(0);
       let owned = 0;
       let researchedCount = 0;
+      let extraOwned = 0;
       for (const n of nodes) {
+        if (n._extra) continue;
         const l = s[n.id] || 0;
         if (l === 2) {
           bought[n.rank - 1] += 1;
+          ownedByRank[n.rank - 1] += 1;
           owned += 1;
         } else if (l === 1) {
           researched[n.rank - 1] += 1;
           researchedCount += 1;
         }
       }
-      return { status: s, bought, researched, owned, researchedCount };
+      for (const n of extras) {
+        if ((s[n.id] || 0) > 0) {
+          extrasByRank[n.rank - 1] += 1;
+          ownedByRank[n.rank - 1] += 1;
+          extraOwned += 1;
+        }
+      }
+      return {
+        status: s,
+        bought,
+        researched,
+        owned,
+        researchedCount,
+        ownedByRank,
+        extrasByRank,
+        extraOwned,
+        researchable: nodes.length,
+        extraTotal: extras.length,
+      };
     }
 
     function boughtPrefix(seg, status) {
@@ -846,9 +1081,61 @@
     function solve(statusInput, targetId, objective) {
       objective = objective === "sl" ? "sl" : "rp";
       const status = normalizeStatus(statusInput);
-      const target = byId.get(targetId);
+      const target = nodeById(targetId);
       if (!target) {
         return { error: "unknown-target", target: null, status };
+      }
+      /* Premium/event/squadron targets are direct: no RP, no predecessor
+       * chain and no rank gate. The plan either names the vehicle (not owned
+       * yet) or is a zero plan (already owned). */
+      if (extraById.has(target.id)) {
+        const owned = (status[target.id] || 0) > 0;
+        const gates = gateStatus([], stats(status).bought.slice(0, gateRanks), null);
+        return {
+          target,
+          alreadyOwned: owned,
+          direct: true,
+          extra: true,
+          objective,
+          status,
+          req: [],
+          fixed: stats(status).bought.slice(0, gateRanks),
+          total: {
+            rp: 0,
+            sl: 0,
+            train: 0,
+            ge: owned ? 0 : target.priceType === "ge" ? target.price : 0,
+          },
+          selected: owned ? [] : [target.id],
+          plan: owned
+            ? []
+            : [
+                {
+                  id: target.id,
+                  node: target,
+                  line: target._line == null ? 0 : target._line,
+                  segIndex: -1,
+                  rank: target.rank,
+                  was: 0,
+                  rp: 0,
+                  sl: 0,
+                  train: 0,
+                  isTarget: true,
+                  onPath: true,
+                  isGate: false,
+                  extra: true,
+                  kind: target.kind,
+                  priceType: target.priceType,
+                  price: target.price,
+                },
+              ],
+          byRank: emptyByRank(),
+          gates,
+          gatesRequired: 0,
+          gatesMet: 0,
+          targetPath: new Set([target.id]),
+          chosen: [],
+        };
       }
 
       const now = stats(status);
@@ -1120,7 +1407,7 @@
       }
 
       const status = normalizeStatus(statusInput);
-      const targets = ids.map((id) => byId.get(id)).filter(Boolean);
+      const targets = ids.map((id) => nodeById(id)).filter(Boolean);
       if (!targets.length) {
         return {
           error: "unknown-target",
@@ -1146,7 +1433,9 @@
       }
 
       const results = targets.map((target) => solve(status, target.id, objective));
-      const openTargets = targets.filter((target) => (status[target.id] || 0) < 2);
+      const openTargets = targets.filter(
+        (target) => (status[target.id] || 0) < 2 && !extraById.has(target.id)
+      );
       const maxOpenRank = openTargets.length
         ? Math.max(...openTargets.map((target) => target.rank))
         : 0;
@@ -1190,6 +1479,7 @@
       const plan = [...entryMap.values()];
       plan.sort(
         (a, b) =>
+          (a.extra ? 1 : 0) - (b.extra ? 1 : 0) ||
           a.line - b.line ||
           a.rank - b.rank ||
           a.segIndex - b.segIndex ||
@@ -1198,13 +1488,18 @@
 
       const selected = new Set();
       const byRank = emptyByRank();
-      const total = { rp: 0, sl: 0, train: 0 };
+      const total = { rp: 0, sl: 0, train: 0, ge: 0 };
       for (const entry of plan) {
         if (selected.has(entry.id)) continue;
         selected.add(entry.id);
         entry.isTarget = targets.some((target) => target.id === entry.id);
         entry.onPath = targetPath.has(entry.id);
-        entry.isGate = !entry.onPath;
+        entry.isGate = !entry.onPath && !entry.extra;
+        if (entry.extra) {
+          /* Extras have no RP/SL and do not count for rank gates. */
+          if (entry.priceType === "ge") total.ge += entry.price;
+          continue;
+        }
         total.rp += entry.rp;
         total.sl += entry.sl;
         total.train += entry.train;
@@ -1238,6 +1533,7 @@
         gatesRequired,
         gatesMet,
         targetPath,
+        direct: targets.every((target) => extraById.has(target.id)),
         chosen: [],
       };
     }
@@ -1246,7 +1542,11 @@
       data,
       segments,
       nodes,
+      extras,
+      extraById,
       byId,
+      nodeById,
+      isExtra,
       rankRequirements,
       roman,
       level,
@@ -1260,6 +1560,9 @@
       descendantsOf,
       boughtPrefix,
       LEVEL,
+      KIND,
+      EXTRA_KINDS,
+      PRICE_TYPE_LABELS,
       MAX_RANK,
       GATE_RANKS,
       maxRank,
@@ -1357,12 +1660,23 @@
     computeSpent,
     planCardInfo,
     estimateGames,
+    kindLabel,
+    priceText,
+    normalizeExtras,
+    researchableIds,
+    extraCounts,
     targetIdsFromValue,
     payloadTargets,
     encodeShare,
     decodeShare,
     ROMAN,
     LEVEL,
+    KIND,
+    EXTRA_KINDS,
+    KIND_LABELS,
+    PRICE_TYPE_LABELS,
+    TAG_LABELS,
+    EXTRA_RANK_OFFSET,
     MAX_RANK,
     GATE_RANKS,
   };

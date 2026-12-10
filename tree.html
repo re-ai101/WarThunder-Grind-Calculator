@@ -61,6 +61,9 @@
           <button type="button" data-obj="sl" aria-pressed="false">Min. SL</button>
         </div>
       </div>
+      <div class="field tree-filter-field">Anzeige
+        <div class="kind-filter" id="kindFilter" role="group" aria-label="Premium, Event und Staffel anzeigen"></div>
+      </div>
       <label class="checkfield tree-crew">
         <input type="checkbox" id="crew">
         <span>Crew-Training</span>
@@ -85,6 +88,9 @@
           <span><i class="sw researched"></i>erforscht</span>
           <span><i class="sw bought"></i>gekauft</span>
           <span><i class="sw target"></i>Ziel</span>
+          <span><i class="sw kind-premium"></i>Premium</span>
+          <span><i class="sw kind-event"></i>Event</span>
+          <span><i class="sw kind-squadron"></i>Staffel</span>
         </div>
       </div>
       <div class="sidebar-block">
@@ -112,8 +118,9 @@
       <div class="tree-scroll">
         <div class="tree-grid" id="treeGrid"></div>
       </div>
+      <div class="extras-panel" id="extrasPanel" aria-label="Premium-, Event- und Staffelfahrzeuge" hidden></div>
       <div class="tree-board-foot">
-        <span class="muted">Klick: offen → erforscht → gekauft · Rechtsklick oder Pin: Ziel hinzufügen/entfernen · Plan: Gold Ziel, Blau Pfad, Orange Gate</span>
+        <span class="muted">Klick: offen → erforscht → gekauft · Rechtsklick oder Pin: Ziel hinzufügen/entfernen · Plan: Gold Ziel, Blau Pfad, Orange Gate · Premium/Event/Staffel: ohne RP, Vorstufe und Gate</span>
         <span class="muted" id="searchCount"></span>
       </div>
     </section>
@@ -160,7 +167,7 @@
         <span class="muted" id="gateInfo"></span>
       </div>
       <div class="gate-grid" id="gateGrid"></div>
-      <p class="gate-note muted">Gates zählen nur <b>gekaufte</b> Fahrzeuge. Erforschte Fahrzeuge kosten 0 RP, aber der Kauf-SL bleibt und sie zählen erst nach dem Kauf.</p>
+      <p class="gate-note muted">Gates zählen nur <b>gekaufte researchable</b> Fahrzeuge. Erforschte Fahrzeuge kosten 0 RP, aber der Kauf-SL bleibt und sie zählen erst nach dem Kauf. Premium-, Event- und Staffelfahrzeuge haben keine RP-Kosten und erfüllen kein Rank-Gate; die Gate-Kacheln nennen den Besitz zusätzlich, wenn er das Gate schon deckt.</p>
     </section>
 
     <section class="panel tree-plan-panel" aria-label="Forschungsplan">
@@ -178,16 +185,17 @@
       <div>
         <h3>Status</h3>
         <p class="muted">Klick auf eine Karte wechselt <b>offen → erforscht → gekauft → offen</b>. Ein Ziel fügst du per Pin-Button, Rechtsklick oder Auswahl hinzu; erneutes Auslösen entfernt es. Mehrere Ziele pro Baum sind erlaubt und erscheinen als goldene Karten und Queue-Chips mit Entfernen-Button.</p>
+        <p class="muted"><b>Premium, Event, Staffel:</b> Dieselben Klicks gelten auch für die gestrichelten Karten; es gibt aber keine Vorgänger, die automatisch markiert werden. Der Abschnitt „Anzeige“ filtert, welche Extras im Baum und im Panel erscheinen („Alle“ zeigt alles).</p>
         <p class="muted"><b>Vorgänger-Normalisierung:</b> Wird ein Knoten erforscht oder gekauft, markiert der Rechner automatisch alle Vorgänger (Hauptkette und optionaler Elternknoten) mindestens im selben Status. Ein Toast und das Aktivitätslog nennen die ergänzten Knoten.</p>
         <p class="muted"><b>Zurücknehmen:</b> Wird ein Knoten auf offen gesetzt, entfernt der Rechner ihn und alle transitiv abhängigen Knoten (spätere Hauptknoten und deren optionale Kinder), damit kein ungültiger Zustand bleibt. Toast/Log melden die Anzahl; der Zielpfad wird danach neu berechnet. Vorgänger bleiben dabei erhalten.</p>
-        <p class="muted">Ein Segmentanfang hat keine Voraussetzung. Folder-Gruppen erscheinen als optionale Kinder; Reserve-Fahrzeuge sind kostenlos und als <b>Reserve</b> markiert.</p>
+        <p class="muted">Ein Segmentanfang hat keine Voraussetzung. Folder-Gruppen erscheinen als optionale Kinder; Reserve-Fahrzeuge sind kostenlos und als <b>Reserve</b> markiert. Premium-, Event- und Staffelfahrzeuge stehen als gestrichelte <b>Extras</b> daneben: ohne Vorstufe, ohne RP, ohne Gate.</p>
       </div>
       <div>
         <h3>Kosten &amp; Gates</h3>
         <p class="muted"><b>Gekauft</b> = 0 RP / 0 SL und zählt für Rank-Gates. <b>Erforscht</b> = 0 RP, Kauf-SL bleibt offen, zählt noch nicht für Gates. <b>Offen</b> = RP + SL.</p>
         <p class="muted"><b>Plan im Baum:</b> Ziele gold (auch mehrere), Zielpfad blau, Rank-Gate orange. Die Restzeile nennt RP/SL bzw. „Besitz“; bei genau einem Ziel zeigt die Zielkarte zusätzlich den Gesamtrest des Plans. Die Summary nennt den kombinierten Rest aller Ziele, Fahrzeugzahl, Gates und den Status je Ziel. Die Reihenfolge zeigt ausschließlich die Planliste.</p>
         <p class="muted">Ein gekauftes Fahrzeug setzt den Kauf aller Vorgänger voraus; die SL-Summe enthält daher alle Vorfahren. Der Optimierer füllt die Gates (<span id="gateNoteValues">6/6/6/3/5/4/5/3</span>) mit den günstigsten Fahrzeugen und plant die Zielpfade. Bei mehreren Zielen werden die optimalen Einzelpläne vereinigt, jeder Knoten zählt einmal. Min. RP und Min. SL sind umschaltbar; Crew-Training ist optional.</p>
-        <p class="muted">Premium-, Event-, Staffel- und Modifikationskosten sind nicht enthalten. Die Gates zählen keine Premium-/Staffelfahrzeuge. Folder-RP-Rabatte sind in den wpcost-Werten bereits enthalten. Quelle: Datamine <span id="sourceDate">–</span>.</p>
+        <p class="muted"><b>Premium, Event, Staffel:</b> Diese Fahrzeuge stehen pro Baum als gestrichelte Karten (in ihrer Rang-Zeile, sofern das Datamine Linie/Position kennt) und im Abschnitt <b>Premium · Event · Staffel</b> unter dem Baum. Sie haben <b>keine RP-Kosten, keine Vorstufe und kein Rank-Gate</b>; ein Klick schaltet offen → gekauft → erforscht → offen (nur der eigene Status, keine Vorgänger). Der Abschnitt „Anzeige“ filtert die Anzeige, im Baum bleiben alle researchable Fahrzeuge sichtbar. Als Ziel sind sie <b>direkte Ziele</b>: Der Plan nennt nur den Kauf, der Rest-RP ist 0. Ist der Preis im Datamine vorhanden, steht er als <b>GE</b> an der Karte; Event-, Marktplatz-, Geschenk- und Staffelfahrzeuge zeigen „Preis unbekannt“, weil das Datamine dafür keinen Kaufpreis liefert. Modifikationen sind nicht enthalten. Folder-RP-Rabatte sind in den wpcost-Werten bereits enthalten. Quelle: Datamine <span id="sourceDate">–</span>.</p>
       </div>
       <div>
         <h3>Persistenz &amp; Teilen</h3>
@@ -197,8 +205,8 @@
       </div>
       <div>
         <h3>Umfang &amp; Validierung</h3>
-        <p class="muted">20 researchable Bäume: 10 Nationen × Aviation und Ground (Army). Premium-, Event- und Staffelfahrzeuge sind ausgeschlossen; Helikopter, Marine und Cross-Links folgen später.</p>
-        <p class="muted">Tests: <code>node tools/test-tree.js</code> prüft den eingefrorenen 55-Knoten-Snapshot (JAS39E = 3.641.000 RP / 10.836.200 SL / 39 Fahrzeuge / 8/8 Gates), die Live-Invarianten der aktuellen <code>grind-data.js</code>, Stichproben für alle 20 Bäume, die Plan-Kartenrollen und Restkosten, die Neuberechnung nach Abweichungen sowie Off-Plan-Markierungen, Multi-Ziel-Union und alte/neue Share-Links. <code>python3 tools/test_update_data.py</code> deckt den Updater mit 41 Tests ab. Server-Tests entfallen, weil die öffentliche Seite ohne Server läuft.</p>
+        <p class="muted">20 researchable Bäume: 10 Nationen × Aviation und Ground (Army) mit 1.826 researchable Knoten. Zusätzlich zeigt jeder Baum seine Premium-, Event- und Staffelfahrzeuge (aus denselben Datamine-Shop-Flags); sie zählen nicht zu den researchable Invarianten. Helikopter, Marine und Cross-Links folgen später.</p>
+        <p class="muted">Tests: <code>node tools/test-tree.js</code> prüft den eingefrorenen 55-Knoten-Snapshot (JAS39E = 3.641.000 RP / 10.836.200 SL / 39 Fahrzeuge / 8/8 Gates), die Live-Invarianten der aktuellen <code>grind-data.js</code> (1.826 researchable, Extras separat), Stichproben für alle 20 Bäume, die Plan-Kartenrollen und Restkosten, die Neuberechnung nach Abweichungen, Off-Plan- und Direktziel-Markierungen, Multi-Ziel-Union und alte/neue Share-Links. <code>python3 tools/test_update_data.py</code> deckt Updater und Premium-/Event-/Staffel-Klassifizierung ab. Server-Tests entfallen, weil die öffentliche Seite ohne Server läuft.</p>
       </div>
     </div>
   </section>
@@ -208,7 +216,7 @@
   <div class="spent-modal-head">
     <div>
       <h2 id="spentTitle">Ausgaben</h2>
-      <p class="spent-note">RP = erforscht + gekauft; SL = gekauft; ohne Crew/Mods; keine Teil-Forschung; Listenpreise.</p>
+      <p class="spent-note">RP = erforscht + gekauft; SL = gekauft; ohne Crew/Mods; keine Teil-Forschung; Listenpreise. Extras (Premium/Event/Staffel) haben kein RP/SL – Spalte <b>Extras</b> zählt sie und die bekannten GE-Preise.</p>
     </div>
     <button class="spent-close" id="spentClose" type="button" aria-label="Ausgaben schließen">×</button>
   </div>
@@ -220,6 +228,7 @@
           <th scope="col">Typ</th>
           <th scope="col" class="num">Besitz</th>
           <th scope="col" class="num">Erforscht</th>
+          <th scope="col" class="num">Extras (GE)</th>
           <th scope="col" class="num">RP ausgegeben</th>
           <th scope="col" class="num">SL ausgegeben</th>
         </tr>

@@ -445,8 +445,20 @@ import grind_build
 with open("/tmp/wt-updater-test/grind-data.js", encoding="utf-8") as fh:
     trees = grind_build.validate_trees_text(fh.read())
 assert len(trees) == 10, len(trees)
-assert trees["sweden"]["aviation"]["targetDefault"] == "saab_jas39e"
-print("validated", len(trees), "nations,", trees["sweden"]["aviation"]["fullTree"]["count"], "Sweden aviation nodes")
+sweden = trees["sweden"]["aviation"]
+assert sweden["targetDefault"] == "saab_jas39e"
+assert sweden["fullTree"]["count"] == 56, sweden["fullTree"]["count"]
+assert sweden["extraCounts"] == {"premium": 18, "event": 1, "squadron": 2}, sweden["extraCounts"]
+researchable = sum(
+    len(segment["main"]) + len(segment["optional"])
+    for types in trees.values()
+    for tree in types.values()
+    for segment in tree["segments"]
+)
+extras = sum(len(tree.get("extras") or []) for types in trees.values() for tree in types.values())
+assert researchable == 1826, researchable
+print("validated", len(trees), "nations,", researchable, "researchable,", extras, "extras,",
+      sweden["fullTree"]["count"], "Sweden aviation nodes")
 ' > "$TMP/container-validate.log" 2>&1; then
     pass "In-container output validates: $(tr -d '\n' < "$TMP/container-validate.log")"
   else
@@ -507,7 +519,13 @@ if [[ "$SKIP_BROWSER" == "1" ]]; then
 elif command -v node >/dev/null 2>&1 && { [[ -n "${CHROME:-}" ]] || command -v chromium >/dev/null 2>&1 || command -v chromium-browser >/dev/null 2>&1 || command -v google-chrome >/dev/null 2>&1; }; then
   log "Headless Chromium smoke test"
   mkdir -p "$ROOT/data/proof"
-  if EXPECTED_DATA_DATE="$EXPECTED_DATA_DATE" node "$ROOT/tools/browser_smoke.mjs" "http://127.0.0.1:$PORT" "$ROOT/data/proof"; then
+  if [[ -n "${SMOKE_STANDALONE_STATUS:-}" ]]; then
+    STANDALONE_FLAG="1"
+  else
+    STANDALONE_FLAG="0"
+  fi
+  if EXPECTED_DATA_DATE="$EXPECTED_DATA_DATE" SMOKE_STANDALONE_STATUS="$STANDALONE_FLAG" \
+    node "$ROOT/tools/browser_smoke.mjs" "http://127.0.0.1:$PORT" "$ROOT/data/proof"; then
     pass "Browser smoke (screenshots in data/proof/)"
   else
     fail "Browser smoke test"

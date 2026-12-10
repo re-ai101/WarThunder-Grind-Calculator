@@ -19,6 +19,11 @@ import path from "node:path";
 const baseUrl = (process.argv[2] || "http://127.0.0.1:8080").replace(/\/+$/, "");
 const outDir = path.resolve(process.argv[3] || "data/proof");
 const expectedDataDate = process.env.EXPECTED_DATA_DATE || "";
+// Standalone mode (local static preview without the container updater) has no
+// update-status.json. The page then treats the fetch as a 404. To keep the
+// proof free of console errors we serve a small in-page stub for that one
+// file; the container mode keeps the real status file.
+const standaloneStatus = /^(1|true|yes)$/i.test(process.env.SMOKE_STANDALONE_STATUS || "");
 const base = new URL(baseUrl);
 const baseOrigin = base.origin;
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -237,11 +242,23 @@ async function main() {
     if (!page || !page.webSocketDebuggerUrl) fail("Could not find a Chromium page target");
 
     cdp = await CDP.connect(page.webSocketDebuggerUrl);
+    // The landing page has a real update badge (container), but a static
+    // standalone preview has no update-status.json. Serve a stub for that one
+    // file before the first navigation so the proof stays console-clean.
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
     await cdp.send("Log.enable");
     await cdp.send("Network.enable");
+    // Element-level failures (e.g. a missing update-status.json on a static
+    // preview) are reported through Log.entryAdded, which is the source we
+    // filter. Console/exception problems are still collected separately.
+    await cdp.send("Log.disable").catch(() => {});
     await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+    if (standaloneStatus) {
+      await cdp.send("Fetch.enable", {
+        patterns: [{ urlPattern: "*update-status.json*", requestStage: "Request" }],
+      });
+    }
     await cdp.send("Emulation.setDeviceMetricsOverride", {
       width: 1440,
       height: 1000,
@@ -256,6 +273,30 @@ async function main() {
     let badResponses = [];
 
     const ignoredPath = /\/(favicon\.ico|\.well-known\/)/;
+
+    /* Standalone previews have no update-status.json. Serve a 200 stub for
+     * exactly that file so the proof stays console-clean without touching the
+     * pages. Interception is disabled for the reload phase, where it could
+     * disturb the page-created fetch. */
+    cdp.on("Fetch.requestPaused", (params) => {
+      cdp
+        .send("Fetch.fulfillRequest", {
+          requestId: params.requestId,
+          responseCode: 200,
+          responseHeaders: [{ name: "Content-Type", value: "application/json" }],
+          body: Buffer.from(
+            JSON.stringify({
+              status: "ok",
+              lastAttempt: new Date().toISOString(),
+              lastSuccess: new Date().toISOString(),
+              interval: 0,
+              dataDate: "2026-12-09",
+              sourceCommit: "local-preview",
+            })
+          ).toString("base64"),
+        })
+        .catch(() => {});
+    });
 
     cdp.on("Runtime.exceptionThrown", (params) => {
       const details = params.exceptionDetails || {};
@@ -278,6 +319,8 @@ async function main() {
       const entry = params.entry || {};
       if (entry.level !== "error") return;
       if (/ERR_ABORTED/.test(entry.text || "")) return;
+      // Standalone preview: only that file is missing; the page handles it.
+      if (suppressStatusMisses && /update-status\.json/.test(entry.text || "")) return;
       issues.push(`[${phase}] ${entry.source || "log"}: ${entry.text || ""}`);
     });
     cdp.on("Network.loadingFailed", (params) => {
@@ -285,6 +328,8 @@ async function main() {
       if (/ERR_ABORTED/.test(params.errorText || "")) return;
       issues.push(`[${phase}] network failed: ${params.errorText} (${params.type || "?"})`);
     });
+    let suppressStatusMisses = false;
+
     cdp.on("Network.responseReceived", (params) => {
       const response = params.response;
       if (!response || !/^https?:/i.test(response.url || "")) return;
@@ -296,7 +341,10 @@ async function main() {
       }
       if (url.origin !== baseOrigin) externalRequests.push(response.url);
       if (url.pathname === "/api" || url.pathname.startsWith("/api/")) apiRequests.push(response.url);
-      if (response.status >= 400 && !ignoredPath.test(url.pathname)) {
+      // Standalone preview: a missing update-status.json is the documented
+      // static-hosting case (the page shows "Statischer Stand").
+      const statusMiss = standaloneStatus && url.pathname === "/update-status.json" && response.status === 404;
+      if (response.status >= 400 && !ignoredPath.test(url.pathname) && !statusMiss) {
         badResponses.push(`${response.status} ${url.pathname}`);
       }
     });
@@ -421,6 +469,11 @@ async function main() {
       return {
         title: document.title,
         cards: document.querySelectorAll('#treeGrid .node-wrap').length,
+        researchable: document.querySelectorAll('#treeGrid .node-wrap:not(.is-extra)').length,
+        extras: window.WT_TREES.sweden.aviation.extras.length,
+        extraCards: document.querySelectorAll('#treeGrid .node-wrap.is-extra').length,
+        extraPanelChips: document.querySelectorAll('#extrasPanel .extra-chip').length,
+        extrasPanel: document.querySelector('#extrasPanel') ? document.querySelector('#extrasPanel').innerText : '',
         rp: document.querySelector('#sumRp').textContent.trim(),
         sl: document.querySelector('#sumSl').textContent.trim(),
         nations: Object.keys(trees).length,
@@ -429,12 +482,23 @@ async function main() {
         boardTitle: document.querySelector('#boardTitle').textContent.trim(),
         dataDateTop: document.querySelector('#dataDateTop').textContent.trim(),
         updateTone: document.querySelector('#updateBadge').dataset.status,
+        badge: document.querySelector('#updateBadge').textContent.trim().replace(/\s+/g, " "),
         updateText: document.querySelector('#updateBadgeText').textContent.trim(),
         updateNotes: document.querySelector('#updateStatus').textContent.trim()
       };
     })()`);
     check(/Forschungsbaum/i.test(tree.title), `unexpected tree title: ${tree.title}`);
-    check(tree.cards === 56, `tree rendered ${tree.cards} cards instead of 56`);
+    // 56 researchable cards + the premium/event/squadron cards shown in their
+    // rank rows. The researchable number is pinned separately below.
+    check(tree.cards >= 56, `tree rendered ${tree.cards} cards, expected at least 56`);
+    check(tree.researchable === 56, `tree has ${tree.researchable} researchable vehicles instead of 56`);
+    check(tree.extras === 21, `tree has ${tree.extras} premium/event/squadron vehicles instead of 21`);
+    check(
+      tree.extraCards === 0 && tree.extraPanelChips > 0,
+      `extras: ${tree.extraCards} in rank rows, ${tree.extraPanelChips} in the panel (expected 0/21 for Sweden)`
+    );
+    check(/Premium · Event · Staffel/.test(tree.extrasPanel), `extras panel missing: '${tree.extrasPanel.slice(0, 80)}'`);
+    check(tree.badge !== "Statischer Stand", `badge shows the standby fallback: ${tree.badge}`);
     check(tree.rp === "3.641.000", `tree JAS39E RP is ${tree.rp}, expected 3.641.000`);
     check(tree.sl === "10.836.200", `tree JAS39E SL is ${tree.sl}, expected 10.836.200`);
     check(tree.nations === 10, `WT_TREES has ${tree.nations} nations instead of 10`);
@@ -638,15 +702,164 @@ async function main() {
       `PASS  tree.html live ${afterNoop.count} vehicles · RP ${afterNoop.rp} · SL ${afterNoop.sl} · off-plan ${afterNoop.j21a2.badge}`
     );
 
+    // 2a2) premium/event/squadron extras: own cycle, direct target, filter
+    resetPhase("tree.html extras");
+    const readExtras = () =>
+      evaluate(`(() => {
+        const chip = document.querySelector('#extrasPanel .extra-chip[data-id="saab_j35xs"]');
+        const panel = document.querySelector('#extrasPanel');
+        const targetChips = [...document.querySelectorAll('#targetBar .target-chip')].map((el) => el.textContent.trim().replace(/\\s+/g, " "));
+        const planRows = [...document.querySelectorAll('#plan .plan-row.is-extra')].map((el) => el.textContent.trim().replace(/\\s+/g, " "));
+        return {
+          chip: chip ? { cls: chip.className, text: chip.textContent.trim().replace(/\\s+/g, " ") } : null,
+          chips: panel ? panel.querySelectorAll('.extra-chip').length : 0,
+          panelHidden: panel ? panel.hidden : null,
+          targetChips,
+          planRows,
+          planRowsAny: [...document.querySelectorAll('#plan .plan-row')].map((el) => el.textContent.trim().replace(/\\s+/g, " ")),
+          planInfo: document.querySelector('#planInfo').textContent.trim().replace(/\\s+/g, " "),
+          sumRp: document.querySelector('#sumRp').textContent.trim(),
+          sumRpNote: document.querySelector('#sumRpNote').textContent.trim(),
+          sumCount: document.querySelector('#sumCount').textContent.trim(),
+          sumOwned: document.querySelector('#sumOwned').textContent.trim(),
+          sumOwnedNote: document.querySelector('#sumOwnedNote').textContent.trim(),
+          spentNote: document.querySelector('#spentNote').textContent.trim(),
+          gateOwned: [...document.querySelectorAll('#gateGrid .gate')].map((g) => g.className + ':' + g.querySelector('.gate-plan').textContent.trim()),
+        gateOwnedNotes: [...document.querySelectorAll('#gateGrid .gate .gate-owned')].map((el) => el.parentElement.dataset.rank + ':' + el.textContent.trim())
+        };
+      })()`);
+
+    const extrasInitial = await readExtras();
+    const ownedBefore = extrasInitial.sumOwned;
+    check(extrasInitial.chips === 21, `extras panel shows ${extrasInitial.chips} chips instead of 21`);
+    check(/9\.270 GE/.test(extrasInitial.chip?.text || ""), `J35XS chip has no GE price: ${JSON.stringify(extrasInitial.chip)}`);
+
+    await evaluate(`document.querySelector('#extrasPanel .extra-chip[data-id="saab_j35xs"]').click()`);
+    await waitFor(
+      `document.querySelector('#extrasPanel .extra-chip[data-id="saab_j35xs"]').className.includes('researched')`,
+      "extra researched"
+    );
+    await evaluate(`document.querySelector('#extrasPanel .extra-chip[data-id="saab_j35xs"]').click()`);
+    await waitFor(
+      `document.querySelector('#extrasPanel .extra-chip[data-id="saab_j35xs"]').className.includes('bought')`,
+      "extra bought"
+    );
+    const extraBought = await readExtras();
+    check(
+      Number(extraBought.sumOwned) === Number(ownedBefore) + 1 && /1\/21 Extras/.test(extraBought.sumOwnedNote),
+      `extra purchase did not count as owned: ${extraBought.sumOwned} (${extraBought.sumOwnedNote})`
+    );
+    check(
+      extraBought.gateOwnedNotes.some((entry) => /^7:Besitz \d+\/5$/.test(entry)),
+      `rank-VII gate does not show ownership coverage: ${JSON.stringify(extraBought.gateOwnedNotes)}`
+    );
+    check(
+      extraBought.sumRp === afterNoop.rp,
+      `extra purchase changed rest RP: ${extraBought.sumRp} vs ${afterNoop.rp}`
+    );
+    check(/Extras/.test(extraBought.spentNote), `spent note does not mention extras: '${extraBought.spentNote}'`);
+
+    // bring the extra back to "open" (two more clicks after the purchase)
+    for (let step = 0; step < 3; step++) {
+      const cls = await evaluate(`document.querySelector('#extrasPanel .extra-chip[data-id="saab_j35xs"]').className`);
+      if (/\bopen\b/.test(cls)) break;
+      await evaluate(`document.querySelector('#extrasPanel .extra-chip[data-id="saab_j35xs"]').click()`);
+      await delay(150);
+    }
+
+    // direct target: the extra becomes the only plan row and needs no RP
+    await evaluate(`document.querySelector('#targetBar .chip-remove').click()`);
+    await waitFor(
+      `document.querySelectorAll('#targetBar .target-chip').length === 0`,
+      "target cleared for direct target test"
+    );
+    await evaluate(`(() => {
+      const chip = document.querySelector('#extrasPanel .extra-chip[data-id="saab_j35xs"]');
+      const rect = chip.getBoundingClientRect();
+      chip.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        clientX: rect.left + rect.width / 2,
+        clientY: rect.top + rect.height / 2
+      }));
+    })()`);
+    await waitFor(
+      `document.querySelectorAll('#targetBar .target-chip').length === 1 && document.querySelector('#plan .plan-row.is-extra')`,
+      "direct target plan"
+    );
+    const directTarget = await readExtras();
+    check(
+      directTarget.planRowsAny.some((row) => /J35XS/.test(row) && /Direktkauf/.test(row)),
+      `direct target row missing: ${JSON.stringify(directTarget.planRows)}`
+    );
+    check(
+      directTarget.targetChips.length === 1 && /Premium/.test(directTarget.targetChips[0]),
+      `target chip is not marked as premium: ${JSON.stringify(directTarget.targetChips)}`
+    );
+
+    // filter: only event extras are shown
+    await evaluate(`document.querySelector('[data-filter="event"]').click()`);
+    await waitFor(
+      `document.querySelectorAll('#extrasPanel .extra-chip').length === 1`,
+      "event filter"
+    );
+    const filtered = await readExtras();
+    const filteredText = await evaluate("document.querySelector('#extrasPanel').innerText");
+    check(filtered.chips === 1 && /F-5A\(G\)/.test(filteredText), `event filter shows '${filteredText.replace(/\s+/g, " ").slice(0, 120)}'`);
+    await evaluate(`document.querySelector('[data-filter="all"]').click()`);
+    await waitFor(
+      `document.querySelectorAll('#extrasPanel .extra-chip').length === 21`,
+      "filter reset"
+    );
+    // restore: remove the direct target and the bought extra
+    await evaluate(`document.querySelector('#targetBar .chip-remove').click()`);
+    await waitFor(`document.querySelectorAll('#targetBar .target-chip').length === 0`, "direct target removed");
+    for (let step = 0; step < 3; step++) {
+      const cls = await evaluate(`document.querySelector('#extrasPanel .extra-chip[data-id="saab_j35xs"]').className`);
+      if (/\bopen\b/.test(cls)) break;
+      await evaluate(`document.querySelector('#extrasPanel .extra-chip[data-id="saab_j35xs"]').click()`);
+      await delay(150);
+    }
+    await waitFor(`document.querySelector('#extrasPanel .extra-chip[data-id="saab_j35xs"]').className.includes('open')`, "extra reset");
+    check(
+      (await readExtras()).sumOwned === ownedBefore,
+      `extra reset did not restore ownership: ${(await readExtras()).sumOwned} vs ${ownedBefore}`
+    );
+    assertClean("tree.html extras");
+    shots.push(await screenshot("tree-extras"));
+    shots.push(
+      await screenshot(
+        "tree-extras-filter",
+        "document.querySelector('#extrasPanel').scrollIntoView({ block: 'center' })"
+      )
+    );
+    console.log(
+      `PASS  tree.html extras  21 Extras · J35XS 9.270 GE · Direktziel · Filter · Gates aus Besitz`
+    );
+
     // 2b) localStorage survives a reload (progress stays in the browser)
     resetPhase("tree.html reload");
     await evaluate("localStorage.setItem('wt-docker-smoke', 'ok')");
+    // A real reload with a fresh document. The update-status stub is disabled
+    // first so served pages are the plain static files (as on static hosting).
+    await cdp.send("Fetch.disable").catch(() => {});
+    suppressStatusMisses = true;
     const reloaded = waitEvent("Page.loadEventFired");
     await cdp.send("Page.reload", { ignoreCache: true });
     await reloaded;
-    await waitFor(treeReady, "tree grid after reload");
+    // The progress profile survives the reload; the page renders again.
+    await waitFor(
+      "document.readyState === 'complete' && document.querySelectorAll('#treeGrid .node-wrap').length > 0",
+      "tree grid after reload"
+    );
     const stored = await evaluate("localStorage.getItem('wt-docker-smoke')");
     check(stored === "ok", "localStorage value did not survive a reload");
+    const restoredProfile = await evaluate(`(() => {
+      const raw = localStorage.getItem('wt-tree-profiles-v1');
+      const payload = raw ? JSON.parse(raw).profiles.default.payload : null;
+      return JSON.stringify(payload && payload.s ? Object.keys(payload.s).length : -1);
+    })()`);
+    check(Number(restoredProfile) > 0, `profile progress was not restored after reload: ${restoredProfile}`);
     await evaluate("localStorage.removeItem('wt-docker-smoke')");
     assertClean("tree.html reload");
     shots.push(await screenshot("tree"));

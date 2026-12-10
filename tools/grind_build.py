@@ -7,6 +7,15 @@ code; tools/update_grind_data.py supplies the downloaded/local files.
 The generated file contains all 20 research trees (10 nations x aviation/army)
 as ``window.WT_TREES``.  ``window.WT_GRIND`` remains an alias for the Swedish
 aviation tree so the existing grind calculator keeps working.
+
+Every tree has two node groups:
+
+* ``segments``: the researchable trees.  Prerequisites, rank gates, RP/SL
+  costs and the full-tree sums only ever look at these (1,826 nodes).
+* ``extras``: premium, event/marketplace/gift and squadron vehicles.  They have
+  no RP cost, no prerequisites and never count for a rank gate; they only carry
+  a ``kind`` and a purchase price (``priceType``/``price``) plus optional
+  ``line``/``rankPos``/``tag`` hints for the UI.
 """
 from __future__ import annotations
 
@@ -51,12 +60,21 @@ TREE_TYPE_LABELS = {key: label for key, label, _ in TREE_TYPES}
 TREE_TYPE_GATES = {key: gate for key, _, gate in TREE_TYPES}
 NATION_LABELS = {key: label for _, key, label in NATIONS}
 
+# Node groups: ``researchable`` lives in ``segments`` (RP trees/gates),
+# ``premium``/``event``/``squadron`` live in ``extras``.
+KIND_RESEARCHABLE = "researchable"
+KIND_PREMIUM = "premium"
+KIND_EVENT = "event"
+KIND_SQUADRON = "squadron"
+EXTRA_KINDS = (KIND_PREMIUM, KIND_EVENT, KIND_SQUADRON)
+KIND_ORDER = (KIND_RESEARCHABLE, KIND_PREMIUM, KIND_EVENT, KIND_SQUADRON)
+
 # Fields that describe where/when the data came from rather than the data
 # itself.  They are ignored when deciding whether a rebuild is necessary.
 VOLATILE_KEYS = ("source", "sourceCommit", "sourceHashes", "dataDate", "generatedAt")
 
 # Keys inside a folder/group object that are metadata, not child vehicles.
-FOLDER_META_KEYS = {"image", "reqAir", "rank", "slaveUnit"}
+FOLDER_META_KEYS = {"image", "reqAir", "rank", "rankPosXY", "slaveUnit"}
 
 # German line labels.  Unknown lines fall back to "Linie N" in the UI.
 GROUND_LINE_NAMES = {
@@ -196,6 +214,95 @@ def is_premium_entry(unit_id: str, meta: dict, cost: Any) -> bool:
     if _premium_flag(meta):
         return True
     return _has_gold_cost(cost)
+
+
+def is_squadron_entry(meta: dict, cost: Any) -> bool:
+    """Squadron vehicles: ``isClanVehicle`` / ``reqFeature=ClanVehicles``.
+
+    This is a strict subset of ``is_premium_entry``.  The shop is the only
+    source: ``wpcost.blkx`` carries no squadron marker for these vehicles.
+    """
+    if isinstance(meta, dict) and (
+        meta.get("isClanVehicle") or meta.get("reqFeature") == "ClanVehicles"
+    ):
+        return True
+    return False
+
+
+def _positive_int(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    if value != value or value in (float("inf"), float("-inf")):
+        return 0
+    return int(value) if value > 0 else 0
+
+
+def classify_entry(meta: dict, cost: Any) -> str:
+    """Classify one vehicle as researchable/premium/event/squadron.
+
+    Order matters and is deliberate (first match wins):
+
+    1. ``squadron``: shop ``isClanVehicle`` or ``reqFeature == 'ClanVehicles'``
+       (squadron RP, no GE/SL purchase).
+    2. ``event``: shop ``event``/``gift``/``marketplaceItemdefId`` or
+       ``showOnlyWhenBought``/``showOnlyWhenAvailableForPurchase`` without a
+       GE price.  These are event, marketplace, gift or promotional vehicles.
+    3. ``premium``: ``costGold > 0`` in ``wpcost.blkx`` (direct GE purchase).
+    4. ``researchable``: everything else.
+
+    Only ``researchable`` vehicles go into the RP segments and rank gates.
+    """
+    if not isinstance(meta, dict):
+        meta = {}
+    if is_squadron_entry(meta, cost):
+        return KIND_SQUADRON
+    gold = _positive_int(cost.get("costGold")) if isinstance(cost, dict) else 0
+    if any(
+        meta.get(key)
+        for key in (
+            "event",
+            "gift",
+            "marketplaceItemdefId",
+            "showOnlyWhenBought",
+            "showOnlyWhenAvailableForPurchase",
+        )
+    ) and not gold:
+        return KIND_EVENT
+    if gold > 0:
+        return KIND_PREMIUM
+    return KIND_RESEARCHABLE
+
+
+def classify_price(kind: str, meta: dict, cost: Any) -> tuple[str, int]:
+    """Return ``(priceType, price)`` for an extra vehicle.
+
+    * premium with ``costGold``: ``("ge", costGold)`` — direct GE purchase.
+    * everything else: ``("unknown", 0)``.  Event, marketplace, gift and
+      squadron vehicles are not sold for a price the datamine states; the SL
+      value in ``wpcost.blkx`` is the repair/economy value, not a purchase
+      price, so it is deliberately not used here.  The UI labels it clearly.
+    """
+    if kind == KIND_PREMIUM and isinstance(cost, dict):
+        gold = _positive_int(cost.get("costGold"))
+        if gold > 0:
+            return "ge", gold
+    return "unknown", 0
+
+
+def is_reserve(meta: dict, cost: Any) -> bool:
+    """Rank-I reserve vehicles are free (0 RP and 0 SL) in the datamine."""
+    if not isinstance(cost, dict):
+        return False
+    rank = meta.get("rank") if isinstance(meta, dict) else None
+    try:
+        rank_value = int(rank)
+    except (TypeError, ValueError):
+        rank_value = 0
+    return (
+        _positive_int(cost.get("reqExp")) == 0
+        and _positive_int(cost.get("value")) == 0
+        and rank_value == 1
+    )
 
 
 def load_name_cache(path: str) -> dict[str, dict]:
@@ -403,6 +510,66 @@ def _lookup_unit(units: dict[str, dict], unit_id: str, casefold: bool) -> dict |
     return units.get(unit_id)
 
 
+def _extra_node(
+    unit_id: str,
+    meta: dict,
+    kind: str,
+    cost: Any,
+    catalog: dict[str, dict],
+    casefold: bool,
+    warnings: list[str],
+    *,
+    loc_names: dict[str, str] | None = None,
+    line: int | None = None,
+    rank_pos: int | None = None,
+    tag: str | None = None,
+) -> dict:
+    """Build one premium/event/squadron node (no RP, no prerequisites)."""
+    node = _make_node(
+        unit_id,
+        meta,
+        _lookup_unit(catalog, unit_id, casefold),
+        {unit_id: cost} if isinstance(cost, dict) else {},
+        warnings,
+        loc_names=loc_names,
+    )
+    node.pop("rp", None)
+    node.pop("train", None)
+    node["sl"] = 0
+    node["kind"] = kind
+    price_type, price = classify_price(kind, meta, cost)
+    node["priceType"] = price_type
+    node["price"] = price
+    if isinstance(meta, dict):
+        if line is not None:
+            node["line"] = line
+        if isinstance(meta.get("rankPosXY"), list) and meta["rankPosXY"]:
+            first = meta["rankPosXY"][0]
+            if isinstance(first, int) and not isinstance(first, bool):
+                node["rankPos"] = first
+        elif rank_pos is not None:
+            node["rankPos"] = rank_pos
+    if tag:
+        node["tag"] = tag
+    return node
+
+
+def _extra_tags(value: dict, meta: dict) -> list[str]:
+    """Marketplace/gift/event markers that the UI can show as a hint."""
+    tags: list[str] = []
+    if not isinstance(value, dict):
+        value = {}
+    featured = value.get("hideFeature")
+    if isinstance(featured, str) and "marketplace" in featured.lower().replace("!", ""):
+        tags.append("marketplace")
+    if isinstance(meta, dict) and meta.get("marketplaceItemdefId"):
+        if "marketplace" not in tags:
+            tags.append("marketplace")
+    if featured == "!pixelstormAccount" or value.get("showByPlatform") not in (None, "", []):
+        tags.append("promo")
+    return tags
+
+
 def _make_node(
     unit_id: str,
     meta: dict,
@@ -599,6 +766,18 @@ def build_payload(
     skipped_lines = 0
     included_lines = 0
     line_node_groups: dict[int, list[dict]] = {}
+    # id -> (shop value, meta, kind, tag) for every premium/event/squadron
+    # vehicle in this tree.  The shop order is kept so the extras group and
+    # the UI stay deterministic.
+    extra_candidates: dict[str, tuple[dict, dict, str, str | None]] = {}
+    extra_kind_counts: dict[str, int] = {kind: 0 for kind in EXTRA_KINDS}
+
+    def note_extra(unit_id: str, value: dict, meta: dict, tag: str | None = None) -> None:
+        kind = classify_entry(meta, costs.get(unit_id))
+        if kind == KIND_RESEARCHABLE:
+            return
+        if unit_id not in extra_candidates:
+            extra_candidates[unit_id] = (value, meta, kind, tag)
 
     for shop_line_index, line in enumerate(ranges):
         if not isinstance(line, dict):
@@ -612,6 +791,13 @@ def build_payload(
             if _line_has_any_known(raw_entries, catalog, casefold_units) or _line_all_premium(
                 raw_entries, costs
             ):
+                # A pure premium/event line: no researchable segment, but its
+                # vehicles still belong into the extras group.
+                for unit_id, value in line.items():
+                    if not isinstance(value, dict):
+                        continue
+                    for child_id, meta in _flatten_entry(unit_id, value):
+                        note_extra(child_id, value, meta)
                 skipped_lines += 1
                 skipped_premium += len(raw_entries)
                 continue
@@ -650,6 +836,7 @@ def build_payload(
             for child_id, meta in children:
                 if is_premium_entry(child_id, meta, costs.get(child_id)):
                     skipped_premium += 1
+                    note_extra(child_id, value, meta)
                     continue
                 researchable.append((child_id, meta))
             if not researchable:
@@ -699,6 +886,36 @@ def build_payload(
     if target_default is None or target_default not in {n["id"] for n in full_nodes}:
         target_default = choose_target_default(full_nodes, costs, type_key)
 
+    researchable_ids = {n["id"] for n in full_nodes}
+    extras: list[dict] = []
+    for unit_id, (value, meta, kind, tag) in extra_candidates.items():
+        if unit_id in researchable_ids:
+            # A vehicle that is already researchable elsewhere must not appear
+            # twice in the same tree.
+            continue
+        try:
+            node = _extra_node(
+                unit_id,
+                meta,
+                kind,
+                costs.get(unit_id),
+                catalog,
+                casefold_units,
+                warnings,
+                loc_names=loc_names,
+                tag=tag,
+            )
+        except ValidationError as exc:
+            # An extra without a usable rank cannot be placed; keep the
+            # researchable trees untouched and report it.
+            warnings.append(f"{exc.message}; {unit_id!r} als Extra übersprungen.")
+            continue
+        tags = _extra_tags(value, meta)
+        if tags:
+            node["tags"] = tags
+        extras.append(node)
+        extra_kind_counts[kind] = extra_kind_counts.get(kind, 0) + 1
+
     payload = {
         "nation": nation_label,
         "tree": tree_label,
@@ -714,6 +931,8 @@ def build_payload(
         "sourceHashes": dict(source_hashes),
         "rankRequirements": requirements,
         "segments": segments,
+        "extras": extras,
+        "extraCounts": {kind: extra_kind_counts.get(kind, 0) for kind in EXTRA_KINDS},
         "fullTree": {
             "count": len(full_nodes),
             "rp": sum(n["rp"] for n in full_nodes),
@@ -723,12 +942,13 @@ def build_payload(
     }
     if line_names is not None:
         payload["lineNames"] = line_names
-    if skipped_premium:
+    if extras:
         warnings.append(
-            f"{skipped_premium} Premium-/Event-/Staffel-Fahrzeuge übersprungen."
+            f"{len(extras)} Premium-/Event-/Staffel-Fahrzeuge als Extras "
+            "(ohne RP, Vorstufe und Rank-Gate)."
         )
     if skipped_lines:
-        warnings.append(f"{skipped_lines} reine Premium-Linie(n) übersprungen.")
+        warnings.append(f"{skipped_lines} reine Premium-Linie(n) ohne researchable Segmente.")
     return payload, warnings
 
 
@@ -921,6 +1141,7 @@ def validate_payload(payload: Any, *, expected_target: str | None = TARGET_ID) -
     if full_tree["sl"] != sum(n["sl"] for n in _iter_nodes(payload)):
         raise ValidationError("fullTree.sl passt nicht zur Summe der Fahrzeuge")
 
+    _validate_extras(payload, ids)
 
 def _validate_node(
     node: Any, label: str, ids: set[str], rank_counts: Counter[int]
@@ -946,6 +1167,80 @@ def _iter_nodes(payload: dict):
     for segment in payload["segments"]:
         yield from segment["main"]
         yield from segment["optional"]
+
+
+def _validate_extra_node(node: Any, label: str, ids: set[str]) -> str:
+    """Validate one premium/event/squadron node and return its kind."""
+    if not isinstance(node, dict):
+        raise ValidationError(f"{label} ist kein Objekt")
+    unit_id = _require_str(node.get("id"), f"{label}.id")
+    if any(c.isspace() for c in unit_id) or "/" in unit_id or "\\" in unit_id:
+        raise ValidationError(f"{label}.id enthält unerlaubte Zeichen: {unit_id!r}")
+    if unit_id in ids:
+        raise ValidationError(f"Doppelte Fahrzeug-ID: {unit_id!r}")
+    kind = node.get("kind")
+    if kind not in EXTRA_KINDS:
+        raise ValidationError(f"{label}.kind muss premium/event/squadron sein, ist {kind!r}")
+    if "parent" in node and node.get("parent") is not None:
+        raise ValidationError(f"{label}.parent: Extras haben keine Vorstufe")
+    if "optional" in node:
+        raise ValidationError(f"{label}.optional: Extras sind keine Folder-Kinder")
+    _require_str(node.get("name"), f"{label}.name")
+    _require_int(node.get("rank"), f"{label}.rank", 1)
+    _require_str(node.get("br"), f"{label}.br")
+    # No RP research path and no purchase SL from the RP tree.
+    if node.get("rp", 0) != 0:
+        raise ValidationError(f"{label}.rp muss 0 sein (keine RP-Kosten)")
+    if node.get("train", 0) != 0:
+        raise ValidationError(f"{label}.train muss 0 sein")
+    if node.get("sl", 0) != 0:
+        raise ValidationError(f"{label}.sl muss 0 sein (kein RP-Baum-Kaufpreis)")
+    price_type = node.get("priceType")
+    if price_type not in ("ge", "sl", "unknown"):
+        raise ValidationError(f"{label}.priceType muss ge/sl/unknown sein, ist {price_type!r}")
+    price = _require_int(node.get("price"), f"{label}.price")
+    if price_type == "unknown" and price != 0:
+        raise ValidationError(f"{label}: priceType unknown braucht price 0")
+    if price_type in ("ge", "sl") and price <= 0:
+        raise ValidationError(f"{label}: priceType {price_type} braucht einen Preis > 0")
+    if kind == KIND_SQUADRON and price_type == "ge":
+        raise ValidationError(f"{label}: Staffelfahrzeuge werden nicht mit GE gekauft")
+    for field, minimum in (("line", 0), ("rankPos", 0)):
+        if field in node:
+            _require_int(node.get(field), f"{label}.{field}", minimum)
+    if "tag" in node:
+        _require_str(node.get("tag"), f"{label}.tag")
+    tags = node.get("tags")
+    if tags is not None:
+        if not isinstance(tags, list) or not all(isinstance(tag, str) and tag for tag in tags):
+            raise ValidationError(f"{label}.tags muss eine Liste von Strings sein")
+    ids.add(unit_id)
+    return kind
+
+
+def _validate_extras(payload: dict, ids: set[str]) -> None:
+    """Validate ``extras``/``extraCounts``; must not change researchable ids."""
+    extras = payload.get("extras")
+    if extras is None:
+        extras = []
+    if not isinstance(extras, list):
+        raise ValidationError("extras muss eine Liste sein")
+    counts = {kind: 0 for kind in EXTRA_KINDS}
+    for index, node in enumerate(extras):
+        kind = _validate_extra_node(node, f"extras[{index}]", ids)
+        counts[kind] += 1
+    declared = payload.get("extraCounts")
+    if declared is not None:
+        if not isinstance(declared, dict):
+            raise ValidationError("extraCounts muss ein Objekt sein")
+        for kind in EXTRA_KINDS:
+            value = declared.get(kind, 0)
+            _require_int(value, f"extraCounts.{kind}")
+            if value != counts[kind]:
+                raise ValidationError(
+                    f"extraCounts.{kind}={value} passt nicht zu {counts[kind]} Extras"
+                )
+
 
 
 def validate_trees(
@@ -1161,9 +1456,49 @@ def _node_map(payload: dict | None) -> dict[str, dict]:
     return out
 
 
+def _extra_map(payload: dict | None) -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    if not isinstance(payload, dict):
+        return out
+    extras = payload.get("extras")
+    if not isinstance(extras, list):
+        return out
+    for node in extras:
+        if isinstance(node, dict) and isinstance(node.get("id"), str):
+            out[node["id"]] = dict(node)
+    return out
+
+
+EXTRA_DIFF_FIELDS = (
+    "name",
+    "rank",
+    "br",
+    "kind",
+    "priceType",
+    "price",
+    "line",
+    "rankPos",
+    "tag",
+)
+
+
+def _extra_label(node: dict) -> str:
+    price_type = node.get("priceType")
+    price = node.get("price")
+    if price_type == "ge":
+        price_text = f"{price} GE"
+    elif price_type == "sl":
+        price_text = f"{price} SL"
+    else:
+        price_text = "Preis unbekannt"
+    return f"{node.get('kind', '?')} · {price_text}"
+
+
 def diff_payloads(old: dict | None, new: dict) -> dict:
     old_nodes = _node_map(old)
     new_nodes = _node_map(new)
+    old_extras = _extra_map(old)
+    new_extras = _extra_map(new)
     added = sorted(set(new_nodes) - set(old_nodes))
     removed = sorted(set(old_nodes) - set(new_nodes))
     changed = []
@@ -1178,10 +1513,27 @@ def diff_payloads(old: dict | None, new: dict) -> dict:
         if differences:
             changed.append({"id": unit_id, "name": new_node.get("name"), "fields": differences})
 
+    extras_added = sorted(set(new_extras) - set(old_extras))
+    extras_removed = sorted(set(old_extras) - set(new_extras))
+    extras_changed = []
+    for unit_id in sorted(set(old_extras) & set(new_extras)):
+        old_node = old_extras[unit_id]
+        new_node = new_extras[unit_id]
+        differences = {}
+        for field in EXTRA_DIFF_FIELDS:
+            if old_node.get(field) != new_node.get(field):
+                differences[field] = (old_node.get(field), new_node.get(field))
+        if differences:
+            extras_changed.append(
+                {"id": unit_id, "name": new_node.get("name"), "fields": differences}
+            )
+
     old_req = old.get("rankRequirements") if isinstance(old, dict) else None
     new_req = new.get("rankRequirements")
     old_full = old.get("fullTree") if isinstance(old, dict) else None
     new_full = new.get("fullTree")
+    old_extras_count = len(old_extras) if isinstance(old, dict) else 0
+    new_extras_count = len(new_extras)
     old_date = old.get("dataDate") if isinstance(old, dict) else None
     old_commit = old.get("sourceCommit") if isinstance(old, dict) else None
 
@@ -1195,6 +1547,13 @@ def diff_payloads(old: dict | None, new: dict) -> dict:
         "added": added,
         "removed": removed,
         "changed": changed,
+        "extras": {
+            "old": old_extras_count,
+            "new": new_extras_count,
+            "added": extras_added,
+            "removed": extras_removed,
+            "changed": extras_changed,
+        },
         "gates": (old_req, new_req),
         "full_tree": (old_full, new_full),
         "has_changes": old is None or semantic_hash(old) != semantic_hash(new),
@@ -1300,6 +1659,30 @@ def format_diff(diff: dict, new_nodes: dict[str, dict] | None = None) -> list[st
     else:
         lines.append(f"Gates: {_format_value(new_gates)} (unverändert)")
 
+    extras = diff.get("extras") or {}
+    if extras:
+        old_extras = 0
+        if isinstance(diff["old"], dict):
+            old_extras = len(_extra_map(diff["old"]))
+        if old_extras != extras.get("new"):
+            lines.append(f"Extras (Premium/Event/Staffel): {old_extras} -> {extras.get('new')}")
+        new_extra_map = _extra_map(diff["new"])
+        for unit_id in extras.get("added", []):
+            node = new_extra_map.get(unit_id, {})
+            lines.append(
+                f"  + {node.get('name', unit_id)} ({unit_id}, Rang {node.get('rank', '?')}, "
+                f"{_extra_label(node)})"
+            )
+        for unit_id in extras.get("removed", []):
+            lines.append(f"  - {unit_id} (Extra)")
+        for item in extras.get("changed", []):
+            parts = [
+                f"{field} {_format_value(old_value)} -> {_format_value(new_value)}"
+                for field, (old_value, new_value) in item["fields"].items()
+            ]
+            lines.append(f"  {item['name']} ({item['id']}): {', '.join(parts)}")
+
+
     old_full, new_full = diff["full_tree"]
     if old_full != new_full:
         lines.append(f"FullTree: {_format_value(old_full)} -> {_format_value(new_full)}")
@@ -1350,6 +1733,29 @@ def format_trees_diff(diff: dict) -> list[str]:
         old_gates, new_gates = tree_diff["gates"]
         if old_gates != new_gates:
             lines.append(f"  Gates: {_format_value(old_gates)} -> {_format_value(new_gates)}")
+        extras = tree_diff.get("extras") or {}
+        if extras:
+            old_extras = 0
+            if isinstance(tree_diff["old"], dict):
+                old_extras = len(_extra_map(tree_diff["old"]))
+            if old_extras != extras.get("new"):
+                lines.append(
+                    f"  Extras: {old_extras} -> {extras.get('new')} "
+                    f"(+{len(extras.get('added') or [])} / -{len(extras.get('removed') or [])} / "
+                    f"~{len(extras.get('changed') or [])})"
+                )
+            new_extra_map = _extra_map(tree_diff["new"])
+            for unit_id in extras.get("added", []):
+                node = new_extra_map.get(unit_id, {})
+                lines.append(f"  + {node.get('name', unit_id)} ({unit_id}, {_extra_label(node)})")
+            for unit_id in extras.get("removed", []):
+                lines.append(f"  - {unit_id} (Extra)")
+            for item in extras.get("changed", []):
+                parts = [
+                    f"{field} {_format_value(old_value)} -> {_format_value(new_value)}"
+                    for field, (old_value, new_value) in item["fields"].items()
+                ]
+                lines.append(f"  {item['name']} ({item['id']}): {', '.join(parts)}")
         old_full, new_full = tree_diff["full_tree"]
         if old_full != new_full:
             lines.append(f"  FullTree: {_format_value(old_full)} -> {_format_value(new_full)}")

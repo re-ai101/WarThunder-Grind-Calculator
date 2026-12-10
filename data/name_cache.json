@@ -1,5 +1,6 @@
 {
-  "format": 1,
+  "format": 2,
+  "researchable": 1826,
   "source": "grind-data.js",
   "units": {
     "a-20g": {
@@ -17,14 +18,34 @@
       "name": "A-26B-10",
       "rank": 4
     },
+    "a-26c": {
+      "br": "—",
+      "name": "A-26C-45",
+      "rank": 4
+    },
+    "a-26c-45-dt": {
+      "br": "—",
+      "name": "A-26C-45DT",
+      "rank": 4
+    },
     "a-35b": {
       "br": "2.7",
       "name": "A-35B",
       "rank": 2
     },
+    "a2d": {
+      "br": "—",
+      "name": "A2D-1",
+      "rank": 5
+    },
     "a5m4": {
       "br": "1.3",
       "name": "A5M4",
+      "rank": 1
+    },
+    "a5m4_hagiri": {
+      "br": "—",
+      "name": "Hagiri's A5M4",
       "rank": 1
     },
     "a6m2_mod11": {
@@ -41,6 +62,16 @@
       "br": "3.7",
       "name": "A6M2",
       "rank": 2
+    },
+    "a6m2_zero_china": {
+      "br": "—",
+      "name": "A6M2",
+      "rank": 3
+    },
+    "a6m2_zero_usa": {
+      "br": "—",
+      "name": "A6M2",
+      "rank": 3
     },
     "a6m3_mod22_zero": {
       "br": "4.7",
@@ -62,9 +93,19 @@
       "name": "A6M5",
       "rank": 3
     },
+    "a6m5_zero_china": {
+      "br": "—",
+      "name": "A6M5",
+      "rank": 3
+    },
     "a6m5hei": {
       "br": "5.3",
       "name": "A6M5 Hei",
+      "rank": 4
+    },
+    "a6m5ko": {
+      "br": "—",
+      "name": "A6M5 Ko",
       "rank": 4
     },
     "a6m5otsu": {
@@ -72,10 +113,30 @@
       "name": "A6M5 Otsu",
       "rank": 4
     },
+    "a6m6c": {
+      "br": "—",
+      "name": "A6M6c",
+      "rank": 4
+    },
+    "a7he1": {
+      "br": "—",
+      "name": "A7He1",
+      "rank": 2
+    },
+    "a7m1": {
+      "br": "—",
+      "name": "A7M1 (NK9H)",
+      "rank": 4
+    },
     "a7m2": {
       "br": "5.7",
       "name": "A7M2",
       "rank": 4
+    },
+    "a_10a_early": {
+      "br": "—",
+      "name": "A-10A",
+      "rank": 6
     },
     "a_10a_late": {
       "br": "10.7",
@@ -87,6 +148,11 @@
       "name": "A-10C",
       "rank": 7
     },
+    "a_20g_30_ussr": {
+      "br": "—",
+      "name": "A-20G-30",
+      "rank": 3
+    },
     "a_29_hudson": {
       "br": "2.0",
       "name": "A-29",
@@ -97,9 +163,19 @@
       "name": "A-4B",
       "rank": 6
     },
+    "a_4e_early": {
+      "br": "—",
+      "name": "A-4E Early",
+      "rank": 6
+    },
     "a_4e_early_iaf": {
       "br": "8.7",
       "name": "A-4E Early (M)",
+      "rank": 6
+    },
+    "a_4e_late_iaf": {
+      "br": "—",
+      "name": "A-4E",
       "rank": 6
     },
     "a_4h": {
@@ -117,6 +193,16 @@
       "name": "A-4PTM",
       "rank": 6
     },
+    "a_5c": {
+      "br": "—",
+      "name": "A-5C",
+      "rank": 7
+    },
+    "a_6e_tram": {
+      "br": "—",
+      "name": "A-6E TRAM",
+      "rank": 7
+    },
     "a_7d": {
       "br": "10.3",
       "name": "A-7D",
@@ -124,6 +210,11 @@
     },
     "a_7e": {
       "br": "10.3",
+      "name": "A-7E",
+      "rank": 7
+    },
+    "a_7e_greece": {
+      "br": "—",
       "name": "A-7E",
       "rank": 7
     },
@@ -137,9 +228,24 @@
       "name": "A-7H",
       "rank": 7
     },
+    "a_7k": {
+      "br": "—",
+      "name": "A-7K",
+      "rank": 7
+    },
+    "aichi_e13a": {
+      "br": "—",
+      "name": "Aichi E13A1",
+      "rank": 1
+    },
     "alpha_jet_a": {
       "br": "9.0",
       "name": "Alpha Jet A",
+      "rank": 6
+    },
+    "alpha_jet_a_jabog41": {
+      "br": "—",
+      "name": "Alpha Jet A (JaboG 41)",
       "rank": 6
     },
     "alpha_jet_a_thailand": {
@@ -167,9 +273,24 @@
       "name": "AMX",
       "rank": 7
     },
+    "amx_a_1a_brazil": {
+      "br": "—",
+      "name": "AMX A-1A",
+      "rank": 7
+    },
     "ar_2": {
       "br": "2.3",
       "name": "Ar-2",
+      "rank": 1
+    },
+    "arado-196a-3": {
+      "br": "—",
+      "name": "Ar 196 A-3",
+      "rank": 1
+    },
+    "arado-196a-5": {
+      "br": "—",
+      "name": "Ar 196 A-5",
       "rank": 1
     },
     "arado-234": {
@@ -182,10 +303,35 @@
       "name": "Ar 234 C-3",
       "rank": 5
     },
+    "arado_234b_2_mt": {
+      "br": "—",
+      "name": "Ar 234 B-2 (WB 151)",
+      "rank": 5
+    },
+    "ariete": {
+      "br": "—",
+      "name": "Ariete",
+      "rank": 6
+    },
     "attaker_fb1": {
       "br": "7.0",
       "name": "Attacker FB 1",
       "rank": 5
+    },
+    "attaker_fb2": {
+      "br": "—",
+      "name": "Attacker FB.2",
+      "rank": 5
+    },
+    "av_8a": {
+      "br": "—",
+      "name": "AV-8A",
+      "rank": 6
+    },
+    "av_8b_na": {
+      "br": "—",
+      "name": "AV-8B (NA)",
+      "rank": 7
     },
     "av_8b_plus": {
       "br": "13.0",
@@ -207,10 +353,25 @@
       "name": "AV-8S Late",
       "rank": 7
     },
+    "av_8s_thailand": {
+      "br": "—",
+      "name": "AV-8S",
+      "rank": 6
+    },
+    "avenger_mk1": {
+      "br": "—",
+      "name": "Avenger Mk II",
+      "rank": 2
+    },
     "b-17e": {
       "br": "4.7",
       "name": "B-17E",
       "rank": 3
+    },
+    "b-17e_japan": {
+      "br": "—",
+      "name": "B-17E",
+      "rank": 4
     },
     "b-17e_late": {
       "br": "5.0",
@@ -267,6 +428,16 @@
       "name": "B7A2",
       "rank": 3
     },
+    "b7a2_homare_23": {
+      "br": "—",
+      "name": "B7A2 (Homare 23)",
+      "rank": 3
+    },
+    "b_10b": {
+      "br": "—",
+      "name": "B-10B",
+      "rank": 1
+    },
     "b_18a": {
       "br": "1.3",
       "name": "B-18A",
@@ -297,8 +468,18 @@
       "name": "B-25J-30",
       "rank": 3
     },
+    "b_25j_30_vvs_ussr": {
+      "br": "—",
+      "name": "B-25J-30",
+      "rank": 3
+    },
     "b_26b_c": {
       "br": "4.3",
+      "name": "B-26B",
+      "rank": 3
+    },
+    "b_26b_indonesia_kalong": {
+      "br": "—",
       "name": "B-26B",
       "rank": 3
     },
@@ -317,10 +498,25 @@
       "name": "B-34",
       "rank": 2
     },
+    "b_48_firecrest": {
+      "br": "—",
+      "name": "Firecrest",
+      "rank": 2
+    },
+    "b_52h": {
+      "br": "—",
+      "name": "B-52H",
+      "rank": 6
+    },
     "b_66b": {
       "br": "9.0",
       "name": "B-66B",
       "rank": 6
+    },
+    "ba_65_a80": {
+      "br": "—",
+      "name": "Ba.65 A.80",
+      "rank": 1
     },
     "ba_65_k14_l": {
       "br": "1.3",
@@ -331,6 +527,16 @@
       "br": "1.3",
       "name": "BB-1",
       "rank": 1
+    },
+    "be_6": {
+      "br": "—",
+      "name": "Be-6",
+      "rank": 4
+    },
+    "beaufighter_mk1_40mm": {
+      "br": "—",
+      "name": "Beaufighter Mk I (40 mm)",
+      "rank": 2
     },
     "beaufighter_mk21": {
       "br": "3.7",
@@ -352,6 +558,11 @@
       "name": "Beaufort Mk VIII",
       "rank": 1
     },
+    "bf-109a_1": {
+      "br": "—",
+      "name": "Flegel's Bf 109 A",
+      "rank": 1
+    },
     "bf-109b_2": {
       "br": "1.3",
       "name": "Bf 109 B-1",
@@ -359,6 +570,11 @@
     },
     "bf-109c_1": {
       "br": "2.0",
+      "name": "Bf 109 C-1",
+      "rank": 1
+    },
+    "bf-109c_1_promo": {
+      "br": "—",
       "name": "Bf 109 C-1",
       "rank": 1
     },
@@ -372,9 +588,24 @@
       "name": "Bf 109 E-3",
       "rank": 2
     },
+    "bf-109e-3_japan": {
+      "br": "—",
+      "name": "Bf 109 E-7",
+      "rank": 2
+    },
+    "bf-109e-3_tl": {
+      "br": "—",
+      "name": "Bf 109 E-3",
+      "rank": 2
+    },
     "bf-109e-4": {
       "br": "3.0",
       "name": "Bf 109 E-4",
+      "rank": 2
+    },
+    "bf-109e-7": {
+      "br": "—",
+      "name": "Bf 109 E-7/U2",
       "rank": 2
     },
     "bf-109f-1": {
@@ -392,9 +623,19 @@
       "name": "Bf 109 F-4",
       "rank": 3
     },
+    "bf-109f-4_hungary": {
+      "br": "—",
+      "name": "Bf 109 F-4",
+      "rank": 3
+    },
     "bf-109f-4_trop": {
       "br": "4.0",
       "name": "Bf 109 F-4/trop",
+      "rank": 3
+    },
+    "bf-109f-4_usa": {
+      "br": "—",
+      "name": "Bf 109 F-4",
       "rank": 3
     },
     "bf-109g-10": {
@@ -422,6 +663,16 @@
       "name": "Bf 109 G-2",
       "rank": 4
     },
+    "bf-109g-2_hungary": {
+      "br": "—",
+      "name": "Bf 109 G-2",
+      "rank": 4
+    },
+    "bf-109g-2_romania": {
+      "br": "—",
+      "name": "Bf 109 G-2",
+      "rank": 3
+    },
     "bf-109g-6": {
       "br": "4.7",
       "name": "Bf 109 G-6",
@@ -432,14 +683,29 @@
       "name": "Bf 109 G-6 Erla",
       "rank": 4
     },
+    "bf-109g-6_finland": {
+      "br": "—",
+      "name": "Bf 109 G-6",
+      "rank": 4
+    },
     "bf-109k-4": {
       "br": "5.7",
       "name": "Bf 109 K-4",
       "rank": 4
     },
+    "bf-109z": {
+      "br": "—",
+      "name": "Bf 109 Z-1",
+      "rank": 4
+    },
     "bf-110c-4": {
       "br": "2.7",
       "name": "Bf 110 C-7",
+      "rank": 2
+    },
+    "bf-110c-6": {
+      "br": "—",
+      "name": "Bf 110 C-6",
       "rank": 2
     },
     "bf-110f-2": {
@@ -457,15 +723,45 @@
       "name": "BF2C-1",
       "rank": 1
     },
+    "bf_109t_2": {
+      "br": "—",
+      "name": "Bf 109 T-2",
+      "rank": 2
+    },
     "bf_110g_4": {
       "br": "3.7",
       "name": "Bf 110 G-4",
       "rank": 3
     },
+    "bf_110g_4_hungary": {
+      "br": "—",
+      "name": "Bf 110 G-4",
+      "rank": 3
+    },
+    "bi": {
+      "br": "—",
+      "name": "BI",
+      "rank": 5
+    },
     "blenheim_mkiv": {
       "br": "1.3",
       "name": "Blenheim Mk IV",
       "rank": 1
+    },
+    "boomerang_mki": {
+      "br": "—",
+      "name": "Boomerang Mk I",
+      "rank": 2
+    },
+    "boomerang_mkii": {
+      "br": "—",
+      "name": "Boomerang Mk II",
+      "rank": 2
+    },
+    "boston_mk_1": {
+      "br": "—",
+      "name": "Boston Mk I",
+      "rank": 2
     },
     "br_20_dr": {
       "br": "1.7",
@@ -492,6 +788,16 @@
       "name": "Brigand B 1",
       "rank": 3
     },
+    "btd-1": {
+      "br": "—",
+      "name": "BTD-1",
+      "rank": 3
+    },
+    "buccaneer_s1": {
+      "br": "—",
+      "name": "Buccaneer S.1",
+      "rank": 6
+    },
     "buccaneer_s2": {
       "br": "9.3",
       "name": "Buccaneer S.2",
@@ -506,6 +812,16 @@
       "br": "1.7",
       "name": "BV 138 C-1",
       "rank": 1
+    },
+    "bv-155b-1": {
+      "br": "—",
+      "name": "BV 155 B-1",
+      "rank": 3
+    },
+    "bv-238": {
+      "br": "—",
+      "name": "BV 238",
+      "rank": 2
     },
     "c_3604": {
       "br": "2.7",
@@ -537,10 +853,25 @@
       "name": "C.R.714",
       "rank": 1
     },
+    "cf_188a_canada": {
+      "br": "—",
+      "name": "CF-188A",
+      "rank": 8
+    },
+    "cn_al_khalid_1": {
+      "br": "—",
+      "name": "Al-Khalid-I",
+      "rank": 7
+    },
     "cn_antelope_tc_1l_ads": {
       "br": "10.0",
       "name": "Antelope",
       "rank": 7
+    },
+    "cn_bt_5": {
+      "br": "—",
+      "name": "BT-5",
+      "rank": 1
     },
     "cn_cm11": {
       "br": "9.3",
@@ -585,6 +916,11 @@
     "cn_is_2_1943": {
       "br": "6.0",
       "name": "IS-2",
+      "rank": 4
+    },
+    "cn_is_2_1943_no402": {
+      "br": "—",
+      "name": "IS-2 No.402",
       "rank": 4
     },
     "cn_is_2_1944": {
@@ -642,6 +978,16 @@
       "name": "M3A3 Stuart",
       "rank": 2
     },
+    "cn_m3a3_stuart_1st_ptg": {
+      "br": "—",
+      "name": "M3A3 (1st PTG)",
+      "rank": 2
+    },
+    "cn_m41_a3_walker_bulldog": {
+      "br": "—",
+      "name": "M41A3",
+      "rank": 3
+    },
     "cn_m42_duster": {
       "br": "4.0",
       "name": "M42",
@@ -660,6 +1006,11 @@
     "cn_m4a4_sherman": {
       "br": "3.7",
       "name": "M4A4",
+      "rank": 2
+    },
+    "cn_m4a4_sherman_1st_ptg": {
+      "br": "—",
+      "name": "M4A4 (1st PTG)",
       "rank": 2
     },
     "cn_m55": {
@@ -697,10 +1048,25 @@
       "name": "MBT-2000",
       "rank": 7
     },
+    "cn_mbt2000_sm": {
+      "br": "—",
+      "name": "MBT-2000",
+      "rank": 7
+    },
+    "cn_object_122tm": {
+      "br": "—",
+      "name": "Object 122MT \"MC\"",
+      "rank": 6
+    },
     "cn_object_211": {
       "br": "5.0",
       "name": "Object 211",
       "rank": 3
+    },
+    "cn_oplot_t": {
+      "br": "—",
+      "name": "Oplot-M",
+      "rank": 8
     },
     "cn_pgz_04a": {
       "br": "9.7",
@@ -727,10 +1093,25 @@
       "name": "PLZ05",
       "rank": 5
     },
+    "cn_plz_45": {
+      "br": "—",
+      "name": "PLZ45",
+      "rank": 4
+    },
     "cn_plz_83": {
       "br": "6.0",
       "name": "PLZ83",
       "rank": 4
+    },
+    "cn_plz_83_130": {
+      "br": "—",
+      "name": "PLZ83-130",
+      "rank": 5
+    },
+    "cn_pt_76": {
+      "br": "—",
+      "name": "PT-76",
+      "rank": 3
     },
     "cn_ptl_02": {
       "br": "9.3",
@@ -741,6 +1122,11 @@
       "br": "9.0",
       "name": "PTZ89",
       "rank": 6
+    },
+    "cn_qn506": {
+      "br": "—",
+      "name": "QN506",
+      "rank": 7
     },
     "cn_sdkfz_222_early": {
       "br": "1.3",
@@ -762,6 +1148,11 @@
       "name": "T-26",
       "rank": 1
     },
+    "cn_t_26_no531": {
+      "br": "—",
+      "name": "T-26 No.531",
+      "rank": 1
+    },
     "cn_t_34_1942": {
       "br": "4.0",
       "name": "T-34 (1943)",
@@ -771,6 +1162,26 @@
       "br": "5.7",
       "name": "T-34-85 (S-53)",
       "rank": 3
+    },
+    "cn_t_34_85_tpo_50": {
+      "br": "—",
+      "name": "T-34-85 (TPO-50)",
+      "rank": 3
+    },
+    "cn_t_34_85_zis_53_no215": {
+      "br": "—",
+      "name": "T-34-85 No.215",
+      "rank": 4
+    },
+    "cn_t_62": {
+      "br": "—",
+      "name": "T-62 N545",
+      "rank": 6
+    },
+    "cn_t_80ud_478be": {
+      "br": "—",
+      "name": "T-80UD/BE",
+      "rank": 7
     },
     "cn_tor_m1": {
       "br": "11.7",
@@ -802,6 +1213,11 @@
       "name": "Type 63",
       "rank": 4
     },
+    "cn_type_64": {
+      "br": "—",
+      "name": "M64",
+      "rank": 4
+    },
     "cn_type_65_aa": {
       "br": "5.0",
       "name": "Phòng không T-34",
@@ -812,10 +1228,25 @@
       "name": "Type 69",
       "rank": 5
     },
+    "cn_type_69_2a": {
+      "br": "—",
+      "name": "Type 69-IIa",
+      "rank": 5
+    },
+    "cn_type_69_2g": {
+      "br": "—",
+      "name": "T-69 II G",
+      "rank": 6
+    },
     "cn_type_86": {
       "br": "7.7",
       "name": "ZBD86",
       "rank": 5
+    },
+    "cn_type_95_ha_go": {
+      "br": "—",
+      "name": "Ha-Go",
+      "rank": 1
     },
     "cn_type_97_chi_ha": {
       "br": "1.3",
@@ -842,10 +1273,25 @@
       "name": "VT4A1",
       "rank": 8
     },
+    "cn_vt_5": {
+      "br": "—",
+      "name": "VT5",
+      "rank": 7
+    },
+    "cn_wma_301": {
+      "br": "—",
+      "name": "WMA301",
+      "rank": 6
+    },
     "cn_wz_1001": {
       "br": "12.7",
       "name": "WZ1001(E) LCT",
       "rank": 8
+    },
+    "cn_wz_141": {
+      "br": "—",
+      "name": "WZ141-1",
+      "rank": 4
     },
     "cn_wz_305": {
       "br": "8.3",
@@ -882,6 +1328,11 @@
       "name": "ZTS63",
       "rank": 5
     },
+    "cn_ztz_59a": {
+      "br": "—",
+      "name": "ZTZ59A",
+      "rank": 5
+    },
     "cn_ztz_88a": {
       "br": "9.0",
       "name": "ZTZ88A",
@@ -902,6 +1353,21 @@
       "name": "ZTZ96A",
       "rank": 7
     },
+    "cn_ztz_96a_prot": {
+      "br": "—",
+      "name": "ZTZ96A (P)",
+      "rank": 7
+    },
+    "cn_ztz_96a_race": {
+      "br": "—",
+      "name": "ZTZ96A",
+      "rank": 6
+    },
+    "cn_ztz_96b": {
+      "br": "—",
+      "name": "ZTZ96B",
+      "rank": 7
+    },
     "cn_ztz_99": {
       "br": "11.0",
       "name": "ZTZ99-II",
@@ -917,9 +1383,19 @@
       "name": "ZTZ99A",
       "rank": 8
     },
+    "corsair_fmk2": {
+      "br": "—",
+      "name": "Corsair F Mk II",
+      "rank": 2
+    },
     "cr_32": {
       "br": "—",
       "name": "CR.32",
+      "rank": 1
+    },
+    "cr_32_bis": {
+      "br": "—",
+      "name": "CR.32 bis",
       "rank": 1
     },
     "cr_32_quater": {
@@ -957,6 +1433,11 @@
       "name": "D.371",
       "rank": 1
     },
+    "d_371_hs9": {
+      "br": "—",
+      "name": "D.371 H.S.9",
+      "rank": 1
+    },
     "d_373": {
       "br": "—",
       "name": "D.373",
@@ -972,9 +1453,29 @@
       "name": "D.501",
       "rank": 1
     },
+    "d_510": {
+      "br": "—",
+      "name": "Pallier's D.510",
+      "rank": 1
+    },
+    "d_510c": {
+      "br": "—",
+      "name": "D.510C",
+      "rank": 1
+    },
+    "d_520": {
+      "br": "—",
+      "name": "D.520",
+      "rank": 2
+    },
     "d_520_france": {
       "br": "3.0",
       "name": "D.520",
+      "rank": 2
+    },
+    "d_521": {
+      "br": "—",
+      "name": "D.521",
       "rank": 2
     },
     "db_3a_china": {
@@ -986,6 +1487,21 @@
       "br": "2.7",
       "name": "DB-3B",
       "rank": 2
+    },
+    "db_7": {
+      "br": "—",
+      "name": "DB-7",
+      "rank": 2
+    },
+    "db_lk": {
+      "br": "—",
+      "name": "DB-LK",
+      "rank": 1
+    },
+    "dh_110_sea_vixen": {
+      "br": "—",
+      "name": "Sea Vixen F.A.W. Mk.2",
+      "rank": 5
     },
     "do_17e_1": {
       "br": "—",
@@ -1052,6 +1568,16 @@
       "name": "Do 335 A-1",
       "rank": 3
     },
+    "do_335b_2": {
+      "br": "—",
+      "name": "Do 335 B-2",
+      "rank": 4
+    },
+    "douglas_a_1h": {
+      "br": "—",
+      "name": "A-1H",
+      "rank": 4
+    },
     "douglas_ad_2": {
       "br": "5.7",
       "name": "AD-2",
@@ -1066,6 +1592,21 @@
       "br": "6.0",
       "name": "AD-4",
       "rank": 4
+    },
+    "douglas_ad_4na_france": {
+      "br": "—",
+      "name": "AD-4NA",
+      "rank": 4
+    },
+    "e7k2": {
+      "br": "—",
+      "name": "E7K2",
+      "rank": 1
+    },
+    "e8n2": {
+      "br": "—",
+      "name": "E8N2",
+      "rank": 1
     },
     "ef_2000_aesa": {
       "br": "15.0",
@@ -1112,9 +1653,19 @@
       "name": "Yer-2 (M-105)",
       "rank": 3
     },
+    "er-2_m105_tat": {
+      "br": "—",
+      "name": "Yer-2 (M-105) TAT",
+      "rank": 3
+    },
     "er-2_m105r_lu2b": {
       "br": "3.7",
       "name": "Yer-2 (M-105R) LU",
+      "rank": 3
+    },
+    "er-2_m105r_tat": {
+      "br": "—",
+      "name": "Yer-2 (M-105R) TAT",
       "rank": 3
     },
     "etndard_4m": {
@@ -1187,6 +1738,11 @@
       "name": "F-104S.ASA",
       "rank": 7
     },
+    "f-104s_cb": {
+      "br": "—",
+      "name": "F-104S TAF",
+      "rank": 7
+    },
     "f-105d": {
       "br": "10.0",
       "name": "F-105D",
@@ -1217,10 +1773,20 @@
       "name": "F-4EJ Phantom II",
       "rank": 7
     },
+    "f-4ej_adtw": {
+      "br": "—",
+      "name": "F-4EJ ADTW",
+      "rank": 7
+    },
     "f-4ej_kai": {
       "br": "12.3",
       "name": "F-4EJ Kai Phantom II",
       "rank": 8
+    },
+    "f-4f": {
+      "br": "—",
+      "name": "F-4F Early",
+      "rank": 7
     },
     "f-4f_kws_lv": {
       "br": "13.3",
@@ -1237,6 +1803,11 @@
       "name": "F-4J Phantom II",
       "rank": 7
     },
+    "f-4jk": {
+      "br": "—",
+      "name": "F-4J(UK) Phantom II",
+      "rank": 7
+    },
     "f-4k": {
       "br": "12.0",
       "name": "Phantom FG.1",
@@ -1245,6 +1816,16 @@
     "f-4m_fgr2": {
       "br": "12.0",
       "name": "Phantom FGR.2",
+      "rank": 7
+    },
+    "f-4s": {
+      "br": "—",
+      "name": "F-4S Phantom II",
+      "rank": 7
+    },
+    "f-5a": {
+      "br": "—",
+      "name": "F-5A",
       "rank": 7
     },
     "f-5a_china": {
@@ -1257,6 +1838,16 @@
       "name": "F-5A",
       "rank": 7
     },
+    "f-5ag_norway": {
+      "br": "—",
+      "name": "F-5A(G)",
+      "rank": 7
+    },
+    "f-5c": {
+      "br": "—",
+      "name": "F-5C",
+      "rank": 7
+    },
     "f-5e": {
       "br": "11.0",
       "name": "F-5E",
@@ -1265,6 +1856,11 @@
     "f-5e_aidc": {
       "br": "11.0",
       "name": "F-5E",
+      "rank": 7
+    },
+    "f-5e_fcu_thailand": {
+      "br": "—",
+      "name": "F-5E FCU",
       "rank": 7
     },
     "f-5e_switzerland": {
@@ -1317,6 +1913,16 @@
       "name": "F-84F",
       "rank": 6
     },
+    "f-84f_iaf": {
+      "br": "—",
+      "name": "F-84F IAF",
+      "rank": 6
+    },
+    "f-84f_israel_iaf": {
+      "br": "—",
+      "name": "F-84F",
+      "rank": 6
+    },
     "f-84f_italy": {
       "br": "8.3",
       "name": "F-84F",
@@ -1325,6 +1931,11 @@
     "f-84g": {
       "br": "7.7",
       "name": "F-84G-21-RE",
+      "rank": 5
+    },
+    "f-84g-31-re_china": {
+      "br": "—",
+      "name": "F-84G-31-RE",
       "rank": 5
     },
     "f-84g_china": {
@@ -1392,6 +2003,11 @@
       "name": "F-86F-30 ▅",
       "rank": 5
     },
+    "f-86f-35": {
+      "br": "—",
+      "name": "F-86F-35",
+      "rank": 5
+    },
     "f-86f-40_china": {
       "br": "9.0",
       "name": "F-86F-40",
@@ -1400,6 +2016,11 @@
     "f-86f-40_japan": {
       "br": "9.0",
       "name": "F-86F-40 ▅",
+      "rank": 5
+    },
+    "f-86f-40_japan_blue_impulse": {
+      "br": "—",
+      "name": "F-86F-40 JASDF▅",
       "rank": 5
     },
     "f-86k_late": {
@@ -1417,6 +2038,16 @@
       "name": "F-86K",
       "rank": 6
     },
+    "f-89b": {
+      "br": "—",
+      "name": "F-89B",
+      "rank": 5
+    },
+    "f-89d": {
+      "br": "—",
+      "name": "F-89D",
+      "rank": 5
+    },
     "f-8e": {
       "br": "10.7",
       "name": "F-8E",
@@ -1432,6 +2063,11 @@
       "name": "F-1",
       "rank": 6
     },
+    "f11f_1_late": {
+      "br": "—",
+      "name": "F11F-1",
+      "rank": 6
+    },
     "f1m2": {
       "br": "—",
       "name": "F1M2",
@@ -1442,10 +2078,25 @@
       "name": "F2A-1",
       "rank": 1
     },
+    "f2a-1_nvidia": {
+      "br": "—",
+      "name": "F2A-1 TD",
+      "rank": 1
+    },
+    "f2a-1_thach": {
+      "br": "—",
+      "name": "Thach's F2A-1",
+      "rank": 1
+    },
     "f2a-3": {
       "br": "2.3",
       "name": "F2A-3",
       "rank": 2
+    },
+    "f2g-1": {
+      "br": "—",
+      "name": "F2G-1",
+      "rank": 4
     },
     "f2h-2": {
       "br": "7.3",
@@ -1462,9 +2113,19 @@
       "name": "F3F-2",
       "rank": 1
     },
+    "f3f-2_galer": {
+      "br": "—",
+      "name": "Galer's F3F-2",
+      "rank": 1
+    },
     "f3h-2": {
       "br": "9.0",
       "name": "F3H-2",
+      "rank": 6
+    },
+    "f4d_1": {
+      "br": "—",
+      "name": "F4D-1",
       "rank": 6
     },
     "f4f-3": {
@@ -1477,8 +2138,18 @@
       "name": "F4F-4",
       "rank": 2
     },
+    "f4f-4_martlet_mk4": {
+      "br": "—",
+      "name": "Martlet Mk IV",
+      "rank": 2
+    },
     "f4u-1a": {
       "br": "2.7",
+      "name": "F4U-1A",
+      "rank": 2
+    },
+    "f4u-1a_japan": {
+      "br": "—",
       "name": "F4U-1A",
       "rank": 2
     },
@@ -1505,6 +2176,16 @@
     "f4u-4b": {
       "br": "5.7",
       "name": "F4U-4B",
+      "rank": 4
+    },
+    "f4u-4b_vmf_214": {
+      "br": "—",
+      "name": "F4U-4B VMF-214",
+      "rank": 4
+    },
+    "f4u-6_au-1": {
+      "br": "—",
+      "name": "AU-1",
       "rank": 4
     },
     "f4u-7": {
@@ -1535,6 +2216,11 @@
     "f7f1": {
       "br": "6.3",
       "name": "F7F-1",
+      "rank": 4
+    },
+    "f7f3": {
+      "br": "—",
+      "name": "F7F-3",
       "rank": 4
     },
     "f8f1": {
@@ -1572,6 +2258,11 @@
       "name": "F9F-8",
       "rank": 5
     },
+    "f_100f_china": {
+      "br": "—",
+      "name": "F-100F",
+      "rank": 6
+    },
     "f_101c": {
       "br": "9.3",
       "name": "F-101C",
@@ -1585,6 +2276,11 @@
     "f_102a_late": {
       "br": "9.0",
       "name": "F-102A",
+      "rank": 6
+    },
+    "f_106a_1972": {
+      "br": "—",
+      "name": "F-106A",
       "rank": 6
     },
     "f_111a": {
@@ -1602,14 +2298,29 @@
       "name": "F-111F",
       "rank": 7
     },
+    "f_117": {
+      "br": "—",
+      "name": "F-117",
+      "rank": 6
+    },
     "f_14a_early": {
       "br": "12.7",
       "name": "F-14A Early",
       "rank": 8
     },
+    "f_14a_iriaf": {
+      "br": "—",
+      "name": "F-14A IRIAF",
+      "rank": 8
+    },
     "f_14b": {
       "br": "13.0",
       "name": "F-14B",
+      "rank": 8
+    },
+    "f_14d": {
+      "br": "—",
+      "name": "F-14D",
       "rank": 8
     },
     "f_14d_vf_11": {
@@ -1682,6 +2393,11 @@
       "name": "Netz",
       "rank": 8
     },
+    "f_16a_block_10_netz_mod": {
+      "br": "—",
+      "name": "Netz (Mod)",
+      "rank": 8
+    },
     "f_16a_block_10_norway": {
       "br": "12.3",
       "name": "F-16A",
@@ -1702,6 +2418,11 @@
       "name": "F-16A",
       "rank": 8
     },
+    "f_16a_block_15_ocu_belgium": {
+      "br": "—",
+      "name": "F-16A OCU",
+      "rank": 8
+    },
     "f_16a_block_15_ocu_thailand": {
       "br": "13.7",
       "name": "F-16A OCU",
@@ -1710,6 +2431,11 @@
     "f_16a_block_20_mlu": {
       "br": "13.7",
       "name": "F-16A MLU",
+      "rank": 8
+    },
+    "f_16a_block_5_netherlands": {
+      "br": "—",
+      "name": "F-16A",
       "rank": 8
     },
     "f_16a_block_72v_china": {
@@ -1727,9 +2453,19 @@
       "name": "F-16AM",
       "rank": 8
     },
+    "f_16am_block_20_mlu_netherlands": {
+      "br": "—",
+      "name": "F-16AM",
+      "rank": 8
+    },
     "f_16am_block_20_mlu_norway": {
       "br": "13.7",
       "name": "F-16AM",
+      "rank": 8
+    },
+    "f_16bm_indonesia": {
+      "br": "—",
+      "name": "f_16bm_indonesia",
       "rank": 8
     },
     "f_16c_block_40_barak_2": {
@@ -1757,6 +2493,16 @@
       "name": "F-16I Sufa",
       "rank": 8
     },
+    "f_16xl": {
+      "br": "—",
+      "name": "F-16XL",
+      "rank": 8
+    },
+    "f_20a": {
+      "br": "—",
+      "name": "F-20A",
+      "rank": 8
+    },
     "f_222_2": {
       "br": "2.3",
       "name": "F.222.2",
@@ -1765,6 +2511,11 @@
     "f_2a": {
       "br": "14.0",
       "name": "F-2A",
+      "rank": 8
+    },
+    "f_2a_adtw": {
+      "br": "—",
+      "name": "F-2A ADTW",
       "rank": 8
     },
     "f_35a": {
@@ -1807,10 +2558,30 @@
       "name": "F-35I",
       "rank": 9
     },
+    "f_47n_25_re_china": {
+      "br": "—",
+      "name": "F-47N-25-RE",
+      "rank": 3
+    },
     "f_4e_aup_greece": {
       "br": "13.3",
       "name": "F-4E AUP Phantom II",
       "rank": 8
+    },
+    "f_4e_event": {
+      "br": "—",
+      "name": "F-4E Phantom II",
+      "rank": 7
+    },
+    "f_4f_kws_lv_wtd61": {
+      "br": "—",
+      "name": "F-4F KWS LV WTD61",
+      "rank": 8
+    },
+    "f_6c_pakistan": {
+      "br": "—",
+      "name": "F-6C",
+      "rank": 6
     },
     "f_86em_greece": {
       "br": "9.0",
@@ -1830,6 +2601,11 @@
     "fa_18a_raaf": {
       "br": "12.3",
       "name": "F/A-18A",
+      "rank": 8
+    },
+    "fa_18c_early": {
+      "br": "—",
+      "name": "F/A-18C Early",
       "rank": 8
     },
     "fa_18c_finland": {
@@ -1852,6 +2628,16 @@
       "name": "F/A-18C MLU 2",
       "rank": 8
     },
+    "fa_18c_switzerland": {
+      "br": "—",
+      "name": "F/A-18C",
+      "rank": 8
+    },
+    "fa_18d_late": {
+      "br": "—",
+      "name": "F/A-18D",
+      "rank": 8
+    },
     "fa_18d_late_malaysia": {
       "br": "14.0",
       "name": "F/A-18D Late",
@@ -1867,10 +2653,20 @@
       "name": "F/A-18F",
       "rank": 9
     },
+    "fairey_3f_mk3b": {
+      "br": "—",
+      "name": "Fairey IIIF Mk.IIIB",
+      "rank": 1
+    },
     "fc_20_bis": {
       "br": "2.0",
       "name": "F.C.20 Bis",
       "rank": 1
+    },
+    "ffa_p16": {
+      "br": "—",
+      "name": "FFA P-16",
+      "rank": 6
     },
     "ffvs_j22_a": {
       "br": "3.0",
@@ -1895,6 +2691,16 @@
     "fiat_cr42_j11": {
       "br": "1.3",
       "name": "J11",
+      "rank": 1
+    },
+    "fiat_cr42_marcolin": {
+      "br": "—",
+      "name": "Marcolin's C.R.42 CN",
+      "rank": 1
+    },
+    "fiat_cr42_marcolin_italy": {
+      "br": "—",
+      "name": "Marcolin's C.R.42 CN",
       "rank": 1
     },
     "fiat_g50_seria2": {
@@ -1931,6 +2737,16 @@
       "br": "8.7",
       "name": "G.91 R/3",
       "rank": 6
+    },
+    "fiat_g91_r4": {
+      "br": "—",
+      "name": "G.91 R/4",
+      "rank": 5
+    },
+    "fiat_g91_r4_german": {
+      "br": "—",
+      "name": "G.91 R/4",
+      "rank": 5
     },
     "fiat_g91_y": {
       "br": "9.3",
@@ -1972,6 +2788,16 @@
       "name": "FJ-4B",
       "rank": 6
     },
+    "fj_4b_agm_12b": {
+      "br": "—",
+      "name": "FJ-4B VMF-232",
+      "rank": 6
+    },
+    "fokker_d21_mod20": {
+      "br": "—",
+      "name": "Fokker D.XXI",
+      "rank": 2
+    },
     "fokker_d21_netherlands": {
       "br": "1.7",
       "name": "Fokker D.XXI",
@@ -1987,10 +2813,20 @@
       "name": "Fokker D.XXIII",
       "rank": 2
     },
+    "fokker_d7": {
+      "br": "—",
+      "name": "Fokker D.VII",
+      "rank": 1
+    },
     "fokker_g1a": {
       "br": "2.3",
       "name": "Fokker G.IA",
       "rank": 2
+    },
+    "fr_1_fireball": {
+      "br": "—",
+      "name": "FR-1 Fireball",
+      "rank": 3
     },
     "fr_amc_34": {
       "br": "1.0",
@@ -2011,6 +2847,11 @@
       "br": "2.7",
       "name": "AMD.35 (PaK)",
       "rank": 2
+    },
+    "fr_amd_35_sa35": {
+      "br": "—",
+      "name": "AMD.35 (SA35)",
+      "rank": 1
     },
     "fr_aml_90": {
       "br": "7.7",
@@ -2042,10 +2883,20 @@
       "name": "AMX-13",
       "rank": 4
     },
+    "fr_amx_13_75_ss11": {
+      "br": "—",
+      "name": "AMX-13 (SS.11)",
+      "rank": 4
+    },
     "fr_amx_13_90": {
       "br": "7.7",
       "name": "AMX-13-90",
       "rank": 5
+    },
+    "fr_amx_13_chaffee": {
+      "br": "—",
+      "name": "AMX-13-M24",
+      "rank": 2
     },
     "fr_amx_13_dca_40": {
       "br": "5.0",
@@ -2061,6 +2912,11 @@
       "br": "8.3",
       "name": "AMX-13 (HOT)",
       "rank": 6
+    },
+    "fr_amx_30": {
+      "br": "—",
+      "name": "AMX-30",
+      "rank": 5
     },
     "fr_amx_30_1972": {
       "br": "8.0",
@@ -2097,6 +2953,11 @@
       "name": "Roland 1",
       "rank": 7
     },
+    "fr_amx_30_super": {
+      "br": "—",
+      "name": "AMX-30 Super",
+      "rank": 6
+    },
     "fr_amx_32": {
       "br": "9.7",
       "name": "AMX-32",
@@ -2117,6 +2978,11 @@
       "name": "AMX-50 (TOA100)",
       "rank": 5
     },
+    "fr_amx_50_1950": {
+      "br": "—",
+      "name": "AMX-50 (TO90/930)",
+      "rank": 5
+    },
     "fr_amx_50_foch": {
       "br": "7.3",
       "name": "AMX-50 Foch",
@@ -2126,6 +2992,16 @@
       "br": "7.7",
       "name": "AMX-50 Surbaissé",
       "rank": 5
+    },
+    "fr_amx_50_surblinde": {
+      "br": "—",
+      "name": "AMX-50 Surblindé",
+      "rank": 5
+    },
+    "fr_amx_elc_901": {
+      "br": "—",
+      "name": "ELC 901",
+      "rank": 4
     },
     "fr_amx_elc_bis": {
       "br": "6.3",
@@ -2152,9 +3028,19 @@
       "name": "ARL-44 (ACL-1)",
       "rank": 3
     },
+    "fr_arl_44_mod": {
+      "br": "—",
+      "name": "ARL-44 Bayard",
+      "rank": 3
+    },
     "fr_b1_bis": {
       "br": "2.3",
       "name": "B1 bis",
+      "rank": 2
+    },
+    "fr_b1_ter": {
+      "br": "—",
+      "name": "B1 ter",
       "rank": 2
     },
     "fr_bat_chat_25t": {
@@ -2172,6 +3058,11 @@
       "name": "2C",
       "rank": 2
     },
+    "fr_char_2c_bis": {
+      "br": "—",
+      "name": "2C bis",
+      "rank": 1
+    },
     "fr_citroen_kegresse_p4t": {
       "br": "1.3",
       "name": "P.7.T AA",
@@ -2186,6 +3077,11 @@
       "br": "2.7",
       "name": "Crusader Mk.II",
       "rank": 2
+    },
+    "fr_cv_9035_nl": {
+      "br": "—",
+      "name": "CV 9035NL",
+      "rank": 7
     },
     "fr_embt": {
       "br": "13.3",
@@ -2205,6 +3101,11 @@
     "fr_hotchkiss_h39": {
       "br": "1.0",
       "name": "H.39",
+      "rank": 1
+    },
+    "fr_hotchkiss_h39_cambronne": {
+      "br": "—",
+      "name": "H.39 \"Cambronne\"",
       "rank": 1
     },
     "fr_jaguar_ebrc": {
@@ -2242,6 +3143,11 @@
       "name": "Leopard 2A4NL",
       "rank": 7
     },
+    "fr_leopard_2a4nl_les": {
+      "br": "—",
+      "name": "Leopard 2 (OTCo)",
+      "rank": 7
+    },
     "fr_leopard_2a5nl": {
       "br": "12.7",
       "name": "Leopard 2A5NL",
@@ -2257,6 +3163,11 @@
       "name": "CA Lorraine",
       "rank": 4
     },
+    "fr_lorraine_155": {
+      "br": "—",
+      "name": "Lorraine 155 Mle.50",
+      "rank": 3
+    },
     "fr_lorraine_37l": {
       "br": "1.3",
       "name": "Lorraine 37L",
@@ -2266,6 +3177,11 @@
       "br": "7.7",
       "name": "Lorraine 40t",
       "rank": 5
+    },
+    "fr_lvt_bofors": {
+      "br": "—",
+      "name": "LVT-4/40",
+      "rank": 2
     },
     "fr_m10": {
       "br": "3.3",
@@ -2292,10 +3208,20 @@
       "name": "M44",
       "rank": 3
     },
+    "fr_m46_patton": {
+      "br": "—",
+      "name": "M46",
+      "rank": 4
+    },
     "fr_m4a1_sherman": {
       "br": "3.7",
       "name": "M4A1",
       "rank": 2
+    },
+    "fr_m4a1_sherman_fl_10": {
+      "br": "—",
+      "name": "M4A1 (FL10)",
+      "rank": 3
     },
     "fr_m4a3_105_sherman": {
       "br": "3.0",
@@ -2322,6 +3248,11 @@
       "name": "M55",
       "rank": 3
     },
+    "fr_marder_clovis": {
+      "br": "—",
+      "name": "CLOVIS",
+      "rank": 5
+    },
     "fr_marder_df_105": {
       "br": "8.0",
       "name": "DF105",
@@ -2342,10 +3273,25 @@
       "name": "E.B.R. (1951)",
       "rank": 3
     },
+    "fr_panhard_ebr_1954": {
+      "br": "—",
+      "name": "E.B.R. (1954)",
+      "rank": 4
+    },
+    "fr_panhard_ebr_1963": {
+      "br": "—",
+      "name": "E.B.R. (1963)",
+      "rank": 5
+    },
     "fr_prtl": {
       "br": "8.7",
       "name": "Cheetah PRTL",
       "rank": 6
+    },
+    "fr_pzkpfw_V_panther_dauphine": {
+      "br": "—",
+      "name": "Panther \"Dauphiné\"",
+      "rank": 4
     },
     "fr_renault_d2": {
       "br": "1.3",
@@ -2355,6 +3301,11 @@
     "fr_renault_r39": {
       "br": "1.0",
       "name": "R.35 (SA38)",
+      "rank": 1
+    },
+    "fr_saint_chamond": {
+      "br": "—",
+      "name": "St-Chamond",
       "rank": 1
     },
     "fr_samp_t_fcs": {
@@ -2382,6 +3333,11 @@
       "name": "SAu 40",
       "rank": 1
     },
+    "fr_somua_sm": {
+      "br": "—",
+      "name": "Somua SM",
+      "rank": 5
+    },
     "fr_tpk_641_vpc": {
       "br": "5.7",
       "name": "TPK 6.41",
@@ -2396,6 +3352,16 @@
       "br": "9.7",
       "name": "VBCI",
       "rank": 6
+    },
+    "fr_vbci2_mct30": {
+      "br": "—",
+      "name": "VBCI-2 (MCT30)",
+      "rank": 6
+    },
+    "fr_vbci_philoctetes": {
+      "br": "—",
+      "name": "VBCI/T40",
+      "rank": 7
     },
     "fr_vcac_mephisto": {
       "br": "8.7",
@@ -2422,6 +3388,11 @@
       "name": "Fury Mk II",
       "rank": 1
     },
+    "fw-189a-1": {
+      "br": "—",
+      "name": "Fw 189 A-1",
+      "rank": 1
+    },
     "fw-190a-1": {
       "br": "3.0",
       "name": "Fw 190 A-1",
@@ -2442,6 +3413,11 @@
       "name": "Fw 190 A-5",
       "rank": 4
     },
+    "fw-190a-5_japan": {
+      "br": "—",
+      "name": "Fw 190 A-5",
+      "rank": 4
+    },
     "fw-190a-5_u2": {
       "br": "4.0",
       "name": "Fw 190 A-5/U2",
@@ -2452,9 +3428,29 @@
       "name": "Fw 190 A-8",
       "rank": 4
     },
+    "fw-190a-8_france": {
+      "br": "—",
+      "name": "NC.900",
+      "rank": 4
+    },
+    "fw-190a-8_usa": {
+      "br": "—",
+      "name": "Fw 190 A-8",
+      "rank": 4
+    },
+    "fw-190c": {
+      "br": "—",
+      "name": "Fw 190 C",
+      "rank": 4
+    },
     "fw-190d-12": {
       "br": "5.0",
       "name": "Fw 190 D-12",
+      "rank": 4
+    },
+    "fw-190d-13": {
+      "br": "—",
+      "name": "Fw 190 D-13",
       "rank": 4
     },
     "fw-190d-9": {
@@ -2462,10 +3458,30 @@
       "name": "Fw 190 D-9",
       "rank": 3
     },
+    "fw-190d-9_ussr": {
+      "br": "—",
+      "name": "Fw 190 D-9",
+      "rank": 4
+    },
     "fw-190f-8": {
       "br": "5.0",
       "name": "Fw 190 F-8",
       "rank": 4
+    },
+    "fw_189c_0": {
+      "br": "—",
+      "name": "Fw 189 C",
+      "rank": 2
+    },
+    "fw_190a_5_u14": {
+      "br": "—",
+      "name": "Fw 190 A-5/U14",
+      "rank": 3
+    },
+    "fw_190a_8_mistel": {
+      "br": "—",
+      "name": "Mistel 2",
+      "rank": 3
     },
     "fw_190f_8_hungary": {
       "br": "5.0",
@@ -2502,6 +3518,11 @@
       "name": "G.55 sottoserie 0",
       "rank": 3
     },
+    "g_55s": {
+      "br": "—",
+      "name": "G.55S",
+      "rank": 4
+    },
     "g_56": {
       "br": "6.3",
       "name": "G.56",
@@ -2517,6 +3538,21 @@
       "name": "Strela-10M",
       "rank": 7
     },
+    "germ_a7v": {
+      "br": "—",
+      "name": "A7V",
+      "rank": 1
+    },
+    "germ_a7v_event": {
+      "br": "—",
+      "name": "A7V",
+      "rank": 1
+    },
+    "germ_amd_35_kwk": {
+      "br": "—",
+      "name": "P204(f) KwK 38",
+      "rank": 1
+    },
     "germ_amd_35_kwk39": {
       "br": "2.7",
       "name": "P204(f) KwK 39/1",
@@ -2527,10 +3563,25 @@
       "name": "Begleitpanzer 57",
       "rank": 6
     },
+    "germ_beutepanzer_mk_iv": {
+      "br": "—",
+      "name": "Beutepanzer IV",
+      "rank": 1
+    },
+    "germ_beutepanzer_mk_iv_event": {
+      "br": "—",
+      "name": "Beutepanzer IV",
+      "rank": 1
+    },
     "germ_bmp_1_ddr": {
       "br": "7.7",
       "name": "SPz BMP-1",
       "rank": 5
+    },
+    "germ_boxer_3105": {
+      "br": "—",
+      "name": "Boxer MGS",
+      "rank": 7
     },
     "germ_boxer_swatrinf": {
       "br": "10.7",
@@ -2541,6 +3592,11 @@
       "br": "13.3",
       "name": "EMBT",
       "rank": 8
+    },
+    "germ_erprobungstrager_3_achs_turm": {
+      "br": "—",
+      "name": "Turm III",
+      "rank": 5
     },
     "germ_flakpanzer_38t_Gepard": {
       "br": "1.7",
@@ -2560,6 +3616,11 @@
     "germ_flakpanzer_IV_Ostwind_2": {
       "br": "5.3",
       "name": "Ostwind II",
+      "rank": 3
+    },
+    "germ_flakpanzer_IV_Ostwind_2_net": {
+      "br": "—",
+      "name": "Ostwind Ost",
       "rank": 3
     },
     "germ_flakpanzer_IV_Wirbelwind": {
@@ -2602,10 +3663,25 @@
       "name": "FlaRakRad",
       "rank": 8
     },
+    "germ_garford_putilov": {
+      "br": "—",
+      "name": "Garford-Beute",
+      "rank": 1
+    },
+    "germ_garford_putilov_event": {
+      "br": "—",
+      "name": "Garford-Beute",
+      "rank": 1
+    },
     "germ_hummel": {
       "br": "3.3",
       "name": "Hummel",
       "rank": 2
+    },
+    "germ_infanterie_kampfpanzer_churchill": {
+      "br": "—",
+      "name": "Pz.Kpfw. Churchill",
+      "rank": 3
     },
     "germ_iris_slm_fcs": {
       "br": "13.3",
@@ -2647,6 +3723,21 @@
       "name": "T-72M1",
       "rank": 6
     },
+    "germ_kv_1B_finland": {
+      "br": "—",
+      "name": "KV-IB",
+      "rank": 3
+    },
+    "germ_kv_1_kwk_40": {
+      "br": "—",
+      "name": "KW I C 756 (r)",
+      "rank": 3
+    },
+    "germ_kv_2_754r": {
+      "br": "—",
+      "name": "KW II 754 (r)",
+      "rank": 3
+    },
     "germ_le_kpz_m41": {
       "br": "6.7",
       "name": "leKPz M41",
@@ -2662,9 +3753,29 @@
       "name": "Leopard 1A5",
       "rank": 6
     },
+    "germ_leopard_2_pt14": {
+      "br": "—",
+      "name": "PT-16/T14 mod.",
+      "rank": 7
+    },
     "germ_leopard_2a4": {
       "br": "11.0",
       "name": "Leopard 2A4",
+      "rank": 7
+    },
+    "germ_leopard_2a4_pzbtl_123": {
+      "br": "—",
+      "name": "Leopard 2 (PzBtl 123)",
+      "rank": 7
+    },
+    "germ_leopard_2a4m_can": {
+      "br": "—",
+      "name": "Leopard 2A4M",
+      "rank": 7
+    },
+    "germ_leopard_2a4m_can_sm": {
+      "br": "—",
+      "name": "Leopard 2A4M",
       "rank": 7
     },
     "germ_leopard_2a5": {
@@ -2675,6 +3786,11 @@
     "germ_leopard_2a5_pso": {
       "br": "13.0",
       "name": "Leopard 2 PSO",
+      "rank": 8
+    },
+    "germ_leopard_2a5_yt_cup_2019": {
+      "br": "—",
+      "name": "Leopard 2A5",
       "rank": 8
     },
     "germ_leopard_2a6": {
@@ -2692,10 +3808,20 @@
       "name": "Leopard 2A8",
       "rank": 8
     },
+    "germ_leopard_2av": {
+      "br": "—",
+      "name": "Leopard 2AV",
+      "rank": 7
+    },
     "germ_leopard_2k": {
       "br": "10.3",
       "name": "Leopard 2K",
       "rank": 7
+    },
+    "germ_leopard_2pl": {
+      "br": "—",
+      "name": "Leopard 2PL",
+      "rank": 8
     },
     "germ_leopard_I": {
       "br": "8.0",
@@ -2705,6 +3831,16 @@
     "germ_leopard_I_a1": {
       "br": "8.7",
       "name": "Leopard A1A1",
+      "rank": 6
+    },
+    "germ_leopard_a1a1_120": {
+      "br": "—",
+      "name": "Leopard 1 MPI",
+      "rank": 6
+    },
+    "germ_leopard_c2_mexas": {
+      "br": "—",
+      "name": "C2A1",
       "rank": 6
     },
     "germ_m109g": {
@@ -2732,9 +3868,19 @@
       "name": "Marder 1A3",
       "rank": 5
     },
+    "germ_marder_clovis": {
+      "br": "—",
+      "name": "CLOVIS",
+      "rank": 5
+    },
     "germ_marder_df_105": {
       "br": "8.0",
       "name": "DF105",
+      "rank": 5
+    },
+    "germ_mkpz_m47": {
+      "br": "—",
+      "name": "mKPz M47 G",
       "rank": 5
     },
     "germ_mkpz_m48a2c": {
@@ -2752,9 +3898,29 @@
       "name": "M48 Super",
       "rank": 6
     },
+    "germ_nbfz_VI": {
+      "br": "—",
+      "name": "Nb.Fz.",
+      "rank": 1
+    },
     "germ_panther_II": {
       "br": "7.0",
       "name": "Panther II",
+      "rank": 4
+    },
+    "germ_panzerbefelhswagen_IV_ausf_J": {
+      "br": "—",
+      "name": "Pz.Bef.Wg.IV J",
+      "rank": 3
+    },
+    "germ_panzerbefelhswagen_VI_P": {
+      "br": "—",
+      "name": "Pz.Bef.Wg.VI P",
+      "rank": 4
+    },
+    "germ_panzerbefelhswagen_jagdpanther": {
+      "br": "—",
+      "name": "Bfw. Jagdpanther G1",
       "rank": 4
     },
     "germ_panzerjager_1": {
@@ -2772,9 +3938,19 @@
       "name": "Jagdpanther G1",
       "rank": 4
     },
+    "germ_panzerjager_panther_g2": {
+      "br": "—",
+      "name": "Jagdpanther G2",
+      "rank": 4
+    },
     "germ_panzerjager_tiger": {
       "br": "6.7",
       "name": "Jagdtiger",
+      "rank": 4
+    },
+    "germ_panzerjager_tiger_P_elefant": {
+      "br": "—",
+      "name": "Elefant",
       "rank": 4
     },
     "germ_panzerjager_tiger_P_ferdinand": {
@@ -2782,9 +3958,19 @@
       "name": "Ferdinand",
       "rank": 4
     },
+    "germ_panzerwerfer_42": {
+      "br": "—",
+      "name": "15 cm Pz.W.42",
+      "rank": 2
+    },
     "germ_pz_IV_L70": {
       "br": "5.7",
       "name": "Panzer IV/70(V)",
+      "rank": 3
+    },
+    "germ_pz_IV_L70_A": {
+      "br": "—",
+      "name": "Panzer IV/70(A)",
       "rank": 3
     },
     "germ_pzh_2000": {
@@ -2795,6 +3981,16 @@
     "germ_pzkpfw_35t": {
       "br": "1.0",
       "name": "Pz.35(t)",
+      "rank": 1
+    },
+    "germ_pzkpfw_35t_romania_mare": {
+      "br": "—",
+      "name": "Pz.35(t) RM",
+      "rank": 1
+    },
+    "germ_pzkpfw_38t_Aufklarungspanzer": {
+      "br": "—",
+      "name": "Sd.Kfz. 140/1",
       "rank": 1
     },
     "germ_pzkpfw_38t_Marder_III": {
@@ -2847,6 +4043,11 @@
       "name": "Pz.III J",
       "rank": 1
     },
+    "germ_pzkpfw_III_ausf_J_td": {
+      "br": "—",
+      "name": "Pz.III J1 TD",
+      "rank": 2
+    },
     "germ_pzkpfw_III_ausf_L": {
       "br": "3.0",
       "name": "Pz.III L",
@@ -2857,15 +4058,35 @@
       "name": "Pz.III M",
       "rank": 2
     },
+    "germ_pzkpfw_III_ausf_N": {
+      "br": "—",
+      "name": "Pz.III N",
+      "rank": 2
+    },
     "germ_pzkpfw_II_ausf_C": {
       "br": "1.3",
       "name": "Pz.II C",
+      "rank": 1
+    },
+    "germ_pzkpfw_II_ausf_C_DAK": {
+      "br": "—",
+      "name": "Pz.II C (DAK)",
+      "rank": 1
+    },
+    "germ_pzkpfw_II_ausf_C_td": {
+      "br": "—",
+      "name": "Pz.II C TD",
       "rank": 1
     },
     "germ_pzkpfw_II_ausf_F": {
       "br": "1.7",
       "name": "Pz.II F",
       "rank": 1
+    },
+    "germ_pzkpfw_II_ausf_H": {
+      "br": "—",
+      "name": "Pz.Sfl.Ic",
+      "rank": 2
     },
     "germ_pzkpfw_IV_ausf_C": {
       "br": "1.3",
@@ -2917,6 +4138,11 @@
       "name": "Tiger II (10.5 cm Kw.K)",
       "rank": 4
     },
+    "germ_pzkpfw_VI_ausf_b_tiger_IIh_sla": {
+      "br": "—",
+      "name": "Tiger II (Sla.16)",
+      "rank": 4
+    },
     "germ_pzkpfw_VI_ausf_b_tiger_IIp": {
       "br": "6.3",
       "name": "Tiger II (Nr.1-50)",
@@ -2930,6 +4156,26 @@
     "germ_pzkpfw_VI_ausf_h1_tiger": {
       "br": "5.7",
       "name": "Tiger H1",
+      "rank": 3
+    },
+    "germ_pzkpfw_VI_ausf_h1_tiger_animal_version": {
+      "br": "—",
+      "name": "Tiger",
+      "rank": 3
+    },
+    "germ_pzkpfw_VI_ausf_h1_tiger_east": {
+      "br": "—",
+      "name": "Tiger Ost",
+      "rank": 3
+    },
+    "germ_pzkpfw_VI_ausf_h1_tiger_west": {
+      "br": "—",
+      "name": "Tiger West",
+      "rank": 3
+    },
+    "germ_pzkpfw_VI_tiger_P": {
+      "br": "—",
+      "name": "VK 45.01 (P)",
       "rank": 3
     },
     "germ_pzkpfw_V_ausf_a_panther": {
@@ -2951,6 +4197,16 @@
       "br": "6.0",
       "name": "Panther G",
       "rank": 4
+    },
+    "germ_pzkpfw_V_ersatz_m10": {
+      "br": "—",
+      "name": "Ersatz M10",
+      "rank": 4
+    },
+    "germ_pzkpfw_e_100": {
+      "br": "—",
+      "name": "E-100",
+      "rank": 5
     },
     "germ_pzsfl_IVa_dickermax": {
       "br": "3.7",
@@ -2977,6 +4233,11 @@
       "name": "RakJPz 2 (HOT)",
       "rank": 6
     },
+    "germ_ru251": {
+      "br": "—",
+      "name": "Ru 251",
+      "rank": 4
+    },
     "germ_schutzenpanzer_puma": {
       "br": "10.3",
       "name": "Puma",
@@ -2985,6 +4246,11 @@
     "germ_schutzenpanzer_puma_vjtf": {
       "br": "11.0",
       "name": "Puma VJTF",
+      "rank": 7
+    },
+    "germ_schutzenpanzer_puma_vjtf_mod": {
+      "br": "—",
+      "name": "Puma u14",
       "rank": 7
     },
     "germ_sdkfz_221_s_pz_b_41": {
@@ -2997,14 +4263,49 @@
       "name": "Sd.Kfz.222",
       "rank": 1
     },
+    "germ_sdkfz_234_1": {
+      "br": "—",
+      "name": "Sd.Kfz.234/1",
+      "rank": 1
+    },
     "germ_sdkfz_234_2": {
       "br": "3.7",
       "name": "Sd.Kfz.234/2",
       "rank": 2
     },
+    "germ_sdkfz_234_2_mod": {
+      "br": "—",
+      "name": "Sd.Kfz.234/2 \"Biene\"",
+      "rank": 2
+    },
+    "germ_sdkfz_234_2_td": {
+      "br": "—",
+      "name": "Sd.Kfz.234/2 TD",
+      "rank": 2
+    },
+    "germ_sdkfz_234_3": {
+      "br": "—",
+      "name": "Sd.Kfz.234/3",
+      "rank": 1
+    },
+    "germ_sdkfz_234_4": {
+      "br": "—",
+      "name": "Sd.Kfz.234/4",
+      "rank": 3
+    },
+    "germ_sdkfz_251_10": {
+      "br": "—",
+      "name": "Sd.Kfz.251/10",
+      "rank": 1
+    },
     "germ_sdkfz_251_21": {
       "br": "3.3",
       "name": "Sd.Kfz.251/21",
+      "rank": 2
+    },
+    "germ_sdkfz_251_22": {
+      "br": "—",
+      "name": "Sd.Kfz.251/22",
       "rank": 2
     },
     "germ_sdkfz_251_9": {
@@ -3032,6 +4333,11 @@
       "name": "Luchs A2",
       "rank": 5
     },
+    "germ_spz_12_3": {
+      "br": "—",
+      "name": "SPz 12-3 LGS",
+      "rank": 4
+    },
     "germ_spz_oerlikon_raketenautomat": {
       "br": "8.0",
       "name": "Raketenautomat",
@@ -3057,10 +4363,35 @@
       "name": "StuH 42 G",
       "rank": 2
     },
+    "germ_sturmmorser_sturmtiger": {
+      "br": "—",
+      "name": "38 cm Sturmmörser",
+      "rank": 4
+    },
     "germ_sturmpanzer_II": {
       "br": "1.0",
       "name": "15cm sIG 33 B Sfl",
       "rank": 1
+    },
+    "germ_sturmpanzer_IV_brummbar": {
+      "br": "—",
+      "name": "Brummbär",
+      "rank": 3
+    },
+    "germ_t_34_747": {
+      "br": "—",
+      "name": "T 34 747 (r)",
+      "rank": 3
+    },
+    "germ_th_400": {
+      "br": "—",
+      "name": "R400",
+      "rank": 6
+    },
+    "germ_th_800_bismark": {
+      "br": "—",
+      "name": "Class 3 (P)",
+      "rank": 6
     },
     "germ_thyssen_henschel_tam": {
       "br": "9.0",
@@ -3072,10 +4403,30 @@
       "name": "TAM 2C",
       "rank": 7
     },
+    "germ_thyssen_henschel_tam_2ip": {
+      "br": "—",
+      "name": "TAM 2IP",
+      "rank": 6
+    },
+    "germ_vilkas": {
+      "br": "—",
+      "name": "Vilkas",
+      "rank": 7
+    },
     "germ_vk_3002m": {
       "br": "5.0",
       "name": "VK 3002 (M)",
       "rank": 3
+    },
+    "germ_vsw_flak_41": {
+      "br": "—",
+      "name": "VFW",
+      "rank": 3
+    },
+    "germ_vt_1_2": {
+      "br": "—",
+      "name": "VT1-2",
+      "rank": 6
     },
     "germ_waffentrager_krupp_steyr": {
       "br": "5.7",
@@ -3097,9 +4448,19 @@
       "name": "Ozelot",
       "rank": 6
     },
+    "gl_832": {
+      "br": "—",
+      "name": "GL.832HY",
+      "rank": 1
+    },
     "gladiator_j8a": {
       "br": "—",
       "name": "J8A",
+      "rank": 1
+    },
+    "gladiator_j8a_iacobi": {
+      "br": "—",
+      "name": "Iacobi's J8A",
       "rank": 1
     },
     "gladiator_mk1_belgium": {
@@ -3117,9 +4478,24 @@
       "name": "Gladiator Mk II",
       "rank": 1
     },
+    "gladiator_mk2_france": {
+      "br": "—",
+      "name": "Gladiator Mk IIF",
+      "rank": 1
+    },
     "gladiator_mk2_navy": {
       "br": "—",
       "name": "Sea Gladiator Mk I",
+      "rank": 1
+    },
+    "gladiator_mk2_silver": {
+      "br": "—",
+      "name": "Gladiator Mk IIS",
+      "rank": 1
+    },
+    "gladiator_mk2_tuck": {
+      "br": "—",
+      "name": "Tuck's Gladiator Mk II",
       "rank": 1
     },
     "go229_v3": {
@@ -3132,9 +4508,19 @@
       "name": "H-75A-1",
       "rank": 1
     },
+    "h-75a-2_finland": {
+      "br": "—",
+      "name": "Hawk H-75A-2",
+      "rank": 2
+    },
     "h-75a-4_france": {
       "br": "2.3",
       "name": "H-75A-4",
+      "rank": 1
+    },
+    "h-75m_china": {
+      "br": "—",
+      "name": "H-75M",
       "rank": 1
     },
     "h6k4": {
@@ -3147,15 +4533,30 @@
       "name": "H8K2",
       "rank": 2
     },
+    "h8k3": {
+      "br": "—",
+      "name": "H8K3",
+      "rank": 2
+    },
     "halifax_mk3": {
       "br": "4.0",
       "name": "Halifax B Mk IIIa",
       "rank": 3
     },
+    "harrier_frs1": {
+      "br": "—",
+      "name": "Sea Harrier FRS.1",
+      "rank": 7
+    },
     "harrier_frs1_early": {
       "br": "10.7",
       "name": "Sea Harrier FRS.1 (e)",
       "rank": 7
+    },
+    "harrier_gr1": {
+      "br": "—",
+      "name": "Harrier GR.1",
+      "rank": 6
     },
     "harrier_gr3": {
       "br": "9.7",
@@ -3167,6 +4568,11 @@
       "name": "Harrier GR.7",
       "rank": 8
     },
+    "harrier_t10": {
+      "br": "—",
+      "name": "Harrier T.10",
+      "rank": 7
+    },
     "hawk_200": {
       "br": "10.7",
       "name": "Hawk 200",
@@ -3176,6 +4582,21 @@
       "br": "11.3",
       "name": "Hawk 200 RDA",
       "rank": 7
+    },
+    "hawk_209_indonesia": {
+      "br": "—",
+      "name": "Hawk 209",
+      "rank": 7
+    },
+    "hawk_iii": {
+      "br": "—",
+      "name": "Hawk III",
+      "rank": 1
+    },
+    "hawk_t1a": {
+      "br": "—",
+      "name": "Hawk T Mk 1A (FRP)",
+      "rank": 5
     },
     "hawk_t1a_early": {
       "br": "7.3",
@@ -3197,10 +4618,20 @@
       "name": "He 111 H-6",
       "rank": 2
     },
+    "he-162a-1": {
+      "br": "—",
+      "name": "He 162 A-1",
+      "rank": 5
+    },
     "he-162a-2": {
       "br": "6.0",
       "name": "He 162 A-2",
       "rank": 5
+    },
+    "he-177a-3": {
+      "br": "—",
+      "name": "He 177 A-3",
+      "rank": 4
     },
     "he-177a-5": {
       "br": "6.0",
@@ -3217,9 +4648,19 @@
       "name": "He 51 B-1",
       "rank": 1
     },
+    "he51b_2w": {
+      "br": "—",
+      "name": "He 51 B-2/H",
+      "rank": 1
+    },
     "he51c1": {
       "br": "—",
       "name": "He 51 C-1",
+      "rank": 1
+    },
+    "he51c1_late": {
+      "br": "—",
+      "name": "He 51 C-1/L",
       "rank": 1
     },
     "he_100d_1": {
@@ -3237,6 +4678,21 @@
       "name": "He 112 B-0",
       "rank": 2
     },
+    "he_112b_1": {
+      "br": "—",
+      "name": "He 112 B-1/U2",
+      "rank": 2
+    },
+    "he_112b_1_italy": {
+      "br": "—",
+      "name": "He 112 B-1/U2",
+      "rank": 2
+    },
+    "he_112b_2": {
+      "br": "—",
+      "name": "He 112 B-2/U2",
+      "rank": 2
+    },
     "he_112v_5": {
       "br": "1.3",
       "name": "He 112 V-5",
@@ -3252,6 +4708,21 @@
       "name": "He 115 C-1",
       "rank": 1
     },
+    "he_219a_7": {
+      "br": "—",
+      "name": "He 219 A-7",
+      "rank": 4
+    },
+    "hellcat_fmk1": {
+      "br": "—",
+      "name": "Hellcat Mk II",
+      "rank": 3
+    },
+    "hornet_mk1": {
+      "br": "—",
+      "name": "Hornet Mk.I",
+      "rank": 4
+    },
     "hornet_mk3": {
       "br": "6.0",
       "name": "Hornet Mk.III",
@@ -3265,6 +4736,16 @@
     "hp52_hampden_tbmk1": {
       "br": "1.7",
       "name": "Hampden TB Mk I",
+      "rank": 1
+    },
+    "hp52_hampden_tbmk1_ussr_utk1": {
+      "br": "—",
+      "name": "Hampden TB Mk I",
+      "rank": 1
+    },
+    "hp_12": {
+      "br": "—",
+      "name": "H.P.12",
       "rank": 1
     },
     "hs-123a-1": {
@@ -3282,9 +4763,24 @@
       "name": "Hs 129 B-2",
       "rank": 2
     },
+    "hs-129b-2_romania": {
+      "br": "—",
+      "name": "Hs 129 B-2 (Romania)",
+      "rank": 3
+    },
+    "hs-129b-2_romania_italy": {
+      "br": "—",
+      "name": "Hs 129 B-2 (Romania)",
+      "rank": 3
+    },
     "hs-129b-3": {
       "br": "2.0",
       "name": "Hs 129 B-3",
+      "rank": 2
+    },
+    "hudson_mk_v": {
+      "br": "—",
+      "name": "Hudson Mk V",
       "rank": 2
     },
     "hunter_f1": {
@@ -3295,6 +4791,11 @@
     "hunter_f50_sweden": {
       "br": "9.0",
       "name": "J34",
+      "rank": 6
+    },
+    "hunter_f58_switzerland": {
+      "br": "—",
+      "name": "Hunter F.58",
       "rank": 6
     },
     "hunter_f58a_1971_switzerland": {
@@ -3312,9 +4813,19 @@
       "name": "Hunter F.6",
       "rank": 6
     },
+    "hunter_f9_rhodesia": {
+      "br": "—",
+      "name": "Hunter FGA.9",
+      "rank": 6
+    },
     "hurricane_mk1": {
       "br": "2.3",
       "name": "Hurricane Mk I/L",
+      "rank": 2
+    },
+    "hurricane_mk1_late_ep": {
+      "br": "—",
+      "name": "Hurricane Mk.I/L FAA M",
       "rank": 2
     },
     "hurricane_mk1_late_finland": {
@@ -3342,6 +4853,11 @@
       "name": "Hurricane Mk IIB/Trop",
       "rank": 2
     },
+    "hurricanemkii_ussr": {
+      "br": "—",
+      "name": "Hurricane Mk IIB",
+      "rank": 2
+    },
     "i-153_m62": {
       "br": "2.3",
       "name": "I-153 M-62",
@@ -3351,6 +4867,16 @@
       "br": "2.3",
       "name": "I-153 M-62",
       "rank": 1
+    },
+    "i-153_m62_zhukovskiy": {
+      "br": "—",
+      "name": "Zhukovsky's I-153-M62",
+      "rank": 1
+    },
+    "i-153p": {
+      "br": "—",
+      "name": "I-153P",
+      "rank": 2
     },
     "i-15_1934": {
       "br": "—",
@@ -3375,6 +4901,11 @@
     "i-15bis_china": {
       "br": "—",
       "name": "I-15bis",
+      "rank": 1
+    },
+    "i-15bis_krasnolutsky": {
+      "br": "—",
+      "name": "Krasnolutsky's I-15bis",
       "rank": 1
     },
     "i-16_chung_28": {
@@ -3412,6 +4943,11 @@
       "name": "I-16 type 27",
       "rank": 2
     },
+    "i-16_type28": {
+      "br": "—",
+      "name": "I-16 type 28",
+      "rank": 2
+    },
     "i-16_type5": {
       "br": "1.3",
       "name": "I-16 type 5",
@@ -3421,6 +4957,11 @@
       "br": "1.3",
       "name": "I-16 type 5",
       "rank": 1
+    },
+    "i_180": {
+      "br": "—",
+      "name": "I-180S",
+      "rank": 2
     },
     "i_185_m71_standard": {
       "br": "4.3",
@@ -3436,6 +4977,31 @@
       "br": "5.0",
       "name": "I-225",
       "rank": 4
+    },
+    "i_29": {
+      "br": "—",
+      "name": "I-29",
+      "rank": 2
+    },
+    "ia_58a_pucara": {
+      "br": "—",
+      "name": "IA.58A Pucara",
+      "rank": 4
+    },
+    "iar_81c": {
+      "br": "—",
+      "name": "IAR-81C",
+      "rank": 2
+    },
+    "iar_81c_db_605": {
+      "br": "—",
+      "name": "IAR-81C (DB 605)",
+      "rank": 3
+    },
+    "iar_93b": {
+      "br": "—",
+      "name": "IAR-93B",
+      "rank": 6
     },
     "il-10": {
       "br": "5.0",
@@ -3465,6 +5031,11 @@
     "il-2m": {
       "br": "3.3",
       "name": "IL-2M type 3",
+      "rank": 3
+    },
+    "il-2m_mstitel": {
+      "br": "—",
+      "name": "IL-2M \"Avenger\"",
       "rank": 3
     },
     "il-4": {
@@ -3502,14 +5073,29 @@
       "name": "IL-2 (1941)",
       "rank": 2
     },
+    "il_2_1942_luftwaffe": {
+      "br": "—",
+      "name": "IL-2 (1942)",
+      "rank": 2
+    },
     "il_2_37_1943": {
       "br": "2.3",
       "name": "IL-2-37",
       "rank": 2
     },
+    "il_2_m82": {
+      "br": "—",
+      "name": "IL-2 M-82",
+      "rank": 2
+    },
     "il_2m_1943": {
       "br": "3.3",
       "name": "IL-2M (1943)",
+      "rank": 3
+    },
+    "il_8_1944": {
+      "br": "—",
+      "name": "IL-8 (1944)",
       "rank": 3
     },
     "il_9a33bm3": {
@@ -3536,6 +5122,11 @@
       "br": "8.0",
       "name": "Sho't Kal Alef",
       "rank": 5
+    },
+    "il_centurion_shot_kal_d": {
+      "br": "—",
+      "name": "Sho't Kal Dalet",
+      "rank": 6
     },
     "il_centurion_shot_kal_gimel": {
       "br": "8.7",
@@ -3592,6 +5183,11 @@
       "name": "M-51",
       "rank": 4
     },
+    "il_m_51_w": {
+      "br": "—",
+      "name": "M-51 (W)",
+      "rank": 4
+    },
     "il_machbet": {
       "br": "9.3",
       "name": "Machbet",
@@ -3601,6 +5197,11 @@
       "br": "7.7",
       "name": "Magach 2",
       "rank": 4
+    },
+    "il_magach_3": {
+      "br": "—",
+      "name": "Magach 3 (ERA)",
+      "rank": 5
     },
     "il_magach_3_idf": {
       "br": "8.0",
@@ -3630,6 +5231,11 @@
     "il_magach_6b": {
       "br": "9.0",
       "name": "Magach 6B",
+      "rank": 6
+    },
+    "il_magach_6b_gal": {
+      "br": "—",
+      "name": "Magach 6B Gal",
       "rank": 6
     },
     "il_magach_6b_gal_batash": {
@@ -3671,6 +5277,16 @@
       "br": "10.0",
       "name": "Merkava Mk.2B",
       "rank": 6
+    },
+    "il_merkava_mk_2d": {
+      "br": "—",
+      "name": "Merkava Mk.2D",
+      "rank": 6
+    },
+    "il_merkava_mk_3_raam_segol": {
+      "br": "—",
+      "name": "Ra'am Sagol",
+      "rank": 7
     },
     "il_merkava_mk_3b": {
       "br": "11.7",
@@ -3717,6 +5333,11 @@
       "name": "Sabra Mk.I",
       "rank": 7
     },
+    "il_sholef": {
+      "br": "—",
+      "name": "Sholef",
+      "rank": 4
+    },
     "il_spyder_aio": {
       "br": "13.0",
       "name": "SPYDER",
@@ -3762,6 +5383,11 @@
       "name": "ZSU-57-2",
       "rank": 4
     },
+    "intruder_mk_1": {
+      "br": "—",
+      "name": "Havoc Mk I",
+      "rank": 2
+    },
     "it_2s1": {
       "br": "5.7",
       "name": "2S1",
@@ -3782,9 +5408,19 @@
       "name": "Turan I",
       "rank": 2
     },
+    "it_41m_turan_2": {
+      "br": "—",
+      "name": "Turan II",
+      "rank": 2
+    },
     "it_43m_turan_3": {
       "br": "4.0",
       "name": "Turan III",
+      "rank": 3
+    },
+    "it_44m_zrinyi_1": {
+      "br": "—",
+      "name": "Zrinyi I",
       "rank": 3
     },
     "it_9a33bm3": {
@@ -3822,6 +5458,11 @@
       "name": "AS 42",
       "rank": 1
     },
+    "it_aubl_74_60_70m": {
+      "br": "—",
+      "name": "AUBL/74 HVG",
+      "rank": 5
+    },
     "it_b1_centauro": {
       "br": "9.7",
       "name": "Centauro I 105",
@@ -3831,6 +5472,11 @@
       "br": "10.0",
       "name": "Centauro I 105 R",
       "rank": 6
+    },
+    "it_breda_52_autocannone": {
+      "br": "—",
+      "name": "Breda 90/53",
+      "rank": 3
     },
     "it_btr_80a_hungary": {
       "br": "7.3",
@@ -3842,9 +5488,19 @@
       "name": "C13 T90",
       "rank": 5
     },
+    "it_c13_tua": {
+      "br": "—",
+      "name": "C13/TUA",
+      "rank": 6
+    },
     "it_c1_ariete": {
       "br": "12.0",
       "name": "Ariete",
+      "rank": 7
+    },
+    "it_c1_ariete_certezza": {
+      "br": "—",
+      "name": "Ariete Certezza",
       "rank": 7
     },
     "it_c1_ariete_hitfact_mk2": {
@@ -3872,6 +5528,11 @@
       "name": "Centauro I 120",
       "rank": 7
     },
+    "it_centauro_rgo_120": {
+      "br": "—",
+      "name": "Centauro RGO",
+      "rank": 7
+    },
     "it_dardo_vcc": {
       "br": "10.0",
       "name": "Dardo",
@@ -3882,9 +5543,19 @@
       "name": "FIAT 6614",
       "rank": 4
     },
+    "it_fiat_6614_firos": {
+      "br": "—",
+      "name": "FIROS 6",
+      "rank": 5
+    },
     "it_fiat_6616_cockerill": {
       "br": "6.7",
       "name": "AUBL/74",
+      "rank": 4
+    },
+    "it_fiat_6616_ub": {
+      "br": "—",
+      "name": "FIAT 6616UB",
       "rank": 4
     },
     "it_fiat_cm52": {
@@ -3895,6 +5566,11 @@
     "it_freccia": {
       "br": "11.3",
       "name": "Freccia",
+      "rank": 7
+    },
+    "it_freccia_hitfist_ows": {
+      "br": "—",
+      "name": "Freccia OWS 30",
       "rank": 7
     },
     "it_kf_41": {
@@ -3910,6 +5586,11 @@
     "it_l6": {
       "br": "1.0",
       "name": "L6/40",
+      "rank": 1
+    },
+    "it_l6_leone": {
+      "br": "—",
+      "name": "L6/40 (31 Rgt.)",
       "rank": 1
     },
     "it_lancia3ro_100": {
@@ -3967,6 +5648,11 @@
       "name": "M13/40 (I)",
       "rank": 1
     },
+    "it_m13_40_serie_2": {
+      "br": "—",
+      "name": "M13/40 (II)",
+      "rank": 1
+    },
     "it_m13_40_serie_3": {
       "br": "2.0",
       "name": "M13/40 (III)",
@@ -3976,6 +5662,11 @@
       "br": "2.0",
       "name": "M14/41",
       "rank": 1
+    },
+    "it_m14_41_47_40": {
+      "br": "—",
+      "name": "M14/41 (47/40)",
+      "rank": 2
     },
     "it_m15_42": {
       "br": "2.7",
@@ -3996,6 +5687,11 @@
       "br": "4.0",
       "name": "M24",
       "rank": 3
+    },
+    "it_m26_ariete": {
+      "br": "—",
+      "name": "M26 \"D.C.Ariete\"",
+      "rank": 4
     },
     "it_m26a1_pershing": {
       "br": "6.7",
@@ -4032,6 +5728,11 @@
       "name": "M55",
       "rank": 3
     },
+    "it_m60a1_ariete": {
+      "br": "—",
+      "name": "M60A1 \"D.C.Ariete\"",
+      "rank": 5
+    },
     "it_of_40_mk_1": {
       "br": "8.0",
       "name": "OF-40",
@@ -4040,6 +5741,11 @@
     "it_of_40_mk_2a": {
       "br": "9.0",
       "name": "OF-40 Mk.2A",
+      "rank": 6
+    },
+    "it_of_40_mtca": {
+      "br": "—",
+      "name": "OF-40 (MTCA)",
       "rank": 6
     },
     "it_oto_r3_106sr": {
@@ -4067,6 +5773,11 @@
       "name": "OTOMATIC",
       "rank": 7
     },
+    "it_p_26_40": {
+      "br": "—",
+      "name": "P40 \"G.C. Leoncello\"",
+      "rank": 2
+    },
     "it_p_40": {
       "br": "3.3",
       "name": "P40",
@@ -4082,9 +5793,29 @@
       "name": "PzH 2000",
       "rank": 5
     },
+    "it_pzh_2000_hu": {
+      "br": "—",
+      "name": "PzH 2000HU",
+      "rank": 5
+    },
     "it_pzkpfw_III_ausf_N": {
       "br": "3.3",
       "name": "Pz.III N",
+      "rank": 2
+    },
+    "it_pzkpfw_IV_ausf_G": {
+      "br": "—",
+      "name": "Pz.IV G",
+      "rank": 3
+    },
+    "it_pzkpfw_VI_ausf_e_tiger": {
+      "br": "—",
+      "name": "Tigris",
+      "rank": 4
+    },
+    "it_sahariano": {
+      "br": "—",
+      "name": "Celere Sahariano",
       "rank": 2
     },
     "it_samp_t_fcs": {
@@ -4132,6 +5863,11 @@
       "name": "105/25 M43",
       "rank": 2
     },
+    "it_semovente_m43_105_leoncello": {
+      "br": "—",
+      "name": "M43 \"G.C.Leoncello\"",
+      "rank": 3
+    },
     "it_semovente_m43_75_34": {
       "br": "3.3",
       "name": "75/34 M43",
@@ -4140,6 +5876,11 @@
     "it_semovente_m43_75_46": {
       "br": "4.7",
       "name": "75/46 M43",
+      "rank": 3
+    },
+    "it_sherman_75_37": {
+      "br": "—",
+      "name": "Sherman I Composito",
       "rank": 3
     },
     "it_sherman_VII": {
@@ -4162,6 +5903,11 @@
       "name": "T-72M1",
       "rank": 6
     },
+    "it_toldi_II_a": {
+      "br": "—",
+      "name": "Toldi IIA",
+      "rank": 1
+    },
     "it_v_4_straussler": {
       "br": "1.3",
       "name": "V-4/40",
@@ -4182,6 +5928,11 @@
       "name": "VCC-80/60",
       "rank": 6
     },
+    "it_vrcc_centauro": {
+      "br": "—",
+      "name": "VRCC",
+      "rank": 6
+    },
     "it_zsu_23_4": {
       "br": "8.0",
       "name": "ZSU-23-4V",
@@ -4191,6 +5942,11 @@
       "br": "7.0",
       "name": "ZSU-57-2",
       "rank": 5
+    },
+    "itp_m1": {
+      "br": "—",
+      "name": "ITP (M-1)",
+      "rank": 3
     },
     "j1n1_mod11_early": {
       "br": "2.0",
@@ -4207,9 +5963,19 @@
       "name": "J2M3",
       "rank": 4
     },
+    "j2m4_kai": {
+      "br": "—",
+      "name": "J2M4 Kai",
+      "rank": 4
+    },
     "j2m5": {
       "br": "5.7",
       "name": "J2M5",
+      "rank": 4
+    },
+    "j2m5_30mm": {
+      "br": "—",
+      "name": "J2M5 (Type 5)",
       "rank": 4
     },
     "j5n1": {
@@ -4222,6 +5988,11 @@
       "name": "J6B",
       "rank": 1
     },
+    "j6k1": {
+      "br": "—",
+      "name": "J6K1",
+      "rank": 4
+    },
     "j7w1": {
       "br": "6.0",
       "name": "J7W1",
@@ -4231,6 +6002,11 @@
       "br": "8.3",
       "name": "Ki-200",
       "rank": 5
+    },
+    "j9_early": {
+      "br": "—",
+      "name": "J9 Early",
+      "rank": 2
     },
     "j_10a": {
       "br": "14.0",
@@ -4257,6 +6033,11 @@
       "name": "J-11B",
       "rank": 8
     },
+    "j_15": {
+      "br": "—",
+      "name": "J-15",
+      "rank": 8
+    },
     "j_15t": {
       "br": "15.0",
       "name": "J-15T",
@@ -4267,6 +6048,11 @@
       "name": "J-16",
       "rank": 9
     },
+    "j_22m1a": {
+      "br": "—",
+      "name": "J-22M1A",
+      "rank": 6
+    },
     "j_35": {
       "br": "—",
       "name": "J-35",
@@ -4276,6 +6062,11 @@
       "br": "9.3",
       "name": "J-7II",
       "rank": 6
+    },
+    "j_7d": {
+      "br": "—",
+      "name": "J-7D",
+      "rank": 7
     },
     "j_7e": {
       "br": "11.3",
@@ -4297,6 +6088,11 @@
       "name": "Jaguar A",
       "rank": 7
     },
+    "jaguar_e": {
+      "br": "—",
+      "name": "Jaguar E",
+      "rank": 7
+    },
     "jaguar_gr1": {
       "br": "9.7",
       "name": "Jaguar GR.1",
@@ -4307,10 +6103,20 @@
       "name": "Jaguar GR.1A",
       "rank": 7
     },
+    "jaguar_is": {
+      "br": "—",
+      "name": "Jaguar IS",
+      "rank": 7
+    },
     "javelin_fmk9": {
       "br": "8.3",
       "name": "Javelin F.(A.W.) Mk.9",
       "rank": 6
+    },
+    "jf_17": {
+      "br": "—",
+      "name": "JF-17",
+      "rank": 8
     },
     "jh_7": {
       "br": "11.7",
@@ -4325,6 +6131,11 @@
     "jh_7a2": {
       "br": "13.0",
       "name": "JH-7A2",
+      "rank": 8
+    },
+    "jh_7a_prototype": {
+      "br": "—",
+      "name": "JH-7A Prototype",
       "rank": 8
     },
     "jp_bmp_3f": {
@@ -4355,6 +6166,11 @@
     "jp_icv_ifv_prototype": {
       "br": "9.7",
       "name": "Type 24 ICV (P)",
+      "rank": 7
+    },
+    "jp_icv_prototype": {
+      "br": "—",
+      "name": "Type 25 RCV (P)",
       "rank": 7
     },
     "jp_leopard_2ri": {
@@ -4427,6 +6243,11 @@
       "name": "BM Oplot-T",
       "rank": 8
     },
+    "jp_pzkpfw_VI_ausf_e_tiger": {
+      "br": "—",
+      "name": "Heavy Tank No.6",
+      "rank": 4
+    },
     "jp_st_a1": {
       "br": "6.3",
       "name": "ST-A1",
@@ -4492,9 +6313,19 @@
       "name": "Type 16 (P)",
       "rank": 6
     },
+    "jp_type_16_mod": {
+      "br": "—",
+      "name": "Type 16 (FPS)",
+      "rank": 6
+    },
     "jp_type_1_chi_he": {
       "br": "2.7",
       "name": "Chi-He",
+      "rank": 2
+    },
+    "jp_type_1_chi_he_5th_regiment": {
+      "br": "—",
+      "name": "Chi-He (5th Regiment)",
       "rank": 2
     },
     "jp_type_2_ho_i": {
@@ -4517,6 +6348,11 @@
       "name": "Chi-Nu",
       "rank": 3
     },
+    "jp_type_3_chi_nu_75cm_type_5": {
+      "br": "—",
+      "name": "Chi-Nu II",
+      "rank": 3
+    },
     "jp_type_3_ho_ni_I": {
       "br": "2.0",
       "name": "Ho-Ni I",
@@ -4526,6 +6362,11 @@
       "br": "2.3",
       "name": "Ho-Ni III",
       "rank": 2
+    },
+    "jp_type_3_ka_chi": {
+      "br": "—",
+      "name": "Ka-Chi",
+      "rank": 1
     },
     "jp_type_4_chi_to": {
       "br": "4.7",
@@ -4552,6 +6393,11 @@
       "name": "Ho-Ri Production",
       "rank": 5
     },
+    "jp_type_5_ho_ri_prototype": {
+      "br": "—",
+      "name": "Ho-Ri Prototype",
+      "rank": 4
+    },
     "jp_type_5_na_to": {
       "br": "3.3",
       "name": "Na-To",
@@ -4572,6 +6418,11 @@
       "name": "Type 61",
       "rank": 4
     },
+    "jp_type_61_mod": {
+      "br": "—",
+      "name": "Type 61 (B)",
+      "rank": 4
+    },
     "jp_type_74": {
       "br": "9.0",
       "name": "Type 74 (E)",
@@ -4587,10 +6438,25 @@
       "name": "Type 74 (F)",
       "rank": 6
     },
+    "jp_type_74_mod_g_kai": {
+      "br": "—",
+      "name": "Type 74 (G)",
+      "rank": 6
+    },
+    "jp_type_74_red_star": {
+      "br": "—",
+      "name": "Type 74 Red Star",
+      "rank": 5
+    },
     "jp_type_75": {
       "br": "6.3",
       "name": "Type 75 SPH",
       "rank": 4
+    },
+    "jp_type_75_mlrs": {
+      "br": "—",
+      "name": "Type 75 MLRS",
+      "rank": 5
     },
     "jp_type_81_tansam": {
       "br": "11.7",
@@ -4642,6 +6508,16 @@
       "name": "Type 90 (B)",
       "rank": 7
     },
+    "jp_type_90b_camo": {
+      "br": "—",
+      "name": "Type 90 (B) \"Fuji\"",
+      "rank": 7
+    },
+    "jp_type_90b_sm": {
+      "br": "—",
+      "name": "Type 90 (B)",
+      "rank": 7
+    },
     "jp_type_93": {
       "br": "9.7",
       "name": "Type 93",
@@ -4657,6 +6533,16 @@
       "name": "Ha-Go",
       "rank": 1
     },
+    "jp_type_95_ha_go_commander": {
+      "br": "—",
+      "name": "Ha-Go Commander",
+      "rank": 1
+    },
+    "jp_type_95_heavy": {
+      "br": "—",
+      "name": "Ro-Go",
+      "rank": 1
+    },
     "jp_type_95_so_ki": {
       "br": "3.0",
       "name": "So-Ki",
@@ -4667,9 +6553,19 @@
       "name": "Chi-Ha",
       "rank": 1
     },
+    "jp_type_97_chi_ha_12cm": {
+      "br": "—",
+      "name": "Chi-Ha Short Gun",
+      "rank": 2
+    },
     "jp_type_97_kai": {
       "br": "2.3",
       "name": "Chi-Ha Kai",
+      "rank": 2
+    },
+    "jp_type_97_kai_td": {
+      "br": "—",
+      "name": "Chi-Ha Kai TD",
       "rank": 2
     },
     "jp_type_98_ke_ni": {
@@ -4690,6 +6586,16 @@
     "ju-188a-2": {
       "br": "5.3",
       "name": "Ju 188 A-2",
+      "rank": 4
+    },
+    "ju-288c": {
+      "br": "—",
+      "name": "Ju 288 C",
+      "rank": 4
+    },
+    "ju-388j": {
+      "br": "—",
+      "name": "Ju 388 J",
       "rank": 4
     },
     "ju-87b-2": {
@@ -4732,6 +6638,11 @@
       "name": "Ju 87 R-2",
       "rank": 1
     },
+    "ju-87r-2_snake": {
+      "br": "—",
+      "name": "Ju 87 R-2 Libya",
+      "rank": 1
+    },
     "ju-88a-1": {
       "br": "2.0",
       "name": "Ju 88 A-1",
@@ -4752,9 +6663,29 @@
       "name": "Ju 88 C-6",
       "rank": 2
     },
+    "ju_88g_1_mistel": {
+      "br": "—",
+      "name": "Mistel 2",
+      "rank": 3
+    },
+    "kfir_c10_colombia": {
+      "br": "—",
+      "name": "Kfir C.10",
+      "rank": 8
+    },
+    "kfir_c2": {
+      "br": "—",
+      "name": "Kfir C.2",
+      "rank": 7
+    },
     "kfir_c7": {
       "br": "12.0",
       "name": "Kfir C.7",
+      "rank": 7
+    },
+    "kfir_canard": {
+      "br": "—",
+      "name": "Kfir Canard",
       "rank": 7
     },
     "ki-27_otsu": {
@@ -4767,10 +6698,20 @@
       "name": "Ki-27 Otsu",
       "rank": 1
     },
+    "ki-27_otsu_ep": {
+      "br": "—",
+      "name": "Ki-27 Otsu Tachiarai",
+      "rank": 1
+    },
     "ki-45_hei": {
       "br": "2.3",
       "name": "Ki-45 Hei",
       "rank": 1
+    },
+    "ki-45_hei_tei_china": {
+      "br": "—",
+      "name": "Ki-45 Hei/Tei",
+      "rank": 2
     },
     "ki-45_ko": {
       "br": "2.7",
@@ -4812,6 +6753,16 @@
       "name": "Ki-83",
       "rank": 4
     },
+    "ki-96": {
+      "br": "—",
+      "name": "Ki-96",
+      "rank": 3
+    },
+    "ki_100_2": {
+      "br": "—",
+      "name": "Ki-100-II",
+      "rank": 3
+    },
     "ki_100_early": {
       "br": "4.3",
       "name": "Ki-100",
@@ -4847,6 +6798,16 @@
       "name": "Ki-10-II",
       "rank": 1
     },
+    "ki_10_2_commander": {
+      "br": "—",
+      "name": "Ki-10-II C",
+      "rank": 1
+    },
+    "ki_21_1hei": {
+      "br": "—",
+      "name": "Ki-21-I Hei",
+      "rank": 2
+    },
     "ki_21_1ko": {
       "br": "1.7",
       "name": "Ki-21-Ia",
@@ -4867,6 +6828,11 @@
       "name": "Ki-43-II",
       "rank": 1
     },
+    "ki_43_2_late": {
+      "br": "—",
+      "name": "Ki-43-II",
+      "rank": 2
+    },
     "ki_43_3_ko": {
       "br": "3.0",
       "name": "Ki-43-III Ko",
@@ -4882,6 +6848,11 @@
       "name": "Ki-44-I",
       "rank": 2
     },
+    "ki_44_1_ep": {
+      "br": "—",
+      "name": "Ki-44-I 34",
+      "rank": 2
+    },
     "ki_44_2_hei": {
       "br": "3.7",
       "name": "Ki-44-II Hei",
@@ -4892,9 +6863,24 @@
       "name": "Ki-44-II Hei",
       "rank": 3
     },
+    "ki_44_2_otsu": {
+      "br": "—",
+      "name": "Ki-44-II Otsu",
+      "rank": 2
+    },
+    "ki_48_2_otsu": {
+      "br": "—",
+      "name": "Ki-48-II Otsu",
+      "rank": 2
+    },
     "ki_61_1a_hei": {
       "br": "4.7",
       "name": "Ki-61-I Hei",
+      "rank": 4
+    },
+    "ki_61_1a_hei_ep": {
+      "br": "—",
+      "name": "Tada's Ki-61-I Hei",
       "rank": 4
     },
     "ki_61_1a_ko": {
@@ -4911,6 +6897,11 @@
       "br": "3.7",
       "name": "Ki-61-I Otsu",
       "rank": 3
+    },
+    "ki_61_1a_otsu_usa": {
+      "br": "—",
+      "name": "Ki-61-Ib",
+      "rank": 2
     },
     "ki_61_1a_tei": {
       "br": "4.3",
@@ -4942,9 +6933,19 @@
       "name": "Ki-84 Ko",
       "rank": 4
     },
+    "ki_84_ko_china": {
+      "br": "—",
+      "name": "Ki-84 Ko",
+      "rank": 4
+    },
     "ki_84_otsu": {
       "br": "5.7",
       "name": "Ki-84 Otsu",
+      "rank": 4
+    },
+    "ki_87": {
+      "br": "—",
+      "name": "Ki-87",
       "rank": 4
     },
     "ki_93_1_ko": {
@@ -4952,15 +6953,40 @@
       "name": "Ki-93-I Ko",
       "rank": 3
     },
+    "ki_94_2": {
+      "br": "—",
+      "name": "Ki-94-II",
+      "rank": 4
+    },
     "kitsuka": {
       "br": "7.0",
       "name": "Kikka",
+      "rank": 5
+    },
+    "kor_1": {
+      "br": "—",
+      "name": "KOR-1",
+      "rank": 1
+    },
+    "kor_2": {
+      "br": "—",
+      "name": "KOR-2",
+      "rank": 1
+    },
+    "l_39za": {
+      "br": "—",
+      "name": "L-39ZA Albatros",
       "rank": 5
     },
     "l_39za_art_thailand": {
       "br": "6.7",
       "name": "L-39ZA/ART Albatros",
       "rank": 5
+    },
+    "la-11": {
+      "br": "—",
+      "name": "La-11",
+      "rank": 4
     },
     "la-11_china": {
       "br": "5.0",
@@ -4987,10 +7013,20 @@
       "name": "La-5FN",
       "rank": 3
     },
+    "la-5fn_luftwaffe": {
+      "br": "—",
+      "name": "La-5FN",
+      "rank": 3
+    },
     "la-7": {
       "br": "4.7",
       "name": "La-7",
       "rank": 3
+    },
+    "la-7_dolgushin": {
+      "br": "—",
+      "name": "Dolgushin's La-7",
+      "rank": 4
     },
     "la-7b-20": {
       "br": "5.0",
@@ -5007,6 +7043,11 @@
       "name": "La-9",
       "rank": 4
     },
+    "la_174": {
+      "br": "—",
+      "name": "La-174",
+      "rank": 5
+    },
     "la_200_toriy": {
       "br": "7.7",
       "name": "La-200",
@@ -5017,9 +7058,24 @@
       "name": "LaGG-3-11",
       "rank": 2
     },
+    "lagg-3-23": {
+      "br": "—",
+      "name": "LaGG-3-23",
+      "rank": 2
+    },
+    "lagg-3-34": {
+      "br": "—",
+      "name": "LaGG-3-34",
+      "rank": 2
+    },
     "lagg-3-35": {
       "br": "2.3",
       "name": "LaGG-3-35",
+      "rank": 2
+    },
+    "lagg-3-4": {
+      "br": "—",
+      "name": "LaGG-3-4",
       "rank": 2
     },
     "lagg-3-66": {
@@ -5030,6 +7086,11 @@
     "lagg-3-8": {
       "br": "2.0",
       "name": "LaGG-3-8",
+      "rank": 2
+    },
+    "lagg-i-301": {
+      "br": "—",
+      "name": "I-301",
       "rank": 2
     },
     "lancaster_mk1": {
@@ -5047,6 +7108,11 @@
       "name": "Lancaster MR.7",
       "rank": 4
     },
+    "late_298d": {
+      "br": "—",
+      "name": "Late 298D",
+      "rank": 1
+    },
     "leo_451_early": {
       "br": "3.0",
       "name": "LeO 451 early",
@@ -5056,6 +7122,11 @@
       "br": "3.0",
       "name": "LeO 451 Late",
       "rank": 2
+    },
+    "lightning_f53": {
+      "br": "—",
+      "name": "Lightning F.53",
+      "rank": 6
     },
     "lightning_f6": {
       "br": "9.3",
@@ -5067,6 +7138,11 @@
       "name": "Lincoln B Mk II",
       "rank": 4
     },
+    "loire_130": {
+      "br": "—",
+      "name": "Loire 130C",
+      "rank": 1
+    },
     "m_346fa": {
       "br": "13.0",
       "name": "M-346FA",
@@ -5077,10 +7153,25 @@
       "name": "Martin 139WC",
       "rank": 1
     },
+    "marut_mk1": {
+      "br": "—",
+      "name": "HF-24",
+      "rank": 5
+    },
     "maryland_mk1_france": {
       "br": "2.0",
       "name": "Martin 167-A3",
       "rank": 1
+    },
+    "mb_151c1": {
+      "br": "—",
+      "name": "M.B.151C.1",
+      "rank": 1
+    },
+    "mb_152c1": {
+      "br": "—",
+      "name": "M.B.152C1",
+      "rank": 2
     },
     "mb_157": {
       "br": "3.7",
@@ -5102,15 +7193,35 @@
       "name": "M.B.175T",
       "rank": 2
     },
+    "mb_326b": {
+      "br": "—",
+      "name": "MB-326B",
+      "rank": 5
+    },
     "mb_326k": {
       "br": "8.0",
       "name": "MB-326K",
       "rank": 5
     },
+    "mb_5": {
+      "br": "—",
+      "name": "MB.5",
+      "rank": 4
+    },
+    "mbr-2": {
+      "br": "—",
+      "name": "MBR-2-M-34",
+      "rank": 1
+    },
     "mc-202": {
       "br": "3.0",
       "name": "C. 202",
       "rank": 1
+    },
+    "mc-202_d": {
+      "br": "—",
+      "name": "C. 202D",
+      "rank": 2
     },
     "mc-202_ec": {
       "br": "4.0",
@@ -5172,6 +7283,11 @@
       "name": "M.D.450B Ouragan",
       "rank": 5
     },
+    "md_450b_ouragan_iaf_29": {
+      "br": "—",
+      "name": "M.D.450B (29)",
+      "rank": 5
+    },
     "md_452_mystere_2a": {
       "br": "8.0",
       "name": "M.D.452 IIA",
@@ -5207,6 +7323,11 @@
       "name": "Sambad",
       "rank": 6
     },
+    "md_460_yt_cup_2019": {
+      "br": "—",
+      "name": "Super Mystere B2",
+      "rank": 6
+    },
     "me-163b": {
       "br": "8.0",
       "name": "Me 163 B",
@@ -5231,6 +7352,16 @@
       "br": "6.0",
       "name": "Me 262 A-1/U4",
       "rank": 4
+    },
+    "me-262a-2a": {
+      "br": "—",
+      "name": "Me 262 A-2a",
+      "rank": 5
+    },
+    "me-262a1_u1": {
+      "br": "—",
+      "name": "Me 262 A-1a/U1",
+      "rank": 5
     },
     "me-262c-1a": {
       "br": "7.3",
@@ -5276,6 +7407,11 @@
       "br": "5.0",
       "name": "Me 410 B-6/R3",
       "rank": 4
+    },
+    "me_210_v22_japan": {
+      "br": "—",
+      "name": "Me 210 V22",
+      "rank": 2
     },
     "me_210a_1": {
       "br": "2.7",
@@ -5332,6 +7468,16 @@
       "name": "Meteor F.8",
       "rank": 5
     },
+    "meteor_fmk8_reaper": {
+      "br": "—",
+      "name": "Meteor F Mk.8 Reaper",
+      "rank": 5
+    },
+    "meteor_frmk9_iaf": {
+      "br": "—",
+      "name": "Meteor FR.9",
+      "rank": 5
+    },
     "meteor_nfmk13": {
       "br": "7.7",
       "name": "Meteor NF.13",
@@ -5345,6 +7491,11 @@
     "mig-15_ns23": {
       "br": "8.0",
       "name": "MiG-15",
+      "rank": 5
+    },
+    "mig-15bis_ish": {
+      "br": "—",
+      "name": "MiG-15bis ISh",
       "rank": 5
     },
     "mig-15bis_nr23_china": {
@@ -5371,6 +7522,16 @@
       "br": "8.7",
       "name": "J-4",
       "rank": 5
+    },
+    "mig-17_cuba": {
+      "br": "—",
+      "name": "MiG-17AS",
+      "rank": 6
+    },
+    "mig-17_f5": {
+      "br": "—",
+      "name": "Shenyang F-5",
+      "rank": 6
     },
     "mig-17p_lim_5p": {
       "br": "8.7",
@@ -5402,6 +7563,16 @@
       "name": "MiG-21bis",
       "rank": 7
     },
+    "mig-21_bis_event": {
+      "br": "—",
+      "name": "MiG-21bis",
+      "rank": 7
+    },
+    "mig-21_bis_lazur": {
+      "br": "—",
+      "name": "MiG-21 \"Lazur-M\"",
+      "rank": 7
+    },
     "mig-21_bis_sau": {
       "br": "11.0",
       "name": "MiG-21bis-SAU",
@@ -5411,6 +7582,11 @@
       "br": "11.0",
       "name": "MiG-21bis-SAU",
       "rank": 7
+    },
+    "mig-21_bison": {
+      "br": "—",
+      "name": "MiG-21 Bison",
+      "rank": 8
     },
     "mig-21_f13": {
       "br": "9.3",
@@ -5427,10 +7603,25 @@
       "name": "MiG-21MF",
       "rank": 7
     },
+    "mig-21_pfm": {
+      "br": "—",
+      "name": "MiG-21PFM",
+      "rank": 6
+    },
+    "mig-21_s": {
+      "br": "—",
+      "name": "MiG-21S (R-13-300)",
+      "rank": 6
+    },
     "mig-21_smt": {
       "br": "10.3",
       "name": "MiG-21SMT",
       "rank": 7
+    },
+    "mig-21_sps_k": {
+      "br": "—",
+      "name": "MiG-21 SPS-K",
+      "rank": 6
     },
     "mig-9": {
       "br": "7.3",
@@ -5452,6 +7643,11 @@
       "name": "MiG-9 (l)",
       "rank": 5
     },
+    "mig_21_2000_iaf": {
+      "br": "—",
+      "name": "MiG-21 2000",
+      "rank": 7
+    },
     "mig_21_bis_finland": {
       "br": "11.0",
       "name": "MiG-21bis",
@@ -5467,9 +7663,19 @@
       "name": "MiG-23M",
       "rank": 7
     },
+    "mig_23mf_germany": {
+      "br": "—",
+      "name": "MiG-23MF",
+      "rank": 7
+    },
     "mig_23mf_hungary": {
       "br": "10.7",
       "name": "MiG-23MF",
+      "rank": 7
+    },
+    "mig_23ml": {
+      "br": "—",
+      "name": "MiG-23ML",
       "rank": 7
     },
     "mig_23mla": {
@@ -5480,6 +7686,11 @@
     "mig_23mld": {
       "br": "11.7",
       "name": "MiG-23MLD",
+      "rank": 7
+    },
+    "mig_25pd": {
+      "br": "—",
+      "name": "MiG-25PD",
       "rank": 7
     },
     "mig_27k": {
@@ -5502,6 +7713,11 @@
       "name": "MiG-29 (9-12A)",
       "rank": 8
     },
+    "mig_29_9_12_sniper": {
+      "br": "—",
+      "name": "MiG-29 Sniper",
+      "rank": 8
+    },
     "mig_29_9_12b_hungary": {
       "br": "12.7",
       "name": "MiG-29 (9-12B)",
@@ -5517,9 +7733,24 @@
       "name": "MiG-29 (9-13)",
       "rank": 8
     },
+    "mig_29k_india": {
+      "br": "—",
+      "name": "MiG-29K",
+      "rank": 8
+    },
     "mig_29kr_9_41r": {
       "br": "14.0",
       "name": "MiG-29KR (9-41R)",
+      "rank": 8
+    },
+    "mig_29m2_egypt": {
+      "br": "—",
+      "name": "MiG-29M2",
+      "rank": 8
+    },
+    "mig_29m_9_15": {
+      "br": "—",
+      "name": "MiG-29M (9-15)",
       "rank": 8
     },
     "mig_29n": {
@@ -5565,6 +7796,16 @@
     "mirage_2000_5f": {
       "br": "14.3",
       "name": "Mirage 2000-5F",
+      "rank": 8
+    },
+    "mirage_2000_9ead_uae": {
+      "br": "—",
+      "name": "Mirage 2000-9EAD",
+      "rank": 8
+    },
+    "mirage_2000c_s4": {
+      "br": "—",
+      "name": "Mirage 2000C-S4",
       "rank": 8
     },
     "mirage_2000c_s5": {
@@ -5622,6 +7863,11 @@
       "name": "Mirage F1C",
       "rank": 7
     },
+    "mirage_f1c_200": {
+      "br": "—",
+      "name": "Mirage F1C-200",
+      "rank": 7
+    },
     "mirage_f1cg_greece": {
       "br": "11.3",
       "name": "Mirage F1CG",
@@ -5631,6 +7877,21 @@
       "br": "12.0",
       "name": "Mirage F1CT",
       "rank": 7
+    },
+    "mirage_milan": {
+      "br": "—",
+      "name": "Milan",
+      "rank": 6
+    },
+    "morko_morane": {
+      "br": "—",
+      "name": "Mörkö-Morane",
+      "rank": 2
+    },
+    "mosquito_b_mk16": {
+      "br": "—",
+      "name": "Mosquito B.Mk.XVI",
+      "rank": 3
     },
     "mosquito_f_mk2_norway": {
       "br": "3.7",
@@ -5660,6 +7921,11 @@
     "mosquito_fb_mk6_norway": {
       "br": "3.7",
       "name": "Mosquito FB Mk VI",
+      "rank": 3
+    },
+    "mosquito_j30_sweden": {
+      "br": "—",
+      "name": "Mosquito J30",
       "rank": 3
     },
     "mosquito_nf_mk2": {
@@ -5717,6 +7983,11 @@
       "name": "Nesher",
       "rank": 7
     },
+    "nf_5a_netherlands": {
+      "br": "—",
+      "name": "NF-5A",
+      "rank": 7
+    },
     "nimrod_mk1": {
       "br": "—",
       "name": "Nimrod Mk I",
@@ -5727,7 +7998,62 @@
       "name": "Nimrod Mk II",
       "rank": 1
     },
+    "nt_a_10a_early": {
+      "br": "—",
+      "name": "A-10A",
+      "rank": 7
+    },
+    "nt_a_6e_tram": {
+      "br": "—",
+      "name": "A-6E TRAM",
+      "rank": 7
+    },
+    "nt_a_7e": {
+      "br": "—",
+      "name": "A-7E",
+      "rank": 7
+    },
+    "nt_b_52h": {
+      "br": "—",
+      "name": "B-52H",
+      "rank": 7
+    },
+    "nt_f_4e": {
+      "br": "—",
+      "name": "F-4E Phantom II",
+      "rank": 7
+    },
+    "nt_mig_23mld": {
+      "br": "—",
+      "name": "MiG-23MLD",
+      "rank": 7
+    },
+    "nt_su_24m": {
+      "br": "—",
+      "name": "Su-24M",
+      "rank": 7
+    },
+    "nt_su_25t": {
+      "br": "—",
+      "name": "Su-25T",
+      "rank": 7
+    },
+    "nt_tu_95m": {
+      "br": "—",
+      "name": "Tu-95M",
+      "rank": 7
+    },
+    "o3u_1": {
+      "br": "—",
+      "name": "O3U-1",
+      "rank": 1
+    },
     "os2u_1": {
+      "br": "—",
+      "name": "OS2U-1",
+      "rank": 1
+    },
+    "os2u_1_naval": {
       "br": "—",
       "name": "OS2U-1",
       "rank": 1
@@ -5737,9 +8063,19 @@
       "name": "OS2U-3",
       "rank": 1
     },
+    "osprey_mk4": {
+      "br": "—",
+      "name": "Osprey Mk IV",
+      "rank": 1
+    },
     "p-26a_33": {
       "br": "—",
       "name": "P-26A-33",
+      "rank": 1
+    },
+    "p-26a_34": {
+      "br": "—",
+      "name": "P-26A-34",
       "rank": 1
     },
     "p-26a_34_m2": {
@@ -5757,8 +8093,18 @@
       "name": "P-36A",
       "rank": 1
     },
+    "p-36a_rasmussen": {
+      "br": "—",
+      "name": "Rasmussen's P-36A",
+      "rank": 1
+    },
     "p-36c": {
       "br": "1.7",
+      "name": "P-36C",
+      "rank": 1
+    },
+    "p-36c_rb": {
+      "br": "—",
       "name": "P-36C",
       "rank": 1
     },
@@ -5777,10 +8123,25 @@
       "name": "P-38G-1",
       "rank": 2
     },
+    "p-38g_metal": {
+      "br": "—",
+      "name": "XP-38G",
+      "rank": 2
+    },
     "p-38j": {
       "br": "4.3",
       "name": "P-38J-15",
       "rank": 3
+    },
+    "p-38j_marge": {
+      "br": "—",
+      "name": "Bong's P-38J-15",
+      "rank": 4
+    },
+    "p-38k": {
+      "br": "—",
+      "name": "P-38K",
+      "rank": 4
     },
     "p-38l": {
       "br": "4.7",
@@ -5792,10 +8153,30 @@
       "name": "P-38L-1",
       "rank": 3
     },
+    "p-39k_1": {
+      "br": "—",
+      "name": "P-39K-1",
+      "rank": 2
+    },
     "p-39n": {
       "br": "2.7",
       "name": "P-39N-0",
       "rank": 2
+    },
+    "p-39n_su": {
+      "br": "—",
+      "name": "Pokryshkin's P-39N-0",
+      "rank": 3
+    },
+    "p-39q_15": {
+      "br": "—",
+      "name": "P-39Q-15",
+      "rank": 3
+    },
+    "p-39q_25_france": {
+      "br": "—",
+      "name": "P-39Q-25",
+      "rank": 3
     },
     "p-39q_5": {
       "br": "2.7",
@@ -5805,6 +8186,16 @@
     "p-400": {
       "br": "2.0",
       "name": "P-400",
+      "rank": 2
+    },
+    "p-40c": {
+      "br": "—",
+      "name": "P-40C",
+      "rank": 2
+    },
+    "p-40c_china": {
+      "br": "—",
+      "name": "H-81A-2",
       "rank": 2
     },
     "p-40e": {
@@ -5817,9 +8208,29 @@
       "name": "P-40E-1",
       "rank": 2
     },
+    "p-40e_td": {
+      "br": "—",
+      "name": "P-40E-1 TD",
+      "rank": 2
+    },
+    "p-40e_ussr": {
+      "br": "—",
+      "name": "P-40E-1",
+      "rank": 2
+    },
+    "p-40f-5_france_ep": {
+      "br": "—",
+      "name": "P-40F-5 Lafayette",
+      "rank": 2
+    },
     "p-40f_10": {
       "br": "2.7",
       "name": "P-40F-10",
+      "rank": 2
+    },
+    "p-43a-1": {
+      "br": "—",
+      "name": "P-43A-1",
       "rank": 2
     },
     "p-43a-1_china": {
@@ -5837,8 +8248,18 @@
       "name": "P-47D-28",
       "rank": 3
     },
+    "p-47d_16_re_germany": {
+      "br": "—",
+      "name": "P-47D-16-RE",
+      "rank": 3
+    },
     "p-47d_22_re": {
       "br": "3.7",
+      "name": "P-47D-22-RE",
+      "rank": 3
+    },
+    "p-47d_22_re_france": {
+      "br": "—",
       "name": "P-47D-22-RE",
       "rank": 3
     },
@@ -5857,6 +8278,26 @@
       "name": "P-47D-30",
       "rank": 3
     },
+    "p-47d_luftwaffe": {
+      "br": "—",
+      "name": "P-47D",
+      "rank": 3
+    },
+    "p-47d_ussr": {
+      "br": "—",
+      "name": "P-47D-27",
+      "rank": 3
+    },
+    "p-47m-1-re": {
+      "br": "—",
+      "name": "P-47M-1-RE",
+      "rank": 4
+    },
+    "p-47m-1-re_boxted": {
+      "br": "—",
+      "name": "P-47M-1-RE",
+      "rank": 4
+    },
     "p-47n-15": {
       "br": "4.7",
       "name": "P-47N-15",
@@ -5872,10 +8313,50 @@
       "name": "P-51",
       "rank": 3
     },
+    "p-51a_tl": {
+      "br": "—",
+      "name": "P-51A",
+      "rank": 2
+    },
+    "p-51b": {
+      "br": "—",
+      "name": "Mustang Mk IA",
+      "rank": 3
+    },
+    "p-51b_7_sweden": {
+      "br": "—",
+      "name": "J26 David",
+      "rank": 3
+    },
     "p-51c-10-nt": {
       "br": "3.7",
       "name": "P-51C-10",
       "rank": 2
+    },
+    "p-51c-10_france": {
+      "br": "—",
+      "name": "F-6C-10-NA",
+      "rank": 3
+    },
+    "p-51c-11-nt_china": {
+      "br": "—",
+      "name": "P-51C-11-NT",
+      "rank": 3
+    },
+    "p-51c-11-nt_japan": {
+      "br": "—",
+      "name": "P-51C-11-NT",
+      "rank": 3
+    },
+    "p-51d-10": {
+      "br": "—",
+      "name": "P-51D-10",
+      "rank": 4
+    },
+    "p-51d-20-na": {
+      "br": "—",
+      "name": "P-51D-20-NA",
+      "rank": 4
     },
     "p-51d-20-na_iaf": {
       "br": "4.0",
@@ -5912,6 +8393,16 @@
       "name": "P-51K",
       "rank": 3
     },
+    "p-59a": {
+      "br": "—",
+      "name": "P-59A",
+      "rank": 4
+    },
+    "p-61a_1": {
+      "br": "—",
+      "name": "P-61A-11",
+      "rank": 3
+    },
     "p-61c_1": {
       "br": "4.0",
       "name": "P-61C-1",
@@ -5922,8 +8413,18 @@
       "name": "P-63A-10",
       "rank": 3
     },
+    "p-63a-10_ussr": {
+      "br": "—",
+      "name": "P-63A-10",
+      "rank": 4
+    },
     "p-63a-5": {
       "br": "3.3",
+      "name": "P-63A-5",
+      "rank": 3
+    },
+    "p-63a-5_ussr": {
+      "br": "—",
       "name": "P-63A-5",
       "rank": 3
     },
@@ -5936,6 +8437,16 @@
       "br": "4.0",
       "name": "P-63C-5",
       "rank": 3
+    },
+    "p-63c-5_kingcobra_animal_version": {
+      "br": "—",
+      "name": "Kingcobra",
+      "rank": 3
+    },
+    "p-63c-5_ussr": {
+      "br": "—",
+      "name": "P-63C-5",
+      "rank": 4
     },
     "p-66": {
       "br": "2.3",
@@ -6002,6 +8513,16 @@
       "name": "PBM-1 \"Mariner\"",
       "rank": 1
     },
+    "pbm_3": {
+      "br": "—",
+      "name": "PBM-3 \"Mariner\"",
+      "rank": 2
+    },
+    "pbm_5a": {
+      "br": "—",
+      "name": "PBM-5A \"Mariner\"",
+      "rank": 3
+    },
     "pby-5": {
       "br": "1.3",
       "name": "PBY-5 Catalina",
@@ -6009,6 +8530,21 @@
     },
     "pby-5a": {
       "br": "1.7",
+      "name": "PBY-5A Catalina",
+      "rank": 1
+    },
+    "pby-5a_late_france": {
+      "br": "—",
+      "name": "PBY-5A Late",
+      "rank": 1
+    },
+    "pby-5a_raf": {
+      "br": "—",
+      "name": "Catalina Mk IIIa",
+      "rank": 1
+    },
+    "pby-5a_ussr": {
+      "br": "—",
       "name": "PBY-5A Catalina",
       "rank": 1
     },
@@ -6022,6 +8558,11 @@
       "name": "Pe-2-110",
       "rank": 3
     },
+    "pe-2-205": {
+      "br": "—",
+      "name": "Pe-2-205",
+      "rank": 3
+    },
     "pe-2-31": {
       "br": "3.3",
       "name": "Pe-2-31",
@@ -6031,6 +8572,11 @@
       "br": "4.3",
       "name": "Pe-2-359",
       "rank": 3
+    },
+    "pe-2-359_china": {
+      "br": "—",
+      "name": "Pe-2-359",
+      "rank": 4
     },
     "pe-2-83": {
       "br": "3.3",
@@ -6057,6 +8603,21 @@
       "name": "Pe-8",
       "rank": 3
     },
+    "po-2": {
+      "br": "—",
+      "name": "Po-2",
+      "rank": 1
+    },
+    "po-2_nw": {
+      "br": "—",
+      "name": "Po-2 Night Witch",
+      "rank": 1
+    },
+    "po-2m": {
+      "br": "—",
+      "name": "Po-2M",
+      "rank": 1
+    },
     "potez_630": {
       "br": "2.3",
       "name": "Potez 630",
@@ -6072,6 +8633,16 @@
       "name": "Potez 633",
       "rank": 1
     },
+    "pv_2d": {
+      "br": "—",
+      "name": "PV-2D",
+      "rank": 3
+    },
+    "pyorremyrsky": {
+      "br": "—",
+      "name": "VL Pyörremyrsky",
+      "rank": 3
+    },
     "q_5_early": {
       "br": "9.3",
       "name": "Q-5 early",
@@ -6082,10 +8653,20 @@
       "name": "Q-5A",
       "rank": 6
     },
+    "q_5d": {
+      "br": "—",
+      "name": "Q-5D",
+      "rank": 6
+    },
     "q_5l": {
       "br": "10.0",
       "name": "Q-5L",
       "rank": 7
+    },
+    "quing_6": {
+      "br": "—",
+      "name": "Qing-6",
+      "rank": 4
     },
     "r2y2_kai": {
       "br": "8.0",
@@ -6101,6 +8682,11 @@
       "br": "8.0",
       "name": "R2Y2 Kai V2",
       "rank": 5
+    },
+    "r_38_belgium": {
+      "br": "—",
+      "name": "R-38",
+      "rank": 2
     },
     "rafale_c_f3": {
       "br": "15.0",
@@ -6121,6 +8707,11 @@
       "br": "2.3",
       "name": "Re.2000 G.A.",
       "rank": 1
+    },
+    "re_2000_ga_ep": {
+      "br": "—",
+      "name": "Re.2000 G.A. Red 5",
+      "rank": 2
     },
     "re_2000_heja_1": {
       "br": "2.0",
@@ -6157,6 +8748,11 @@
       "name": "Re.2001 serie 1",
       "rank": 2
     },
+    "re_2001_serie1_ep": {
+      "br": "—",
+      "name": "Re.2001 gruppo 22",
+      "rank": 2
+    },
     "re_2002_early": {
       "br": "2.3",
       "name": "Re.2002 Early",
@@ -6167,10 +8763,25 @@
       "name": "Re.2005 serie 0",
       "rank": 4
     },
+    "re_2005_vdm": {
+      "br": "—",
+      "name": "Re.2005 (VDM)",
+      "rank": 4
+    },
+    "ro_43": {
+      "br": "—",
+      "name": "Ro.43",
+      "rank": 1
+    },
     "ro_44": {
       "br": "—",
       "name": "Ro.44",
       "rank": 1
+    },
+    "ro_57_quadriarma": {
+      "br": "—",
+      "name": "Ro.57 Quadriarma",
+      "rank": 2
     },
     "s_199": {
       "br": "3.3",
@@ -6185,6 +8796,11 @@
     "saab_105g": {
       "br": "8.3",
       "name": "SAAB-105G",
+      "rank": 5
+    },
+    "saab_105oe": {
+      "br": "—",
+      "name": "SAAB-105OE",
       "rank": 5
     },
     "saab_a21a_3": {
@@ -6202,6 +8818,11 @@
       "name": "A32A",
       "rank": 6
     },
+    "saab_a32a_red_adam": {
+      "br": "—",
+      "name": "A32A Röd Adam",
+      "rank": 6
+    },
     "saab_aj37": {
       "br": "10.3",
       "name": "AJ37",
@@ -6210,6 +8831,11 @@
     "saab_ajs37": {
       "br": "11.0",
       "name": "AJS37",
+      "rank": 7
+    },
+    "saab_ajs37_early": {
+      "br": "—",
+      "name": "AJS37 (Early)",
       "rank": 7
     },
     "saab_b17a": {
@@ -6242,6 +8868,11 @@
       "name": "B3C",
       "rank": 1
     },
+    "saab_f35_wdns": {
+      "br": "—",
+      "name": "Saab F-35",
+      "rank": 7
+    },
     "saab_j21a_1": {
       "br": "4.3",
       "name": "J21A-1",
@@ -6267,6 +8898,11 @@
       "name": "A29B",
       "rank": 5
     },
+    "saab_j29d": {
+      "br": "—",
+      "name": "J29D",
+      "rank": 5
+    },
     "saab_j29f": {
       "br": "9.0",
       "name": "J29F",
@@ -6277,6 +8913,11 @@
       "name": "J32B",
       "rank": 6
     },
+    "saab_j35a": {
+      "br": "—",
+      "name": "J35A",
+      "rank": 6
+    },
     "saab_j35d": {
       "br": "10.0",
       "name": "J35D",
@@ -6285,6 +8926,11 @@
     "saab_j35j": {
       "br": "10.3",
       "name": "J35J",
+      "rank": 7
+    },
+    "saab_j35xs": {
+      "br": "—",
+      "name": "Saab J35XS",
       "rank": 7
     },
     "saab_ja37": {
@@ -6300,6 +8946,16 @@
     "saab_ja37di": {
       "br": "13.3",
       "name": "JA37DI",
+      "rank": 8
+    },
+    "saab_ja37di_f21": {
+      "br": "—",
+      "name": "JA37DI F21",
+      "rank": 8
+    },
+    "saab_jas39_pre_serie": {
+      "br": "—",
+      "name": "JAS39-5",
       "rank": 8
     },
     "saab_jas39a": {
@@ -6325,6 +8981,11 @@
     "saab_jas39c_thailand": {
       "br": "13.7",
       "name": "JAS39C",
+      "rank": 8
+    },
+    "saab_jas39d": {
+      "br": "—",
+      "name": "JAS39D",
       "rank": 8
     },
     "saab_jas39e": {
@@ -6372,6 +9033,11 @@
       "name": "SB2C-5",
       "rank": 4
     },
+    "sb2c_5_thailand": {
+      "br": "—",
+      "name": "SB2C-5",
+      "rank": 3
+    },
     "sb2u-2": {
       "br": "—",
       "name": "SB2U-2",
@@ -6382,14 +9048,29 @@
       "name": "SB2U-3",
       "rank": 1
     },
+    "sb_25j_netherlands": {
+      "br": "—",
+      "name": "SB-25J",
+      "rank": 3
+    },
     "sb_2m_100": {
       "br": "—",
       "name": "SB 2M-100A",
       "rank": 1
     },
+    "sb_2m_103_mv3": {
+      "br": "—",
+      "name": "SB 2M-103 MV-3",
+      "rank": 1
+    },
     "sb_2m_103c": {
       "br": "2.0",
       "name": "SB 2M-103",
+      "rank": 1
+    },
+    "sb_2m_103u": {
+      "br": "—",
+      "name": "SB 2M-103U",
       "rank": 1
     },
     "sb_2m_103u_china": {
@@ -6410,6 +9091,11 @@
     "sbd-3": {
       "br": "2.0",
       "name": "SBD-3",
+      "rank": 1
+    },
+    "sc_1": {
+      "br": "—",
+      "name": "SC-1",
       "rank": 1
     },
     "scimitar_f1": {
@@ -6437,9 +9123,19 @@
       "name": "Sea Harrier FA 2",
       "rank": 8
     },
+    "sea_hawk_fga50_netherlands": {
+      "br": "—",
+      "name": "Sea Hawk Mk.50",
+      "rank": 5
+    },
     "sea_hawk_fga6": {
       "br": "8.0",
       "name": "Sea Hawk FGA.6",
+      "rank": 5
+    },
+    "sea_hawk_mk100": {
+      "br": "—",
+      "name": "Sea Hawk Mk.100",
       "rank": 5
     },
     "sea_venom_faw20": {
@@ -6482,6 +9178,11 @@
       "name": "S.M.79 serie 1",
       "rank": 1
     },
+    "sm_79_1937": {
+      "br": "—",
+      "name": "S.M.79 serie 4",
+      "rank": 2
+    },
     "sm_79_1939": {
       "br": "2.0",
       "name": "S.M.79 serie 8",
@@ -6500,6 +9201,11 @@
     "sm_79_1941_italy": {
       "br": "2.3",
       "name": "S.M.79 AS",
+      "rank": 2
+    },
+    "sm_79_1942": {
+      "br": "—",
+      "name": "S.M.79 bis/N",
       "rank": 2
     },
     "sm_79_1943": {
@@ -6537,6 +9243,11 @@
       "name": "S.O.4050 Vautour IIA",
       "rank": 6
     },
+    "so_4050_vautour_2a_iaf": {
+      "br": "—",
+      "name": "Vautour IIA IDF/AF",
+      "rank": 6
+    },
     "so_4050_vautour_2a_israel_iaf": {
       "br": "8.7",
       "name": "Vautour IIA",
@@ -6545,6 +9256,11 @@
     "so_4050_vautour_2b": {
       "br": "8.7",
       "name": "S.O.4050 Vautour IIB",
+      "rank": 6
+    },
+    "so_4050_vautour_2n": {
+      "br": "—",
+      "name": "Vautour IIN(C)",
       "rank": 6
     },
     "so_4050_vautour_2n_iaf": {
@@ -6557,6 +9273,26 @@
       "name": "Vautour IIN(M)",
       "rank": 5
     },
+    "so_8000_narval": {
+      "br": "—",
+      "name": "S.O.8000 Narval",
+      "rank": 4
+    },
+    "soc_1": {
+      "br": "—",
+      "name": "SOC-1",
+      "rank": 1
+    },
+    "spad_13": {
+      "br": "—",
+      "name": "SPAD S.XIII",
+      "rank": 1
+    },
+    "spad_13_event": {
+      "br": "—",
+      "name": "SPAD S.XIII",
+      "rank": 1
+    },
     "spitfire_f22": {
       "br": "6.7",
       "name": "Spitfire F Mk 22",
@@ -6565,6 +9301,11 @@
     "spitfire_f24": {
       "br": "6.7",
       "name": "Spitfire F Mk 24",
+      "rank": 4
+    },
+    "spitfire_fr_mk14e": {
+      "br": "—",
+      "name": "Prendergast's Spitfire FR Mk XIVe",
       "rank": 4
     },
     "spitfire_fr_mk14e_belgium": {
@@ -6582,15 +9323,45 @@
       "name": "Spitfire F Mk IX",
       "rank": 3
     },
+    "spitfire_ix_plagis": {
+      "br": "—",
+      "name": "Plagis' Spitfire LF Mk IXc",
+      "rank": 4
+    },
+    "spitfire_ix_usa": {
+      "br": "—",
+      "name": "Spitfire LF Mk IXc",
+      "rank": 4
+    },
+    "spitfire_ix_ussr": {
+      "br": "—",
+      "name": "Spitfire Mk IXc",
+      "rank": 4
+    },
+    "spitfire_lf_mk9c_cw_greece": {
+      "br": "—",
+      "name": "Spitfire LF Mk IXc (CW)",
+      "rank": 4
+    },
     "spitfire_lf_mk9e_iaf": {
       "br": "5.7",
       "name": "Spitfire Mk.IX (CW)",
+      "rank": 4
+    },
+    "spitfire_lf_mk9e_weisman": {
+      "br": "—",
+      "name": "Weizman's Spitfire LF Mk.IXe",
       "rank": 4
     },
     "spitfire_mk1": {
       "br": "3.0",
       "name": "Spitfire Mk Ia",
       "rank": 2
+    },
+    "spitfire_mk14c": {
+      "br": "—",
+      "name": "Spitfire F Mk XIVc",
+      "rank": 4
     },
     "spitfire_mk14e": {
       "br": "5.7",
@@ -6607,6 +9378,16 @@
       "name": "Spitfire Mk Vb/trop",
       "rank": 2
     },
+    "spitfire_mk5b_float": {
+      "br": "—",
+      "name": "Spitfire Mk Vb (Float)",
+      "rank": 2
+    },
+    "spitfire_mk5b_italy": {
+      "br": "—",
+      "name": "Spitfire Mk Vb/trop",
+      "rank": 3
+    },
     "spitfire_mk5b_notrop": {
       "br": "4.0",
       "name": "Spitfire Mk Vb",
@@ -6620,6 +9401,11 @@
     "spitfire_mk5c_notrop": {
       "br": "5.0",
       "name": "Spitfire Mk Vc",
+      "rank": 3
+    },
+    "spitfire_mk9c_4cannons": {
+      "br": "—",
+      "name": "Spitfire F Mk IXc",
       "rank": 3
     },
     "spitfire_mk9c_iaf": {
@@ -6642,6 +9428,11 @@
       "name": "Spitfire Mk IIa",
       "rank": 2
     },
+    "spitfiremkiia_ep": {
+      "br": "—",
+      "name": "Spitfire Mk.IIa Venture I",
+      "rank": 2
+    },
     "stirling_mk1": {
       "br": "4.0",
       "name": "Stirling B Mk I",
@@ -6651,6 +9442,16 @@
       "br": "4.7",
       "name": "Stirling B Mk III",
       "rank": 3
+    },
+    "strikemaster_mk88": {
+      "br": "—",
+      "name": "Strikemaster Mk.88",
+      "rank": 4
+    },
+    "su-11": {
+      "br": "—",
+      "name": "Su-11",
+      "rank": 5
     },
     "su-2_m82": {
       "br": "2.7",
@@ -6687,6 +9488,16 @@
       "name": "Su-7BKL",
       "rank": 6
     },
+    "su-7bmk": {
+      "br": "—",
+      "name": "Su-7BMK",
+      "rank": 6
+    },
+    "su-8": {
+      "br": "—",
+      "name": "Su-8",
+      "rank": 4
+    },
     "su-9": {
       "br": "7.0",
       "name": "Su-9",
@@ -6707,6 +9518,11 @@
       "name": "Su-17M4",
       "rank": 7
     },
+    "su_22m3": {
+      "br": "—",
+      "name": "Su-22M3",
+      "rank": 7
+    },
     "su_22m3_hungary": {
       "br": "11.0",
       "name": "Su-22M3",
@@ -6714,6 +9530,16 @@
     },
     "su_22m4": {
       "br": "11.0",
+      "name": "Su-22M4",
+      "rank": 7
+    },
+    "su_22m4_de_wtd61": {
+      "br": "—",
+      "name": "Su-22M4 WTD61",
+      "rank": 7
+    },
+    "su_22m4_iriaf": {
+      "br": "—",
       "name": "Su-22M4",
       "rank": 7
     },
@@ -6732,6 +9558,16 @@
       "name": "Su-25",
       "rank": 6
     },
+    "su_25_558arz": {
+      "br": "—",
+      "name": "Su-25BM",
+      "rank": 7
+    },
+    "su_25k": {
+      "br": "—",
+      "name": "Su-25K",
+      "rank": 6
+    },
     "su_25sm3": {
       "br": "10.7",
       "name": "Su-25SM3",
@@ -6742,6 +9578,11 @@
       "name": "Su-25T",
       "rank": 7
     },
+    "su_25tm": {
+      "br": "—",
+      "name": "Su-39",
+      "rank": 7
+    },
     "su_27": {
       "br": "13.0",
       "name": "Su-27",
@@ -6750,6 +9591,16 @@
     "su_27sm": {
       "br": "14.0",
       "name": "Su-27SM",
+      "rank": 8
+    },
+    "su_30mk2v_venezuela": {
+      "br": "—",
+      "name": "Su-30MK2 AMV",
+      "rank": 8
+    },
+    "su_30mkk": {
+      "br": "—",
+      "name": "Su-30MKK",
       "rank": 8
     },
     "su_30mkm": {
@@ -6767,6 +9618,11 @@
       "name": "Su-30SM2",
       "rank": 9
     },
+    "su_33": {
+      "br": "—",
+      "name": "Su-33",
+      "rank": 8
+    },
     "su_34": {
       "br": "14.0",
       "name": "Su-34",
@@ -6776,6 +9632,11 @@
       "br": "—",
       "name": "Su-35S",
       "rank": 9
+    },
+    "su_6_single": {
+      "br": "—",
+      "name": "Su-6",
+      "rank": 4
     },
     "sunderland_mk3a": {
       "br": "1.7",
@@ -6797,6 +9658,11 @@
       "name": "Comet I",
       "rank": 3
     },
+    "sw_aero_mr_vp": {
+      "br": "—",
+      "name": "MR-VP",
+      "rank": 1
+    },
     "sw_asrad_r": {
       "br": "10.7",
       "name": "ASRAD-R",
@@ -6806,6 +9672,11 @@
       "br": "6.7",
       "name": "Bkan 1C",
       "rank": 4
+    },
+    "sw_bmp_2md": {
+      "br": "—",
+      "name": "BMP-2MD",
+      "rank": 6
     },
     "sw_bt_42": {
       "br": "1.7",
@@ -6827,6 +9698,11 @@
       "name": "CV 90105 TML",
       "rank": 6
     },
+    "sw_cv_90105_tml": {
+      "br": "—",
+      "name": "CV 90105",
+      "rank": 7
+    },
     "sw_cv_90120": {
       "br": "12.3",
       "name": "CV90120-T",
@@ -6835,6 +9711,11 @@
     "sw_cv_9030_fin": {
       "br": "9.3",
       "name": "CV 9030FIN",
+      "rank": 6
+    },
+    "sw_cv_9035_dk": {
+      "br": "—",
+      "name": "CV 9035DK",
       "rank": 6
     },
     "sw_cv_90_mk4": {
@@ -6857,6 +9738,11 @@
       "name": "Ikv 72",
       "rank": 1
     },
+    "sw_ikv_73": {
+      "br": "—",
+      "name": "Ikv 73",
+      "rank": 2
+    },
     "sw_ikv_91": {
       "br": "8.0",
       "name": "Ikv 91",
@@ -6871,6 +9757,21 @@
       "br": "9.0",
       "name": "ItPsV Leopard",
       "rank": 6
+    },
+    "sw_k9_vidar": {
+      "br": "—",
+      "name": "VIDAR",
+      "rank": 5
+    },
+    "sw_kungstiger": {
+      "br": "—",
+      "name": "Kungstiger",
+      "rank": 4
+    },
+    "sw_kv_1_1942_fin": {
+      "br": "—",
+      "name": "KV-1 m1942",
+      "rank": 3
     },
     "sw_l_62_anti_II": {
       "br": "3.3",
@@ -6891,6 +9792,11 @@
       "br": "8.3",
       "name": "U-SH 405",
       "rank": 5
+    },
+    "sw_leopard_1a5no": {
+      "br": "—",
+      "name": "Leopard 1A5NO2",
+      "rank": 6
     },
     "sw_leopard_2a4_fin": {
       "br": "11.0",
@@ -6942,6 +9848,21 @@
       "name": "NOMADS",
       "rank": 8
     },
+    "sw_patria_amv_ctcv_105": {
+      "br": "—",
+      "name": "CT-CV 105HP",
+      "rank": 7
+    },
+    "sw_patria_bmp_3": {
+      "br": "—",
+      "name": "AMV (BMP-3)",
+      "rank": 6
+    },
+    "sw_pbil_m40": {
+      "br": "—",
+      "name": "Pbil m/40",
+      "rank": 1
+    },
     "sw_pbv_301": {
       "br": "2.3",
       "name": "Pbv 301",
@@ -6961,6 +9882,11 @@
       "br": "5.3",
       "name": "PT-76",
       "rank": 3
+    },
+    "sw_pv_m39": {
+      "br": "—",
+      "name": "Pbil m/39",
+      "rank": 1
     },
     "sw_pvkv_II": {
       "br": "4.3",
@@ -7002,6 +9928,11 @@
       "name": "Pz.IV",
       "rank": 3
     },
+    "sw_sav_fm48": {
+      "br": "—",
+      "name": "SAV 20.12.48",
+      "rank": 3
+    },
     "sw_sav_m43_1944": {
       "br": "1.7",
       "name": "Sav m/43 (1944)",
@@ -7011,6 +9942,11 @@
       "br": "3.0",
       "name": "Sav m/43 (1946)",
       "rank": 2
+    },
+    "sw_sherman_3_4": {
+      "br": "—",
+      "name": "Sherman III/IV",
+      "rank": 3
     },
     "sw_stormpjas_fm43_44": {
       "br": "1.7",
@@ -7032,9 +9968,19 @@
       "name": "Strf 9040C",
       "rank": 7
     },
+    "sw_strv121b_christian2": {
+      "br": "—",
+      "name": "Christian II",
+      "rank": 7
+    },
     "sw_strv_101": {
       "br": "8.0",
       "name": "Strv 101",
+      "rank": 5
+    },
+    "sw_strv_103_0": {
+      "br": "—",
+      "name": "Strv 103-0",
       "rank": 5
     },
     "sw_strv_103a": {
@@ -7087,6 +10033,11 @@
       "name": "Strv 81",
       "rank": 5
     },
+    "sw_strv_81_rb52": {
+      "br": "—",
+      "name": "Strv 81 (RB 52)",
+      "rank": 5
+    },
     "sw_strv_m31": {
       "br": "1.0",
       "name": "Strv m/31",
@@ -7097,10 +10048,25 @@
       "name": "Strv m/38",
       "rank": 1
     },
+    "sw_strv_m39": {
+      "br": "—",
+      "name": "Strv m/39",
+      "rank": 1
+    },
+    "sw_strv_m39_td": {
+      "br": "—",
+      "name": "Strv m/39 TD",
+      "rank": 1
+    },
     "sw_strv_m40l": {
       "br": "2.0",
       "name": "Strv m/40L",
       "rank": 1
+    },
+    "sw_strv_m41_s1": {
+      "br": "—",
+      "name": "Strv m/41 S-I",
+      "rank": 2
     },
     "sw_strv_m41_s2": {
       "br": "2.7",
@@ -7132,6 +10098,11 @@
       "name": "T-34-85",
       "rank": 4
     },
+    "sw_t_50_fin": {
+      "br": "—",
+      "name": "T-50",
+      "rank": 2
+    },
     "sw_t_54_1951": {
       "br": "8.0",
       "name": "T-54",
@@ -7146,6 +10117,11 @@
       "br": "9.7",
       "name": "T-72M1",
       "rank": 6
+    },
+    "sw_t_80u": {
+      "br": "—",
+      "name": "T 80 U",
+      "rank": 8
     },
     "sw_tgdgb_m40_lv": {
       "br": "2.7",
@@ -7165,6 +10141,11 @@
     "sw_vickers_mk_e_37": {
       "br": "1.0",
       "name": "Vickers Mk.E",
+      "rank": 1
+    },
+    "sw_vickers_mk_e_45": {
+      "br": "—",
+      "name": "T-26E",
       "rank": 1
     },
     "sw_zsu_57_2": {
@@ -7187,9 +10168,19 @@
       "name": "Swordfish Mk I",
       "rank": 1
     },
+    "swordfish_mk2": {
+      "br": "—",
+      "name": "Swordfish Mk II",
+      "rank": 1
+    },
     "t2": {
       "br": "9.7",
       "name": "T-2",
+      "rank": 6
+    },
+    "t2_early": {
+      "br": "—",
+      "name": "T-2 Early",
       "rank": 6
     },
     "ta-152c": {
@@ -7201,6 +10192,21 @@
       "br": "6.0",
       "name": "Ta 152 H-1",
       "rank": 4
+    },
+    "ta_154a_1": {
+      "br": "—",
+      "name": "Ta 154 A-1",
+      "rank": 3
+    },
+    "tandem_mai": {
+      "br": "—",
+      "name": "Tandem MAI",
+      "rank": 1
+    },
+    "tb_3_m17_32": {
+      "br": "—",
+      "name": "TB-3M-17-32",
+      "rank": 1
     },
     "tbd-1_1938": {
       "br": "—",
@@ -7222,10 +10228,25 @@
       "name": "Tempest Mk V",
       "rank": 4
     },
+    "tempest_mkv_luftwaffe": {
+      "br": "—",
+      "name": "Tempest Mk V",
+      "rank": 4
+    },
     "tempest_mkv_vikkers": {
       "br": "3.7",
       "name": "Tempest Mk V (Vickers P)",
       "rank": 2
+    },
+    "thunderbolt_mk1": {
+      "br": "—",
+      "name": "Thunderbolt Mk.1",
+      "rank": 3
+    },
+    "tis_ma": {
+      "br": "—",
+      "name": "TIS MA",
+      "rank": 3
     },
     "tornado_adv": {
       "br": "12.0",
@@ -7262,6 +10283,16 @@
       "name": "Tornado IDS SLE",
       "rank": 8
     },
+    "tornado_ids_de_mfg": {
+      "br": "—",
+      "name": "Tornado IDS MFG",
+      "rank": 8
+    },
+    "tornado_ids_de_wtd61": {
+      "br": "—",
+      "name": "Tornado IDS WTD61",
+      "rank": 7
+    },
     "tornado_ids_it": {
       "br": "11.3",
       "name": "Tornado IDS",
@@ -7277,10 +10308,20 @@
       "name": "Tornado IDS MLU (RET.8)",
       "rank": 7
     },
+    "tu-1": {
+      "br": "—",
+      "name": "Tu-1",
+      "rank": 4
+    },
     "tu-2": {
       "br": "5.3",
       "name": "Tu-2S (7)",
       "rank": 4
+    },
+    "tu-2_early": {
+      "br": "—",
+      "name": "Tu-2 (6)",
+      "rank": 3
     },
     "tu-2_postwar": {
       "br": "5.3",
@@ -7317,20 +10358,65 @@
       "name": "Tu-4",
       "rank": 5
     },
+    "tu_95m": {
+      "br": "—",
+      "name": "Tu-95M",
+      "rank": 6
+    },
     "typhoon_mk1a": {
       "br": "3.0",
       "name": "Typhoon Mk Ia",
       "rank": 2
+    },
+    "typhoon_mk1b": {
+      "br": "—",
+      "name": "Typhoon Mk Ib",
+      "rank": 3
     },
     "typhoon_mk1b_late": {
       "br": "4.3",
       "name": "Typhoon Mk Ib/L",
       "rank": 3
     },
+    "uav_quadcopter": {
+      "br": "—",
+      "name": "UAV Raven's Eye",
+      "rank": 7
+    },
+    "ucav_mq_1_predator": {
+      "br": "—",
+      "name": "MQ-1",
+      "rank": 7
+    },
+    "ucav_orion": {
+      "br": "—",
+      "name": "Orion",
+      "rank": 7
+    },
+    "ucav_recon_micro": {
+      "br": "—",
+      "name": "Recon Micro",
+      "rank": 7
+    },
+    "ucav_recon_micro_flir": {
+      "br": "—",
+      "name": "Recon Micro",
+      "rank": 7
+    },
+    "ucav_wing_loong_i": {
+      "br": "—",
+      "name": "Wing Loong I",
+      "rank": 7
+    },
     "uk_17_pdr_m10_achilles": {
       "br": "3.3",
       "name": "Achilles",
       "rank": 2
+    },
+    "uk_17_pdr_m10_achilles_norfolk_yeomanry": {
+      "br": "—",
+      "name": "Achilles (65 Rg.)",
+      "rank": 3
     },
     "uk_3_inch_gun_carrier": {
       "br": "3.0",
@@ -7352,6 +10438,11 @@
       "name": "Tetrarch I",
       "rank": 1
     },
+    "uk_a1e1_independent": {
+      "br": "—",
+      "name": "Independent",
+      "rank": 1
+    },
     "uk_a25_mk_8": {
       "br": "2.3",
       "name": "Harry Hopkins I",
@@ -7367,6 +10458,11 @@
       "name": "Cromwell V",
       "rank": 3
     },
+    "uk_a27m_cromwell_5_rp3": {
+      "br": "—",
+      "name": "Cromwell V (RP-3)",
+      "rank": 3
+    },
     "uk_a30_challenger": {
       "br": "5.3",
       "name": "Challenger",
@@ -7375,6 +10471,11 @@
     "uk_a30_sp_avenger": {
       "br": "4.7",
       "name": "Avenger",
+      "rank": 3
+    },
+    "uk_a30_sp_avenger_kit_3rank": {
+      "br": "—",
+      "name": "Avenger (Overlord)",
       "rank": 3
     },
     "uk_a39_tortoise": {
@@ -7392,9 +10493,19 @@
       "name": "A13 Mk I",
       "rank": 1
     },
+    "uk_a_13_mk1_3rd_rtr": {
+      "br": "—",
+      "name": "A13 Mk I (3rd R.T.R.)",
+      "rank": 1
+    },
     "uk_a_13_mk2": {
       "br": "1.3",
       "name": "A13 Mk II",
+      "rank": 1
+    },
+    "uk_a_13_mk2_1939": {
+      "br": "—",
+      "name": "A13 Mk II 1939",
       "rank": 1
     },
     "uk_a_22_mk_1_churchill_1941": {
@@ -7412,9 +10523,39 @@
       "name": "Churchill VII",
       "rank": 3
     },
+    "uk_a_22f_mk_7_churchill_crocodile": {
+      "br": "—",
+      "name": "Churchill Crocodile",
+      "rank": 3
+    },
+    "uk_a_33_excelsior": {
+      "br": "—",
+      "name": "Excelsior",
+      "rank": 3
+    },
     "uk_a_34_comet": {
       "br": "5.3",
       "name": "Comet I",
+      "rank": 3
+    },
+    "uk_a_34_comet_iron_duke": {
+      "br": "—",
+      "name": "Comet I \"Iron Duke IV\"",
+      "rank": 3
+    },
+    "uk_a_43_black_prince": {
+      "br": "—",
+      "name": "Black Prince",
+      "rank": 4
+    },
+    "uk_ac1_sentinel": {
+      "br": "—",
+      "name": "A.C.I",
+      "rank": 2
+    },
+    "uk_ac4_thunderbolt": {
+      "br": "—",
+      "name": "A.C.IV",
       "rank": 3
     },
     "uk_adats_m113a3": {
@@ -7427,10 +10568,20 @@
       "name": "Ajax",
       "rank": 7
     },
+    "uk_alecto_mk_1": {
+      "br": "—",
+      "name": "Alecto I",
+      "rank": 1
+    },
     "uk_arjun_mk1": {
       "br": "11.0",
       "name": "Arjun Mk 1",
       "rank": 7
+    },
+    "uk_armored_car_aec_mk_2": {
+      "br": "—",
+      "name": "AEC Mk II",
+      "rank": 2
     },
     "uk_armored_car_mk_2_aa": {
       "br": "3.7",
@@ -7452,6 +10603,16 @@
       "name": "Bosvark",
       "rank": 3
     },
+    "uk_boxer_crv_block2": {
+      "br": "—",
+      "name": "CRV Block 2",
+      "rank": 7
+    },
+    "uk_centurion_action_x": {
+      "br": "—",
+      "name": "Centurion Action X",
+      "rank": 4
+    },
     "uk_centurion_mk_1": {
       "br": "6.0",
       "name": "Centurion Mk 1",
@@ -7462,14 +10623,44 @@
       "name": "Centurion Mk 10",
       "rank": 5
     },
+    "uk_centurion_mk_2": {
+      "br": "—",
+      "name": "Centurion Mk.2",
+      "rank": 4
+    },
     "uk_centurion_mk_3": {
       "br": "7.7",
       "name": "Centurion Mk 3",
       "rank": 4
     },
+    "uk_centurion_mk_3_ss11": {
+      "br": "—",
+      "name": "Strv 81 (RB 52)",
+      "rank": 4
+    },
+    "uk_centurion_mk_5_avre_era": {
+      "br": "—",
+      "name": "Centurion Mk.5 AVRE",
+      "rank": 5
+    },
+    "uk_centurion_mk_5_raac": {
+      "br": "—",
+      "name": "Centurion Mk.5/1",
+      "rank": 5
+    },
+    "uk_centurion_shot_kal_d": {
+      "br": "—",
+      "name": "Sho't Kal Dalet",
+      "rank": 6
+    },
     "uk_challenger_1": {
       "br": "10.7",
       "name": "Challenger Mk.2",
+      "rank": 7
+    },
+    "uk_challenger_1_mk_3_gulf": {
+      "br": "—",
+      "name": "Challenger DS",
       "rank": 7
     },
     "uk_challenger_2_bn": {
@@ -7487,6 +10678,16 @@
       "name": "Challenger 3 TD",
       "rank": 8
     },
+    "uk_challenger_2_megatron": {
+      "br": "—",
+      "name": "Challenger 2 OES",
+      "rank": 7
+    },
+    "uk_challenger_2_megatron_sm": {
+      "br": "—",
+      "name": "Challenger 2 OES",
+      "rank": 7
+    },
     "uk_challenger_2_tes": {
       "br": "12.0",
       "name": "Challenger 2 TES",
@@ -7499,6 +10700,11 @@
     },
     "uk_challenger_II": {
       "br": "12.0",
+      "name": "Challenger 2",
+      "rank": 7
+    },
+    "uk_challenger_II_yt_cup_2019": {
+      "br": "—",
       "name": "Challenger 2",
       "rank": 7
     },
@@ -7537,6 +10743,11 @@
       "name": "Chieftain Mk 5",
       "rank": 6
     },
+    "uk_churchill_avre": {
+      "br": "—",
+      "name": "Churchill AVRE Petard",
+      "rank": 2
+    },
     "uk_churchill_na75": {
       "br": "4.3",
       "name": "Churchill NA75",
@@ -7567,9 +10778,19 @@
       "name": "Crusader AA Mk II",
       "rank": 3
     },
+    "uk_crusader_aa_mk_2_kit_3rank": {
+      "br": "—",
+      "name": "Crusader AA (Overlord)",
+      "rank": 3
+    },
     "uk_crusader_mk_2": {
       "br": "2.7",
       "name": "Crusader II",
+      "rank": 2
+    },
+    "uk_crusader_mk_2_the_saint": {
+      "br": "—",
+      "name": "Crusader \"The Saint\"",
       "rank": 2
     },
     "uk_crusader_mk_3": {
@@ -7606,6 +10827,11 @@
       "br": "7.7",
       "name": "Scimitar",
       "rank": 5
+    },
+    "uk_fv107_scimitar_mk2": {
+      "br": "—",
+      "name": "Scimitar Mk.2",
+      "rank": 6
     },
     "uk_fv221_caernarvon": {
       "br": "7.7",
@@ -7647,10 +10873,25 @@
       "name": "G6",
       "rank": 4
     },
+    "uk_garford_putilov_event": {
+      "br": "—",
+      "name": "Garford",
+      "rank": 1
+    },
+    "uk_khalid": {
+      "br": "—",
+      "name": "Khalid",
+      "rank": 6
+    },
     "uk_m109a1": {
       "br": "6.0",
       "name": "M109A1",
       "rank": 4
+    },
+    "uk_m1a1_aim_abrams": {
+      "br": "—",
+      "name": "M1A1 SA",
+      "rank": 7
     },
     "uk_m1a2_sep3_abrams": {
       "br": "13.3",
@@ -7672,6 +10913,21 @@
       "name": "M44",
       "rank": 3
     },
+    "uk_m4a5_ram_2": {
+      "br": "—",
+      "name": "Ram II",
+      "rank": 2
+    },
+    "uk_mark_v": {
+      "br": "—",
+      "name": "Mark V",
+      "rank": 1
+    },
+    "uk_mark_v_event": {
+      "br": "—",
+      "name": "Mark V",
+      "rank": 1
+    },
     "uk_marmon_herrington_mk_6_2pdr": {
       "br": "2.3",
       "name": "SARC MkVI (2pdr)",
@@ -7680,6 +10936,16 @@
     "uk_marmon_herrington_mk_6_6pdr": {
       "br": "3.7",
       "name": "SARC MkVI (6pdr)",
+      "rank": 2
+    },
+    "uk_matilda_hedgehog": {
+      "br": "—",
+      "name": "Matilda Hedgehog",
+      "rank": 2
+    },
+    "uk_mk1_grant": {
+      "br": "—",
+      "name": "Grant I",
       "rank": 2
     },
     "uk_olifant_mk_1a": {
@@ -7691,6 +10957,16 @@
       "br": "9.3",
       "name": "Olifant Mk.2",
       "rank": 6
+    },
+    "uk_olifant_optimering": {
+      "br": "—",
+      "name": "Optimering",
+      "rank": 6
+    },
+    "uk_ram_90mm_aa": {
+      "br": "—",
+      "name": "QF 3.7 Ram",
+      "rank": 3
     },
     "uk_ratel_20": {
       "br": "6.7",
@@ -7705,6 +10981,11 @@
     "uk_ratel_zt3": {
       "br": "8.7",
       "name": "ZT3A2",
+      "rank": 6
+    },
+    "uk_rooikat_105_td": {
+      "br": "—",
+      "name": "Rooikat 105",
       "rank": 6
     },
     "uk_rooikat_76": {
@@ -7722,6 +11003,11 @@
       "name": "ZA-35",
       "rank": 6
     },
+    "uk_saint_chamond_event": {
+      "br": "—",
+      "name": "St-Chamond",
+      "rank": 1
+    },
     "uk_sarc_mk4_a": {
       "br": "1.3",
       "name": "SARC MkIVa",
@@ -7732,10 +11018,25 @@
       "name": "Sherman II",
       "rank": 2
     },
+    "uk_sherman_ic_firefly": {
+      "br": "—",
+      "name": "Sherman IC \"Trzyniec\"",
+      "rank": 3
+    },
     "uk_sherman_vc_firefly": {
       "br": "4.7",
       "name": "Sherman Firefly",
       "rank": 3
+    },
+    "uk_sherman_vc_firefly_kit_3rank": {
+      "br": "—",
+      "name": "Firefly (Overlord)",
+      "rank": 3
+    },
+    "uk_shir_2": {
+      "br": "—",
+      "name": "FV4030/3",
+      "rank": 6
     },
     "uk_skink_aa": {
       "br": "5.3",
@@ -7772,6 +11073,16 @@
       "name": "Staghound AA",
       "rank": 1
     },
+    "uk_t_90s_bheeshma": {
+      "br": "—",
+      "name": "Bhishma TWMP",
+      "rank": 7
+    },
+    "uk_tog_2": {
+      "br": "—",
+      "name": "TOG II",
+      "rank": 3
+    },
     "uk_tracked_rapier": {
       "br": "10.3",
       "name": "Rapier",
@@ -7802,6 +11113,11 @@
       "name": "VFM5",
       "rank": 6
     },
+    "uk_vickers_gbt_155": {
+      "br": "—",
+      "name": "GBT 155",
+      "rank": 4
+    },
     "uk_vickers_mbt_mk_1": {
       "br": "8.0",
       "name": "Vickers Mk.1",
@@ -7827,6 +11143,11 @@
       "name": "Light AA Mk I",
       "rank": 1
     },
+    "uk_vijayanta": {
+      "br": "—",
+      "name": "Vijayanta",
+      "rank": 6
+    },
     "uk_ystervark_spaa": {
       "br": "4.0",
       "name": "Ystervark",
@@ -7836,6 +11157,21 @@
       "br": "12.0",
       "name": "ADATS",
       "rank": 8
+    },
+    "us_ags_teledyne": {
+      "br": "—",
+      "name": "AGS",
+      "rank": 7
+    },
+    "us_ccvl": {
+      "br": "—",
+      "name": "CCVL",
+      "rank": 7
+    },
+    "us_efv_p1": {
+      "br": "—",
+      "name": "EFV",
+      "rank": 6
     },
     "us_halftrack_m13": {
       "br": "1.7",
@@ -7857,6 +11193,11 @@
       "name": "M3 GMC",
       "rank": 1
     },
+    "us_himag": {
+      "br": "—",
+      "name": "HIMAG",
+      "rank": 7
+    },
     "us_hstv_l": {
       "br": "12.7",
       "name": "HSTV-L",
@@ -7867,9 +11208,34 @@
       "name": "LAV-AD",
       "rank": 7
     },
+    "us_losat_ccv": {
+      "br": "—",
+      "name": "LOSAT",
+      "rank": 7
+    },
+    "us_lvt_4_zis_2": {
+      "br": "—",
+      "name": "LVT(A)(4) (ZIS-2)",
+      "rank": 2
+    },
+    "us_lvt_a1_m24": {
+      "br": "—",
+      "name": "LVT(A)(1) (M24)",
+      "rank": 2
+    },
     "us_lvt_a_1": {
       "br": "1.0",
       "name": "LVT(A)(1)",
+      "rank": 1
+    },
+    "us_lvt_a_1_trb": {
+      "br": "—",
+      "name": "LVT(A)(1)",
+      "rank": 1
+    },
+    "us_lvt_a_4": {
+      "br": "—",
+      "name": "LVT(A)(4)",
       "rank": 1
     },
     "us_m10": {
@@ -7897,6 +11263,11 @@
       "name": "M1128",
       "rank": 7
     },
+    "us_m1128_wolfpack": {
+      "br": "—",
+      "name": "M1128 Wolfpack",
+      "rank": 7
+    },
     "us_m1134": {
       "br": "—",
       "name": "M1134",
@@ -7917,6 +11288,26 @@
       "name": "M18 GMC",
       "rank": 3
     },
+    "us_m18_hellcat_black_cat": {
+      "br": "—",
+      "name": "M18 \"Black Cat\"",
+      "rank": 3
+    },
+    "us_m18_hellcat_black_cat_race": {
+      "br": "—",
+      "name": "Racing\" M18",
+      "rank": 3
+    },
+    "us_m18_hellcat_kit_3rank": {
+      "br": "—",
+      "name": "Hellcat (Hell)",
+      "rank": 3
+    },
+    "us_m18_super_hellcat": {
+      "br": "—",
+      "name": "Super Hellcat",
+      "rank": 4
+    },
     "us_m19": {
       "br": "4.0",
       "name": "M19A1",
@@ -7925,6 +11316,11 @@
     "us_m1_abrams": {
       "br": "11.0",
       "name": "M1 Abrams",
+      "rank": 7
+    },
+    "us_m1_abrams_kvt": {
+      "br": "—",
+      "name": "M1 KVT",
       "rank": 7
     },
     "us_m1_ip_abrams": {
@@ -7937,8 +11333,28 @@
       "name": "M1A1",
       "rank": 7
     },
+    "us_m1a1_abrams_yt_cup_2019": {
+      "br": "—",
+      "name": "M1A1",
+      "rank": 7
+    },
+    "us_m1a1_aim_abrams": {
+      "br": "—",
+      "name": "M1A1 SA",
+      "rank": 7
+    },
     "us_m1a1_hc_abrams": {
       "br": "12.7",
+      "name": "M1A1 HC",
+      "rank": 7
+    },
+    "us_m1a1_hc_usmc": {
+      "br": "—",
+      "name": "M1A1 Click-Bait",
+      "rank": 7
+    },
+    "us_m1a1_hc_usmc_sm": {
+      "br": "—",
       "name": "M1A1 HC",
       "rank": 7
     },
@@ -7982,9 +11398,24 @@
       "name": "M24",
       "rank": 3
     },
+    "us_m24_chaffee_tl": {
+      "br": "—",
+      "name": "M24 (TL)",
+      "rank": 3
+    },
     "us_m26_pershing": {
       "br": "6.7",
       "name": "M26",
+      "rank": 4
+    },
+    "us_m26_t99": {
+      "br": "—",
+      "name": "M26 T99",
+      "rank": 4
+    },
+    "us_m26e1_pershing": {
+      "br": "—",
+      "name": "M26E1",
       "rank": 4
     },
     "us_m2_medium": {
@@ -8000,6 +11431,11 @@
     "us_m2a4": {
       "br": "1.0",
       "name": "M2A4",
+      "rank": 1
+    },
+    "us_m2a4_1st_armor_div": {
+      "br": "—",
+      "name": "M2A4 (1st Arm.Div.)",
       "rank": 1
     },
     "us_m36": {
@@ -8032,6 +11468,16 @@
       "name": "M3A1 Stuart",
       "rank": 1
     },
+    "us_m3a1_stuart_nvidia": {
+      "br": "—",
+      "name": "M3A1 TD",
+      "rank": 1
+    },
+    "us_m3a1_stuart_usmc": {
+      "br": "—",
+      "name": "M3A1 (USMC)",
+      "rank": 1
+    },
     "us_m3a3_bradley": {
       "br": "9.7",
       "name": "M3A3 Bradley",
@@ -8057,6 +11503,11 @@
       "name": "M46",
       "rank": 4
     },
+    "us_m46_patton_73_armor_bat": {
+      "br": "—",
+      "name": "M46 \"Tiger\"",
+      "rank": 4
+    },
     "us_m47_patton_II": {
       "br": "7.3",
       "name": "M47",
@@ -8069,6 +11520,16 @@
     },
     "us_m4_sherman": {
       "br": "3.7",
+      "name": "M4",
+      "rank": 2
+    },
+    "us_m4_sherman_calliope": {
+      "br": "—",
+      "name": "Calliope",
+      "rank": 3
+    },
+    "us_m4_sherman_promo": {
+      "br": "—",
       "name": "M4",
       "rank": 2
     },
@@ -8085,6 +11546,11 @@
     "us_m4a1_76w_sherman": {
       "br": "5.0",
       "name": "M4A1 (76) W",
+      "rank": 3
+    },
+    "us_m4a2_1944_germ": {
+      "br": "—",
+      "name": "M4 748 (a)",
       "rank": 3
     },
     "us_m4a2_76w_sherman": {
@@ -8112,10 +11578,25 @@
       "name": "M4A3E2",
       "rank": 3
     },
+    "us_m4a3e2_sherman_jumbo_cobra_king": {
+      "br": "—",
+      "name": "Cobra King",
+      "rank": 3
+    },
     "us_m4a3e8_76w_sherman": {
       "br": "5.7",
       "name": "M4A3 (76) W",
       "rank": 3
+    },
+    "us_m4a3e8_76w_sherman_kit_3rank": {
+      "br": "—",
+      "name": "Sherman (Hell)",
+      "rank": 3
+    },
+    "us_m4a5_ram_2": {
+      "br": "—",
+      "name": "M4A5",
+      "rank": 2
     },
     "us_m50_ontos": {
       "br": "6.7",
@@ -8132,6 +11613,16 @@
       "name": "M551",
       "rank": 5
     },
+    "us_m551_76": {
+      "br": "—",
+      "name": "M551(76)",
+      "rank": 4
+    },
+    "us_m551_football": {
+      "br": "—",
+      "name": "us_m551_football",
+      "rank": 6
+    },
     "us_m56_scorpion": {
       "br": "6.7",
       "name": "M56",
@@ -8140,6 +11631,16 @@
     "us_m5a1_stuart": {
       "br": "2.7",
       "name": "M5A1",
+      "rank": 2
+    },
+    "us_m5a1_stuart_canadian_5st_arm": {
+      "br": "—",
+      "name": "Stuart VI (5th CAD)",
+      "rank": 2
+    },
+    "us_m5a1_stuart_td": {
+      "br": "—",
+      "name": "M5A1 TD",
       "rank": 2
     },
     "us_m60": {
@@ -8157,6 +11658,11 @@
       "name": "M60A1 (AOS)",
       "rank": 6
     },
+    "us_m60a1_rise_mod": {
+      "br": "—",
+      "name": "M60A1 Predator",
+      "rank": 6
+    },
     "us_m60a1_rise_passive_era": {
       "br": "8.7",
       "name": "M60A1 RISE (P)",
@@ -8166,6 +11672,11 @@
       "br": "8.3",
       "name": "M60A2",
       "rank": 6
+    },
+    "us_m60a3_slep": {
+      "br": "—",
+      "name": "M60 AMBT",
+      "rank": 7
     },
     "us_m60a3_tts": {
       "br": "9.0",
@@ -8177,25 +11688,80 @@
       "name": "M6A1",
       "rank": 3
     },
+    "us_m6a2e1": {
+      "br": "—",
+      "name": "M6A2E1",
+      "rank": 4
+    },
     "us_m7": {
       "br": "3.7",
       "name": "M7",
       "rank": 2
+    },
+    "us_m728": {
+      "br": "—",
+      "name": "M728 CEV",
+      "rank": 5
+    },
+    "us_m8_greyhound": {
+      "br": "—",
+      "name": "M8 LAC",
+      "rank": 1
     },
     "us_m8_scott": {
       "br": "1.3",
       "name": "M8 HMC",
       "rank": 1
     },
+    "us_m8_scott_snowball": {
+      "br": "—",
+      "name": "Snowballer",
+      "rank": 1
+    },
+    "us_m8a1": {
+      "br": "—",
+      "name": "M8A1 GMC",
+      "rank": 2
+    },
+    "us_m901_itv": {
+      "br": "—",
+      "name": "M901",
+      "rank": 6
+    },
+    "us_magach_3": {
+      "br": "—",
+      "name": "Magach 3 (ERA)",
+      "rank": 5
+    },
     "us_mbt_70": {
       "br": "9.7",
       "name": "MBT-70",
       "rank": 6
     },
+    "us_merkava_mk_1": {
+      "br": "—",
+      "name": "Merkava Mk.1",
+      "rank": 6
+    },
+    "us_merkava_mk_2b_late": {
+      "br": "—",
+      "name": "Merkava Mk.2B",
+      "rank": 6
+    },
+    "us_merkava_mk_3d": {
+      "br": "—",
+      "name": "Merkava Mk.3D",
+      "rank": 7
+    },
     "us_mim_72_chaparral": {
       "br": "9.0",
       "name": "Imp.Chaparral",
       "rank": 6
+    },
+    "us_mk1_grant": {
+      "br": "—",
+      "name": "Grant I",
+      "rank": 2
     },
     "us_nasams_fcs": {
       "br": "13.0",
@@ -8207,10 +11773,20 @@
       "name": "NASAMS 3 (TEL)",
       "rank": 8
     },
+    "us_rdf_lt": {
+      "br": "—",
+      "name": "RDF/LT",
+      "rank": 7
+    },
     "us_skink_aa": {
       "br": "5.3",
       "name": "Skink",
       "rank": 4
+    },
+    "us_skink_aa_kit_3rank": {
+      "br": "—",
+      "name": "Skink (Hell)",
+      "rank": 3
     },
     "us_sl_amraam_fcs": {
       "br": "12.7",
@@ -8227,6 +11803,26 @@
       "name": "Stingray",
       "rank": 6
     },
+    "us_stingray_2": {
+      "br": "—",
+      "name": "Stingray II",
+      "rank": 6
+    },
+    "us_t114": {
+      "br": "—",
+      "name": "T114",
+      "rank": 5
+    },
+    "us_t14": {
+      "br": "—",
+      "name": "T14",
+      "rank": 3
+    },
+    "us_t18_e2": {
+      "br": "—",
+      "name": "T18E2",
+      "rank": 2
+    },
     "us_t1e1": {
       "br": "5.3",
       "name": "T1E1",
@@ -8236,6 +11832,11 @@
       "br": "5.7",
       "name": "T1E1 (90)",
       "rank": 3
+    },
+    "us_t20": {
+      "br": "—",
+      "name": "T20",
+      "rank": 4
     },
     "us_t25": {
       "br": "6.3",
@@ -8250,6 +11851,21 @@
     "us_t26e5": {
       "br": "6.7",
       "name": "T26E5",
+      "rank": 4
+    },
+    "us_t28": {
+      "br": "—",
+      "name": "T28",
+      "rank": 4
+    },
+    "us_t29": {
+      "br": "—",
+      "name": "T29",
+      "rank": 4
+    },
+    "us_t30": {
+      "br": "—",
+      "name": "T30",
       "rank": 4
     },
     "us_t32": {
@@ -8267,10 +11883,35 @@
       "name": "T34",
       "rank": 4
     },
+    "us_t54e1": {
+      "br": "—",
+      "name": "T54E1",
+      "rank": 5
+    },
+    "us_t54e2": {
+      "br": "—",
+      "name": "T54E2",
+      "rank": 5
+    },
+    "us_t55e1": {
+      "br": "—",
+      "name": "T55E1",
+      "rank": 3
+    },
+    "us_t58": {
+      "br": "—",
+      "name": "T58",
+      "rank": 5
+    },
     "us_t77e1": {
       "br": "4.0",
       "name": "T77E1",
       "rank": 2
+    },
+    "us_t86": {
+      "br": "—",
+      "name": "T86",
+      "rank": 3
     },
     "us_t92": {
       "br": "7.0",
@@ -8287,9 +11928,24 @@
       "name": "T95E1",
       "rank": 6
     },
+    "us_xm1_chrysler": {
+      "br": "—",
+      "name": "XM1 (Chrysler)",
+      "rank": 6
+    },
+    "us_xm1_gm": {
+      "br": "—",
+      "name": "XM1 (GM)",
+      "rank": 6
+    },
     "us_xm246": {
       "br": "9.0",
       "name": "XM246",
+      "rank": 6
+    },
+    "us_xm_8": {
+      "br": "—",
+      "name": "XM8",
       "rank": 6
     },
     "us_xm_800t": {
@@ -8317,6 +11973,11 @@
       "name": "2S19M1",
       "rank": 5
     },
+    "ussr_2s19_m2": {
+      "br": "—",
+      "name": "2S19M2",
+      "rank": 5
+    },
     "ussr_2s25": {
       "br": "9.3",
       "name": "2S25",
@@ -8325,6 +11986,11 @@
     "ussr_2s25m": {
       "br": "10.0",
       "name": "2S25M",
+      "rank": 7
+    },
+    "ussr_2s38": {
+      "br": "—",
+      "name": "2S38",
       "rank": 7
     },
     "ussr_2s3m": {
@@ -8352,6 +12018,21 @@
       "name": "Khrizantema-S",
       "rank": 6
     },
+    "ussr_a_12_mk_2_matilda_2A_F96": {
+      "br": "—",
+      "name": "MK-II \"Matilda\"",
+      "rank": 2
+    },
+    "ussr_aero_nkl_26": {
+      "br": "—",
+      "name": "NKL-26",
+      "rank": 1
+    },
+    "ussr_aero_nkl_26_42": {
+      "br": "—",
+      "name": "NKL-26-42",
+      "rank": 1
+    },
     "ussr_asu_57": {
       "br": "4.3",
       "name": "ASU-57",
@@ -8361,6 +12042,36 @@
       "br": "6.3",
       "name": "ASU-85",
       "rank": 4
+    },
+    "ussr_ba_11": {
+      "br": "—",
+      "name": "BA-11",
+      "rank": 1
+    },
+    "ussr_bm_13n": {
+      "br": "—",
+      "name": "BM-13N",
+      "rank": 2
+    },
+    "ussr_bm_31_12": {
+      "br": "—",
+      "name": "BM-31-12",
+      "rank": 3
+    },
+    "ussr_bm_8_24": {
+      "br": "—",
+      "name": "BM-8-24",
+      "rank": 1
+    },
+    "ussr_bmd_4": {
+      "br": "—",
+      "name": "BMD-4",
+      "rank": 6
+    },
+    "ussr_bmd_4m": {
+      "br": "—",
+      "name": "BMD-4M",
+      "rank": 6
     },
     "ussr_bmd_4m2": {
       "br": "9.7",
@@ -8377,6 +12088,11 @@
       "name": "BMP-2",
       "rank": 6
     },
+    "ussr_bmp_2m": {
+      "br": "—",
+      "name": "BMP-2M",
+      "rank": 7
+    },
     "ussr_bmp_3": {
       "br": "9.3",
       "name": "BMP-3",
@@ -8385,6 +12101,11 @@
     "ussr_bmpt": {
       "br": "12.0",
       "name": "BMPT",
+      "rank": 7
+    },
+    "ussr_bmpt_72": {
+      "br": "—",
+      "name": "BMPT-72",
       "rank": 7
     },
     "ussr_bt_5": {
@@ -8397,10 +12118,25 @@
       "name": "BT-7",
       "rank": 1
     },
+    "ussr_bt_7_1937_td": {
+      "br": "—",
+      "name": "BT-7 TD",
+      "rank": 1
+    },
     "ussr_bt_7_m": {
       "br": "2.0",
       "name": "BT-7M",
       "rank": 1
+    },
+    "ussr_bt_7_m_816": {
+      "br": "—",
+      "name": "BT-7M",
+      "rank": 1
+    },
+    "ussr_bt_7a_f32": {
+      "br": "—",
+      "name": "BT-7A (F-32)",
+      "rank": 2
     },
     "ussr_btr_152a": {
       "br": "2.7",
@@ -8442,6 +12178,11 @@
       "name": "9K317M \"BUK-M3\" (TELAR)",
       "rank": 8
     },
+    "ussr_garford_putilov": {
+      "br": "—",
+      "name": "Garford",
+      "rank": 1
+    },
     "ussr_gaz_4m": {
       "br": "1.0",
       "name": "GAZ-AAA (4M)",
@@ -8462,6 +12203,11 @@
       "name": "IS-1",
       "rank": 3
     },
+    "ussr_is_1_kit_3rank": {
+      "br": "—",
+      "name": "IS-1 ('45)",
+      "rank": 3
+    },
     "ussr_is_2_1943": {
       "br": "6.0",
       "name": "IS-2",
@@ -8470,6 +12216,21 @@
     "ussr_is_2_1944": {
       "br": "6.3",
       "name": "IS-2 (1944)",
+      "rank": 4
+    },
+    "ussr_is_2_1944_321": {
+      "br": "—",
+      "name": "IS-2 No.321",
+      "rank": 4
+    },
+    "ussr_is_2_1944_revenge": {
+      "br": "—",
+      "name": "IS-2 \"Revenge\"",
+      "rank": 4
+    },
+    "ussr_is_2m_kit_4rank": {
+      "br": "—",
+      "name": "IS-2M (Be Prepared!)",
       "rank": 4
     },
     "ussr_is_3": {
@@ -8481,6 +12242,16 @@
       "br": "7.7",
       "name": "IS-4M",
       "rank": 5
+    },
+    "ussr_is_6": {
+      "br": "—",
+      "name": "IS-6",
+      "rank": 5
+    },
+    "ussr_is_7": {
+      "br": "—",
+      "name": "IS-7",
+      "rank": 6
     },
     "ussr_isu_122": {
       "br": "5.3",
@@ -8502,6 +12273,11 @@
       "name": "IT-1",
       "rank": 6
     },
+    "ussr_kv_122": {
+      "br": "—",
+      "name": "KV-122",
+      "rank": 4
+    },
     "ussr_kv_1_L_11": {
       "br": "3.7",
       "name": "KV-1 (L-11)",
@@ -8512,14 +12288,44 @@
       "name": "KV-1 (ZiS-5)",
       "rank": 3
     },
+    "ussr_kv_1e": {
+      "br": "—",
+      "name": "KV-1E",
+      "rank": 3
+    },
     "ussr_kv_1s": {
       "br": "4.3",
       "name": "KV-1S",
       "rank": 2
     },
+    "ussr_kv_220": {
+      "br": "—",
+      "name": "KV-220",
+      "rank": 4
+    },
     "ussr_kv_2_1939": {
       "br": "3.7",
       "name": "KV-2 (1939)",
+      "rank": 2
+    },
+    "ussr_kv_2_1940": {
+      "br": "—",
+      "name": "KV-2 (1940)",
+      "rank": 3
+    },
+    "ussr_kv_2_zis_6": {
+      "br": "—",
+      "name": "KV-2 (ZiS-6)",
+      "rank": 3
+    },
+    "ussr_kv_7_u13": {
+      "br": "—",
+      "name": "KV-7 (U-13)",
+      "rank": 3
+    },
+    "ussr_kv_8": {
+      "br": "—",
+      "name": "KV-8",
       "rank": 2
     },
     "ussr_kv_85": {
@@ -8527,15 +12333,60 @@
       "name": "KV-85",
       "rank": 3
     },
+    "ussr_m3c": {
+      "br": "—",
+      "name": "M3 Medium",
+      "rank": 2
+    },
+    "ussr_m4a2_76w_sherman": {
+      "br": "—",
+      "name": "M4A2",
+      "rank": 3
+    },
     "ussr_m53_59": {
       "br": "6.3",
       "name": "M53/59",
+      "rank": 4
+    },
+    "ussr_m53_59_kit_4rank": {
+      "br": "—",
+      "name": "M53/59 (Be Prepared!)",
+      "rank": 4
+    },
+    "ussr_m551_football": {
+      "br": "—",
+      "name": "ussr_m551_football",
+      "rank": 6
+    },
+    "ussr_object_120": {
+      "br": "—",
+      "name": "Object 120",
+      "rank": 5
+    },
+    "ussr_object_140": {
+      "br": "—",
+      "name": "Object 140",
+      "rank": 6
+    },
+    "ussr_object_248": {
+      "br": "—",
+      "name": "Object 248",
       "rank": 4
     },
     "ussr_object_268": {
       "br": "7.0",
       "name": "Object 268",
       "rank": 5
+    },
+    "ussr_object_279": {
+      "br": "—",
+      "name": "Object 279",
+      "rank": 6
+    },
+    "ussr_object_292": {
+      "br": "—",
+      "name": "Object 292",
+      "rank": 7
     },
     "ussr_object_416": {
       "br": "6.7",
@@ -8572,9 +12423,44 @@
       "name": "Pantsir SM-SV",
       "rank": 8
     },
+    "ussr_pt_76_57": {
+      "br": "—",
+      "name": "PT-76-57",
+      "rank": 5
+    },
     "ussr_pt_76b": {
       "br": "5.3",
       "name": "PT-76B",
+      "rank": 3
+    },
+    "ussr_pzkpfw_III_ausf_J_L42": {
+      "br": "—",
+      "name": "T-III",
+      "rank": 1
+    },
+    "ussr_pzkpfw_V": {
+      "br": "—",
+      "name": "T-V",
+      "rank": 4
+    },
+    "ussr_rbt_5": {
+      "br": "—",
+      "name": "RBT-5",
+      "rank": 1
+    },
+    "ussr_sdkfz_251_21_kit_3rank": {
+      "br": "—",
+      "name": "Hanomag ('45)",
+      "rank": 3
+    },
+    "ussr_smk": {
+      "br": "—",
+      "name": "SMK",
+      "rank": 2
+    },
+    "ussr_su_100Y": {
+      "br": "—",
+      "name": "SU-100Y",
       "rank": 3
     },
     "ussr_su_100_1945": {
@@ -8592,6 +12478,11 @@
       "name": "SU-122",
       "rank": 2
     },
+    "ussr_su_122P": {
+      "br": "—",
+      "name": "SU-122P",
+      "rank": 4
+    },
     "ussr_su_122_54": {
       "br": "6.7",
       "name": "SU-122-54",
@@ -8601,6 +12492,11 @@
       "br": "3.7",
       "name": "SU-152",
       "rank": 3
+    },
+    "ussr_su_57": {
+      "br": "—",
+      "name": "SU-57",
+      "rank": 1
     },
     "ussr_su_57b": {
       "br": "2.7",
@@ -8612,29 +12508,64 @@
       "name": "SU-5-1",
       "rank": 1
     },
+    "ussr_su_76d": {
+      "br": "—",
+      "name": "SU-76D",
+      "rank": 2
+    },
     "ussr_su_76m_1943": {
       "br": "2.0",
       "name": "SU-76M",
       "rank": 1
+    },
+    "ussr_su_76m_5st_kav_corps": {
+      "br": "—",
+      "name": "SU-76M (5th Gv.Kav.Corps)",
+      "rank": 2
     },
     "ussr_su_85_1943": {
       "br": "4.3",
       "name": "SU-85",
       "rank": 3
     },
+    "ussr_su_85a": {
+      "br": "—",
+      "name": "SU-85A",
+      "rank": 2
+    },
     "ussr_su_85m": {
       "br": "5.0",
       "name": "SU-85M",
       "rank": 3
+    },
+    "ussr_t_10a": {
+      "br": "—",
+      "name": "T-10A",
+      "rank": 5
     },
     "ussr_t_10m": {
       "br": "8.3",
       "name": "T-10M",
       "rank": 6
     },
+    "ussr_t_126sp": {
+      "br": "—",
+      "name": "T-126",
+      "rank": 2
+    },
+    "ussr_t_26E": {
+      "br": "—",
+      "name": "T-26E",
+      "rank": 1
+    },
     "ussr_t_26_1940": {
       "br": "1.0",
       "name": "T-26",
+      "rank": 1
+    },
+    "ussr_t_26_1940_1st_GvTBr": {
+      "br": "—",
+      "name": "T-26 (1st Gv.T.Br.)",
       "rank": 1
     },
     "ussr_t_26_4": {
@@ -8657,9 +12588,24 @@
       "name": "T-28 (1938)",
       "rank": 1
     },
+    "ussr_t_34E": {
+      "br": "—",
+      "name": "T-34E",
+      "rank": 2
+    },
     "ussr_t_34E_STZ": {
       "br": "4.3",
       "name": "T-34E STZ",
+      "rank": 2
+    },
+    "ussr_t_34_100": {
+      "br": "—",
+      "name": "T-34-100",
+      "rank": 4
+    },
+    "ussr_t_34_1940_l_11": {
+      "br": "—",
+      "name": "T-34 (Prototype)",
       "rank": 2
     },
     "ussr_t_34_1941": {
@@ -8672,6 +12618,11 @@
       "name": "T-34-57",
       "rank": 3
     },
+    "ussr_t_34_1941_cast_turret": {
+      "br": "—",
+      "name": "T-34 (1st Gv.T.Br.)",
+      "rank": 2
+    },
     "ussr_t_34_1941_l_11": {
       "br": "3.7",
       "name": "T-34 (1940)",
@@ -8681,6 +12632,16 @@
       "br": "4.0",
       "name": "T-34 (1942)",
       "rank": 2
+    },
+    "ussr_t_34_57_1943": {
+      "br": "—",
+      "name": "T-34-57 (1943)",
+      "rank": 3
+    },
+    "ussr_t_34_85E": {
+      "br": "—",
+      "name": "T-34-85E",
+      "rank": 4
     },
     "ussr_t_34_85_d_5t": {
       "br": "5.3",
@@ -8697,6 +12658,21 @@
       "name": "T-34-85",
       "rank": 3
     },
+    "ussr_t_34_85_zis_53_kit_3rank": {
+      "br": "—",
+      "name": "T-34-85 ('45)",
+      "rank": 3
+    },
+    "ussr_t_34_85_zis_53_v80": {
+      "br": "—",
+      "name": "T-34-85 \"Partisan\"",
+      "rank": 3
+    },
+    "ussr_t_35": {
+      "br": "—",
+      "name": "T-35",
+      "rank": 1
+    },
     "ussr_t_44": {
       "br": "6.7",
       "name": "T-44",
@@ -8706,6 +12682,21 @@
       "br": "7.0",
       "name": "T-44-100",
       "rank": 5
+    },
+    "ussr_t_44_122": {
+      "br": "—",
+      "name": "T-44-122",
+      "rank": 4
+    },
+    "ussr_t_44_kit_4rank": {
+      "br": "—",
+      "name": "T-44 (Be Prepared!)",
+      "rank": 4
+    },
+    "ussr_t_44_po": {
+      "br": "—",
+      "name": "T-44 (FM)",
+      "rank": 4
     },
     "ussr_t_50": {
       "br": "2.7",
@@ -8726,6 +12717,11 @@
       "br": "8.0",
       "name": "T-54 (1951)",
       "rank": 5
+    },
+    "ussr_t_55_am": {
+      "br": "—",
+      "name": "T-55AM-1",
+      "rank": 6
     },
     "ussr_t_55_amd_1": {
       "br": "9.0",
@@ -8772,6 +12768,11 @@
       "name": "T-72A",
       "rank": 6
     },
+    "ussr_t_72av_turms": {
+      "br": "—",
+      "name": "T-72AV (TURMS-T)",
+      "rank": 7
+    },
     "ussr_t_72b": {
       "br": "10.3",
       "name": "T-72B",
@@ -8782,6 +12783,11 @@
       "name": "T-72B3",
       "rank": 7
     },
+    "ussr_t_72b3_arena": {
+      "br": "—",
+      "name": "T-72B3 \"Arena\"",
+      "rank": 7
+    },
     "ussr_t_72b3_arena_m": {
       "br": "12.0",
       "name": "T-72B3A",
@@ -8790,6 +12796,11 @@
     "ussr_t_72b_1989": {
       "br": "10.3",
       "name": "T-72B (1989)",
+      "rank": 7
+    },
+    "ussr_t_72m2_moderna": {
+      "br": "—",
+      "name": "T-72M2 Moderna",
       "rank": 7
     },
     "ussr_t_80": {
@@ -8817,6 +12828,41 @@
       "name": "T-80U",
       "rank": 7
     },
+    "ussr_t_80u_race": {
+      "br": "—",
+      "name": "T-80U",
+      "rank": 7
+    },
+    "ussr_t_80u_yt_cup_2019": {
+      "br": "—",
+      "name": "T-80U",
+      "rank": 7
+    },
+    "ussr_t_80ud": {
+      "br": "—",
+      "name": "T-80UD",
+      "rank": 7
+    },
+    "ussr_t_80ue1": {
+      "br": "—",
+      "name": "T-80U-E1",
+      "rank": 7
+    },
+    "ussr_t_80ue1_sm": {
+      "br": "—",
+      "name": "80U-Е1",
+      "rank": 7
+    },
+    "ussr_t_80uk": {
+      "br": "—",
+      "name": "T-80UK",
+      "rank": 7
+    },
+    "ussr_t_80um2": {
+      "br": "—",
+      "name": "T-80UM2",
+      "rank": 7
+    },
     "ussr_t_90a": {
       "br": "11.0",
       "name": "T-90A",
@@ -8832,10 +12878,30 @@
       "name": "T-90M (Arena-M)",
       "rank": 8
     },
+    "ussr_to_55": {
+      "br": "—",
+      "name": "TO-55",
+      "rank": 5
+    },
     "ussr_tor_m1": {
       "br": "11.7",
       "name": "Tor-M1",
       "rank": 7
+    },
+    "ussr_type_62": {
+      "br": "—",
+      "name": "Type 62",
+      "rank": 4
+    },
+    "ussr_type_65_aa": {
+      "br": "—",
+      "name": "Phòng không T-34",
+      "rank": 3
+    },
+    "ussr_valentine_mk_9": {
+      "br": "—",
+      "name": "MK-IX \"Valentine\"",
+      "rank": 2
     },
     "ussr_zis_12_94KM_1945": {
       "br": "3.3",
@@ -8891,6 +12957,11 @@
       "br": "7.0",
       "name": "ZSU-57-2",
       "rank": 5
+    },
+    "ussr_zut_37": {
+      "br": "—",
+      "name": "ZUT-37",
+      "rank": 2
     },
     "v_11g": {
       "br": "1.3",
@@ -8952,6 +13023,16 @@
       "name": "V.G.33C-1",
       "rank": 2
     },
+    "vl_myrsky_2_late": {
+      "br": "—",
+      "name": "VL Myrsky II",
+      "rank": 2
+    },
+    "walrus_mk1": {
+      "br": "—",
+      "name": "Walrus Mk.I",
+      "rank": 1
+    },
     "washington_b1": {
       "br": "7.0",
       "name": "Washington B.Mk.I",
@@ -8977,6 +13058,11 @@
       "name": "Wellington Mk Ic/L",
       "rank": 2
     },
+    "wellington_mk1c_luftwaffe": {
+      "br": "—",
+      "name": "Wellington Mk Ic",
+      "rank": 2
+    },
     "wellington_mk3": {
       "br": "3.0",
       "name": "Wellington Mk III",
@@ -8987,6 +13073,16 @@
       "name": "Whirlwind Mk I",
       "rank": 3
     },
+    "whirlwind_p9": {
+      "br": "—",
+      "name": "Whirlwind P.9",
+      "rank": 3
+    },
+    "wirraway": {
+      "br": "—",
+      "name": "Wirraway",
+      "rank": 1
+    },
     "wm_21": {
       "br": "—",
       "name": "WM-21",
@@ -8996,6 +13092,36 @@
       "br": "2.7",
       "name": "WM-23",
       "rank": 2
+    },
+    "wyvern_s4": {
+      "br": "—",
+      "name": "Wyvern S.4",
+      "rank": 4
+    },
+    "xa_38": {
+      "br": "—",
+      "name": "XA-38",
+      "rank": 4
+    },
+    "xf5f": {
+      "br": "—",
+      "name": "XF5F",
+      "rank": 3
+    },
+    "xf5u_1": {
+      "br": "—",
+      "name": "XF5U-1",
+      "rank": 4
+    },
+    "xp-50": {
+      "br": "—",
+      "name": "XP-50",
+      "rank": 3
+    },
+    "xp-55": {
+      "br": "—",
+      "name": "XP-55",
+      "rank": 3
     },
     "yak-15": {
       "br": "6.7",
@@ -9022,6 +13148,11 @@
       "name": "Yak-1B",
       "rank": 2
     },
+    "yak-1b_luftwaffe": {
+      "br": "—",
+      "name": "Yak-1B",
+      "rank": 2
+    },
     "yak-23": {
       "br": "8.3",
       "name": "Yak-23",
@@ -9042,14 +13173,39 @@
       "name": "Yak-30D",
       "rank": 6
     },
+    "yak-38": {
+      "br": "—",
+      "name": "Yak-38",
+      "rank": 6
+    },
     "yak-38m": {
       "br": "9.3",
       "name": "Yak-38M",
       "rank": 6
     },
+    "yak-3_eremin": {
+      "br": "—",
+      "name": "Eremin's Yak-3(e)",
+      "rank": 3
+    },
+    "yak-3_france": {
+      "br": "—",
+      "name": "Yak-3",
+      "rank": 3
+    },
+    "yak-3_vk107": {
+      "br": "—",
+      "name": "Yak-3 (VK-107)",
+      "rank": 4
+    },
     "yak-3p": {
       "br": "5.0",
       "name": "Yak-3P",
+      "rank": 4
+    },
+    "yak-3t": {
+      "br": "—",
+      "name": "Yak-3T",
       "rank": 4
     },
     "yak-3u": {
@@ -9082,6 +13238,11 @@
       "name": "Yak-9K",
       "rank": 3
     },
+    "yak-9m": {
+      "br": "—",
+      "name": "Golovachev's Yak-9M",
+      "rank": 3
+    },
     "yak-9p": {
       "br": "5.0",
       "name": "Yak-9P",
@@ -9095,6 +13256,11 @@
     "yak-9t": {
       "br": "4.0",
       "name": "Yak-9T",
+      "rank": 3
+    },
+    "yak-9t_france": {
+      "br": "—",
+      "name": "Challe's ▄Yak-9T",
       "rank": 3
     },
     "yak-9u": {
@@ -9117,10 +13283,20 @@
       "name": "Yak-141",
       "rank": 8
     },
+    "yak_1_litvyak": {
+      "br": "—",
+      "name": "Yak-1 Litvyak",
+      "rank": 2
+    },
     "yak_2_kabb": {
       "br": "2.3",
       "name": "Yak-2 KABB",
       "rank": 1
+    },
+    "yp-38": {
+      "br": "—",
+      "name": "YP-38",
+      "rank": 2
     },
     "z_1007_bis_serie3": {
       "br": "2.7",
@@ -9131,6 +13307,11 @@
       "br": "3.0",
       "name": "Z.1007 bis serie 5",
       "rank": 2
+    },
+    "zeppelin": {
+      "br": "—",
+      "name": "Zeppelin",
+      "rank": 1
     }
   }
 }
