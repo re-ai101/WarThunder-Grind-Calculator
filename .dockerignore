@@ -15,21 +15,21 @@ pnpm-store/
 .npm/
 *.log
 
-# Python/tooling and tests: only the two updater modules are runtime.
+# Python/tooling and tests: only the updater modules are runtime.
 # The container scripts live in docker/ and are not excluded.
 tools/*
 !tools/update_grind_data.py
 !tools/grind_build.py
+!tools/name_cache.py
 __pycache__/
 *.pyc
 *.pyo
 *.bak
 
 # Raw data, datamine cache, backups and proof screenshots: not runtime.
-# The updater needs exactly this name/BR cache; everything else in data/
-# (datamine cache, backups, proofs) stays out of the image.
+# No name/BR catalogue goes into the image at all: the live catalogue is
+# volume state and is built from the datamine on the first start.
 data/*
-!data/name_cache.json
 
 # Container/dev files are read by the engine, not needed inside the image.
 Dockerfile

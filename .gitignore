@@ -1,13 +1,84 @@
+# Local state of the site (progress/profiles live in the browser; the
+# repository only ships code, data and the checked-in build output).
+
+# --- Datamine cache, backups and proofs (see AGENTS.md, README) -------------
+# data/datamine/       downloaded shop.blkx / wpcost.blkx / rank.blkx + state.json
+# data/backups/        atomic updater backups of grind-data.js and the catalogue
+# data/proof/          browser-smoke screenshots and proof output
+# No name/BR catalogue is versioned: names come from units.csv, BR/rank from
+# wpcost.blkx, and the live catalogue is the container volume. The old
+# repository copies (data/name_cache.json, data/name_cache_seed.json) must
+# never be re-added as a second, unverified source.
+data/datamine/
+data/backups/
+data/proof/
+data/name_cache.json
+data/name_cache_seed.json
+# Local catalogue output of tools/build_name_cache.py (inspection only).
+data/cache/
+
+# --- Updater scratch state (webroot staging, lock files, .tmp publications) --
+data/*.tmp
+data/*.lock
+data/work/
+
+# --- Build-only Node dependencies ------------------------------------------
+# The sources (package.json, pnpm-lock.yaml, input.css, tailwind.config.js)
+# and the compiled assets/app.css are versioned; node_modules/ is not.
+node_modules/
+.pnpm-store/
+pnpm-store/
+.npm/
+.yarn/
+
+# --- Local tool caches (legacy scrapers/helpers, not part of the site) ------
 .cache/
 .cache_sensors/
 .cache_weapons/
 .cache_datamine/
 .cache_ground/
-.openchamber/
-node_modules/
+
+# --- Agent tooling ----------------------------------------------------------
+# Session state, plans and screenshots of the OpenCode/OpenChamber harness;
+# .openchamber/workflows/ stays versioned so saved workflows are shared.
+.openchamber/*
+!.openchamber/workflows/
+
+# --- Python -----------------------------------------------------------------
 __pycache__/
-*.pyc
-data/proof/
-data/datamine/
-data/backups/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# --- Local secrets / environment --------------------------------------------
+.env
+.env.*
+!.env.example
+
+# --- Logs and temporary files ----------------------------------------------
+*.log
 *.bak
+*.tmp
+*.swp
+*~
+
+# --- Editor / IDE -----------------------------------------------------------
+.vscode/
+.idea/
+*.iml
+
+# --- Operating system -------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Container artefacts ----------------------------------------------------
+# Locally exported images. The volumes are named Compose volumes (no bind
+# mount targets, so docker/data/ is gone).
+*.tar.gz

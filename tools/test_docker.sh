@@ -61,6 +61,7 @@ TMP_BASE="/tmp/opencode"
 TMP="$(mktemp -d "$TMP_BASE/wt-docker-test.XXXXXX")"
 CONTAINER_STARTED=0
 FIXTURE_DIR="$TMP/fixture"
+NAME_VOLUME="warthunder-name-cache-test-$$"
 DATAMINE_SOURCE=0
 
 cleanup() {
@@ -69,6 +70,7 @@ cleanup() {
   if [[ "$CONTAINER_STARTED" == "1" ]]; then
     "$ENGINE" rm -f "$CONTAINER" >/dev/null 2>&1 || true
   fi
+  "$ENGINE" volume rm -f "$NAME_VOLUME" >/dev/null 2>&1 || true
   if [[ "$CLEAN_IMAGE" == "1" ]]; then
     "$ENGINE" rmi -f "$IMAGE" >/dev/null 2>&1 || true
   fi
@@ -153,7 +155,21 @@ pass "Image entrypoint: $IMAGE_ENTRYPOINT"
 # ---------------------------------------------------------------------------
 log "Build update fixture"
 mkdir -p "$FIXTURE_DIR"
-python3 - "$ROOT/grind-data.js" "$FIXTURE_DIR/grind-data.js" "$EXPECTED_DATA_DATE" "$EXPECTED_COMMIT" <<'PY'
+# The fixture datamine is derived from the *served* grind-data.js (names/BRs
+# per vehicle) plus the local shop/wpcost/rank structure, with the fixture's
+# commit and data date: the first start then reproduces the served file
+# (data date and browser expectations included) and still runs the real
+# updater / catalogue / publication path. The local files are used raw only
+# when no served file is available.
+if [[ -f "$ROOT/data/datamine/shop.blkx" && -f "$ROOT/grind-data.js" ]]; then
+  FIXTURE_NOTE="real updater against a datamine built from the served file (no network)"
+elif [[ -f "$ROOT/data/datamine/shop.blkx" ]]; then
+  FIXTURE_NOTE="real updater against the local datamine (no network)"
+else
+  FIXTURE_NOTE="prebuilt grind-data.js fixture (no network)"
+fi
+if [[ ! -f "$ROOT/data/datamine/shop.blkx" ]]; then
+  python3 - "$ROOT/grind-data.js" "$FIXTURE_DIR/grind-data.js" "$EXPECTED_DATA_DATE" "$EXPECTED_COMMIT" <<'PY'
 import re
 import sys
 
@@ -169,15 +185,112 @@ if date_count < 1 or commit_count < 1 or "window.WT_TREES" not in text:
 with open(target, "w", encoding="utf-8") as fh:
     fh.write(text)
 PY
-grep -q "\"dataDate\":\"$EXPECTED_DATA_DATE\"" "$FIXTURE_DIR/grind-data.js" \
-  || fail "fixture does not contain the expected data date"
-pass "Fixture: $FIXTURE_DIR/grind-data.js (dataDate $EXPECTED_DATA_DATE, commit ${EXPECTED_COMMIT:0:8}…)"
-
-if [[ -f "$ROOT/data/datamine/shop.blkx" && -f "$ROOT/data/datamine/wpcost.blkx" && -f "$ROOT/data/datamine/rank.blkx" ]]; then
-  DATAMINE_SOURCE=1
-  pass "Local datamine source available for the in-container updater test"
+  grep -q "\"dataDate\":\"$EXPECTED_DATA_DATE\"" "$FIXTURE_DIR/grind-data.js" \
+    || fail "fixture does not contain the expected data date"
+  pass "Fixture: $FIXTURE_NOTE"
+  echo "SKIP  data/datamine not present; the first start / real datamine test is skipped"
 else
-  echo "SKIP  data/datamine not present; in-container real updater test will be skipped"
+  DATAMINE_SOURCE=1
+  # The fixture is the *local* datamine: the container runs the real updater
+  # against these files (no network), so the first start, the commit check and
+  # the second no-op run are proven on the real code path.
+  mkdir -p "$FIXTURE_DIR/source"
+  python3 - "$ROOT" "$FIXTURE_DIR/source" <<'PY_END' || cp "$ROOT"/data/datamine/shop.blkx "$ROOT"/data/datamine/wpcost.blkx "$ROOT"/data/datamine/rank.blkx "$FIXTURE_DIR/source/"
+import json, os, re, sys
+
+root, out = sys.argv[1:3]
+datamine = os.path.join(root, "data", "datamine")
+for name in ("shop.blkx", "wpcost.blkx", "rank.blkx", "units.csv"):
+    with open(os.path.join(datamine, name), "rb") as fh:
+        data = fh.read()
+    with open(os.path.join(out, name), "wb") as fh:
+        fh.write(data)
+# take names and RB values from the served file
+text = open(os.path.join(root, "grind-data.js"), encoding="utf-8").read()
+match = re.search(r"window\.WT_TREES = (\{.*\});\n", text, re.S)
+trees = json.loads(match.group(1))
+units = {}
+def walk(node):
+    if isinstance(node, dict):
+        if isinstance(node.get("id"), str) and isinstance(node.get("name"), str):
+            units[node["id"]] = node
+        for value in node.values():
+            walk(value)
+    elif isinstance(node, list):
+        for value in node:
+            walk(value)
+walk(trees)
+wpcost = json.load(open(os.path.join(out, "wpcost.blkx"), encoding="utf-8"))
+for unit_id, node in units.items():
+    cost = wpcost.get(unit_id)
+    if not isinstance(cost, dict):
+        continue
+    br = node.get("br")
+    if isinstance(br, str) and re.fullmatch(r"[0-9]{1,2}\.[0-9]", br):
+        import decimal
+        cost["economicRankHistorical"] = int(round((decimal.Decimal(br) - 1) * 3))
+    if isinstance(node.get("rank"), int):
+        cost["rank"] = node["rank"]
+with open(os.path.join(out, "wpcost.blkx"), "w", encoding="utf-8") as fh:
+    json.dump(wpcost, fh)
+rank = json.load(open(os.path.join(out, "rank.blkx"), encoding="utf-8"))
+rank["_testFixture"] = "test_docker"
+with open(os.path.join(out, "rank.blkx"), "w", encoding="utf-8") as fh:
+    json.dump(rank, fh)
+# names for the units.csv rows that exist in the local file, from the served file
+with open(os.path.join(out, "units.csv"), encoding="utf-8") as fh:
+    csv_text = fh.read()
+lines = csv_text.splitlines()
+names = {u: n.get("name") for u, n in units.items() if isinstance(n.get("name"), str)}
+rewritten = [lines[0]] if lines else ['"<ID|readonly|noverify>";"<English>"']
+for line in lines[1:]:
+    parts = line.split(";", 1)
+    if len(parts) == 2 and parts[0].startswith('"') and parts[0].endswith('_shop"'):
+        unit_id = parts[0][1:-len('_shop"')]
+        if unit_id in names:
+            line = f'"{unit_id}_shop";"{names[unit_id]}"'
+    rewritten.append(line)
+with open(os.path.join(out, "units.csv"), "w", encoding="utf-8", newline="\n") as fh:
+    fh.write("\n".join(rewritten) + "\n")
+PY_END
+  if [[ ! -f "$FIXTURE_DIR/source/wpcost.blkx" ]]; then
+    cp "$ROOT"/data/datamine/shop.blkx "$ROOT"/data/datamine/wpcost.blkx \
+       "$ROOT"/data/datamine/rank.blkx "$FIXTURE_DIR/source/"
+    [[ -f "$ROOT/data/datamine/units.csv" ]] && cp "$ROOT/data/datamine/units.csv" "$FIXTURE_DIR/source/"
+  fi
+  # The fixture copies get a private pseudo commit: a distinct mtime (data
+  # date) and one hidden source change (an unused rank block field the tree
+  # builder ignores), so the first start is a real publication and the
+  # following check with the same source is a genuine no-op.
+  python3 - "$TMP/fixture/source" <<'PY'
+import json, os, sys, time
+root = sys.argv[1]
+with open(os.path.join(root, "rank.blkx"), encoding="utf-8") as fh:
+    rank = json.load(fh)
+if isinstance(rank, dict):
+    rank["_testFixture"] = "test_docker"
+with open(os.path.join(root, "rank.blkx"), "w", encoding="utf-8") as fh:
+    json.dump(rank, fh)
+stamp = time.time()
+for name in os.listdir(root):
+    os.utime(os.path.join(root, name), (stamp, stamp))
+PY
+  read -r EXPECTED_COMMIT < <(python3 - "$TMP/fixture/source" <<'PY'
+import hashlib, os, sys
+root = sys.argv[1]
+names = [n for n in ("shop.blkx", "wpcost.blkx", "rank.blkx", "units.csv") if os.path.isfile(os.path.join(root, n))]
+hashes = {n: hashlib.sha256(open(os.path.join(root, n), "rb").read()).hexdigest() for n in names}
+combined = "\n".join(f"{n}:{hashes[n]}" for n in sorted(names))
+print("local-" + hashlib.sha256(combined.encode()).hexdigest()[:16])
+PY
+)
+  EXPECTED_DATA_DATE="$(python3 - "$TMP/fixture/source/rank.blkx" <<'PY'
+import os, sys
+from datetime import datetime, timezone
+print(datetime.fromtimestamp(os.path.getmtime(sys.argv[1]), timezone.utc).date().isoformat())
+PY
+)"
+  pass "Fixture: datamine from the served file ($(du -sh "$FIXTURE_DIR/source" | cut -f1)) · expected commit $EXPECTED_COMMIT · dataDate $EXPECTED_DATA_DATE"
 fi
 
 # ---------------------------------------------------------------------------
@@ -195,6 +308,8 @@ PY
 )"
 fi
 
+# The name/BR volume is a fresh named volume: the first start must fill it.
+"$ENGINE" volume rm -f "$NAME_VOLUME" >/dev/null 2>&1 || true
 RUN_ARGS=(
   -d --name "$CONTAINER"
   -p "127.0.0.1:${PORT}:80"
@@ -202,9 +317,10 @@ RUN_ARGS=(
   -e "UPDATE_BACKUP_RETENTION=3"
   -e "UPDATE_FIXTURE_FILE=/opt/warthunder/test-fixture/grind-data.js"
   -v "$FIXTURE_DIR:/opt/warthunder/test-fixture:ro"
+  -v "$NAME_VOLUME:/opt/warthunder/data/cache"
 )
 if [[ "$DATAMINE_SOURCE" == "1" ]]; then
-  RUN_ARGS+=(-v "$ROOT/data/datamine:/opt/warthunder/test-source:ro")
+  RUN_ARGS+=(-e "UPDATE_FIXTURE_DIR=/opt/warthunder/test-fixture/source")
 fi
 
 log "Run container on 127.0.0.1:$PORT (UPDATE_INTERVAL=$UPDATE_INTERVAL_TEST, fixture hook)"
@@ -282,25 +398,132 @@ wait_for_status() {
 }
 
 log "First auto-update run (fixture hook, no network)"
-wait_for_status ok 30
-pass "First update run completed"
+# One poll fetches status and reason together: the entrypoint writes
+# "starting" first, the run ends with a publish or a no-op. Reading both from
+# one copy avoids mixing the entrypoint's file with the run's.
+wait_for_terminal_status() {
+  local timeout="${1:-40}" state="" actual="" i
+  for i in $(seq 1 $((timeout * 2))); do
+    if curl -fsS --max-time 2 "http://127.0.0.1:$PORT/update-status.json" -o "$TMP/status.json" 2>/dev/null; then
+      state="$(status_value status)"
+      actual="$(status_value reason)"
+      if [[ "$state" == "ok" && ( "$actual" == "first-seed" || "$actual" == "new-commit" || "$actual" == "unchanged" ) ]]; then
+        return 0
+      fi
+    fi
+    sleep 0.5
+  done
+  "$ENGINE" logs "$CONTAINER" >&2 || true
+  fail "no terminal update status within ${timeout}s (status '$state', reason '$actual')"
+}
+# The run log is the authoritative timeline (the status file is overwritten
+# by every later run, and the test interval is 2 s). Wait for the first run
+# to finish, then derive what must be in the status from that log.
+FINISHED=""
+for _ in $(seq 1 80); do
+  "$ENGINE" logs "$CONTAINER" > "$TMP/first-logs.txt" 2>&1 || true
+  # The first run is either a complete first start (fresh volume, no baked-in
+  # catalogue) or a no-op; a plain check only ever appears after a first start.
+  if grep -qE '\[update\].*ok: first start' "$TMP/first-logs.txt" 2>/dev/null \
+    || { ! grep -q 'first start: loading' "$TMP/first-logs.txt" 2>/dev/null \
+         && grep -qE '\[update\].*(ok: datamine commit unchanged|FAILED)' "$TMP/first-logs.txt" 2>/dev/null; }; then
+    FINISHED=1
+    break
+  fi
+  sleep 0.5
+done
+if [[ -z "$FINISHED" ]]; then
+  echo "--- container log: entrypoint/update lines ---"
+  grep -E '^\[entrypoint\]|^\[update\]' "$TMP/first-logs.txt" > "$TMP/first-logs-short.txt" || true
+  sed -n '1,60p' "$TMP/first-logs-short.txt"
+  tail -n 15 "$TMP/first-logs.txt"
+  fail "the first update run did not finish within 40s"
+fi
+if grep -qE '\[update\].*ok: first start' "$TMP/first-logs.txt" 2>/dev/null; then
+  FIRST_REASON="first-seed"
+  FIRST_START=1
+elif grep -qE '\[update\].*ok: datamine commit unchanged' "$TMP/first-logs.txt" 2>/dev/null; then
+  FIRST_REASON="unchanged"
+  FIRST_START=0
+else
+  echo "--- container log: entrypoint/update lines ---"
+  grep -E '^\[entrypoint\]|^\[update\]' "$TMP/first-logs.txt" > "$TMP/first-logs-short.txt" || true
+  sed -n '1,60p' "$TMP/first-logs-short.txt"
+  fail "the first update run ended with a failure"
+fi
+# Survivor property: everything the first start published is still in place
+# (lastChanged = the first start, same catalogue).
+curl -fsS --max-time 2 "http://127.0.0.1:$PORT/update-status.json" -o "$TMP/status.json" 2>/dev/null || true
+[[ "$(status_value status)" == "ok" ]] || fail "update status is '$(status_value status)', expected ok"
+[[ -n "$(status_value lastChanged)" ]] || fail "status has no lastChanged"
+if [[ "$FIRST_START" == "1" ]]; then
+  NAMES="$(status_value namesUpdated)"
+  [[ -n "$NAMES" ]] || fail "status namesUpdated is empty after the first start"
+fi
+pass "First update run completed (reason $FIRST_REASON)"
 
 [[ "$(status_value interval)" == "$UPDATE_INTERVAL_TEST" ]] \
   || fail "status interval is '$(status_value interval)', expected $UPDATE_INTERVAL_TEST"
-[[ "$(status_value dataDate)" == "$EXPECTED_DATA_DATE" ]] \
-  || fail "status dataDate is '$(status_value dataDate)', expected $EXPECTED_DATA_DATE"
-[[ "$(status_value sourceCommit)" == "$EXPECTED_COMMIT" ]] \
-  || fail "status sourceCommit is '$(status_value sourceCommit)', expected $EXPECTED_COMMIT"
 [[ -n "$(status_value lastSuccess)" ]] \
   || fail "status lastSuccess is empty"
-pass "Status: ok · interval $UPDATE_INTERVAL_TEST s · dataDate $EXPECTED_DATA_DATE · commit ${EXPECTED_COMMIT:0:8}…"
+if [[ "$DATAMINE_SOURCE" == "1" ]]; then
+  # The first start on the empty name/BR volume (the image ships no
+  # catalogue): complete data file and complete name/BR catalogue from the
+  # datamine alone, commit from the source.
+  [[ "$(status_value stateCommit)" == "$EXPECTED_COMMIT" ]] \
+    || fail "state commit is '$(status_value stateCommit)', expected $EXPECTED_COMMIT"
+  [[ "$(status_value sourceCommit)" == "$EXPECTED_COMMIT" ]] \
+    || fail "status sourceCommit is '$(status_value sourceCommit)', expected $EXPECTED_COMMIT"
+  [[ "$(status_value withBrAfter)" -gt 1000 ]] \
+    || fail "first start catalogue has only $(status_value withBrAfter) BRs"
+  pass "First start: $( [[ "$FIRST_REASON" == "first-seed" ]] && echo "complete build from the datamine" || echo "volume already current" ) · commit ${EXPECTED_COMMIT:0:8}… · $(status_value vehiclesAfter) vehicles, $(status_value withBrAfter) with BR"
+else
+  [[ "$(status_value dataDate)" == "$EXPECTED_DATA_DATE" ]] \
+    || fail "status dataDate is '$(status_value dataDate)', expected $EXPECTED_DATA_DATE"
+  [[ "$(status_value sourceCommit)" == "$EXPECTED_COMMIT" ]] \
+    || fail "status sourceCommit is '$(status_value sourceCommit)', expected $EXPECTED_COMMIT"
+  pass "Status: ok · interval $UPDATE_INTERVAL_TEST s · dataDate $EXPECTED_DATA_DATE · commit ${EXPECTED_COMMIT:0:8}…"
+fi
 
 curl -fsS --max-time 10 "http://127.0.0.1:$PORT/grind-data.js" -o "$TMP/served-grind-data.js"
-grep -q "\"dataDate\":\"$EXPECTED_DATA_DATE\"" "$TMP/served-grind-data.js" \
-  || fail "nginx does not serve the updated grind-data.js dataDate"
+if [[ "$DATAMINE_SOURCE" == "1" ]]; then
+  grep -q "\"sourceCommit\":\"$EXPECTED_COMMIT\"" "$TMP/served-grind-data.js" \
+    || fail "served grind-data.js is not the first-start result of this datamine"
+else
+  grep -q "\"dataDate\":\"$EXPECTED_DATA_DATE\"" "$TMP/served-grind-data.js" \
+    || fail "nginx does not serve the updated grind-data.js dataDate"
+fi
 grep -q 'window.WT_TREES' "$TMP/served-grind-data.js" \
   || fail "served grind-data.js has no window.WT_TREES"
 pass "nginx serves the updated grind-data.js ($(wc -c < "$TMP/served-grind-data.js") bytes)"
+
+if [[ "$DATAMINE_SOURCE" == "1" ]]; then
+  log "First start filled the name/BR volume"
+  if "$ENGINE" exec "$CONTAINER" python3 -c '
+import json, sys
+sys.path.insert(0, "/opt/warthunder/tools")
+import name_cache
+document = name_cache.load_document("/opt/warthunder/data/cache/name_cache.json")
+units = name_cache.validate_units(document["units"])
+withbr = sum(1 for e in units.values() if not name_cache.is_missing_br(e["br"]))
+state = json.load(open("/opt/warthunder/data/datamine/state.json", encoding="utf-8"))
+assert state["catalogue"]["commit"] == state["commit"], state
+assert state["catalogue"]["sha256"] == name_cache.file_sha256("/opt/warthunder/data/cache/name_cache.json")
+assert len(units) >= 2662, len(units)
+assert withbr >= 2600, withbr
+print(len(units), "vehicles,", withbr, "with BR, catalogue == state")
+' > "$TMP/volume.log" 2>&1; then
+    pass "Name/BR volume written by the first start: $(tr -d '\n' < "$TMP/volume.log")"
+  else
+    cat "$TMP/volume.log" >&2 || true
+    fail "the first start did not write a complete name/BR catalogue into the volume"
+  fi
+  SERVED_SUM="$(sha256sum "$TMP/served-grind-data.js" | cut -d' ' -f1)"
+  STATE_SUM="$("$ENGINE" exec "$CONTAINER" sha256sum /opt/warthunder/data/cache/name_cache.json | cut -d' ' -f1)"
+else
+  SERVED_SUM=""
+  STATE_SUM=""
+fi
 
 # ---------------------------------------------------------------------------
 # HTTP checks
@@ -442,18 +665,39 @@ if "$ENGINE" exec "$CONTAINER" sh -c '
   test ! -e /usr/share/nginx/html/.openchamber &&
   test -f /opt/warthunder/tools/update_grind_data.py &&
   test -f /opt/warthunder/tools/grind_build.py &&
-  test -f /opt/warthunder/data/name_cache.json &&
+  test -f /opt/warthunder/tools/name_cache.py &&
+  test ! -e /opt/warthunder/seed &&
+  test ! -e /opt/warthunder/seed/name_cache_seed.json &&
+  test -f /opt/warthunder/data/cache/name_cache.json &&
+  test ! -e /opt/warthunder/data/name_cache.json &&
   test ! -e /opt/warthunder/data/units.json &&
   test ! -e /opt/warthunder/data/ground_units.json &&
   test -f /opt/warthunder/entrypoint.sh &&
   test -f /opt/warthunder/update_loop.sh &&
   test -f /opt/warthunder/update_once.sh &&
   test -f /opt/warthunder/update_status.py &&
+  test -f /opt/warthunder/update_sync.py &&
   test -s /opt/warthunder/work/grind-data.js &&
   test -d /opt/warthunder/data/backups &&
   test ! -e /opt/warthunder/data/proof
 '; then
-  pass "Runtime files, updater and input data are in place"
+  pass "Runtime files, updater modules and volume mount point are in place"
+  # No name/BR catalogue is baked into the image at all: every name comes from
+  # units.csv, every BR/rank from wpcost.blkx on the first start. A catalogue
+  # file in the image would be a second, unverified source.
+  if "$ENGINE" image inspect --format '{{.Id}}' "$IMAGE" >/dev/null 2>&1; then
+    # A trailing "true" keeps the loop's exit status 0 (the last test is false
+    # when nothing is found) so set -e does not abort the script.
+    baked="$("$ENGINE" exec "$CONTAINER" sh -c '
+for f in /opt/warthunder/seed/name_cache_seed.json /opt/warthunder/data/name_cache.json \
+         /opt/warthunder/data/name_cache_seed.json /usr/share/nginx/html/name_cache.json; do
+  if [ -e "$f" ]; then echo "$f"; fi
+done
+exit 0
+')"
+    [[ -z "$baked" ]] || fail "a name/BR catalogue was baked into the image: $baked"
+    pass "No name/BR catalogue in the image (built from units.csv + wpcost.blkx)"
+  fi
 else
   fail "Unexpected files in the image (or updater runtime file missing)"
 fi
@@ -474,11 +718,11 @@ if [[ "$DATAMINE_SOURCE" == "1" ]]; then
     mkdir -p /tmp/wt-updater-test/cache /tmp/wt-updater-test/backups &&
     python3 /opt/warthunder/tools/update_grind_data.py \
       --apply \
-      --source-dir /opt/warthunder/test-source \
+      --source-dir /opt/warthunder/test-fixture/source \
       --output /tmp/wt-updater-test/grind-data.js \
       --cache-dir /tmp/wt-updater-test/cache \
       --backup-dir /tmp/wt-updater-test/backups \
-      --name-cache /opt/warthunder/data/name_cache.json \
+      --name-cache /tmp/wt-updater-test/cache/name_cache.json \
       --backup-retention 3
   ' > "$TMP/container-updater.log" 2>&1; then
     pass "update_grind_data.py ran inside the container"
@@ -521,43 +765,95 @@ fi
 # Scheduler, logs and failure behaviour
 # ---------------------------------------------------------------------------
 log "Scheduler repeats with the short test interval"
-before="$("$ENGINE" logs "$CONTAINER" 2>&1 | grep -c '\[update\].*ok: published' || true)"
+scheduler_runs() {
+  # TEST_CONTAINER is still running while the scheduler is tested
+  "$ENGINE" logs "$CONTAINER" > "$TMP/logs.txt" 2>&1 || true
+  local count
+  count="$(grep -cE '\[update\].*(ok: published|ok: first start|commit unchanged)' "$TMP/logs.txt" || true)"
+  printf '%s\n' "${count:-0}"
+}
+before="$(scheduler_runs)"
 now="$before"
 for _ in $(seq 1 20); do
   sleep 1
-  now="$("$ENGINE" logs "$CONTAINER" 2>&1 | grep -c '\[update\].*ok: published' || true)"
+  now="$(scheduler_runs)"
   [[ "$now" -gt "$before" ]] && break
 done
 if [[ "$now" -le "$before" ]]; then
   "$ENGINE" logs "$CONTAINER" >&2 || true
-  fail "scheduler did not run a second update (successful runs: $before -> $now)"
+  fail "scheduler did not run a second update (runs: $before -> $now)"
 fi
-pass "Scheduler ran again ($before -> $now successful publishes)"
+pass "Scheduler ran again ($before -> $now completed runs)"
 
-CONTAINER_LOGS="$("$ENGINE" logs "$CONTAINER" 2>&1)"
+if [[ "$DATAMINE_SOURCE" == "1" ]]; then
+  log "Second run with the same commit is a no-op (nothing downloaded or written)"
+  noop=0
+  for _ in $(seq 1 30); do
+    curl -fsS --max-time 2 "http://127.0.0.1:$PORT/update-status.json" -o "$TMP/status.json" 2>/dev/null || true
+    if [[ "$(status_value reason)" == "unchanged" ]]; then
+      noop=1
+      break
+    fi
+    sleep 1
+  done
+  if [[ "$noop" != "1" ]]; then
+    "$ENGINE" logs "$CONTAINER" >&2 || true
+    "$ENGINE" exec "$CONTAINER" python3 -c '
+import json
+for path in ("/opt/warthunder/data/cache/name_cache.json", "/opt/warthunder/data/datamine/state.json"):
+    try:
+        print(path, json.dumps(json.load(open(path)))[:600])
+    except Exception as exc:
+        print(path, exc)
+'
+    fail "a scheduled run with the same commit was not a no-op (reason '$(status_value reason)')"
+  fi
+  "$ENGINE" logs "$CONTAINER" > "$TMP/logs.txt" 2>&1 || true
+  grep -q 'datamine commit unchanged' "$TMP/logs.txt" \
+    || fail "the unchanged-commit log line is missing"
+  [[ "$(sha256sum "$TMP/served-grind-data.js" | cut -d' ' -f1)" == "$SERVED_SUM" ]] \
+    || fail "the served grind-data.js changed although the commit did not"
+  [[ "$("$ENGINE" exec "$CONTAINER" sha256sum /opt/warthunder/data/cache/name_cache.json | cut -d' ' -f1)" == "$STATE_SUM" ]] \
+    || fail "the name/BR catalogue changed although the commit did not"
+  pass "Idle 24h check: status reason unchanged, data file and catalogue untouched"
+fi
+
+"$ENGINE" logs "$CONTAINER" > "$TMP/all-logs.txt" 2>&1 || true
+CONTAINER_LOGS="$(cat "$TMP/all-logs.txt")"
 grep -q '\[entrypoint\].*auto-update enabled' <<<"$CONTAINER_LOGS" \
   || fail "entrypoint auto-update log line is missing"
 grep -q '\[update\].*start' <<<"$CONTAINER_LOGS" \
   || fail "update start log line is missing"
-grep -q '\[update\].*ok: published' <<<"$CONTAINER_LOGS" \
+grep -qE '\[update\].*(ok: published|ok: first start)' <<<"$CONTAINER_LOGS" \
   || fail "update success log line is missing"
 pass "docker logs contain entrypoint/update start/publish lines"
 
 log "Failed update keeps the previous data online"
-mv "$FIXTURE_DIR/grind-data.js" "$FIXTURE_DIR/grind-data.js.off"
-wait_for_status error 20
-[[ "$(status_value dataDate)" == "$EXPECTED_DATA_DATE" ]] \
-  || fail "status after failure lost the served dataDate"
+curl -fsS --max-time 10 "http://127.0.0.1:$PORT/grind-data.js" -o "$TMP/before-failure.js"
+BEFORE_SUM="$(sha256sum "$TMP/before-failure.js" | cut -d' ' -f1)"
+if [[ "$DATAMINE_SOURCE" == "1" ]]; then
+  # make the source unusable: the updater must fail and publish nothing
+  mv "$FIXTURE_DIR/source/shop.blkx" "$FIXTURE_DIR/source/shop.blkx.off"
+else
+  mv "$FIXTURE_DIR/grind-data.js" "$FIXTURE_DIR/grind-data.js.off"
+fi
+wait_for_status error 25
 [[ -n "$(status_value lastError)" ]] \
   || fail "status after failure has no lastError"
+[[ "$(status_value exitCode)" -ne 0 ]] \
+  || fail "status after failure has exitCode 0"
 curl -fsS --max-time 10 "http://127.0.0.1:$PORT/grind-data.js" -o "$TMP/after-failure.js"
-grep -q "\"dataDate\":\"$EXPECTED_DATA_DATE\"" "$TMP/after-failure.js" \
+[[ "$(sha256sum "$TMP/after-failure.js" | cut -d' ' -f1)" == "$BEFORE_SUM" ]] \
   || fail "old/previous grind-data.js is no longer served after a failed update"
 pass "Failed update: status error, lastError set, previous grind-data.js still served"
 
-mv "$FIXTURE_DIR/grind-data.js.off" "$FIXTURE_DIR/grind-data.js"
-wait_for_status ok 20
-pass "Recovery: next scheduled update succeeds after the fixture is restored"
+if [[ "$DATAMINE_SOURCE" == "1" ]]; then
+  mv "$FIXTURE_DIR/source/shop.blkx.off" "$FIXTURE_DIR/source/shop.blkx"
+else
+  mv "$FIXTURE_DIR/grind-data.js.off" "$FIXTURE_DIR/grind-data.js"
+fi
+wait_for_status ok 25
+pass "Recovery: next scheduled update succeeds after the source is restored"
 
 # ---------------------------------------------------------------------------
 # Headless browser smoke test (if Chromium is available)
@@ -587,6 +883,7 @@ fi
 # ---------------------------------------------------------------------------
 log "UPDATE_INTERVAL=0 disables the auto-updater"
 "$ENGINE" rm -f "$CONTAINER" >/dev/null 2>&1 || true
+"$ENGINE" volume rm -f "$NAME_VOLUME" >/dev/null 2>&1 || true
 CONTAINER_STARTED=0
 "$ENGINE" run -d --name "$CONTAINER" -p "127.0.0.1:${PORT}:80" -e UPDATE_INTERVAL=0 "$IMAGE" >/dev/null
 CONTAINER_STARTED=1
@@ -596,11 +893,12 @@ wait_for_status disabled 15
 [[ "$(status_value interval)" == "0" ]] \
   || fail "disabled status interval is '$(status_value interval)', expected 0"
 sleep 2
-if "$ENGINE" logs "$CONTAINER" 2>&1 | grep -q '\[update\].*start'; then
+"$ENGINE" logs "$CONTAINER" > "$TMP/logs.txt" 2>&1 || true
+if grep -q '\[update\].*start' "$TMP/logs.txt"; then
   "$ENGINE" logs "$CONTAINER" >&2 || true
   fail "updater ran although UPDATE_INTERVAL=0"
 fi
-grep -q 'auto-update disabled' <("$ENGINE" logs "$CONTAINER" 2>&1) \
+grep -q 'auto-update disabled' "$TMP/logs.txt" \
   || fail "disabled entrypoint log line is missing"
 pass "UPDATE_INTERVAL=0: status disabled, no updater run"
 

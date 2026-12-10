@@ -11,7 +11,9 @@ Crew-Training und Startrang. Einen separaten Grind-Rechner gibt es nicht mehr;
 Die frühere Wiki-Feature-Filter-Seite (MAWS, ESA, SARH usw.) und die
 Wiki-Scraper sind entfernt. Es gibt nur noch den Tree-Planer. Datenquelle
 ist ausschließlich das [War-Thunder-Datamine](https://github.com/gszabi99/War-Thunder-Datamine);
-Fahrzeugnamen und BRs kommen aus einem mitgelieferten Name-Cache.
+Namen, BRs (RB) und Ränge werden direkt aus dem Datamine gelesen und beim
+ersten Containerstart bzw. bei jedem neuen Datamine-Commit automatisch
+aktualisiert.
 
 Die Oberfläche ist primär **englisch** („War Thunder Planner“); **Deutsch**
 bleibt vollständig über den `DE | EN`-Schalter erreichbar (siehe
@@ -423,15 +425,15 @@ Beispiel JAS39E (Datamine-Commit `cf2ddfb1`, Stand 09.12.2026, ohne Besitz):
 | ab Rank II, minimale SL | 3.637.300 | 10.803.000 | 33 | 7/7 |
 | ganzer Baum (56 researchable) | 6.142.000 | 18.507.700 | 56 | — |
 
-Die researchable **F-35A (Finnland)** auf Rang IX: 410.000 RP / 1.100.000 SL.
-Ihr Name und BR stehen im Name-Cache (BR `—`, weil das Datamine keinen BR-Wert
-liefert). Die JAS39E-Zahlen ändern sich dadurch nicht, weil die F-35A nicht auf
-dem Zielpfad oder in einem benötigten Gate liegt.
+Die researchable **F-35A (Finnland)** auf Rang IX: 410.000 RP / 1.100.000 SL,
+BR 15.0 (`economicRankHistorical` 42 aus `wpcost.blkx`). Ihr Name und BR kommen
+aus dem Datamine. Die JAS39E-Zahlen hängen nicht von Namen/BRs ab, weil RP/SL
+und Gates nur aus `shop.blkx`, `wpcost.blkx` und `rank.blkx` stammen.
 
-Datenquelle: War-Thunder-Datamine (`shop.blkx`, `wpcost.blkx`, `rank.blkx`),
-Namen/BRs aus `data/name_cache.json`. Die Daten werden mit
-`python3 tools/update_grind_data.py --apply` aktualisiert; der alte Aufruf
-`python3 tools/build_grind.py` ist ein Alias darauf.
+Datenquelle: War-Thunder-Datamine (`shop.blkx`, `wpcost.blkx`, `rank.blkx`,
+`units.csv`). Die Daten werden mit `python3 tools/update_grind_data.py --apply`
+aktualisiert. Der Container erledigt das automatisch (siehe
+[Docker / Podman](#docker--podman-container)).
 
 ## Fortschritt im Browser
 
@@ -474,7 +476,7 @@ verhält sich gleich.
   nicht automatisch vorhanden. Sehr große Profile bleiben unter dem
   Browserlimit; das Gesamtbackup ist der sichere Weg für Umzüge.
 
-## Daten: Datamine + Name-Cache
+## Daten: Datamine, Namen, BRs und Ränge
 
 - **Bäume/Kosten:** `shop.blkx`, `wpcost.blkx` und `rank.blkx` aus
   [gszabi99/War-Thunder-Datamine](https://github.com/gszabi99/War-Thunder-Datamine).
@@ -482,24 +484,56 @@ verhält sich gleich.
   Shop-Flags und des GE-Preises (`costGold > 0` in `wpcost.blkx`) erkannt und
   als `extras` samt Klassifizierung (`kind`, `priceType`, `price`) mit
   ausgegeben; nur `researchable` Fahrzeuge bilden `segments` und Gates.
-- **Namen/BRs:** `data/name_cache.json` ist die einzige Namens-/BR-Quelle. Der
-  Cache wird aus dem aktuellen `grind-data.js` erzeugt und enthält pro ID
-  `name`, `br` und `rank` — für die 1.826 researchable Knoten **und** für alle
-  Extras (2.662 Einträge, Format 2). Es werden keine Wiki-Seiten mehr geladen.
-- **Neue IDs ohne Cache:** Der Updater behält das Fahrzeug mit der ID als
-  Namen, BR `—` und einer Warnung. Optional nutzt er die
-  Datamine-Lokalisierung (`units.csv`, `*_shop`) für den Namen. Es gibt keinen
-  Crash und keinen stillen Datenverlust.
-- **Name-Cache erzeugen/aktualisieren:**
+- **Namen:** `units.csv` (`lang.vromfs.bin_u/lang/units.csv`). Der Eintrag
+  `<id>_shop` ist der Kurzname, den das Spiel im Forschungsbaum zeigt; er wird
+  nur von HTML-Entities und Mehrfach-Leerzeichen bereinigt. Hat ein
+  Folder-/Gruppenschlüssel keinen `_shop`-Eintrag, gilt der Name seines ersten
+  Fahrzeugs.
+- **BR (RB):** `wpcost.blkx` (`char.vromfs.bin_u/config/wpcost.blkx`), ein
+  Block pro Fahrzeug-ID:
 
-  ```bash
-  python3 tools/build_name_cache.py            # schreibt data/name_cache.json
-  python3 tools/build_name_cache.py --check    # nur vergleichen
+  ```
+  BR_RB = economicRankHistorical / 3 + 1     (z. B. 9 -> 4.0, 39 -> 14.0)
   ```
 
-  Der Cache ist bewusst reviewbares JSON. Ein künftiger Datamine-Namen/BR-
-  Extraktor kann ihn erweitern; bis dahin müssen neue Fahrzeuge nach einem
-  Datenupdate ergänzt werden, sonst erscheinen sie mit ID und `—`.
+  `economicRankArcade` ist AB, `economicRankSimulation` ist SB; der Schlüssel
+  `economicRank` **ist kein Modus-BR**. Flugzeuge, die auch in Panzergefechten
+  fliegen, haben zusätzlich `economicRankTankHistorical`; genutzt wird der
+  Luft-RB-Wert, der Panzer-Gefechtswert nur als Rückfall. Bei Bodentruppen wird
+  **nicht** umgerechnet: deren `economicRank` liegt auf einer anderen Skala
+  (z. B. `sw_strv_122` = 33 wäre 12.0, tatsächlich 11.3), deshalb bleibt dort
+  der BR `—`, statt einen falschen Wert zu raten.
+- **Rank:** `wpcost.blkx` `rank` (die Shop-Rangstufe wird zusätzlich geprüft,
+  beide stimmen normalerweise überein).
+- **Namens-/BR-/Rang-Katalog:** `tools/name_cache.py` erzeugt pro Datamine-
+  Stand den vollständigen Katalog (`name_cache.json`, Format 3) mit `name`,
+  `br`, `rank` und `source` für alle 2.662 Fahrzeuge (1.826 researchable +
+  836 Extras). Er wird nie inkrementell gepatcht: jeder neue Stand wird
+  komplett aus dem Datamine aufgebaut, vorhandene Werte aus dem
+  Volume-Katalog werden übernommen.
+- **Validierung vor dem Veröffentlichen:** BR nur als `^[0-9]{1,2}\.[0-9]$`
+  und zwischen 1.0 und 18.0, Rank nur I–IX, Namen nicht leer, ohne
+  Steuerzeichen/Private-Use-Zeichen, höchstens 48 Zeichen und nie die rohe
+  Fahrzeug-ID. Unplausible Datamine-Werte werden verworfen und geloggt; der
+  alte Stand bleibt online, wenn die Validierung des Baums scheitert.
+- **Übernahme-Regeln:** Der Datamine-Stand ist die Wahrheit (neue Namen/BRs
+  gewinnen), aber ein Wert, den der Datamine für ein Fahrzeug nicht hergibt
+  (z. B. fehlender `economicRankHistorical`, ein Fahrzeug vorübergehend nicht
+  im Datamine), wird aus dem vorhandenen Katalog weitergeführt statt zu `—` zu
+  werden. Fahrzeuge, die gerade aus den Bäumen verschwunden sind, bleiben im
+  Katalog (Event-Fahrzeuge kommen wieder).
+- **Kein Katalog im Repository:** Es gibt genau eine Quelle für Namen, BRs und
+  Ränge — das Datamine. `units.csv` liefert den Anzeigenamen (die
+  `*_shop`-Zeile, bei Ordner-Keys das erste Fahrzeug), `wpcost.blkx`
+  `economicRankHistorical` den RB-BR und `rank` den Rang. Ein frisches
+  Container-Volume wird deshalb allein aus dem Download gebaut; einen
+  mitgelieferten Seed gibt es nicht. Für einen ganz ohne `units.csv`-Zeile
+  stehenden Fahrzeug-Neuheiten bleibt der Name die ID (aktuell 3 von 2.662:
+  `f_16bm_indonesia`, `us_m551_football`, `ussr_m551_football`).
+- **Fehlendes Netz beim ersten Start:** Ohne Download kann der Katalog nicht
+  gebaut werden. Die Seite zeigt dann „Daten werden noch geladen“ und lädt
+  sich alle 30 s neu, statt rohe IDs oder einen halben Baum zu zeigen;
+  `update-status.json` meldet `starting` bzw. den Fehler.
 
 ## Grind-Daten aktualisieren
 
@@ -515,8 +549,12 @@ python3 tools/update_grind_data.py --check
 # Bauen, Diff zeigen, aber nichts ersetzen
 python3 tools/update_grind_data.py --dry-run
 
-# Validieren, backupen, atomar ersetzen
+# Validieren, backupen, atomar ersetzen (grind-data.js und Name/BR-Katalog)
 python3 tools/update_grind_data.py --apply
+
+# erster Start auf einem leeren Volume (Container): kompletter Stand und
+# kompletter Katalog, Namen/BR/Rank nur aus dem Datamine
+python3 tools/update_grind_data.py --first-seed --apply
 
 # nur die neuesten 10 Backups behalten (0 = alle; Container nutzt 10)
 python3 tools/update_grind_data.py --apply --backup-retention 10
@@ -527,26 +565,36 @@ python3 tools/update_grind_data.py --source-dir /pfad/mit/den/dateien --apply
 # Rebuild erzwingen, auch wenn Commit/Hashes unverändert sind
 python3 tools/update_grind_data.py --apply --force
 
-# anderer Name-Cache
-python3 tools/update_grind_data.py --check --name-cache data/name_cache.json
+# Volume-Katalog angeben (Container-Pfad); --seed-cache ist optional und nur
+# für eine manuelle Wiederherstellung aus einer Volume-Kopie gedacht
+python3 tools/update_grind_data.py --check \
+  --name-cache /opt/warthunder/data/cache/name_cache.json
+
+# gespeicherten Stand als JSON ausgeben (schreibt nichts)
+python3 tools/update_grind_data.py --status
 ```
 
-Der alte Aufruf `python3 tools/build_grind.py` ist ein Alias für `--apply`
-(mit `--check`/`--dry-run`/`--apply` wird das Argument unverändert
-weitergegeben).
+Für die Inspektion eines Standes kann `python3 tools/build_name_cache.py
+--source-dir data/datamine --output /tmp/name_cache.json [--check]` einen
+Katalog außerhalb der Auslieferung bauen; er ist nicht Teil des Repositories.
 
 ### Quelle und Ablauf
 
-- Default-Branch, letzter Commit, Tree und die Pfade von `shop.blkx`,
-  `wpcost.blkx`, `rank.blkx` und der optionalen Lokalisierung `units.csv`
-  werden über die GitHub-API gefunden. Die Dateien werden per HTTPS von
-  `raw.githubusercontent.com` **auf dem Commit-SHA** geladen, nicht vom
-  beweglichen Branch.
-- Der Recursive-Tree ist bei diesem großen Repo abgeschnitten; das Tool läuft
-  dann den Tree Verzeichnis für Verzeichnis ab (config-Verzeichnisse zuerst)
-  und ergänzt die bekannte `lang.vromfs.bin_u/lang/units.csv` über die
-  Contents-API. Pfade mit `..`, absoluten Pfaden oder Backslashes werden
-  verworfen.
+- Ein Lauf fragt zuerst nur den Head-Commit des Default-Branch ab
+  (zwei API-Abfragen). Ist er unverändert und passen Ausgabe- und
+  Katalog-Hash, ist der Lauf beendet, ohne etwas zu laden oder zu schreiben.
+- Bei neuem Commit werden die Pfade von `shop.blkx`, `wpcost.blkx`,
+  `rank.blkx` und der optionalen Lokalisierung `units.csv` über die GitHub-API
+  bestimmt: zuerst über einen Compare des neuen mit dem vorherigen Commit
+  (ein Request, gleiche Filter wie die Tree-API) und nur bei gemeinsamem
+  Vorfahren über einen normalen Verzeichnis-Walk. Die Dateien werden per
+  HTTPS von `raw.githubusercontent.com` **auf dem Commit-SHA** geladen, nicht
+  vom beweglichen Branch. Transiente 5xx/429 werden zweimal wiederholt.
+- Der Recursive-Tree ist bei diesem großen Repo teils abgeschnitten (oder
+  antwortet unter Last mit 500); das Tool läuft dann den Tree Verzeichnis für
+  Verzeichnis ab (config-Verzeichnisse zuerst) und ergänzt die bekannte
+  `lang.vromfs.bin_u/lang/units.csv` über die Contents-API. Pfade mit `..`,
+  absoluten Pfaden oder Backslashes werden verworfen.
 - Jede Datei wird gegen den Git-Blob-SHA aus der Tree-Antwort und gegen ein
   Größenlimit (96 MiB pro Datei) geprüft. Es wird nichts ausgeführt:
   `shop.blkx`, `wpcost.blkx` und `rank.blkx` werden nur als JSON geparst,
@@ -565,11 +613,12 @@ weitergegeben).
   (z. B. CLAWS/NASAMS) wird als FCS-Hauptknoten plus optionaler Launcher
   abgebildet. Metadaten wie `rank` oder `slaveUnit` werden nie zu
   Fahrzeug-IDs.
-- Namen und RB-BRs kommen aus `data/name_cache.json`. Fehlt ein Cache-Eintrag,
-  wird zuerst die Datamine-Lokalisierung (`units.csv`, `*_shop`) verwendet;
-  erst danach greift die ID als Name. BR `—` wird nur bei fehlender Quelle
-  gesetzt und gewarnt (Reserven sind davon ausgenommen). Fehlende
-  `wpcost`-Einträge werden als 0 übernommen und ebenfalls gewarnt.
+- Namen kommen aus der Datamine-Lokalisierung (`units.csv`, `*_shop`), RB-BRs
+  und Ränge aus `wpcost.blkx` (siehe
+  [Daten: Datamine, Namen, BRs und Ränge](#daten-datamine-namen-brs-und-ränge)).
+  Was dort fehlt, wird nur aus dem vorhandenen Katalog ergänzt; ein Fahrzeug
+  ohne jede Quelle behält die ID und BR `—` und erzeugt eine Warnung.
+  Fehlende `wpcost`-Einträge werden als 0 übernommen und ebenfalls gewarnt.
 - Vor dem Schreiben wird das komplette `window.WT_TREES`-Objekt validiert:
   10 Nationen × 2 Typen, keine global doppelten IDs, alle Knoten mit
   `id/name/rank/br/rp/sl/train`, gültige `parent`-Indizes, konsistente
@@ -587,19 +636,22 @@ weitergegeben).
 
 - Cache: `data/datamine/` (gitignored) mit den drei Datamine-Dateien, der
   optionalen `units.csv` und `state.json` (Commit, Commit-Datum, Pfade,
-  Blob-SHAs, SHA-256, Größen, Formatversion, Name-Cache-Hash, zuletzt
-  geschriebene Ausgabe). Sind Commit, Formatversion, Name-Cache-Hash und
-  Cache-Hashes unverändert, bricht `--check`/`--apply` ohne Download und ohne
-  Rebuild ab.
+  Blob-SHAs, SHA-256, Größen, Formatversion, Katalog-Hash und -Commit, zuletzt
+  geschriebene Ausgabe). Ist der Commit unverändert und stimmen Ausgabe- und
+  Katalog-Hash, bricht `--apply` ohne Download und ohne Schreiben ab.
 - Backup: Vor jedem echten Ersetzen wird
   `data/backups/grind-data-<timestamp>.js` angelegt (gitignored). Bei
   inhaltlich unveränderten Daten wird weder Backup noch Ausgabe geschrieben;
   `--force` erzwingt beides. `--backup-retention N` behält nur die neuesten
   `N` Backups (`0` = alle); der Container setzt `10`
   (`UPDATE_BACKUP_RETENTION`).
-- Schreiben: temp-Datei im Zielverzeichnis, `fsync`, erneutes Parsen,
-  `os.replace`. Schlägt irgendetwas fehl, bleibt die alte `grind-data.js`
-  unverändert.
+- Schreiben: beide Dateien werden zuerst als temp-Datei im Zielverzeichnis
+  geschrieben, `fsync`ed und erneut geparst/validiert; erst dann per
+  `os.replace` ersetzt (Datei zuerst, Katalog danach). Schlägt irgendetwas
+  fehl, bleiben alte `grind-data.js` **und** alter Katalog unverändert. Vor
+  jedem Ersetzen wird eine Kopie nach `data/backups/` gelegt
+  (`grind-data-<zeitstempel>.js`, `name-cache-<zeitstempel>.json`, gleiche
+  Aufbewahrung).
 - Rollback: Backup aus `data/backups/` nach `grind-data.js` kopieren, z. B.
   `cp data/backups/grind-data-20261209T114340528848Z.js grind-data.js`.
   Danach `--check` laufen lassen; ein älterer Commit wird als Änderung
@@ -619,18 +671,22 @@ weitergegeben).
   Aviation/Army). Helikopter, Marine und Cross-Links bleiben unangetastet.
 - Es gibt keine Wiki-Inputs mehr. `data/units.json`,
   `data/ground_units.json`, `data/units.csv`, `units.js` und die Scraper sind
-  entfernt. Einzige Namensquelle ist `data/name_cache.json`.
-- Der Name-Cache wird nicht automatisch aus dem Datamine erweitert. Neue
-  Fahrzeuge bekommen bis zur Cache-Ergänzung ID/`—`; das ist im Diff und in
-  den Warnungen sichtbar. Ein künftiger Datamine-Namen/BR-Extraktor ist die
-  vorgesehene Erweiterung.
+  entfernt. Quellen sind nur `shop.blkx`, `wpcost.blkx`, `rank.blkx` und
+  `units.csv` aus dem Datamine.
+- Namen/BRs/Ränge werden automatisch aus dem Datamine aufgelöst; ein
+  Image-Rebuild ist dafür nicht nötig. Neue Fahrzeuge erscheinen sofort mit
+  Name, RB-BR und Rang. Nur ein Fahrzeug, das in `units.csv` keinen
+  `_shop`-Eintrag hat, behält die ID (mit Warnung). Fehlt bei einem Flugzeug
+  `economicRankHistorical` und gibt es kein `economicRankTankHistorical`,
+  bleibt der BR `—` (mit Warnung), statt einen Wert zu raten.
 
 ### Tests
 
 ```bash
-python3 tools/test_update_data.py   # 57 Tests: Parser, Premium/Event/Staffel-Klassifizierung + Extras, Gates, alle 20 Bäume, Name-Cache, Serialisierung/Diff, Backup/Atomic/Retention, Netzwerk-Mocks
-node tools/test-tree.js             # 1047 Checks: Snapshot, Live-Invarianten, alle 20 Bäume, Solver/Pläne, Ausgaben, Plan-Karten, Multi-Ziel/Share, Extras/Direktziel, Startrang (ab Rank I/II/VII, Ignore-Fälle, JAS39E-Voreinstellungen), i18n (Key-Parität de/en, 513 Keys, keine verwaisten Grind-Keys, Redirect, Erststart en, ?lang=de, Formatierung, State-Erhalt), Tailwind/DaisyUI-Build
-tools/test_docker.sh                # Container: Build, HTTP, /api-404, Header, gzip, Healthcheck, Auto-Update/Scheduler/Fehlerpfad, Browser-Smoke
+python3 tools/test_update_data.py   # 59 Tests: Parser, Premium/Event/Staffel-Klassifizierung + Extras, Gates, alle 20 Bäume, Katalog aus dem Datamine, Serialisierung/Diff, Backup/Atomic/Retention, Netzwerk-Mocks
+python3 tools/test_name_cache.py    # 34 Tests: BR/Rank/Name-Validierung, Wirtschaftsrang-Formel, Übernahme-/Verwerfungsregeln, erster Start, unveränderter Commit (kein Download/Schreiben), neuer Commit, leeres/kaputtes Volume, optionaler Seed/Fehlerpfade, update_sync.py, Statusdatei (ohne Netz)
+node tools/test-tree.js             # 1047 Checks: Snapshot, Live-Invarianten, alle 20 Bäume, Solver/Pläne, Ausgaben, Plan-Karten, Multi-Ziel/Share, Extras/Direktziel, Startrang (ab Rank I/II/VII, Ignore-Fälle, JAS39E-Voreinstellungen), i18n (Key-Parität de/en, 524 Keys, keine verwaisten Grind-Keys, Redirect, Erststart en, ?lang=de, Formatierung, State-Erhalt), Tailwind/DaisyUI-Build
+tools/test_docker.sh                # Container: Build, HTTP, /api-404, Header, gzip, Healthcheck, erster Start (Datamine-Fixture -> Volume), No-op-Lauf, Fehlerpfad, Browser-Smoke
 ```
 
 Für eine lokale Browser-Prüfung ohne Container (statische Vorschau) gibt es
@@ -726,9 +782,9 @@ Browser gleich bleiben.
 
 **Attribution/Disclaimer:** Fahrzeugdaten, Kosten, Rank-Gates, Namen und BRs
 stammen aus dem
-[War-Thunder-Datamine](https://github.com/gszabi99/War-Thunder-Datamine) und
-dem daraus erzeugten Name-Cache. Es werden keine War-Thunder-Wiki-Daten mehr
-verwendet. War Thunder und zugehörige Marken sind Eigentum von Gaijin
+[War-Thunder-Datamine](https://github.com/gszabi99/War-Thunder-Datamine)
+(inklusive `units.csv` und `wpcost.blkx` für Namen und RB-BRs). Es werden keine
+War-Thunder-Wiki-Daten mehr verwendet. War Thunder und zugehörige Marken sind Eigentum von Gaijin
 Entertainment. Dieses Projekt ist ein unabhängiges Fan-Werkzeug und **nicht
 mit Gaijin affiliiert, von Gaijin gesponsert oder endorsed**. Maßgeblich sind
 immer die Angaben im Spiel.
@@ -744,19 +800,37 @@ Für statisches Hosting gibt es ein schlankes nginx-Image mit eingebautem
 Datenupdater. Es enthält die Runtime-Dateien (`index.html`, `tree.html`,
 `grind.html` als Weiterleitung, das gebaute `assets/app.css`, das
 Layout-CSS, JS inklusive `i18n.js`/`boot-i18n.js`/`index.js`, `grind-data.js`,
-`README.md`), die beiden Updater-Module und den Name-Cache
-`data/name_cache.json`. Das CSS wird im Node-Builder neu gebaut; `node_modules`
-und die package-Dateien bleiben außerhalb des finalen Images. Es gibt **kein
-Backend, keine Datenbank, kein SQLite** und keine serverseitigen Nutzerdaten.
-Fortschritt, Profile und Ziele bleiben wie bei `file://` im `localStorage` des
-Browsers.
+`README.md`) und die Updater-Module (`update_grind_data.py`, `grind_build.py`,
+`name_cache.py`). Einen Namens-/BR-Katalog enthält das Image bewusst nicht:
+beim ersten Start wird er aus `units.csv` und `wpcost.blkx` gebaut. Das CSS
+wird im Node-Builder neu gebaut;
+`node_modules` und die package-Dateien bleiben außerhalb des finalen Images.
+Es gibt **kein Backend, keine Datenbank, kein SQLite** und keine serverseitigen
+Nutzerdaten. Fortschritt, Profile und Ziele bleiben wie bei `file://` im
+`localStorage` des Browsers.
 
-Der Container aktualisiert `grind-data.js` beim Start und danach alle 24
-Stunden aus dem War-Thunder-Datamine. nginx liefert währenddessen weiter die
-zuletzt gültige Datei; ein fehlgeschlagener Lauf lässt den alten Stand online.
-Dafür muss der Webroot schreibbar sein (kein `read_only`). Der Name-Cache ist
-einkompiliert; Caches und Backups liegen in `/opt/warthunder/data/` und können
-optional als Volumes persistiert werden. `tools/`, Proofs und die übrigen
+**Einmal starten, danach nichts tun:**
+
+1. **Erster Start** (Volume leer): Der Container lädt `shop.blkx`,
+   `wpcost.blkx`, `rank.blkx` und `units.csv` und erzeugt **einmal komplett**
+   `grind-data.js` **und** den Name/BR-/Rang-Katalog (2.662 Fahrzeuge, Name aus
+   `units.csv`, RB-BR aus `wpcost.blkx`, Rank aus `wpcost.blkx`). Beide landen
+   im Volume, je nach Ersetzen atomar.
+2. **Alle 24 Stunden:** Nur der Datamine-Commit wird geprüft (zwei
+   GitHub-API-Abfragen). Unverändert → nichts wird geladen oder geschrieben.
+   Neuer Commit → komplett neu erzeugen, vorhandene Namen/BRs übernehmen,
+   atomar veröffentlichen, Backup behalten.
+3. **Validierung** (1.826 researchable, 20 Bäume, RB-BR-Format, Rank I–IX,
+   keine leeren Namen) läuft vor jeder Veröffentlichung. Scheitert irgendetwas,
+   bleibt der alte Stand online (alte `grind-data.js` **und** alter Katalog),
+   der Exit-Code ist ungleich 0, und Log/`update-status.json` nennen den Grund.
+   Ist das Volume leer oder kaputt, wird es beim nächsten Lauf neu aufgebaut;
+   im Notfall (erster Download scheitert) bleibt die Image-Datei online, und
+   die Seite meldet „Daten werden noch geladen“, statt einen halben Baum oder
+   rohe IDs zu zeigen.
+
+nginx liefert währenddessen weiter die zuletzt gültige Datei. Dafür muss der
+Webroot schreibbar sein (kein `read_only`). `tools/`, Proofs und die übrigen
 Rohdaten bleiben außerhalb des Build-Kontexts.
 
 ### Bauen und starten
@@ -783,13 +857,14 @@ Engines.
 Der erste Update-Lauf startet automatisch mit dem Container; nginx ist sofort
 mit dem einkompilierten Stand erreichbar. Intervall in Sekunden über
 `UPDATE_INTERVAL` (Default `86400` = 24 h, `0` = aus). Beispiel mit 6 Stunden
-und persistentem Cache/Backup:
+und den drei Volumes (Datamine-Cache, Backups, Name/BR-Katalog):
 
 ```bash
 docker run --rm -d --name warthunder-wiki -p 8080:80 \
   -e UPDATE_INTERVAL=21600 \
   -v warthunder-update-cache:/opt/warthunder/data/datamine \
   -v warthunder-update-backups:/opt/warthunder/data/backups \
+  -v warthunder-name-cache:/opt/warthunder/data/cache \
   warthunder-wiki:latest
 docker logs -f warthunder-wiki
 ```
@@ -811,8 +886,9 @@ podman-compose up -d --build
 ```
 
 Compose mappt **8080:80**, setzt `restart: unless-stopped`, übergibt
-`UPDATE_INTERVAL` und `UPDATE_BACKUP_RETENTION`, persistiert Datamine-Cache und
-Backups in benannten Volumes und prüft `/healthz`. Der Service läuft **nicht**
+`UPDATE_INTERVAL` und `UPDATE_BACKUP_RETENTION`, persistiert Datamine-Cache,
+Backups und den Name/BR-Katalog (`warthunder-name-cache` →
+`/opt/warthunder/data/cache`) in benannten Volumes und prüft `/healthz`. Der Service läuft **nicht**
 mit `read_only`, weil der Updater den Webroot schreiben muss. Stoppen/entfernen:
 
 ```bash
@@ -822,48 +898,60 @@ docker compose down
 
 ### Automatisches Datenupdate
 
-- **Erster Lauf und Intervall:** Der Updater startet beim Containerstart und
-  danach alle `UPDATE_INTERVAL` Sekunden (Default `86400` = 24 h). `0` schaltet
-  ihn vollständig aus; dann wird nur der einkompilierte Stand ausgeliefert.
-- **Ablauf:** GitHub-Datamine (`shop.blkx`, `wpcost.blkx`, `rank.blkx`,
-  optional `units.csv`) wird per HTTPS geladen, gegen Blob-/SHA-256-Hashes
-  geprüft, mit dem Name-Cache gebaut und validiert. Danach wird die neue
-  `grind-data.js` in eine Staging-Datei geschrieben und per `cp` + `rename`
-  atomar in den Webroot veröffentlicht. Schlägt irgendein Schritt fehl, bleibt
-  die alte Datei unverändert online.
-- **Status:** `/update-status.json` enthält `status`, `lastAttempt`,
-  `lastSuccess`, `lastError`, `interval`, `dataDate` und `sourceCommit`. Die
-  Forschungsbaum-Seite zeigt oben **Stand … · Update …** und in den Hinweisen
-  das letzte Update; bei einem Fehler erscheint ein roter Hinweis, während der
-  alte Datenstand weiter bedient wird.
+- **Erster Start vs. 24-Stunden-Check:** Der Updater startet beim
+  Containerstart. Ist das Volume leer (oder der Katalog/Stand inkonsistent),
+  läuft der **erste Start** (`--first-seed`): Datamine laden, kompletter
+  Stand, Namen/BR nur aus dem Datamine. Danach prüft jeder Lauf alle
+  `UPDATE_INTERVAL` Sekunden (Default `86400` = 24 h) **nur den Commit**.
+  `0` schaltet alles ab; dann wird nur der einkompilierte Stand ausgeliefert.
+- **Ablauf bei neuem Commit:** Datamine über HTTPS laden (Blob-/SHA-256-Hashes
+  prüfen), `grind-data.js` und den Katalog komplett neu bauen, beides
+  validieren, Staging-Datei + `state.json`/Katalog schreiben und per
+  `rename` atomar veröffentlichen (Datei zuerst, Katalog danach, davor
+  Backups). Schlägt ein Schritt fehl, bleiben beide alten Dateien online.
+- **Unverändert:** Bei gleichem Commit und passenden Hashes wird nichts
+  geladen und nichts geschrieben (`[update] ok: datamine commit unchanged`).
+- **Status:** `/update-status.json` enthält `status`, `mode`
+  (`first-seed`|`check`), `reason` (`first-seed`|`new-commit`|`unchanged`),
+  `unchanged`, `lastAttempt`, `lastSuccess`, `lastChanged`, `lastError`,
+  `exitCode`, `interval`, `dataDate`, `sourceCommit`, `stateCommit`,
+  `brSource`, `nameCache.sha256/commit` sowie die Zähler
+  `vehiclesBefore/After`, `withBrBefore/After` und die Zeile
+  `namesUpdated` („names updated: X added, Y changed, Z vehicles, N with RB
+  (before …)“). Die Forschungsbaum-Seite zeigt oben **Stand … · Update …** und
+  in den Hinweisen das letzte Update; bei einem Fehler erscheint ein roter
+  Hinweis, während der alte Datenstand weiter bedient wird.
 - **Logs:** `docker logs -f warthunder-wiki` bzw.
-  `podman logs -f warthunder-wiki`. Der Entrypoint loggt `[entrypoint]`, jeder
-  Lauf `[update] start`, das Updater-Ergebnis und `[update] ok: published`
-  bzw. `[update] FAILED`. Die Logs landen ohne zusätzliche Datei in
-  `docker logs`.
+  `podman logs -f warthunder-wiki`. Jeder Lauf loggt `[update] start`, ob er
+  den ersten Stand aufbaut oder den Commit prüft, den Updater-Diff (inkl.
+  „Namen/RB/Rank: … mit RB X -> Y …“) und `[update] ok: first start`
+  / `ok: new datamine commit published` / `ok: datamine commit unchanged`
+  bzw. `[update] FAILED`.
 - **Netzwerk:** Nur HTTPS zu `api.github.com` und
   `raw.githubusercontent.com` (GitHub-API-Rate-Limit; optional
-  `GITHUB_TOKEN`). Sonst gibt es keine Runtime-Abhängigkeiten außer nginx,
-  `python3` und `ca-certificates`.
-- **Backups und Cache:** `/opt/warthunder/data/backups/` behält standardmäßig
-  die letzten **10** `grind-data-*.js` (`UPDATE_BACKUP_RETENTION`);
-  `/opt/warthunder/data/datamine/` hält den Download-Cache und `state.json`.
-  Beide Verzeichnisse können als Volumes persistiert werden.
-  `name_cache.json` liegt fest im Image und wird von diesen Mounts nicht
-  überdeckt.
-- **Was aktualisiert wird:** ausschließlich `grind-data.js` (alle 20 Bäume).
-  `name_cache.json` ist eine einkompilierte Eingabe; neue Fahrzeugnamen/BRs
-  brauchen einen neuen Cache und damit ein Image-Rebuild.
+  `GITHUB_TOKEN`). Ein 24-Stunden-Check ohne neuen Commit kostet zwei
+  API-Abfragen. Bei transienten 5xx/429 antworten die Requests mit zwei
+  Wiederholungen. Sonst keine Runtime-Abhängigkeiten außer nginx, `python3`
+  und `ca-certificates`.
+- **Backups und Cache:** `/opt/warthunder/data/datamine/` hält den
+  Download-Cache und `state.json` (Commit, Hashes, Katalog-Hash).
+  `/opt/warthunder/data/backups/` behält standardmäßig die letzten **10**
+  `grind-data-*.js` **und** `name-cache-*.json` (`UPDATE_BACKUP_RETENTION`).
+  `/opt/warthunder/data/cache/name_cache.json` ist der Name/BR-/Rang-Katalog
+  und die Wahrheit für Namen/BRs/Ränge.
+- **Was aktualisiert wird:** `grind-data.js` (alle 20 Bäume, RP/SL/Gates) und
+  der Katalog (Name, RB-BR, Rank). Ein Image-Rebuild ist für neue Fahrzeuge,
+  Namen oder BRs nicht nötig.
 - **Deaktivieren / Image-Rebuild:** `-e UPDATE_INTERVAL=0` (oder
-  Compose-Variable) deaktiviert den Scheduler. Für Code- oder Cache-Änderungen
-  das Image unter demselben Tag neu bauen und den Container neu erstellen:
+  Compose-Variable) deaktiviert den Scheduler. Für Code-Änderungen das Image
+  unter demselben Tag neu bauen und den Container neu erstellen:
   `docker build -t warthunder-wiki:latest .` und
   `docker compose up -d --build`. Es gibt **keine Registry-Publikation** und
   keinen Push-Schritt; das Image bleibt lokal.
-- **Image-Größe:** Das getestete Podman-Image ist **105,5 MiB** groß
-  (nginx-Alpine-Basis, `python3`, `ca-certificates`, Updater-Module,
-  Name-Cache und die statischen Seiten). Die exakte Größe steht im Abschluss
-  des Container-Tests (`tools/test_docker.sh`).
+- **Image-Größe:** Der getestete Podman-Stand liegt bei rund 106 MiB
+  (nginx-Alpine-Basis, `python3`, `ca-certificates`, Updater-Module und die
+  statischen Seiten). Die exakte Größe steht im Abschluss des Container-Tests
+  (`tools/test_docker.sh`).
 
 ### Healthcheck und Grenzen
 
@@ -903,18 +991,16 @@ oder Gerätewechsel ohne Export bedeuten einen leeren Stand.
 
 ### Datenupdate und Rebuild
 
-Im Container aktualisiert der Scheduler `grind-data.js` selbstständig; dafür
-ist **kein Rebuild** nötig. Der Browser lädt die neue Datei nach einem Reload
-(no-cache/ETag), der lokale Fortschritt bleibt erhalten. Der alte Stand bleibt
-online, wenn der Lauf fehlschlägt.
+Im Container aktualisiert der Scheduler `grind-data.js` **und** den
+Name/BR-Katalog selbstständig; dafür ist **kein Rebuild** nötig. Der Browser
+lädt die neue Datei nach einem Reload (no-cache/ETag), der lokale Fortschritt
+bleibt erhalten. Der alte Stand bleibt online, wenn der Lauf fehlschlägt.
 
-Ein Image-Rebuild ist nur nötig, wenn sich Code, `name_cache.json` oder die
-einkompilierten Eingabedateien ändern. Dafür die Dateien lokal neu bauen und
-das Image neu erstellen:
+Ein Image-Rebuild ist nur nötig, wenn sich Code oder Runtime-Dateien ändern.
+Namen/BRs/Ränge werden beim ersten Start aus dem Datamine gebaut, ein
+mitgelieferter Seed ist dafür nicht nötig:
 
 ```bash
-python3 tools/update_grind_data.py --apply
-python3 tools/build_name_cache.py
 docker build -t warthunder-wiki:latest .          # oder podman build --format docker ...
 docker compose up -d --build                      # oder podman-compose up -d --build
 ```
@@ -931,14 +1017,28 @@ SKIP_UNIT_TESTS=1 SKIP_BROWSER=1 tools/test_docker.sh
 Das Skript erkennt Docker oder Podman, baut das Image, startet es auf einem
 freien lokalen Port und prüft Seiten/Assets, `/api`-404, Cache-/Security-Header,
 gzip, Healthcheck, `nginx -t` und dass nur Runtime-Dateien sowie Updater/Inputs
-im Image liegen. Für den Update-Test wird ein lokales `grind-data.js`-Fixture
-mit `UPDATE_FIXTURE_FILE` und `UPDATE_INTERVAL=2` eingebunden — **ohne
-Netzwerk**. Geprüft werden der erste Lauf, der atomare Publish in den Webroot,
-`/update-status.json`, ein zweiter geplanter Lauf, die Logs, der Fehlerpfad
-(alter Stand bleibt online, Status `error`) und die Erholung danach.
+im Image liegen. Liegt `data/datamine/` vor, ist das Fixture **dieser
+Datamine-Stand** (`UPDATE_FIXTURE_FILE` zeigt auf ein Datamine-Verzeichnis,
+`UPDATE_INTERVAL=2`) — der echte Updater läuft im Container, **ohne
+Netzwerk**. Geprüft wird:
+
+- der **erste Start** in einem frischen Volume
+  (`warthunder-name-cache-test-*`): Status `mode: first-seed`, `stateCommit`,
+  Katalog mit ≥ 2.662 Fahrzeugen und ≥ 2.600 BRs, `state.catalogue.sha256` =
+  Katalog-Datei;
+- der **zweite geplante Lauf** mit gleichem Commit ist ein No-op
+  (`reason: unchanged`, `[update] … datamine commit unchanged`, identische
+  Hashes von `grind-data.js` und Katalog);
+- der **Fehlerpfad**: Datamine-Datei entfernt → Status `error`, Exit ≠ 0,
+  alte `grind-data.js` wird weiter ausgeliefert; nach Wiederherstellung wieder
+  `ok`;
+- ein zusätzlicher Lauf des Updaters mit `--source-dir` im Container und die
+  Validierung seines Ergebnisses (10 Nationen, 1.826 researchable, 836 Extras,
+  56 Schweden-Knoten).
+
 `UPDATE_INTERVAL=0` wird in einem zweiten Container als deaktiviert geprüft.
-Wenn `data/datamine/` vorhanden ist, läuft der echte Updater zusätzlich
-offline mit `--source-dir` im Container und validiert sein Ergebnis.
+Die Screenshots des Browser-Tests zeigen in dieser Variante den echten
+Datamine-Stand (Commit `local-…`), nicht die alte `2099`-Fixture.
 
 Zusätzlich laufen die bestehenden Node-/Updater-Tests und — wenn Chromium
 vorhanden ist — ein Headless-Browser-Smoke-Test mit Screenshots in
@@ -968,18 +1068,21 @@ tree.css          Zusatzlayout für den Forschungsbaum
 tree.js           Baum-UI, Status-Zyklus, Suche, Startrang/Schnellstart, Persistenz, Profile, Import/Export, Share-Link, Plan-Overlay
 tree-core.js      Solver (Einzel- und Multi-Ziel-Union, Startrang), Präfix-Normalisierung, Ausgaben-Ableitung, Plan-Kartenrollen, Share-Codec (auch in Node nutzbar)
 grind-data.js     alle 20 Bäume als window.WT_TREES (generiert, unverändert)
-data/name_cache.json  Name/BR/Rang-Cache (einzige Namensquelle des Updaters)
+data/datamine/    lokaler Datamine-Cache (gitignored): units.csv, shop/wpcost/rank.blkx, state.json. Einzige Namens-/BR-/Rang-Quelle; kein Katalog wird versioniert
 Dockerfile        Node-Builder (Tailwind/DaisyUI) + nginx:1.30.8-alpine mit python3/ca-certificates, Runtime-Dateien, Updater, EXPOSE 80, HEALTHCHECK
 nginx.conf        gzip, no-cache für HTML/JS/JSON/CSS, Security-Header, /healthz, /update-status.json, /api -> 404
-docker-compose.yml  Build, Port 8080:80, restart, UPDATE_INTERVAL, Cache-/Backup-Volumes, Healthcheck
+docker-compose.yml  Build, Port 8080:80, restart, UPDATE_INTERVAL, Datamine-/Backup-/Name-Cache-Volumes, Healthcheck
 .dockerignore     hält .git, node_modules, den Build-Output, die meisten tools, Caches, Rohdaten, Backups und Proofs aus dem Build-Kontext
 docker/entrypoint.sh  startet nginx (PID 1) und den Update-Loop
 docker/update_loop.sh  erster Lauf sofort, danach alle UPDATE_INTERVAL Sekunden
 docker/update_once.sh  Updater/Fixture -> Staging -> atomarer Publish, Status/Logs
-docker/update_status.py  schreibt update-status.json atomar
-tools/update_grind_data.py  GitHub-Download, Diff pro Baum, Backup/Retention, atomisches Schreiben
+docker/update_status.py  schreibt update-status.json atomar (Modus, Commit, Name/BR-Zähler)
+docker/update_sync.py  hält data file, Katalog und state.json konsistent (Erststart/Reparatur/Publish)
+tools/update_grind_data.py  GitHub-Download, Commit-Check, Erster Start, Diff pro Baum, Backup/Retention, atomisches Schreiben
 tools/grind_build.py        Parser/Filter/Validierung für alle 20 Bäume (ohne Netzwerk)
-tools/build_name_cache.py   erzeugt data/name_cache.json aus grind-data.js
+tools/name_cache.py         Name/BR/Rang-Katalog aus Datamine-Dateien (Validierung, Übernahme, Schreiben)
+tools/build_name_cache.py   optionaler Katalog-Bau außerhalb der Auslieferung (Inspektion, --seed-cache)
+tools/test_name_cache.py    Tests für Katalog, Erster Start/Commit-Check, Fehlerpfade, update_sync.py
 tools/fixtures/grind-data-snapshot.js  eingefrorene 55-Knoten-Regression
 tools/test_docker.sh        Container-Build, HTTP-/Header-/Healthcheck-/Update-/Browser-Test
 tools/browser_smoke.mjs     Headless-Chromium-Smoke ohne npm-Abhängigkeiten
@@ -990,12 +1093,19 @@ tools/                      Parser-, Build- und Test-Skripte
 
 - Der Tree-Planer deckt **Aviation und Ground (Army)** für alle 10 Nationen ab.
   Helikopter, Marine und Cross-Links folgen später; die Tabs sind deaktiviert.
-- Namen/BRs kommen aus `data/name_cache.json`. Neue Datamine-Fahrzeuge, die
-  dort noch fehlen, erhalten ihre ID als Namen und BR `—` (optional den Namen
-  aus `units.csv`); der Updater warnt. Aktuell betrifft das z. B. neue
-  Top-Tier-Fahrzeuge und Reserve-/Sonderfälle, bis der Cache ergänzt ist.
-- Der Name-Cache wird nicht automatisch aus dem Datamine erweitert. Ein
-  künftiger Datamine-Namen/BR-Extraktor ist die vorgesehene Erweiterung.
+- BRs (RB) werden nur dort gesetzt, wo das Datamine sie trägt:
+  `economicRankHistorical` in `wpcost.blkx` (bei Flugzeugen zusätzlich
+  `economicRankTankHistorical` als Rückfall). Für Bodentruppen ist dieser Wert
+  auf einer anderen Skala und wird deshalb nicht in eine BR umgerechnet; ein
+  Bodenfahrzeug ohne Datamine-BR zeigt `—`. Namen fehlen nur, wenn
+  `units.csv` keinen `_shop`-Eintrag hat (dann steht die ID mit Warnung).
+- Der Name/BR-Katalog im Volume ist immer das Ergebnis eines vollständigen
+  Datamine-Stands. Ragt ein alter Wert (z. B. BR eines Fahrzeugs, das gerade
+  keine Datamine-Quelle hat) weiter, ist er als `source: carry` markiert.
+- `grind-data.js` und der Katalog werden gemeinsam veröffentlicht; ein
+  Ausfall zwischen beiden `rename`-Schritten ist ein sehr kleines Fenster
+  (Datei zuerst, Katalog danach). Der nächste Lauf erkennt einen
+  inkonsistenten Stand an den Hashes in `state.json` und baut ihn neu auf.
 - Manche Fahrzeuge haben mehrere Sensoren/Waffen; das ist für den Tree-Planer
   ohne Belang, weil nur Name, Rang, BR und Kosten verwendet werden.
 - Der Container-Updater ist netzwerkabhängig: GitHub-API-Fehler, Rate-Limits

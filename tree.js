@@ -9,7 +9,55 @@
   "use strict";
 
   const TREES = window.WT_TREES || null;
-  if (!TREES || !window.WTTreeCore || !window.WT_I18N) return;
+
+  /* No complete data stand yet (fresh container volume: the first update still
+   * builds the catalogue from the datamine). Show "data is still loading"
+   * instead of rendering nothing or raw vehicle ids, and reload as soon as the
+   * updater has published a stand. A static hosting without updater keeps its
+   * last complete grind-data.js, so it never reaches this path. */
+  if (!TREES || !window.WTTreeCore || !window.WT_I18N) {
+    (function showLoadingNotice() {
+      const I18N = window.WT_I18N;
+      const t = (key, params) => (I18N ? I18N.t(key, params) : key);
+      const n = (value) => (I18N ? I18N.n(value) : String(value));
+      const INTERVAL = 30000;
+      const box = document.createElement("div");
+      box.id = "loadingNotice";
+      box.className = "wrap py-16 text-center";
+      box.setAttribute("role", "status");
+      box.setAttribute("aria-live", "polite");
+      const title = document.createElement("h2");
+      title.className = "text-lg font-semibold";
+      title.textContent = t("boot.loadingData");
+      const note = document.createElement("p");
+      note.className = "mx-auto mt-2 max-w-xl text-sm text-base-content/70";
+      note.textContent = t("boot.loadingDataNote");
+      box.title = t("boot.loadingDataTitle", { n: n(INTERVAL / 1000) });
+      box.append(title, note);
+      const paint = () => {
+        const main = document.querySelector("main") || document.body;
+        main.prepend(box);
+      };
+      const applyLang = () => {
+        title.textContent = t("boot.loadingData");
+        note.textContent = t("boot.loadingDataNote");
+        box.title = t("boot.loadingDataTitle", { n: n(INTERVAL / 1000) });
+        document.documentElement.lang = I18N && I18N.getLang ? I18N.getLang() : "en";
+      };
+      const boot = () => {
+        paint();
+        applyLang();
+        if (I18N && I18N.onChange) I18N.onChange(applyLang);
+        setInterval(() => window.location.reload(), INTERVAL);
+      };
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", boot, { once: true });
+      } else {
+        boot();
+      }
+    })();
+    return;
+  }
 
   const I18N = window.WT_I18N;
   const t = (key, params) => I18N.t(key, params);

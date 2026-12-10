@@ -16,10 +16,16 @@ services:
       # Optional: raises the GitHub API rate limit for the datamine lookup.
       GITHUB_TOKEN: "${GITHUB_TOKEN:-}"
     volumes:
-      # Keep the datamine cache and backups across container recreation.
-      # name_cache.json stays in the image, not in these mounts.
+      # Writable state across container recreation: the datamine download
+      # cache + state.json, the name/BR/rank catalogue (the complete result of
+      # the last datamine stand) and the backups. The catalogue volume stays
+      # required: it holds names/BRs/ranks and keeps them across recreation.
+      # No catalogue is baked into the image; a fresh volume is built from the
+      # datamine on the first start. Only the image data file is a fallback,
+      # for a failed first start.
       - warthunder-update-cache:/opt/warthunder/data/datamine
       - warthunder-update-backups:/opt/warthunder/data/backups
+      - warthunder-name-cache:/opt/warthunder/data/cache
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthz"]
       interval: 30s
@@ -30,3 +36,4 @@ services:
 volumes:
   warthunder-update-cache:
   warthunder-update-backups:
+  warthunder-name-cache:

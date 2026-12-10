@@ -503,6 +503,11 @@
       "update.starting": "Update läuft…",
       "update.startingNote": "Erster Update-Lauf läuft…",
       "update.startingTitle": "Update gestartet: {date}\nDatenstand: {dataDate}\nIntervall: {interval}",
+      "boot.loadingData": "Daten werden noch geladen",
+      "boot.loadingDataNote":
+        "Die Fahrzeugdaten werden beim ersten Start aus dem Datamine aufgebaut. Die Seite lädt sich automatisch neu, sobald der Stand bereitsteht.",
+      "boot.loadingDataTitle":
+        "Noch kein vollständiger Datenstand: der erste Update-Lauf baut Namen, BR und Ränge aus dem Datamine. Die Seite lädt nach dem Start alle {n} s neu.",
       "update.errorLabel": "Update-Fehler",
       "update.errorNote": "Letztes Update fehlgeschlagen ({date}); alter Stand bleibt online.",
       "update.errorTitle":
@@ -1113,6 +1118,11 @@
       "update.starting": "Update running…",
       "update.startingNote": "First update run in progress…",
       "update.startingTitle": "Update started: {date}\nData date: {dataDate}\nInterval: {interval}",
+      "boot.loadingData": "Data is still loading",
+      "boot.loadingDataNote":
+        "The vehicle data is built from the datamine on the first start. The page reloads by itself as soon as the stand is ready.",
+      "boot.loadingDataTitle":
+        "No complete data stand yet: the first update run builds names, BRs and ranks from the datamine. The page reloads every {n} s.",
       "update.errorLabel": "Update error",
       "update.errorNote": "Last update failed ({date}); the previous data stays online.",
       "update.errorTitle":

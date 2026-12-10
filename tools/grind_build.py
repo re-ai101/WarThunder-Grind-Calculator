@@ -182,6 +182,123 @@ def fallback_name(unit_id: str) -> str:
     return name or str(unit_id)
 
 
+# Where the RB battle rating comes from inside the datamine (see
+# tools/name_cache.py): economicRankHistorical / 3 + 1 in wpcost.blkx.
+BR_SOURCE = "wpcost.blkx economicRankHistorical / 3 + 1 (RB)"
+BR_FALLBACK_REASON = "kein economicRankHistorical im wpcost-Block (oder außerhalb 1.0-18.0)"
+
+
+def economic_rank_value(cost: Any) -> int | None:
+    """RB economic rank of one ``wpcost.blkx`` block.
+
+    ``economicRankHistorical`` is the Realistic Battles economic rank.  Air
+    vehicles that also appear in ground battles carry a second RB pool
+    (``economicRankTankHistorical``); it is only a fallback when the air value
+    is missing, so the catalogue keeps the air RB rating.
+    """
+    if not isinstance(cost, dict):
+        return None
+    for key in ("economicRankHistorical", "economicRankTankHistorical"):
+        value = cost.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        if value != value or value in (float("inf"), float("-inf")) or value < 0:
+            continue
+        return int(value)
+    return None
+
+
+def units_csv_aliases(shop: Any) -> dict[str, str]:
+    """Folder key -> first non-folder child (for names that units.csv lacks)."""
+    aliases: dict[str, str] = {}
+    if not isinstance(shop, dict):
+        return aliases
+    for _nation, types in shop.items():
+        if not isinstance(types, dict):
+            continue
+        for block in types.values():
+            ranges = block.get("range") if isinstance(block, dict) else None
+            if not isinstance(ranges, list):
+                continue
+            for row in ranges:
+                if not isinstance(row, dict):
+                    continue
+                for folder_id, value in row.items():
+                    if not isinstance(folder_id, str) or not isinstance(value, dict):
+                        continue
+                    if folder_id not in value:
+                        continue  # a leaf
+                    for child_id in value:
+                        if isinstance(child_id, str) and child_id not in value and not child_id.startswith("_"):
+                            aliases.setdefault(folder_id, child_id)
+                            break
+    return aliases
+
+
+def localization_name(
+    unit_id: str,
+    names: dict[str, str] | None,
+    aliases: dict[str, str] | None = None,
+    *,
+    casefold: bool = False,
+) -> str | None:
+    """``units.csv`` short name for *unit_id*, or None.
+
+    ``units.csv`` has one ``_shop`` row per vehicle, not per folder key, so a
+    folder id falls back to the first vehicle of the folder.  ``casefold``
+    looks ids up lowercased (the ground trees resolve ids that way).
+    """
+    if not names:
+        return None
+    keys = [unit_id]
+    if aliases:
+        child = aliases.get(unit_id)
+        if child:
+            keys.append(child)
+    if casefold:
+        lower = {key.lower(): value for key, value in names.items()}
+        for key in keys:
+            if key.lower() in lower:
+                return lower[key.lower()]
+    for key in keys:
+        if key in names:
+            return names[key]
+    # Last resort: spelling differences only (case and dashes).
+    target = unit_id.lower().replace("-", "_")
+    for key, value in names.items():
+        if key.lower().replace("-", "_") == target:
+            return value
+    return None
+
+
+def is_placeholder_name(node: dict) -> bool:
+    """True when the node name is still the ID or the readable fallback."""
+    name = node.get("name")
+    unit_id = node.get("id")
+    if not isinstance(name, str) or not name:
+        return True
+    return name == unit_id or name == fallback_name(str(unit_id))
+
+
+def iter_tree_nodes(trees: dict):
+    """Yield every node of every tree (segments first, then extras)."""
+    for _nation, types in trees.items():
+        if not isinstance(types, dict):
+            continue
+        for _type_key, tree in types.items():
+            if not isinstance(tree, dict):
+                continue
+            for segment in tree.get("segments") or []:
+                if not isinstance(segment, dict):
+                    continue
+                for node in list(segment.get("main") or []) + list(segment.get("optional") or []):
+                    if isinstance(node, dict) and isinstance(node.get("id"), str):
+                        yield node
+            for node in tree.get("extras") or []:
+                if isinstance(node, dict) and isinstance(node.get("id"), str):
+                    yield node
+
+
 def _premium_flag(meta: dict) -> bool:
     if not isinstance(meta, dict):
         return False
@@ -523,6 +640,8 @@ def _extra_node(
     warnings: list[str],
     *,
     loc_names: dict[str, str] | None = None,
+    loc_aliases: dict[str, str] | None = None,
+    loc_casefold: bool = False,
     line: int | None = None,
     rank_pos: int | None = None,
     tag: str | None = None,
@@ -535,6 +654,8 @@ def _extra_node(
         {unit_id: cost} if isinstance(cost, dict) else {},
         warnings,
         loc_names=loc_names,
+        loc_aliases=loc_aliases,
+        loc_casefold=loc_casefold,
         allow_unknown_rank=True,
     )
     node.pop("rp", None)
@@ -584,6 +705,8 @@ def _make_node(
     warnings: list[str],
     *,
     loc_names: dict[str, str] | None = None,
+    loc_aliases: dict[str, str] | None = None,
+    loc_casefold: bool = False,
     allow_unknown_rank: bool = False,
 ) -> dict:
     """Researchable/extras node with name, BR, rank and costs.
@@ -614,35 +737,23 @@ def _make_node(
         rank = None
         source = "unknown"
 
+    # The tree name comes from the datamine only (units.csv, then the id); the
+    # name/BR catalogue never feeds it back, so a plate from the served file
+    # can never survive a build as a "resolved" name.
     name = ""
-    if cached is not None and cached.get("name"):
-        name = clean_name(str(cached["name"]))
+    loc_name = localization_name(unit_id, loc_names, loc_aliases, casefold=loc_casefold)
+    if loc_name:
+        name = clean_name(loc_name)
     if not name:
-        loc_name = (loc_names or {}).get(unit_id)
-        if loc_name:
-            name = clean_name(loc_name)
-            warnings.append(
-                f"Kein Name-Cache-Eintrag für {unit_id!r}; Name aus Datamine-Lokalisierung "
-                f"{name!r}, BR '—'."
-            )
-        else:
-            name = str(unit_id)
-            warnings.append(
-                f"Kein Name-Cache-Eintrag für {unit_id!r}; Fallback-Name {name!r} "
-                "(= ID), BR '—'."
-            )
+        name = str(unit_id)
+        warnings.append(
+            f"Kein Datamine-Name für {unit_id!r}; Fallback-Name {name!r} (= ID), BR '—'."
+        )
 
+    # BR: the RB battle rating (datamine catalogue, see tools/name_cache.py)
+    # is applied by tools/update_grind_data.py after the build; without it the
+    # BR stays "—" and the catalogue validation reports the gap.
     br = "—"
-    if cached is not None:
-        br_value = cached.get("br")
-        if isinstance(br_value, dict):
-            br_value = br_value.get("RB")
-        if br_value not in (None, ""):
-            br = str(br_value).strip() or "—"
-        elif not any("Kein Name-Cache-Eintrag" in w and unit_id in w for w in warnings):
-            warnings.append(f"Kein RB-BR im Name-Cache für {unit_id!r}; Fallback '—'.")
-    elif not any("Kein Name-Cache-Eintrag" in w and unit_id in w for w in warnings):
-        warnings.append(f"Kein Name-Cache-Eintrag für {unit_id!r}; BR '—'.")
 
     cost = costs.get(unit_id)
     if not isinstance(cost, dict):
@@ -762,6 +873,7 @@ def build_payload(
     loc_names: dict[str, str] | None = None,
     line_names: list[str] | None = None,
 ) -> tuple[dict, list[str]]:
+    loc_aliases = units_csv_aliases(shop)
     """Build one research tree payload from the datamine objects.
 
     ``catalog`` is the name/BR cache.  The defaults preserve the original
@@ -879,7 +991,14 @@ def build_payload(
                 main_id, main_meta = researchable[0]
                 cached = _lookup_unit(catalog, main_id, casefold_units)
                 main_node = _make_node(
-                    main_id, main_meta, cached, costs, warnings, loc_names=loc_names
+                    main_id,
+                    main_meta,
+                    cached,
+                    costs,
+                    warnings,
+                    loc_names=loc_names,
+                    loc_aliases=loc_aliases,
+                    loc_casefold=casefold_units,
                 )
                 current["main"].append(main_node)
                 full_nodes.append(main_node)
@@ -888,7 +1007,14 @@ def build_payload(
                 for child_id, child_meta in researchable[1:]:
                     cached = _lookup_unit(catalog, child_id, casefold_units)
                     child_node = _make_node(
-                        child_id, child_meta, cached, costs, warnings, loc_names=loc_names
+                        child_id,
+                        child_meta,
+                        cached,
+                        costs,
+                        warnings,
+                        loc_names=loc_names,
+                        loc_aliases=loc_aliases,
+                        loc_casefold=casefold_units,
                     )
                     child_node["parent"] = parent_index
                     current["optional"].append(child_node)
@@ -897,7 +1023,14 @@ def build_payload(
             else:
                 cached = _lookup_unit(catalog, unit_id, casefold_units)
                 main_node = _make_node(
-                    unit_id, researchable[0][1], cached, costs, warnings, loc_names=loc_names
+                    unit_id,
+                    researchable[0][1],
+                    cached,
+                    costs,
+                    warnings,
+                    loc_names=loc_names,
+                    loc_aliases=loc_aliases,
+                    loc_casefold=casefold_units,
                 )
                 current["main"].append(main_node)
                 full_nodes.append(main_node)
@@ -929,6 +1062,8 @@ def build_payload(
                 casefold_units,
                 warnings,
                 loc_names=loc_names,
+                loc_aliases=loc_aliases,
+                loc_casefold=casefold_units,
                 tag=tag,
             )
         except ValidationError as exc:

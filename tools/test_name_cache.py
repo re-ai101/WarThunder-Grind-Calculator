@@ -1,0 +1,792 @@
+#!/usr/bin/env python3
+"""Tests for the datamine catalogue (``tools/name_cache.py``), the first
+start / commit-check updater modes and the volume sync helper
+(``docker/update_sync.py``).  Standard library only, no network.
+
+Run: python3 tools/test_name_cache.py
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+TOOLS = ROOT / "tools"
+sys.path.insert(0, str(TOOLS))
+sys.path.insert(0, str(ROOT / "docker"))
+
+import grind_build as gb  # noqa: E402
+import name_cache as cache  # noqa: E402
+import update_grind_data as updater  # noqa: E402
+import contextlib
+
+# update_sync prints the paths it removes; keep the test output readable
+with contextlib.redirect_stdout(io.StringIO()):
+    import update_sync as sync  # noqa: E402
+
+DATAMINE = ROOT / "data" / "datamine"
+HAVE_DATAMINE = all((DATAMINE / name).is_file() for name in gb.REQUIRED_FILES)
+
+
+def quiet(fn, *args, **kwargs):
+    with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+        return fn(*args, **kwargs)
+
+
+# ---------------------------------------------------------------------------
+# small fake datamine
+# ---------------------------------------------------------------------------
+def fake_trees(nodes: list[dict]) -> dict:
+    """One tree with the given nodes in a single segment."""
+    main = []
+    for node in nodes:
+        main.append(
+            {
+                "id": node["id"],
+                "name": node.get("name", node["id"]),
+                "rank": node.get("rank", 1),
+                "rankSource": "datamine",
+                "br": node.get("br", "—"),
+                "rp": node.get("rp", 100),
+                "sl": node.get("sl", 10),
+                "train": node.get("train", 1),
+            }
+        )
+    return {
+        "sweden": {
+            "aviation": {
+                "segments": [{"line": 0, "main": main, "optional": []}],
+                "extras": [],
+                "fullTree": {"count": len(main), "rp": 0, "sl": 0},
+                "targetDefault": main[0]["id"] if main else None,
+            }
+        }
+    }
+
+
+class ValueValidationTest(unittest.TestCase):
+    def test_br_format(self):
+        self.assertEqual(cache.valid_br("3.7"), "3.7")
+        self.assertEqual(cache.valid_br(3.7), "3.7")
+        self.assertEqual(cache.valid_br(" 14.0 "), "14.0")
+        self.assertEqual(cache.valid_br({"RB": "14.3"}), "14.3")
+        for bad in ("", "—", None, "3", "3.70", "3,7", "abc", "1e1", "19.0", "0.9", "-3.0", "3.7.1"):
+            self.assertIsNone(cache.valid_br(bad), bad)
+
+    def test_rank_range_is_i_to_ix(self):
+        self.assertEqual(cache.valid_rank(1), 1)
+        self.assertEqual(cache.valid_rank(9), 9)
+        for bad in (0, 10, -1, True, False, 1.0, "3"):
+            self.assertIsNone(cache.valid_rank(bad), bad)
+
+    def test_name_validation(self):
+        self.assertEqual(cache.valid_name("  JAS39E "), "JAS39E")
+        self.assertEqual(cache.valid_name("F-15I Ra’am"), "F-15I Ra’am")
+        self.assertIsNone(cache.valid_name(""))
+        self.assertIsNone(cache.valid_name("   "))
+        self.assertIsNone(cache.valid_name(None))
+        self.assertIsNone(cache.valid_name("bad\nname"))
+        self.assertIsNone(cache.valid_name("bad\x00name"))
+        self.assertIsNone(cache.valid_name("x" * (cache.NAME_MAX + 1)))
+        # Private Use Area glyphs are only rejected for datamine suggestions
+        pua = "Weizman's \uf059Spitfire"
+        self.assertIsNone(cache.valid_name(pua, datum=True))
+        self.assertIsNotNone(cache.valid_name(pua))
+
+    def test_economic_rank_to_rb_br(self):
+        self.assertEqual(cache.raw_br_from_economic_rank(0), "1.0")
+        self.assertEqual(cache.raw_br_from_economic_rank(3), "2.0")
+        self.assertEqual(cache.raw_br_from_economic_rank(8), "3.7")
+        self.assertEqual(cache.raw_br_from_economic_rank(39), "14.0")
+        self.assertEqual(cache.raw_br_from_economic_rank(42), "15.0")
+        self.assertIsNone(cache.raw_br_from_economic_rank(-1))
+        self.assertIsNone(cache.raw_br_from_economic_rank("3"))
+        self.assertIsNone(cache.raw_br_from_economic_rank(float("nan")))
+        # out of the plausible range -> rejected by valid_br
+        self.assertIsNone(cache.valid_br(cache.raw_br_from_economic_rank(60)))
+
+
+class BuildCatalogueTest(unittest.TestCase):
+    def test_name_and_br_come_from_the_datamine(self):
+        trees = fake_trees([{"id": "a"}, {"id": "b"}, {"id": "c"}])
+        costs = {
+            "a": {"economicRankHistorical": 8, "rank": 2},
+            "b": {"economicRankHistorical": 39, "rank": 8},
+            "c": {"rank": 1},  # no economic rank: no BR, never guessed
+        }
+        units, report = cache.build_catalogue(
+            trees, loc_names={"a": "Alpha", "b": "Bravo"}, costs=costs
+        )
+        self.assertEqual(units["a"], {"name": "Alpha", "br": "3.7", "rank": 2, "source": "datamine"})
+        self.assertEqual(units["b"], {"name": "Bravo", "br": "14.0", "rank": 8, "source": "datamine"})
+        self.assertEqual(units["c"]["br"], "—")
+        self.assertEqual(units["c"]["name"], "c")
+        self.assertIn("c", report["missingBr"])
+        self.assertEqual(report["after"]["br"], 2)
+        self.assertEqual(report["after"]["vehicles"], 3)
+        self.assertTrue(any(item["id"] == "c" and item["field"] == "br" for item in report["rejected"]))
+
+    def test_existing_values_are_carried_and_nothing_is_carried_from_the_served_file(self):
+        # Nothing is carried from a served name; the catalogue is built from
+        # the datamine for every vehicle of the tree.
+        trees = fake_trees([{"id": "a", "name": "A from file", "br": "—"}])
+        units, _ = cache.build_catalogue(trees, loc_names={"a": "Alpha"}, costs={})
+        self.assertEqual(units["a"]["name"], "Alpha")
+        self.assertEqual(units["a"]["br"], "—")
+        # Previous catalogue values that the datamine cannot reproduce are
+        # kept (the user's rule: existing names/BRs win).
+        units, report = cache.build_catalogue(
+            fake_trees([{"id": "a"}, {"id": "b"}]),
+            loc_names={"a": "Alpha"},
+            costs={},
+            previous_units={
+                "a": {"name": "Alpha", "br": "4.3", "rank": 3},
+                "b": {"name": "Bravo", "br": "—"},
+            },
+        )
+        self.assertEqual(units["a"]["br"], "4.3")
+        self.assertEqual(units["a"]["rank"], 3)
+        self.assertEqual(units["b"]["name"], "Bravo")
+        self.assertGreaterEqual(report["carriedValues"], 2)
+
+    def test_datamine_values_win_over_the_previous_stand(self):
+        trees = fake_trees([{"id": "a"}])
+        units, _ = cache.build_catalogue(
+            trees,
+            loc_names={"a": "Alpha New"},
+            costs={"a": {"economicRankHistorical": 9, "rank": 3}},
+            previous_units={"a": {"name": "Alpha Old", "br": "2.0", "rank": 2}},
+        )
+        self.assertEqual(units["a"]["name"], "Alpha New")
+        self.assertEqual(units["a"]["br"], "4.0")
+        self.assertEqual(units["a"]["rank"], 3)
+        self.assertEqual(units["a"]["source"], "datamine")
+
+    def test_invalid_datamine_values_are_rejected_not_used(self):
+        trees = fake_trees([{"id": "a"}, {"id": "b"}])
+        costs = {
+            "a": {"economicRankHistorical": 60, "rank": 2},  # 21.0 -> implausible
+            "b": {"economicRankHistorical": 6, "rank": 11},  # rank XI
+        }
+        units, report = cache.build_catalogue(
+            trees, loc_names={"a": "bad\nname", "b": "Bravo"}, costs=costs
+        )
+        self.assertEqual(units["a"]["br"], "—")
+        self.assertEqual(units["a"]["name"], "a")
+        self.assertEqual(units["a"]["rank"], 2)  # rank is independent of the BR
+        self.assertEqual(units["b"]["br"], "3.0")
+        self.assertNotIn("rank", units["b"])
+        rejected = {(item["id"], item["field"]) for item in report["rejected"]}
+        self.assertIn(("a", "br"), rejected)
+        self.assertIn(("a", "name"), rejected)
+        self.assertIn(("b", "rank"), rejected)
+
+    def test_vanished_vehicles_are_carried_for_their_return(self):
+        trees = fake_trees([{"id": "a"}])
+        units, report = cache.build_catalogue(
+            trees,
+            loc_names={"a": "Alpha"},
+            costs={},
+            previous_units={"gone": {"name": "Gone", "br": "5.0", "rank": 4}},
+        )
+        self.assertEqual(units["gone"], {"name": "Gone", "br": "5.0", "rank": 4, "source": "carry"})
+        self.assertIn("gone", report["carried"])
+
+    def test_serialization_is_reproducible_and_validated(self):
+        units = {"b": {"name": "B", "br": "2.0"}, "a": {"name": "A", "br": "—"}}
+        first = cache.serialize(units, commit="c" * 40)
+        second = cache.serialize(dict(reversed(list(units.items()))), commit="c" * 40)
+        self.assertEqual(first, second)  # same commit -> identical bytes
+        document = cache.load_text(first)
+        self.assertEqual(document["format"], cache.FORMAT_VERSION)
+        self.assertEqual(document["commit"], "c" * 40)
+        with self.assertRaises(cache.CacheError):
+            cache.load_text('{"format": 3, "units": {"a": {"name": "", "br": "1.0"}}}')
+        with self.assertRaises(cache.CacheError):
+            cache.load_text('{"format": 3, "units": {"a": {"name": "A", "br": "1.00"}}}')
+        with self.assertRaises(cache.CacheError):
+            cache.load_text('{"format": 3, "units": {"a": {"name": "A", "br": "1.0", "rank": 10}}}')
+
+
+class AtomicWriteTest(unittest.TestCase):
+    def test_write_atomic_replaces_and_leaves_no_temp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "name_cache.json"
+            cache.write_atomic(str(path), cache.serialize({"a": {"name": "A", "br": "1.0"}}, commit="x"))
+            self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+            self.assertFalse(list(path.parent.glob(".name-cache-*.tmp")))
+
+    def test_write_atomic_keeps_the_old_file_on_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "name_cache.json"
+            path.write_text("old", encoding="utf-8")
+            with mock.patch.object(cache.os, "replace", side_effect=OSError("boom")):
+                with self.assertRaises(OSError):
+                    cache.write_atomic(str(path), cache.serialize({"a": {"name": "A"}}, commit="x"))
+            self.assertEqual(path.read_text(encoding="utf-8"), "old")
+            self.assertFalse(list(path.parent.glob(".name-cache-*.tmp")))
+
+    def test_write_atomic_rejects_an_invalid_candidate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "name_cache.json"
+            path.write_text("old", encoding="utf-8")
+            with self.assertRaises(cache.CacheError):
+                cache.write_atomic(str(path), '{"format": 3, "units": {"a": {"name": "A", "br": "99.9"}}}')
+            self.assertEqual(path.read_text(encoding="utf-8"), "old")
+
+    def test_backup_and_retention(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "name_cache.json"
+            path.write_text('{"units": {"a": {"name": "A"}}}', encoding="utf-8")
+            backups = [cache.backup_file(str(path), str(Path(tmp) / "b")) for _ in range(4)]
+            self.assertTrue(all(backups))
+            cache.prune_backups(str(Path(tmp) / "b"), 2)
+            remaining = sorted((Path(tmp) / "b").glob("name-cache-*.json"))
+            self.assertEqual(len(remaining), 2)
+            self.assertIn(json.loads(backups[-1] and Path(backups[-1]).read_text())["units"], ({"a": {"name": "A"}},))
+
+
+@unittest.skipUnless(HAVE_DATAMINE, "data/datamine not available")
+class LiveDatamineTest(unittest.TestCase):
+    """The real datamine copy: names, BRs and the published tree data."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.files = {
+            name: (DATAMINE / name).read_bytes()
+            for name in (*gb.REQUIRED_FILES, *gb.OPTIONAL_FILES)
+            if (DATAMINE / name).is_file()
+        }
+        cls.source = {"commit": "f" * 40, "dataDate": "2026-12-09", "sourceLabel": "test"}
+
+    def test_first_start_builds_every_name_and_rb_rating_from_the_datamine(self):
+        """No catalogue is shipped: units.csv + wpcost.blkx must suffice."""
+        trees, text, _warnings, units, catalogue = updater._build(
+            self.files, self.source, ""
+        )
+        gb.validate_trees(trees)
+        loc_names = gb.parse_localization_csv(self.files["units.csv"])
+        costs = gb.parse_json_bytes(self.files["wpcost.blkx"], "wpcost.blkx")
+        nodes = list(gb.iter_tree_nodes(trees))
+        self.assertEqual(len(nodes), 2662)
+        # an RB rating for every node (air RB, aircraft also via their tank
+        # pool)
+        self.assertTrue(all(cache.valid_br(n["br"]) for n in nodes))
+        for node in nodes:
+            entry = units[node["id"]]
+            # the name is the units.csv short name ("_shop" row) wherever the
+            # datamine has one; only a vehicle without any row keeps its id
+            expected = gb.localization_name(node["id"], loc_names)
+            if expected:
+                self.assertEqual(entry["name"], gb.clean_name(expected), node["id"])
+                self.assertNotEqual(node["name"], node["id"], node["id"])
+            else:
+                self.assertEqual(entry["name"], node["id"], node["id"])
+            self.assertEqual(entry["br"], cache.raw_br_from_economic_rank(
+                (costs.get(node["id"]) or {}).get("economicRankHistorical")
+            ), node["id"])
+            self.assertIsNotNone(cache.valid_rank(entry.get("rank")), node["id"])
+        # the invariants of the tree data are untouched by the catalogue
+        sweden = trees["sweden"]["aviation"]
+        self.assertEqual(sweden["fullTree"], {"count": 56, "rp": 6142000, "sl": 18507700})
+        self.assertEqual(sweden["rankRequirements"], [6, 6, 6, 3, 5, 4, 5, 3])
+        researchable = sum(
+            len(segment["main"]) + len(segment["optional"])
+            for types in trees.values()
+            for tree in types.values()
+            for segment in tree["segments"]
+        )
+        self.assertEqual(researchable, 1826)
+        self.assertEqual(sum(len(tree.get("extras") or []) for types in trees.values() for tree in types.values()), 836)
+        self.assertEqual(catalogue["report"]["after"]["br"], 2662)
+
+    def test_no_catalogue_is_shipped_in_the_repository(self):
+        # There is exactly one source of names/BRs/ranks: the datamine. A
+        # catalogue file in the repository would be a second, unverified one.
+        self.assertFalse((ROOT / "data" / "name_cache_seed.json").exists(),
+                         "data/name_cache_seed.json darf nicht mehr existieren")
+        self.assertFalse((ROOT / "data" / "name_cache.json").exists(),
+                         "data/name_cache.json darf nicht mehr existieren")
+        self.assertFalse((ROOT / "tools" / "build_name_cache_seed.py").exists(),
+                         "tools/build_name_cache_seed.py darf nicht mehr existieren")
+
+    def test_second_build_of_the_same_stand_is_identical(self):
+        first = updater._build(self.files, self.source, "")
+        second = updater._build(self.files, self.source, "", previous_units=first[3])
+        self.assertEqual(first[1], second[1])
+        self.assertEqual(first[4]["text"], second[4]["text"])
+        without_previous = updater._build(self.files, self.source, "", previous_units={})
+        self.assertEqual(first[1], without_previous[1])
+
+
+# ---------------------------------------------------------------------------
+# CLI: first start, commit check, new commit, failure paths
+# ---------------------------------------------------------------------------
+TARGET = "saab_jas39e"
+
+
+def write_datamine(tmp: Path, *, br_bump: int = 0, add: list[str] | None = None) -> Path:
+    """A tiny complete local datamine (all 10 nations, Sweden = the target)."""
+    names: dict[str, str] = {"veh_a": "Veh A", "veh_b": "Veh B"}
+    costs: dict[str, dict] = {
+        "veh_a": {"reqExp": 50, "value": 5, "trainCost": 1, "economicRankHistorical": 3 + br_bump, "rank": 1},
+        "veh_b": {"reqExp": 60, "value": 6, "trainCost": 1, "economicRankHistorical": 6 + br_bump, "rank": 2},
+    }
+    block: dict[str, int] = {}
+    for index, (_nation_key, slug, label) in enumerate(gb.NATIONS):
+        label = str(label)
+        for type_key, gate in (("aviation", "Aircraft"), ("army", "Tank")):
+            base = index * 10 + (0 if type_key == "aviation" else 5)
+            ids = [f"{slug}_{type_key}_1", f"{slug}_{type_key}_2"]
+            target = TARGET if (slug, type_key) == ("sweden", "aviation") else None
+            for offset, unit_id in enumerate(ids + [target] if target else ids):
+                names[unit_id] = "JAS39E" if unit_id == TARGET else f"{label} {type_key} {offset + 1}"
+                costs[unit_id] = {
+                    "reqExp": 100 * (offset + 1),
+                    "value": 10 * (offset + 1),
+                    "trainCost": offset + 1,
+                    "economicRankHistorical": (base + 3 + offset) % 42 + br_bump,
+                    "rank": offset + 1,
+                }
+    for unit_id in add or []:
+        names[unit_id] = f"Veh {unit_id[-1].upper()}"
+        costs[unit_id] = {"reqExp": 1200, "value": 120, "trainCost": 12, "economicRankHistorical": 9 + br_bump, "rank": 3}
+    shop = {}
+    for index, (nation_key, slug, label) in enumerate(gb.NATIONS):
+        shop[nation_key] = {}
+        for type_key, gate in (("aviation", "Aircraft"), ("army", "Tank")):
+            ids = [f"{slug}_{type_key}_1", f"{slug}_{type_key}_2"]
+            range_rows = [{ids[0]: {"rank": 1}}, {ids[1]: {"rank": 2, "reqAir": ""}}]
+            if (slug, type_key) == ("sweden", "aviation"):
+                # same line, same rank, its own group so veh_a/veh_b keep line 0
+                range_rows.append({"sweden_extra_group": {"image": "x", "veh_a": {"rank": 1}, "veh_b": {"rank": 1}}})
+            if (slug, type_key) == ("sweden", "aviation"):
+                range_rows.append({TARGET: {"rank": 3}})
+            shop[nation_key][type_key] = {"range": range_rows}
+            block[f"needBuyToOpenNextInEra{gate}1"] = 1
+    for unit_id in add or []:
+        shop["country_sweden"]["aviation"]["range"][-1][unit_id] = {"rank": 3}
+    rank = {"needBuyToOpenNextInEra": {nation_key: dict(block) for nation_key, _s, _l in gb.NATIONS}}
+    source = tmp / "datamine"
+    if source.exists():
+        shutil.rmtree(source)
+    source.mkdir(parents=True)
+    (source / "shop.blkx").write_text(json.dumps(shop), encoding="utf-8")
+    (source / "wpcost.blkx").write_text(json.dumps(costs), encoding="utf-8")
+    (source / "rank.blkx").write_text(json.dumps(rank), encoding="utf-8")
+    rows = ['"<ID|readonly|noverify>";"<English>"']
+    for unit_id, name in names.items():
+        rows.append(f'"{unit_id}_shop";"{name}"')
+    (source / "units.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    return source
+
+
+class CliModesTest(unittest.TestCase):
+    """First start, idempotent 24h check, new commit, EMPTY/BROKEN volumes."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.output = self.tmp / "grind-data.js"
+        self.cache = self.tmp / "cache"
+        self.backups = self.tmp / "backups"
+        self.catalogue = self.tmp / "volume" / "name_cache.json"
+        self.seed = self.tmp / "seed" / "name_cache_seed.json"
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def args(self, *flags: str, source: Path | None = None) -> list[str]:
+        args = [
+            "--output", str(self.output),
+            "--cache-dir", str(self.cache),
+            "--backup-dir", str(self.backups),
+            "--name-cache", str(self.catalogue),
+            "--seed-cache", str(self.seed),
+            "--publish-status", str(self.tmp / "publish.json"),
+        ]
+        if source is not None:
+            args += ["--source-dir", str(source)]
+        return list(flags) + args
+
+    def run_main(self, *flags: str, source: Path | None = None) -> int:
+        return quiet(updater.main, self.args(*flags, source=source))
+
+    def teardown_state(self):
+        return json.loads((self.cache / "state.json").read_text(encoding="utf-8"))
+
+    def test_first_start_on_an_empty_volume(self):
+        source = write_datamine(self.tmp, add=["veh_c"])
+        self.assertEqual(self.run_main("--first-seed", source=source), 0)
+        self.assertTrue(self.output.is_file())
+        self.assertTrue(self.catalogue.is_file())
+        trees = gb.validate_trees_text(self.output.read_text(encoding="utf-8"))
+        self.assertEqual(trees["sweden"]["aviation"]["fullTree"]["count"], 6)
+        names = {n["id"]: n["name"] for n in gb.iter_tree_nodes({"x": {"y": trees["sweden"]["aviation"]}})}
+        for unit_id, name in (("veh_a", "Veh A"), ("veh_b", "Veh B"), (TARGET, "JAS39E"), ("veh_c", "Veh C")):
+            self.assertEqual(names[unit_id], name)
+        document = cache.load_document(str(self.catalogue))
+        self.assertEqual(document["commit"], self.teardown_state()["commit"])
+        self.assertTrue({"veh_a", "veh_b", TARGET, "veh_c"} <= set(document["units"]))
+        self.assertTrue(all(cache.valid_br(e["br"]) for e in document["units"].values()))
+        publish = json.loads((self.tmp / "publish.json").read_text(encoding="utf-8"))
+        self.assertEqual(publish["reason"], "first-seed")
+        self.assertEqual(publish["names"]["after"]["vehicles"], len(document["units"]))
+
+    def test_commit_check_is_a_noop_and_writes_nothing(self):
+        source = write_datamine(self.tmp)
+        self.assertEqual(self.run_main("--first-seed", source=source), 0)
+        tree_before = self.output.read_bytes()
+        cat_before = self.catalogue.read_bytes()
+        backups_before = sorted(self.backups.glob("*"))
+        mtime_before = self.output.stat().st_mtime_ns
+
+        # a scheduled check (same commit) downloads and writes nothing
+        self.assertEqual(self.run_main("--apply", source=source), 0)
+        self.assertEqual(self.run_main("--apply", source=source), 0)
+        self.assertEqual(self.output.read_bytes(), tree_before)
+        self.assertEqual(self.catalogue.read_bytes(), cat_before)
+        self.assertEqual(sorted(self.backups.glob("*")), backups_before)
+        self.assertEqual(self.output.stat().st_mtime_ns, mtime_before)
+        publish = json.loads((self.tmp / "publish.json").read_text(encoding="utf-8"))
+        self.assertEqual(publish["reason"], "unchanged")
+        self.assertIn("names updated: 0 added", publish["names"]["line"])
+
+    def test_new_commit_rebuilds_and_keeps_known_values(self):
+        source = write_datamine(self.tmp)
+        self.assertEqual(self.run_main("--first-seed", source=source), 0)
+        first = cache.load_document(str(self.catalogue))
+        # a new commit: one new vehicle, a changed BR, and a name the
+        # datamine cannot reproduce (units.csv entry removed)
+        write_datamine(self.tmp, br_bump=3, add=["veh_d"])
+        rows = (source / "units.csv").read_text(encoding="utf-8").replace('"veh_b_shop";"Veh B"\n', "")
+        (source / "units.csv").write_text(rows, encoding="utf-8")
+        self.assertEqual(self.run_main("--apply", source=source), 0)
+        second = cache.load_document(str(self.catalogue))
+        self.assertNotEqual(second["commit"], first["commit"])
+        self.assertEqual(second["units"]["veh_d"]["name"], "Veh D")
+        self.assertEqual(second["units"]["veh_a"]["br"], "3.0")  # 3+3=6 -> 3.0
+        self.assertEqual(second["units"]["veh_b"]["br"], "4.0")  # 6+3=9 -> 4.0
+        self.assertEqual(second["units"]["veh_b"]["name"], "Veh B")  # kept
+        publish = json.loads((self.tmp / "publish.json").read_text(encoding="utf-8"))
+        self.assertEqual(publish["reason"], "new-commit")
+        self.assertEqual(publish["names"]["added"], 1)
+        self.assertEqual(publish["names"]["before"]["vehicles"], len(first["units"]))
+        self.assertEqual(publish["names"]["after"]["vehicles"], len(first["units"]) + 1)
+        self.assertTrue(list(self.backups.glob("grind-data-*.js")))
+
+    def test_empty_volume_catalogue_is_replaced_from_the_datamine(self):
+        source = write_datamine(self.tmp)
+        self.assertEqual(self.run_main("--first-seed", source=source), 0)
+        self.catalogue.write_text("{}", encoding="utf-8")
+        # a damaged catalogue is no reason to fail: the data stands is rebuilt
+        self.assertEqual(self.run_main("--apply", source=source), 0)
+        document = cache.load_document(str(self.catalogue))
+        self.assertTrue({"veh_a", "veh_b", TARGET} <= set(document["units"]))
+        self.assertEqual(self.run_main("--apply", source=source), 0)  # idempotent again
+        publish = json.loads((self.tmp / "publish.json").read_text(encoding="utf-8"))
+        self.assertEqual(publish["reason"], "unchanged")
+
+    def test_mismatching_catalogue_commit_forces_a_rebuild(self):
+        source = write_datamine(self.tmp)
+        self.assertEqual(self.run_main("--first-seed", source=source), 0)
+        document = cache.load_document(str(self.catalogue))
+        document["commit"] = "0" * 40
+        self.catalogue.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        self.assertEqual(self.run_main("--apply", source=source), 0)
+        self.assertEqual(
+            cache.load_document(str(self.catalogue))["commit"], self.teardown_state()["commit"]
+        )
+        self.assertNotEqual(cache.load_document(str(self.catalogue))["commit"], "0" * 40)
+        # the next run is an unchanged commit again
+        self.assertEqual(self.run_main("--apply", source=source), 0)
+        publish = json.loads((self.tmp / "publish.json").read_text(encoding="utf-8"))
+        self.assertEqual(publish["reason"], "unchanged")
+
+    def test_seed_fills_a_missing_volume_on_first_start(self):
+        source = write_datamine(self.tmp)
+        # an image seed from an older stand: veh_a is known, veh_z is carried
+        self.seed.parent.mkdir(parents=True)
+        seed_units = {
+            "veh_a": {"name": "Veh A (seed)", "br": "2.7", "rank": 1},
+            "veh_z": {"name": "Veh Z", "br": "5.0", "rank": 4},
+        }
+        self.seed.write_text(cache.serialize(seed_units, commit="seed"), encoding="utf-8")
+        self.assertEqual(self.run_main("--first-seed", source=source), 0)
+        document = cache.load_document(str(self.catalogue))
+        self.assertEqual(document["units"]["veh_z"], {"name": "Veh Z", "br": "5.0", "rank": 4, "source": "carry"})
+        # the datamine wins over the seed for a known vehicle
+        self.assertEqual(document["units"]["veh_a"]["name"], "Veh A")
+        self.assertEqual(document["units"]["veh_a"]["br"], "2.0")
+
+    def test_validation_failure_keeps_the_previous_stand(self):
+        source = write_datamine(self.tmp, add=["veh_c"])
+        self.assertEqual(self.run_main("--first-seed", source=source), 0)
+        tree_before = self.output.read_bytes()
+        cat_before = self.catalogue.read_bytes()
+        # a broken datamine: a researchable node loses its shop rank and its
+        # wpcost rank, so it has no rank at all -> the build must fail
+        costs = json.loads((source / "wpcost.blkx").read_text(encoding="utf-8"))
+        del costs["veh_b"]
+        (source / "wpcost.blkx").write_text(json.dumps(costs), encoding="utf-8")
+        shop = json.loads((source / "shop.blkx").read_text(encoding="utf-8"))
+        shop["country_sweden"]["aviation"]["range"][1]["veh_b"] = {"reqAir": ""}
+        (source / "shop.blkx").write_text(json.dumps(shop), encoding="utf-8")
+        self.assertEqual(self.run_main("--apply", source=source), 4)
+        self.assertEqual(self.output.read_bytes(), tree_before)
+        self.assertEqual(self.catalogue.read_bytes(), cat_before)
+        self.assertEqual(self.run_main("--check", source=source), 4)
+
+    def test_write_failure_leaves_data_and_catalogue_untouched(self):
+        source = write_datamine(self.tmp)
+        self.assertEqual(self.run_main("--first-seed", source=source), 0)
+        tree_before = self.output.read_bytes()
+        cat_before = self.catalogue.read_bytes()
+        state_before = (self.cache / "state.json").read_bytes()
+        write_datamine(self.tmp, br_bump=3)
+        with mock.patch.object(
+            cache, "prepare_text_file", side_effect=cache.CacheError("disk full")
+        ):
+            code = self.run_main("--apply", "--force", source=source)
+        self.assertEqual(code, updater.EXIT_WRITE)
+        self.assertEqual(self.catalogue.read_bytes(), cat_before)
+        self.assertEqual(self.output.read_bytes(), tree_before)
+        self.assertEqual((self.cache / "state.json").read_bytes(), state_before)
+        publish = json.loads((self.tmp / "publish.json").read_text(encoding="utf-8"))
+        self.assertEqual(publish["validation"], "failed")
+        self.assertIn("disk full", publish["reason"])
+
+    def test_status_and_check_never_write(self):
+        source = write_datamine(self.tmp)
+        self.assertEqual(self.run_main("--check", source=source), updater.EXIT_CHANGES)
+        self.assertFalse(self.output.exists())
+        self.assertFalse(self.catalogue.exists())
+        self.assertFalse(self.backups.exists())
+        self.assertEqual(self.run_main("--first-seed", source=source), 0)
+        before = self.output.read_bytes()
+        self.assertEqual(self.run_main("--check", source=source), 0)
+        self.assertEqual(self.output.read_bytes(), before)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(updater.main(["--status", "--name-cache", str(self.catalogue),
+                                           "--cache-dir", str(self.cache)]), 0)
+        status = json.loads(out.getvalue())
+        self.assertEqual(status["commit"], self.teardown_state()["commit"])
+        units = cache.load_document(str(self.catalogue))["units"]
+        self.assertEqual(status["withBr"], len(units))
+
+
+class RemoteCommitCheckTest(unittest.TestCase):
+    """The scheduled run asks GitHub for the commit and stops when unchanged."""
+
+    def test_unchanged_commit_does_not_download_or_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source = write_datamine(tmp)
+            output = tmp / "grind-data.js"
+            catalogue = tmp / "name_cache.json"
+            common = [
+                "--output", str(output), "--cache-dir", str(tmp / "cache"),
+                "--backup-dir", str(tmp / "backups"), "--name-cache", str(catalogue),
+                "--seed-cache", str(tmp / "seed.json"),
+                "--publish-status", str(tmp / "publish.json"),
+                # the container passes its work copy, which is refreshed to
+                # the published bytes (docker/update_once.sh copies it too)
+                "--staging", str(output.with_name("work.js")),
+            ]
+            files = {
+                "shop.blkx": (source / "shop.blkx").read_bytes(),
+                "wpcost.blkx": (source / "wpcost.blkx").read_bytes(),
+                "rank.blkx": (source / "rank.blkx").read_bytes(),
+                "units.csv": (source / "units.csv").read_bytes(),
+            }
+            state = {"commit": "a" * 40, "builds": 0}
+
+            class FakeClient:
+                def __init__(self, timeout=30.0, token=None):
+                    pass
+
+                def get_json(self, url):
+                    if url.endswith("/repos/gszabi99/War-Thunder-Datamine"):
+                        return {"default_branch": "master"}
+                    if "/branches/" in url:
+                        return {"commit": {"sha": state["commit"], "commit": {
+                            "committer": {"date": "2026-12-09T10:00:00Z"},
+                            "tree": {"sha": "b" * 40}}}}
+                    if "git/trees" in url:
+                        tree = [
+                            {"path": f"char.vromfs.bin_u/config/{name}", "type": "blob",
+                             "sha": gb.git_blob_sha(files[name]), "size": len(files[name])}
+                            for name in gb.REQUIRED_FILES
+                        ]
+                        tree.append({"path": "lang.vromfs.bin_u/lang/units.csv", "type": "blob",
+                                     "sha": gb.git_blob_sha(files["units.csv"]),
+                                     "size": len(files["units.csv"])})
+                        return {"truncated": False, "tree": tree}
+                    raise AssertionError(url)
+
+                def download(self, url, *, label):
+                    state["builds"] += 1
+                    return files[label]
+
+            with mock.patch.object(updater, "HttpClient", FakeClient):
+                self.assertEqual(quiet(updater.main, ["--first-seed"] + common), 0)
+                downloads_after_seed = state["builds"]
+                self.assertGreater(downloads_after_seed, 0)
+                tree_before = output.read_bytes()
+                cat_before = catalogue.read_bytes()
+                # unchanged commit: no download at all
+                self.assertEqual(quiet(updater.main, ["--apply"] + common), 0)
+                self.assertEqual(quiet(updater.main, ["--apply"] + common), 0)
+                self.assertEqual(state["builds"], downloads_after_seed)
+                self.assertEqual(output.read_bytes(), tree_before)
+                self.assertEqual(catalogue.read_bytes(), cat_before)
+                # a new commit triggers the full rebuild; the datamine files
+                # are cached by blob hash, so unchanged files come from the
+                # cache and the build still runs
+                state["commit"] = "c" * 40
+                self.assertEqual(quiet(updater.main, ["--apply"] + common), 0)
+                publish = json.loads((tmp / "publish.json").read_text(encoding="utf-8"))
+                self.assertEqual(publish["reason"], "new-commit")
+                self.assertEqual(
+                    cache.load_document(str(catalogue))["commit"], "c" * 40
+                )
+
+
+class SyncHelperTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.root = self.tmp
+        self.served = self.root / "grind-data.js"
+        self.staged = self.root / "staged.js"
+        self.name_cache = self.root / "data" / "cache" / "name_cache.json"
+        self.state = self.root / "data" / "datamine" / "state.json"
+        self.name_cache.parent.mkdir(parents=True)
+        self.state.parent.mkdir(parents=True)
+        self.data = 'window.WT_TREES = {};\n'.replace("{}", '{"sweden":{"aviation":{"sourceCommit":"' + "a" * 40 + '"}}}')
+        self.served.write_text(self.data, encoding="utf-8")
+        self.staged.write_text(self.data, encoding="utf-8")
+        self.name_cache.write_text(cache.serialize({"a": {"name": "A", "br": "1.0"}}, commit="a" * 40), encoding="utf-8")
+        self.state.write_text(json.dumps({
+            "commit": "a" * 40,
+            "output": {"sha256": sync.file_sha256(str(self.served))},
+            "catalogue": {"commit": "a" * 40, "sha256": sync.file_sha256(str(self.name_cache))},
+        }), encoding="utf-8")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def check(self) -> int:
+        return sync.main(["check", "--served", str(self.served), "--name-cache", str(self.name_cache),
+                          "--state", str(self.state)])
+
+    def probe(self) -> int:
+        return quiet(
+            sync.main, ["probe", "--name-cache", str(self.name_cache), "--state", str(self.state)]
+        )
+
+    def test_usable_pair_is_accepted(self):
+        self.assertEqual(self.check(), 1)
+
+    def test_missing_or_empty_volume_needs_the_first_seed(self):
+        self.name_cache.unlink()
+        self.assertEqual(self.check(), 0)
+        self.name_cache.write_text("", encoding="utf-8")
+        self.assertEqual(self.check(), 0)
+        self.served.write_text("", encoding="utf-8")
+        self.assertEqual(self.check(), 0)
+
+    def test_broken_catalogue_needs_the_first_seed_and_is_removed(self):
+        self.name_cache.write_text("{not json", encoding="utf-8")
+        self.assertEqual(self.check(), 0)
+        self.assertEqual(self.probe(), 0)
+        self.assertFalse(self.name_cache.exists())
+        self.assertFalse(self.state.exists())
+
+    def test_catalogue_of_another_commit_needs_the_first_seed(self):
+        self.name_cache.write_text(cache.serialize({"a": {"name": "A", "br": "1.0"}}, commit="b" * 40), encoding="utf-8")
+        self.assertEqual(self.check(), 0)
+        # a valid pair whose state does not describe the served file either
+        self.name_cache.write_text(cache.serialize({"a": {"name": "A", "br": "1.0"}}, commit="a" * 40), encoding="utf-8")
+        self.served.write_text('window.WT_TREES = {"x":{"sourceCommit":"' + "a" * 40 + '"}};\n', encoding="utf-8")
+        self.assertEqual(self.check(), 0)
+
+    def test_sync_records_the_exact_staged_content(self):
+        self.staged.write_text('window.WT_TREES = {"x":{"sourceCommit":"' + "c" * 40 + '"}};\n', encoding="utf-8")
+        self.name_cache.write_text(cache.serialize({"a": {"name": "A", "br": "1.0"}}, commit="c" * 40), encoding="utf-8")
+        self.assertEqual(sync.main(["sync", "--staged", str(self.staged), "--name-cache", str(self.name_cache),
+                                    "--state", str(self.state)]), 0)
+        state = json.loads(self.state.read_text(encoding="utf-8"))
+        self.assertEqual(state["output"]["sha256"], sync.file_sha256(str(self.staged)))
+        self.assertEqual(state["output"]["sourceCommit"], "c" * 40)
+        self.assertEqual(state["catalogue"]["sha256"], sync.file_sha256(str(self.name_cache)))
+        self.assertEqual(state["catalogue"]["commit"], "c" * 40)
+
+    def test_sync_refuses_a_catalogue_of_another_commit(self):
+        self.staged.write_text('window.WT_TREES = {"x":{"sourceCommit":"' + "d" * 40 + '"}};\n', encoding="utf-8")
+        before = self.state.read_bytes()
+        self.assertNotEqual(sync.main(["sync", "--staged", str(self.staged), "--name-cache",
+                                       str(self.name_cache), "--state", str(self.state)]), 0)
+        self.assertEqual(self.state.read_bytes(), before)
+
+
+class StatusFileTest(unittest.TestCase):
+    def test_unchanged_check_keeps_last_changed_and_counts(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("ustatus", ROOT / "docker" / "update_status.py")
+        ustatus = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ustatus)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            served = tmp / "grind-data.js"
+            served.write_text(
+                '/* x */\nwindow.WT_TREES = {"a":{"dataDate":"2026-12-09","sourceCommit":"' + "a" * 40 + '"}};\n',
+                encoding="utf-8",
+            )
+            state = tmp / "state.json"
+            state.write_text(json.dumps({"commit": "a" * 40, "catalogue": {"sha256": "f" * 64, "commit": "a" * 40}}), encoding="utf-8")
+            status = tmp / "update-status.json"
+            publish = tmp / "publish.json"
+            publish.write_text(json.dumps({
+                "reason": "first-seed",
+                "commit": "a" * 40,
+                "brSource": "test",
+                "names": {"line": "names updated: 2 added, 0 changed", "before": {"vehicles": 0, "br": 0},
+                          "after": {"vehicles": 2, "br": 2}},
+            }), encoding="utf-8")
+            argv = ["--status-file", str(status), "--served-file", str(served), "--interval", "86400",
+                    "--result", "ok", "--attempt", "2026-12-10T10:00:00Z", "--mode", "first-seed",
+                    "--state-file", str(state), "--publish-status", str(publish)]
+            with mock.patch.object(sys, "argv", ["update_status.py"] + argv):
+                self.assertEqual(ustatus.main(), 0)
+            first = json.loads(status.read_text(encoding="utf-8"))
+            self.assertEqual(first["sourceCommit"], "a" * 40)
+            self.assertEqual(first["vehiclesAfter"], 2)
+            self.assertEqual(first["withBrAfter"], 2)
+            self.assertEqual(first["lastChanged"], first["lastSuccess"])
+            # a later unchanged check keeps lastChanged, sets unchanged/mode
+            publish.write_text(json.dumps({"reason": "unchanged", "names": {}}), encoding="utf-8")
+            argv[argv.index("2026-12-10T10:00:00Z")] = "2026-12-10T11:00:00Z"
+            argv[argv.index("first-seed")] = "check"
+            with mock.patch.object(sys, "argv", ["update_status.py"] + argv):
+                self.assertEqual(ustatus.main(), 0)
+            second = json.loads(status.read_text(encoding="utf-8"))
+            self.assertTrue(second["unchanged"])
+            self.assertEqual(second["mode"], "check")
+            self.assertEqual(second["lastChanged"], first["lastChanged"])
+            self.assertEqual(second["vehiclesAfter"], 2)  # counters survive
+            self.assertIsNotNone(second["nameCache"]["sha256"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -2,10 +2,10 @@
 #
 # Static War Thunder planner with an automatic datamine data update:
 # nginx serves the landing page and the research tree (the only calculator;
-# grind.html is a small redirect to it); python3 refreshes grind-data.js on
-# start and every UPDATE_INTERVAL seconds (default 86400, 0 disables it).
-# Progress stays in the browser; there is no application backend and no
-# server-side user data.
+# grind.html is a small redirect to it); python3 rebuilds grind-data.js and
+# the name/BR/rank catalogue on start and checks the datamine commit every
+# UPDATE_INTERVAL seconds (default 86400, 0 disables it). Progress stays in
+# the browser; there is no application backend and no server-side user data.
 #
 # Build:  docker build -t warthunder-wiki:latest .
 # Run:    docker run --rm -p 8080:80 warthunder-wiki:latest
@@ -29,7 +29,7 @@ FROM docker.io/nginx:1.30.8-alpine
 
 LABEL org.opencontainers.image.title="War Thunder Planer" \
       org.opencontainers.image.description="Static War Thunder research-tree and target planner with a 24h datamine auto-updater (localStorage only)" \
-      org.opencontainers.image.version="2026-12-10-tailwind-daisyui" \
+      org.opencontainers.image.version="2026-12-10-datamine-catalogue" \
       org.opencontainers.image.licenses="NOASSERTION"
 
 # python3 runs the updater; ca-certificates is required for GitHub HTTPS.
@@ -50,20 +50,25 @@ COPY index.html tree.html grind.html \
 # runtime image.
 COPY --from=css /build/assets/app.css /usr/share/nginx/html/assets/app.css
 
-# Updater modules and their read-only name/BR cache.  The datamine cache,
-# backups and the staged output live in writable /opt/warthunder directories.
-COPY tools/update_grind_data.py tools/grind_build.py /opt/warthunder/tools/
-COPY data/name_cache.json /opt/warthunder/data/
-COPY docker/entrypoint.sh docker/update_loop.sh docker/update_once.sh docker/update_status.py \
-     /opt/warthunder/
+# Updater modules.  No name/BR catalogue is baked in: units.csv supplies every
+# display name and wpcost.blkx the RB BR and the rank, so the first start
+# builds the catalogue from the download.  The live catalogue, the datamine
+# cache, the backups and the staged output are writable state:
+# /opt/warthunder/data/cache/name_cache.json is a volume (warthunder-name-cache)
+# so names/BRs survive container recreation without a rebuild.
+COPY tools/update_grind_data.py tools/grind_build.py tools/name_cache.py /opt/warthunder/tools/
+COPY docker/entrypoint.sh docker/update_loop.sh docker/update_once.sh \
+     docker/update_status.py docker/update_sync.py /opt/warthunder/
 
 RUN chmod 755 /opt/warthunder/entrypoint.sh \
         /opt/warthunder/update_loop.sh \
         /opt/warthunder/update_once.sh \
         /opt/warthunder/update_status.py \
+        /opt/warthunder/update_sync.py \
     && mkdir -p /opt/warthunder/work \
                 /opt/warthunder/data/datamine \
                 /opt/warthunder/data/backups \
+                /opt/warthunder/data/cache \
     && cp /usr/share/nginx/html/grind-data.js /opt/warthunder/work/grind-data.js \
     && chmod 644 /opt/warthunder/work/grind-data.js
 
