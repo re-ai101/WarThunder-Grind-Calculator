@@ -4,18 +4,24 @@
 Only the Python standard library is used.  This module contains no network
 code; tools/update_grind_data.py supplies the downloaded/local files.
 
-The generated file contains all 20 research trees (10 nations x aviation/army)
-as ``window.WT_TREES``.  ``window.WT_GRIND`` remains an alias for the Swedish
+The generated file contains all 44 research trees (10 nations x
+aviation/army/helicopters, plus ships/boats for the seven naval nations) as
+``window.WT_TREES``.  ``window.WT_GRIND`` remains an alias for the Swedish
 aviation tree so the existing grind calculator keeps working.
 
 Every tree has two node groups:
 
 * ``segments``: the researchable trees.  Prerequisites, rank gates, RP/SL
-  costs and the full-tree sums only ever look at these (1,826 nodes).
+  costs and the full-tree sums only ever look at these (2,328 nodes).
 * ``extras``: premium, event/marketplace/gift and squadron vehicles.  They have
   no RP cost, no prerequisites and never count for a rank gate; they only carry
   a ``kind`` and a purchase price (``priceType``/``price``) plus optional
   ``line``/``rankPos``/``tag`` hints for the UI.
+
+A researchable node may carry ``prereq`` (a list of researchable ids).  It is
+used for the helicopter branches whose shop ``reqAir`` points into another
+line; the tree-core solver merges it with the positional chain.  All other
+nodes keep the positional chain only.
 """
 from __future__ import annotations
 
@@ -55,9 +61,18 @@ NATIONS = (
 TREE_TYPES = (
     ("aviation", "Aviation", "Aircraft"),
     ("army", "Ground", "Tank"),
+    ("helicopters", "Helicopters", "Helicopter"),
+    ("ships", "Bluewater", "Ship"),
+    ("boats", "Coastal", "Boat"),
 )
 TREE_TYPE_LABELS = {key: label for key, label, _ in TREE_TYPES}
 TREE_TYPE_GATES = {key: gate for key, _, gate in TREE_TYPES}
+# Aviation, Ground and Helicopters exist for every nation.  Naval trees
+# (Bluewater/Coastal) exist only for the seven nations whose shop block has
+# ships/boats; a missing optional type is skipped instead of failing the whole
+# build.
+REQUIRED_TREE_TYPES = ("aviation", "army", "helicopters")
+OPTIONAL_TREE_TYPES = ("ships", "boats")
 NATION_LABELS = {key: label for _, key, label in NATIONS}
 
 # Node groups: ``researchable`` lives in ``segments`` (RP trees/gates),
@@ -191,10 +206,12 @@ BR_FALLBACK_REASON = "kein economicRankHistorical im wpcost-Block (oder außerha
 def economic_rank_value(cost: Any) -> int | None:
     """RB economic rank of one ``wpcost.blkx`` block.
 
-    ``economicRankHistorical`` is the Realistic Battles economic rank.  Air
-    vehicles that also appear in ground battles carry a second RB pool
-    (``economicRankTankHistorical``); it is only a fallback when the air value
-    is missing, so the catalogue keeps the air RB rating.
+    ``economicRankHistorical`` is the Realistic Battles economic rank for
+    aircraft, ground vehicles and ships.  Air vehicles that also appear in
+    ground battles carry a second RB pool (``economicRankTankHistorical``); it
+    is only a fallback when the air value is missing, so the catalogue keeps
+    the air RB rating.  ``economicRankShipHistorical`` is a naval-aircraft
+    pool, not the ship BR.
     """
     if not isinstance(cost, dict):
         return None
@@ -722,12 +739,15 @@ def _make_node(
     source = "datamine"
     rank = meta.get("rank")
     if isinstance(rank, bool) or not isinstance(rank, int) or rank < 1:
-        source = "cache"
-        rank = cached.get("rank") if cached else None
-    if isinstance(rank, bool) or not isinstance(rank, int) or rank < 1:
+        # The datamine's wpcost rank is preferred over the derived catalogue:
+        # it is the same stand, so a rebuild stays byte-stable even when the
+        # volume catalogue already knows the vehicle.
         source = "datamine"
         cost_rank = costs.get(unit_id, {}).get("rank") if isinstance(costs.get(unit_id), dict) else None
         rank = cost_rank
+    if isinstance(rank, bool) or not isinstance(rank, int) or rank < 1:
+        source = "cache"
+        rank = cached.get("rank") if cached else None
     if isinstance(rank, bool) or not isinstance(rank, int) or rank < 1:
         if not allow_unknown_rank:
             raise ValidationError(
@@ -787,14 +807,8 @@ def _make_node(
             f"Fahrzeug {unit_id!r} hat in shop, Name-Cache und wpcost keinen Rang; "
             "wird als Extra ohne Rank geführt."
         )
-    # A missing BR on a non-reserve vehicle is worth a warning; reserve
-    # vehicles legitimately show "—" (aviation) or "1.0" (ground).
-    if br == "—" and (node["rp"] > 0 or node["sl"] > 0):
-        if not any(
-            unit_id in w and ("Kein Name-Cache-Eintrag" in w or "Kein RB-BR" in w)
-            for w in warnings
-        ):
-            warnings.append(f"Kein RB-BR im Name-Cache für {unit_id!r}; Fallback '—'.")
+    # A missing BR is completed by tools/update_grind_data.py from the
+    # catalogue after the build; the tree builder itself never guesses one.
     return node
 
 
@@ -909,6 +923,10 @@ def build_payload(
     # the UI stay deterministic.
     extra_candidates: dict[str, tuple[dict, dict, str, str | None]] = {}
     extra_kind_counts: dict[str, int] = {kind: 0 for kind in EXTRA_KINDS}
+    # Researchable node id -> shop ``reqAir`` (the cross-line prerequisite of
+    # the helicopter branches).  Emitted as ``prereq`` after the segments are
+    # built, because only then is the positional chain known.
+    req_air: dict[str, str] = {}
 
     def note_extra(unit_id: str, value: dict, meta: dict, tag: str | None = None) -> None:
         kind = classify_entry(meta, costs.get(unit_id))
@@ -1003,6 +1021,9 @@ def build_payload(
                 current["main"].append(main_node)
                 full_nodes.append(main_node)
                 line_nodes.append(main_node)
+                req_value = value.get("reqAir")
+                if isinstance(req_value, str) and req_value:
+                    req_air[main_node["id"]] = req_value
                 parent_index = len(current["main"]) - 1
                 for child_id, child_meta in researchable[1:]:
                     cached = _lookup_unit(catalog, child_id, casefold_units)
@@ -1035,12 +1056,79 @@ def build_payload(
                 current["main"].append(main_node)
                 full_nodes.append(main_node)
                 line_nodes.append(main_node)
+                req_value = value.get("reqAir")
+                if isinstance(req_value, str) and req_value:
+                    req_air[main_node["id"]] = req_value
         flush()
 
     if not segments:
         raise ValidationError(
             f"Keine researchable Segmente im {nation_label}-{tree_label}-Baum gefunden"
         )
+
+    # Cross-line prerequisites: shop ``reqAir`` on a researchable node points
+    # at another line (the helicopter branches).  A target that the positional
+    # chain of the same segment already contains stays implicit; everything
+    # else becomes a real ``prereq`` entry that tree-core merges with the
+    # positional chain.
+    node_location: dict[str, tuple[int, int, str]] = {}
+    for si, segment in enumerate(segments):
+        for index, node in enumerate(segment["main"]):
+            node_location[node["id"]] = (si, index, "main")
+        for node in segment["optional"]:
+            node_location[node["id"]] = (si, node["parent"], "optional")
+    emitted_prereq = 0
+    for segment in segments:
+        for node in list(segment["main"]) + list(segment["optional"]):
+            unit_id = node["id"]
+            target_id = req_air.get(unit_id)
+            if not target_id:
+                continue
+            if target_id not in node_location:
+                alias = loc_aliases.get(target_id)
+                if alias in node_location:
+                    target_id = alias
+            if target_id not in node_location:
+                warnings.append(
+                    f"{unit_id!r}: reqAir {req_air.get(unit_id)!r} ist kein "
+                    "researchable Knoten; Voraussetzung übersprungen."
+                )
+                continue
+            if target_id == unit_id:
+                warnings.append(f"{unit_id!r}: reqAir zeigt auf sich selbst; übersprungen.")
+                continue
+            node_seg, node_index, node_kind = node_location[unit_id]
+            target_seg, target_index, target_kind = node_location[target_id]
+            covered = False
+            if node_seg == target_seg:
+                if node_kind == "main" and target_kind == "main" and target_index < node_index:
+                    covered = True
+                elif (
+                    node_kind == "optional"
+                    and target_kind == "main"
+                    and target_index <= node_index
+                ):
+                    covered = True
+            if covered:
+                continue
+            node["prereq"] = [target_id]
+            emitted_prereq += 1
+    if emitted_prereq:
+        warnings.append(
+            f"{emitted_prereq} Linienwechsel-Voraussetzung(en) als prereq übernommen."
+        )
+
+    # rank.blkx lists one gate per rank transition for the type, not per tree:
+    # the ship block carries Ship1..7 although the highest ship is rank VII.
+    # Only the first maxRank-1 gates are valid.  Trim from the trailing end so
+    # the indices of the leading gates never shift.
+    max_rank = max(node["rank"] for node in full_nodes)
+    if len(requirements) > max_rank - 1:
+        warnings.append(
+            f"{len(requirements)} Gates gelesen, auf {max(0, max_rank - 1)} "
+            f"gültige Gates bis Rang {max_rank} gekürzt."
+        )
+        requirements = requirements[: max(0, max_rank - 1)]
 
     if target_default is None or target_default not in {n["id"] for n in full_nodes}:
         target_default = choose_target_default(full_nodes, costs, type_key)
@@ -1126,7 +1214,7 @@ def build_trees(
     loc_names: dict[str, str] | None = None,
     tree_filter: set[str] | None = None,
 ) -> tuple[dict, list[str]]:
-    """Build all 10 nations x 2 types and return (WT_TREES, warnings)."""
+    """Build all 10 nations x 3 types plus the naval trees (WT_TREES)."""
     catalog_lower = {unit_id.lower(): item for unit_id, item in catalog.items()}
     trees: dict[str, dict] = {}
     warnings: list[str] = []
@@ -1136,6 +1224,11 @@ def build_trees(
             tree_key = f"{nation_slug}:{type_key}"
             if tree_filter is not None and tree_key not in tree_filter:
                 continue
+            if type_key in OPTIONAL_TREE_TYPES:
+                country = shop.get(nation_key) if isinstance(shop, dict) else None
+                block = country.get(type_key) if isinstance(country, dict) else None
+                if not isinstance(block, dict):
+                    continue
             tree_catalog = catalog if type_key == "aviation" else catalog_lower
             line_names = None
             if nation_slug == "sweden" and type_key == "aviation":
@@ -1155,7 +1248,7 @@ def build_trees(
                 nation_label=nation_label,
                 tree_label=tree_label,
                 gate_prefix=gate_prefix,
-                casefold_units=type_key == "army",
+                casefold_units=type_key != "aviation",
                 loc_names=loc_names,
                 line_names=line_names,
             )
@@ -1251,6 +1344,66 @@ def validate_payload(payload: Any, *, expected_target: str | None = TARGET_ID) -
 
     if max_rank < 1:
         raise ValidationError("Keine Fahrzeuge mit gültigem Rang gefunden")
+    # Prerequisites: the positional chain plus the optional ``prereq`` list
+    # emitted for cross-line branches.  Every id must exist, no self reference
+    # and no cycle (a cycle would make the solver's prefix logic impossible).
+    edges: dict[str, list[str]] = {unit_id: [] for unit_id in ids}
+    for si, segment in enumerate(segments):
+        main = segment["main"]
+        for ni, node in enumerate(main):
+            if ni > 0:
+                edges[node["id"]].append(main[ni - 1]["id"])
+            declared = node.get("prereq")
+            if declared is None:
+                continue
+            if not isinstance(declared, list) or not declared:
+                raise ValidationError(f"segments[{si}].main[{ni}].prereq muss eine nicht-leere Liste sein")
+            if len(set(declared)) != len(declared):
+                raise ValidationError(f"segments[{si}].main[{ni}].prereq enthält Duplikate")
+            for parent_id in declared:
+                if not isinstance(parent_id, str) or not parent_id:
+                    raise ValidationError(f"segments[{si}].main[{ni}].prereq enthält keine ID")
+                if parent_id == node["id"]:
+                    raise ValidationError(f"{node['id']!r}: prereq zeigt auf sich selbst")
+                if parent_id not in ids:
+                    raise ValidationError(f"{node['id']!r}: prereq {parent_id!r} ist kein researchable Knoten")
+                edges[node["id"]].append(parent_id)
+        for oi, node in enumerate(segment["optional"]):
+            edges[node["id"]].append(main[node["parent"]]["id"])
+            declared = node.get("prereq")
+            if declared is None:
+                continue
+            if not isinstance(declared, list) or not declared:
+                raise ValidationError(f"segments[{si}].optional[{oi}].prereq muss eine nicht-leere Liste sein")
+            if len(set(declared)) != len(declared):
+                raise ValidationError(f"segments[{si}].optional[{oi}].prereq enthält Duplikate")
+            for parent_id in declared:
+                if not isinstance(parent_id, str) or not parent_id:
+                    raise ValidationError(f"segments[{si}].optional[{oi}].prereq enthält keine ID")
+                if parent_id == node["id"]:
+                    raise ValidationError(f"{node['id']!r}: prereq zeigt auf sich selbst")
+                if parent_id not in ids:
+                    raise ValidationError(f"{node['id']!r}: prereq {parent_id!r} ist kein researchable Knoten")
+                edges[node["id"]].append(parent_id)
+    visiting: set[str] = set()
+    done: set[str] = set()
+
+    def walk(unit_id: str, path: list[str]) -> None:
+        if unit_id in done:
+            return
+        if unit_id in visiting:
+            cycle = path[path.index(unit_id) :] + [unit_id]
+            raise ValidationError("prereq-Zyklus: " + " -> ".join(cycle))
+        visiting.add(unit_id)
+        path.append(unit_id)
+        for parent_id in edges.get(unit_id, []):
+            walk(parent_id, path)
+        path.pop()
+        visiting.remove(unit_id)
+        done.add(unit_id)
+
+    for unit_id in sorted(ids):
+        walk(unit_id, [])
     if expected_target is not None and expected_target not in ids:
         raise ValidationError(f"Ziel {expected_target!r} fehlt im Baum")
     target_default = payload.get("targetDefault")
@@ -1346,6 +1499,8 @@ def _validate_extra_node(node: Any, label: str, ids: set[str]) -> str:
         raise ValidationError(f"{label}.parent: Extras haben keine Vorstufe")
     if "optional" in node:
         raise ValidationError(f"{label}.optional: Extras sind keine Folder-Kinder")
+    if "prereq" in node:
+        raise ValidationError(f"{label}.prereq: Extras haben keine Voraussetzung")
     _require_str(node.get("name"), f"{label}.name")
     # Rank 1..N with a source, or null/"unknown" for an extra that the
     # datamine cannot place. Only extras may have no rank; the UI lists them
@@ -1421,26 +1576,31 @@ def validate_trees(
     trees: Any,
     *,
     expected_nations: int | None = 10,
-    expected_types: tuple[str, ...] = ("aviation", "army"),
+    required_types: tuple[str, ...] = REQUIRED_TREE_TYPES,
+    optional_types: tuple[str, ...] = OPTIONAL_TREE_TYPES,
 ) -> None:
-    """Validate the complete WT_TREES object (all 20 trees)."""
+    """Validate the complete WT_TREES object (44 trees when all types exist)."""
     if not isinstance(trees, dict):
         raise ValidationError("WT_TREES muss ein JSON-Objekt sein")
     if expected_nations is not None and len(trees) != expected_nations:
         raise ValidationError(
             f"WT_TREES hat {len(trees)} Nationen, erwartet {expected_nations}"
         )
+    known_types = set(required_types) | set(optional_types)
     known_nations = {slug for _, slug, _ in NATIONS}
     for nation_slug, types in trees.items():
         if nation_slug not in known_nations:
             raise ValidationError(f"Unbekannte Nation in WT_TREES: {nation_slug!r}")
         if not isinstance(types, dict):
             raise ValidationError(f"WT_TREES.{nation_slug} ist kein Objekt")
-        for type_key in expected_types:
-            if type_key not in types:
-                raise ValidationError(f"WT_TREES.{nation_slug}.{type_key} fehlt")
+        # Required types must exist for every nation; optional types may be
+        # missing (China, Sweden and Israel have no naval trees).
+        if expected_nations is not None:
+            for type_key in required_types:
+                if type_key not in types:
+                    raise ValidationError(f"WT_TREES.{nation_slug}.{type_key} fehlt")
         for type_key, tree in types.items():
-            if type_key not in expected_types:
+            if type_key not in known_types:
                 raise ValidationError(f"Unbekannter Typ in WT_TREES: {nation_slug}.{type_key}")
             if not isinstance(tree, dict):
                 raise ValidationError(f"WT_TREES.{nation_slug}.{type_key} ist kein Objekt")
@@ -1453,6 +1613,8 @@ def validate_trees(
                     f"WT_TREES.{nation_slug}.{type_key}.typeKey passt nicht"
                 )
             validate_payload(tree, expected_target=tree.get("targetDefault"))
+    if not trees:
+        raise ValidationError("WT_TREES ist leer")
     if "sweden" in trees and "aviation" in trees["sweden"]:
         if trees["sweden"]["aviation"].get("targetDefault") != TARGET_ID:
             raise ValidationError("Schweden-Aviation-Ziel muss saab_jas39e bleiben")

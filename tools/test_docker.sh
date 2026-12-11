@@ -56,8 +56,13 @@ ENGINE_VERSION="$("$ENGINE" --version 2>/dev/null | head -n 1)"
 log "Container test: $ENGINE"
 pass "Engine: $ENGINE_VERSION"
 
-TMP_BASE="/tmp/opencode"
-[[ -d "$TMP_BASE" ]] || TMP_BASE="${TMPDIR:-/tmp}"
+# Scratch space for the suite logs and the browser profile. The tmpfs at
+# /tmp is small and often already full, so a TMPDIR set by the caller wins and
+# /tmp is only the last resort.
+TMP_BASE="${TMPDIR:-}"
+if [[ -z "$TMP_BASE" || ! -d "$TMP_BASE" ]]; then
+  if [[ -d /tmp/opencode ]]; then TMP_BASE="/tmp/opencode"; else TMP_BASE="/tmp"; fi
+fi
 TMP="$(mktemp -d "$TMP_BASE/wt-docker-test.XXXXXX")"
 CONTAINER_STARTED=0
 FIXTURE_DIR="$TMP/fixture"
@@ -509,8 +514,8 @@ withbr = sum(1 for e in units.values() if not name_cache.is_missing_br(e["br"]))
 state = json.load(open("/opt/warthunder/data/datamine/state.json", encoding="utf-8"))
 assert state["catalogue"]["commit"] == state["commit"], state
 assert state["catalogue"]["sha256"] == name_cache.file_sha256("/opt/warthunder/data/cache/name_cache.json")
-assert len(units) >= 2662, len(units)
-assert withbr >= 2600, withbr
+assert len(units) >= 3384, len(units)
+assert withbr >= 3200, withbr
 print(len(units), "vehicles,", withbr, "with BR, catalogue == state")
 ' > "$TMP/volume.log" 2>&1; then
     pass "Name/BR volume written by the first start: $(tr -d '\n' < "$TMP/volume.log")"
@@ -541,7 +546,7 @@ log "Pages and runtime assets"
 for path in \
   / /index.html /tree.html /grind.html \
   /assets/app.css /style.css /tree.css \
-  /tree.js /tree-core.js /i18n.js /boot-i18n.js /index.js \
+  /tree.js /tree-core.js /i18n.js /index.js \
   /grind-data.js /README.md /healthz /update-status.json; do
   assert_status "$path" 200
 done
@@ -553,8 +558,8 @@ done
 
 [[ "$(curl -fsS --max-time 10 "http://127.0.0.1:$PORT/healthz")" == "ok" ]] \
   || fail "/healthz body is not 'ok'"
-# English is the default language, so the static markup (no-script/SEO
-# fallback) must already be English: html lang, title and meta description.
+# English only: the markup is static English (no data-i18n, no language
+# switch), html lang is "en" and the title/meta description are English.
 curl -fsS --max-time 10 "http://127.0.0.1:$PORT/index.html" -o "$TMP/index.html"
 grep -q 'War Thunder Planner' "$TMP/index.html" \
   || fail "index.html content check failed"
@@ -564,7 +569,7 @@ grep -q 'data-theme="dark"' "$TMP/index.html" \
   || fail "index.html does not opt into the DaisyUI dark theme"
 grep -q 'assets/app.css' "$TMP/index.html" \
   || fail "index.html does not load the built Tailwind/DaisyUI stylesheet"
-grep -q '<meta name="description"[^>]*content="All 20 research trees' "$TMP/index.html" \
+grep -q '<meta name="description"[^>]*content="All research trees' "$TMP/index.html" \
   || fail "index.html meta description is not the English default"
 curl -fsS --max-time 10 "http://127.0.0.1:$PORT/tree.html" -o "$TMP/tree.html"
 grep -q 'Research Tree' "$TMP/tree.html" \
@@ -575,8 +580,8 @@ grep -q 'data-theme="dark"' "$TMP/tree.html" \
   || fail "tree.html does not opt into the DaisyUI dark theme"
 grep -q 'assets/app.css' "$TMP/tree.html" \
   || fail "tree.html does not load the built Tailwind/DaisyUI stylesheet"
-grep -q '<title data-i18n="meta.tree.titleFallback">Research Tree' "$TMP/tree.html" \
-  || fail "tree.html title is not the English default"
+grep -q '<title>Research Tree — All Nations | War Thunder</title>' "$TMP/tree.html" \
+  || fail "tree.html title is not the static English title"
 # grind.html now only redirects old bookmarks to the research tree: it must
 # be a static redirect (meta refresh + JS), carry no calculator markup and
 # link to tree.html. The removed calculator files must be gone.
@@ -587,8 +592,11 @@ grep -q 'location.replace("tree.html")' "$TMP/grind.html" \
   || fail "grind.html does not redirect to tree.html (script)"
 grep -q 'href="tree.html"' "$TMP/grind.html" \
   || fail "grind.html has no tree.html link"
-grep -q 'lang="en"' "$TMP/grind.html" && grep -q 'lang="de"' "$TMP/grind.html" \
-  || fail "grind.html hint is not bilingual"
+grep -q 'lang="en"' "$TMP/grind.html" \
+  || fail "grind.html does not declare lang=\"en\""
+if grep -q 'lang="de"' "$TMP/grind.html"; then
+  fail "grind.html still carries the German hint"
+fi
 if grep -qE 'id="target"|id="rankRows"|id="sumRp"|grind\.js|grind\.css|Grind Calculator' "$TMP/grind.html"; then
   fail "grind.html still contains calculator markup or scripts"
 fi
@@ -601,7 +609,22 @@ fi
 if grep -qE '<title[^>]*>(Forschungsbaum|Grind-Rechner|War Thunder Planer)' "$TMP/index.html" "$TMP/tree.html"; then
   fail "a page still ships a German static <title>"
 fi
-pass "Page content markers (English defaults: lang, title, meta)"
+# The site is English only: no i18n annotations, no language switch, no
+# language parameter and no German UI text on any page.
+if grep -qE 'data-i18n|data-lang-set|data-lang-label|data-lang-current|boot-i18n\.js|\?lang=|#lang=|wt-lang' "$TMP/index.html" "$TMP/tree.html" "$TMP/grind.html"; then
+  fail "a page still carries i18n annotations, a language switch or a language parameter"
+fi
+# The multiplication sign (10 nations × Aviation) and the × close buttons are
+# no German text; everything else from the German word list must be gone.
+if grep -qE 'Forschungsbaum|Forschungsbäume|Fahrzeuge|Zielpfad|Datenstand|Schweden|Deutschland|erforscht|gekauft|nicht im Plan|Preis unbekannt|Daten werden' "$TMP/index.html" "$TMP/tree.html" "$TMP/grind.html"; then
+  fail "a page still ships German UI text"
+fi
+# Umlauts by UTF-8 byte, so the check does not depend on the shell locale.
+# UTF-8 byte patterns, matched literally (no locale needed).
+if grep -q -F -e $'\xc3\xa4' -e $'\xc3\xb6' -e $'\xc3\xbc' -e $'\xc3\x9f' -e $'\xc3\x84' -e $'\xc3\x96' -e $'\xc3\x9c' "$TMP/index.html" "$TMP/tree.html" "$TMP/grind.html"; then
+  fail "a page still contains umlauts (German remnants)"
+fi
+pass "Page content markers (English only: lang, title, meta, no switch, no German)"
 
 log "Headers (cache, security, gzip)"
 header_has() {
@@ -652,7 +675,7 @@ if "$ENGINE" exec "$CONTAINER" sh -c '
   test -f /usr/share/nginx/html/assets/app.css &&
   test -f /usr/share/nginx/html/grind-data.js &&
   test -f /usr/share/nginx/html/i18n.js &&
-  test -f /usr/share/nginx/html/boot-i18n.js &&
+  test ! -e /usr/share/nginx/html/boot-i18n.js &&
   test -f /usr/share/nginx/html/index.js &&
   test -f /usr/share/nginx/html/README.md &&
   test ! -e /usr/share/nginx/html/node_modules &&
@@ -682,6 +705,16 @@ if "$ENGINE" exec "$CONTAINER" sh -c '
   test ! -e /opt/warthunder/data/proof
 '; then
   pass "Runtime files, updater modules and volume mount point are in place"
+# English only: no leftover language switching in the served files.
+if "$ENGINE" exec "$CONTAINER" grep -Eq 'DICT\.de|DICT\.en|wt-lang-v1|getLang|setLang|onChange' /usr/share/nginx/html/i18n.js; then
+  fail "i18n.js in the image still contains language switching"
+fi
+for page in index.html tree.html grind.html; do
+  if "$ENGINE" exec "$CONTAINER" grep -Eq 'data-i18n|data-lang-set|boot-i18n' "/usr/share/nginx/html/$page"; then
+    fail "$page in the image still carries i18n annotations or a language switch"
+  fi
+done
+pass "English only in the image (i18n.js without switching, pages without data-i18n)"
   # No name/BR catalogue is baked into the image at all: every name comes from
   # units.csv, every BR/rank from wpcost.blkx on the first start. A catalogue
   # file in the image would be a second, unverified source.
@@ -748,9 +781,29 @@ researchable = sum(
     for segment in tree["segments"]
 )
 extras = sum(len(tree.get("extras") or []) for types in trees.values() for tree in types.values())
-assert researchable == 1826, researchable
+assert researchable == 2328, researchable
+assert extras == 1056, extras
+naval = sum(
+    1
+    for types in trees.values()
+    for type_key, tree in types.items()
+    if type_key in ("ships", "boats")
+)
+assert naval == 14, naval
+helicopters = sum(
+    1
+    for types in trees.values()
+    for type_key, tree in types.items()
+    if type_key == "helicopters"
+)
+assert helicopters == 10, helicopters
+for types in trees.values():
+    if "helicopters" in types:
+        heli = types["helicopters"]
+        assert heli["rankRequirements"] == [0, 0, 0, 0, 1, 1], heli["rankRequirements"]
 print("validated", len(trees), "nations,", researchable, "researchable,", extras, "extras,",
-      sweden["fullTree"]["count"], "Sweden aviation nodes")
+      naval, "naval trees,", helicopters, "helicopter trees,", sweden["fullTree"]["count"],
+      "Sweden aviation nodes")
 ' > "$TMP/container-validate.log" 2>&1; then
     pass "In-container output validates: $(tr -d '\n' < "$TMP/container-validate.log")"
   else

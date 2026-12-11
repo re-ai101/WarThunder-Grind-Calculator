@@ -183,7 +183,7 @@
   function priceText(node, options) {
     if (!node || typeof node !== "object") return "";
     const opts = options || {};
-    const format = typeof opts.n === "function" ? opts.n : (value) => cost(value).toLocaleString("de-DE");
+    const format = typeof opts.n === "function" ? opts.n : (value) => cost(value).toLocaleString("en-US");
     const t = typeof opts.t === "function" ? opts.t : null;
     const unit = (key, value) => (t ? t(key, { n: format(value) }) : `${format(value)} ${PRICE_TYPE_LABELS[key]}`);
     if (node.priceType === "ge") return unit("price.ge", node.price);
@@ -658,11 +658,23 @@
       1,
       ...rawNodes.map((n) => (Number.isFinite(Number(n.rank)) ? Number(n.rank) : 0))
     );
+    /* Ranks that actually contain researchable vehicles.  A tree may start
+     * above rank I (the Israeli trees start at IV); the UI uses this list for
+     * the start-rank select instead of assuming I..maxRank. */
+    const ranks = [...new Set(rawNodes.map((n) => Number(n.rank)).filter((r) => r >= 1))].sort(
+      (a, b) => a - b
+    );
     const gateRanks = Math.min(
       Array.isArray(data.rankRequirements) ? data.rankRequirements.length : 0,
       Math.max(0, maxRank - 1)
     );
 
+    const rawById = new Map();
+    for (const raw of data.segments) {
+      for (const n of [...(Array.isArray(raw.main) ? raw.main : []), ...(Array.isArray(raw.optional) ? raw.optional : [])]) {
+        if (n && typeof n.id === "string") rawById.set(n.id, n);
+      }
+    }
     const segments = data.segments.map((raw, si) => {
       const main = raw.main.map((n, i) => ({
         ...n,
@@ -681,11 +693,23 @@
         _parentIndex: n.parent,
       }));
       const seg = { index: si, line: raw.line, main, optional, nodes: [...main, ...optional] };
+      const declaredPrereq = (node) => {
+        const rawNode = rawById.get(node.id);
+        return rawNode && Array.isArray(rawNode.prereq)
+          ? rawNode.prereq.filter((id) => typeof id === "string" && id && id !== node.id)
+          : [];
+      };
       for (let i = 0; i < main.length; i++) {
         main[i].prereq = i > 0 ? [main[i - 1].id] : [];
+        for (const parentId of declaredPrereq(main[i])) {
+          if (!main[i].prereq.includes(parentId)) main[i].prereq.push(parentId);
+        }
       }
       for (const n of optional) {
         n.prereq = [main[n._parentIndex].id];
+        for (const parentId of declaredPrereq(n)) {
+          if (!n.prereq.includes(parentId)) n.prereq.push(parentId);
+        }
       }
       return seg;
     });
@@ -697,6 +721,34 @@
         nodes.push(n);
         byId.set(n.id, n);
       }
+    }
+
+    /* Prerequisite references and cycles.  The positional chain is acyclic by
+     * construction; only the payload ``prereq`` entries can close a cycle. */
+    for (const n of nodes) {
+      for (const parentId of n.prereq) {
+        if (!byId.has(parentId)) {
+          throw new Error(`tree data: ${n.id} requires unknown node ${parentId}`);
+        }
+      }
+    }
+    {
+      const state = new Map();
+      const visit = (id, path) => {
+        const mark = state.get(id);
+        if (mark === 2) return;
+        if (mark === 1) {
+          const start = path.indexOf(id);
+          const cycle = (start >= 0 ? path.slice(start) : path.slice()).concat(id);
+          throw new Error(`tree data prerequisite cycle: ${cycle.join(" -> ")}`);
+        }
+        state.set(id, 1);
+        path.push(id);
+        for (const parentId of byId.get(id).prereq) visit(parentId, path);
+        path.pop();
+        state.set(id, 2);
+      };
+      for (const n of nodes) visit(n.id, []);
     }
 
     /* Premium/event/squadron vehicles: no prerequisites, no RP. They sit in
@@ -732,9 +784,13 @@
       for (const list of byRank.values()) {
         list.sort((a, b) => a._rankPos - b._rankPos || collator.compare(a.name, b.name));
       }
-      const ranks = [];
-      for (let r = 1; r <= maxRank; r++) ranks.push({ rank: r, extras: byRank.get(r) || [] });
-      return { ranks, withoutRank: byRank.get(null) || [] };
+      const columns = [];
+      const rankSet = new Set(ranks);
+      for (const r of [...new Set(extras.map((n) => n.rank).filter((r) => r != null))].sort((a, b) => a - b)) {
+        rankSet.add(r);
+      }
+      for (const r of [...rankSet].sort((a, b) => a - b)) columns.push({ rank: r, extras: byRank.get(r) || [] });
+      return { ranks: columns, withoutRank: byRank.get(null) || [] };
     }
 
     /* Same id map, now including the extras so UI lookups and target
@@ -848,23 +904,13 @@
       let guard = 0;
       while (changed && guard++ < 100) {
         changed = false;
-        for (const seg of segments) {
-          for (let i = 1; i < seg.main.length; i++) {
-            const child = seg.main[i];
-            const parent = seg.main[i - 1];
-            const cl = next[child.id] || 0;
-            const pl = next[parent.id] || 0;
-            if (cl > pl) {
-              next[parent.id] = cl;
-              changed = true;
-            }
-          }
-          for (const o of seg.optional) {
-            const parent = seg.main[o._parentIndex];
-            const cl = next[o.id] || 0;
-            const pl = next[parent.id] || 0;
-            if (cl > pl) {
-              next[parent.id] = cl;
+        for (const n of nodes) {
+          if (n._extra) continue;
+          const childLevel = next[n.id] || 0;
+          if (!childLevel) continue;
+          for (const parentId of n.prereq) {
+            if (childLevel > (next[parentId] || 0)) {
+              next[parentId] = childLevel;
               changed = true;
             }
           }
@@ -1078,113 +1124,6 @@
       return kept;
     }
 
-    function segmentOptions(seg, target, req, status, objective) {
-      const b = boughtPrefix(seg, status);
-      const isTargetSeg = target && target._seg === seg.index;
-      let lengths = [];
-
-      if (isTargetSeg) {
-        if (target._kind === "main") {
-          const L = target._mainIndex + 1;
-          if (L >= b) lengths = [L];
-        } else {
-          const L = Math.max(b, target._parentIndex + 1);
-          if (L <= seg.main.length) lengths = [L];
-        }
-      } else {
-        for (let L = b; L <= seg.main.length; L++) lengths.push(L);
-      }
-
-      const options = [];
-      for (const L of lengths) {
-        const mainItems = [];
-        for (let i = b; i < L; i++) {
-          const n = seg.main[i];
-          const was = status[n.id] || 0;
-          if (was === 2) continue;
-          mainItems.push({
-            id: n.id,
-            node: n,
-            was,
-            rp: was === 0 ? n.rp : 0,
-            sl: n.sl,
-            train: n.train,
-          });
-        }
-
-        const eligible = [];
-        for (const o of seg.optional) {
-          if (o._parentIndex >= L) continue;
-          const was = status[o.id] || 0;
-          if (was === 2) continue;
-          eligible.push({
-            id: o.id,
-            node: o,
-            was,
-            rp: was === 0 ? o.rp : 0,
-            sl: o.sl,
-            train: o.train,
-          });
-        }
-
-        let targetBit = -1;
-        if (isTargetSeg && target._kind === "optional") {
-          targetBit = eligible.findIndex((e) => e.id === target.id);
-          if (targetBit < 0) continue;
-        }
-
-        /* One entry per subset of the optional children, together with the
-         * main-chain prefix up to L. */
-        const n = eligible.length;
-        if (n > 20) {
-          /* Defensive limit: an option explosion here would freeze the page. */
-          throw new Error(`segment ${seg.index}: too many optional children (${n})`);
-        }
-        for (let mask = 0; mask < 1 << n; mask++) {
-          if (targetBit >= 0 && !(mask & (1 << targetBit))) continue;
-          const items = mainItems.slice();
-          const counts = Array(maxRank).fill(0);
-          let rp = 0;
-          let sl = 0;
-          let train = 0;
-          for (const it of mainItems) {
-            counts[it.node.rank - 1] += 1;
-            rp += it.rp;
-            sl += it.sl;
-            train += it.train;
-          }
-          for (let j = 0; j < n; j++) {
-            if (!(mask & (1 << j))) continue;
-            const it = eligible[j];
-            items.push(it);
-            counts[it.node.rank - 1] += 1;
-            rp += it.rp;
-            sl += it.sl;
-            train += it.train;
-          }
-          options.push({
-            segIndex: seg.index,
-            L,
-            mask,
-            items,
-            counts,
-            rp,
-            sl,
-            train,
-            count: items.length,
-          });
-        }
-      }
-
-      const byCounts = new Map();
-      for (const opt of options) {
-        const key = opt.counts.join(",");
-        const prev = byCounts.get(key);
-        if (!prev || better(opt, prev, objective)) byCounts.set(key, opt);
-      }
-      return [...byCounts.values()];
-    }
-
     function emptyByRank() {
       const out = [];
       for (let r = 1; r <= maxRank; r++) {
@@ -1242,6 +1181,461 @@
     function nodeOrder(n) {
       if (n._kind === "main") return n._mainIndex * 100;
       return n._parentIndex * 100 + 50 + n._optIndex;
+    }
+
+    /* Cross-line prerequisites: the positional chain plus the payload
+     * ``prereq`` entries.  requirementFor() returns the minimal main prefix
+     * length per segment and the optional nodes that must be planned to
+     * include a node and all its ancestors. */
+    const requirementMemo = new Map();
+    function requirementFor(id) {
+      if (requirementMemo.has(id)) return requirementMemo.get(id);
+      const node = byId.get(id);
+      const out = { prefix: new Map(), optional: new Set() };
+      if (!node || node._extra) {
+        requirementMemo.set(id, out);
+        return out;
+      }
+      if (node._kind === "main") {
+        out.prefix.set(node._seg, node._mainIndex + 1);
+      } else {
+        out.prefix.set(node._seg, node._parentIndex + 1);
+        out.optional.add(node.id);
+      }
+      for (const parentId of node.prereq) {
+        const parentReq = requirementFor(parentId);
+        for (const [segIndex, length] of parentReq.prefix) {
+          if (length > (out.prefix.get(segIndex) || 0)) out.prefix.set(segIndex, length);
+        }
+        for (const optionalId of parentReq.optional) out.optional.add(optionalId);
+      }
+      requirementMemo.set(id, out);
+      return out;
+    }
+
+    function guaranteedFrom(req) {
+      const ids = new Set();
+      for (const [segIndex, length] of req.prefix) {
+        const seg = segments[segIndex];
+        if (!seg) continue;
+        for (let i = 0; i < Math.min(length, seg.main.length); i++) ids.add(seg.main[i].id);
+      }
+      for (const id of req.optional) ids.add(id);
+      return ids;
+    }
+
+    /* Segments that are the target of a cross-line prerequisite.  Their main
+     * prefix length couples the branches: choosing a longer prefix unlocks
+     * more cross-line nodes.  The helicopter data has one such anchor (the
+     * main line); the enumeration keeps the solver exact if a tree ever grows
+     * a second one. */
+    const crossEdges = [];
+    for (const node of nodes) {
+      if (node._extra) continue;
+      for (const parentId of node.prereq) {
+        const parent = byId.get(parentId);
+        if (parent && parent._seg !== node._seg) crossEdges.push({ node, parent });
+      }
+    }
+    const anchorSegments = [...new Set(crossEdges.map((edge) => edge.parent._seg))].sort(
+      (a, b) => a - b
+    );
+
+    function anchorCovered(node, anchorPrefix, forcedOptional) {
+      if (!node) return false;
+      const length = anchorPrefix.get(node._seg);
+      if (node._kind === "main") return (length || 0) > node._mainIndex;
+      return forcedOptional.has(node.id);
+    }
+
+    function anchorCandidates(target, targetReq, status) {
+      let combos = [new Map()];
+      for (const segIndex of anchorSegments) {
+        const seg = segments[segIndex];
+        const bought = boughtPrefix(seg, status);
+        let minimum = Math.max(bought, targetReq.prefix.get(segIndex) || 0);
+        if (target && target._seg === segIndex) {
+          const own = target._kind === "main" ? target._mainIndex + 1 : target._parentIndex + 1;
+          minimum = Math.max(minimum, own);
+        }
+        const values = [];
+        for (let length = minimum; length <= seg.main.length; length++) values.push(length);
+        if (!values.length) values.push(Math.min(minimum, seg.main.length));
+        const next = [];
+        for (const base of combos) {
+          for (const length of values) {
+            const copy = new Map(base);
+            copy.set(segIndex, length);
+            next.push(copy);
+          }
+        }
+        combos = next;
+        if (combos.length > 512) {
+          /* Defensive cap: a pathological tree with many anchors falls back
+           * to the first 512 prefix combinations.  The option filter still
+           * keeps every returned plan closed. */
+          combos = combos.slice(0, 512);
+          break;
+        }
+      }
+      return combos;
+    }
+
+    /* Every prerequisite of every included node must be part of this plan:
+     * earlier in the same segment, guaranteed by the target closure, or
+     * covered by the anchor prefix.  This keeps the rank-count DP valid even
+     * with cross-line edges. */
+    function optionClosed(items, seg, constraints, status) {
+      const included = new Set(items.map((it) => it.id));
+      for (const item of items) {
+        for (const parentId of item.node.prereq) {
+          if (included.has(parentId)) continue;
+          if ((status[parentId] || 0) === 2) continue;
+          if (constraints.guaranteed.has(parentId)) continue;
+          const parent = byId.get(parentId);
+          if (
+            parent &&
+            parent._seg !== seg.index &&
+            anchorCovered(parent, constraints.anchorPrefix, constraints.forcedOptional)
+          ) {
+            continue;
+          }
+          return false;
+        }
+      }
+      return true;
+    }
+
+    function segmentOptions(seg, target, req, status, objective, constraints) {
+      const b = boughtPrefix(seg, status);
+      const isTargetSeg = target && target._seg === seg.index;
+      const minPrefix = constraints.minPrefix.get(seg.index) || 0;
+      const anchorPrefix = constraints.anchorPrefix.get(seg.index) || 0;
+      const forcedOptional = constraints.forcedOptional;
+      let minimum = Math.max(b, minPrefix, anchorPrefix);
+      for (const optionalId of forcedOptional) {
+        const optional = byId.get(optionalId);
+        if (optional && optional._seg === seg.index) {
+          minimum = Math.max(minimum, optional._parentIndex + 1);
+        }
+      }
+      let lengths = [];
+      if (isTargetSeg) {
+        if (target._kind === "main") {
+          const L = Math.max(minimum, target._mainIndex + 1);
+          if (L >= b) lengths = [L];
+        } else {
+          const L = Math.max(minimum, target._parentIndex + 1);
+          if (L <= seg.main.length) lengths = [L];
+        }
+      } else {
+        for (let L = minimum; L <= seg.main.length; L++) lengths.push(L);
+      }
+
+      const options = [];
+      for (const L of lengths) {
+        const mainItems = [];
+        for (let i = b; i < L; i++) {
+          const n = seg.main[i];
+          const was = status[n.id] || 0;
+          if (was === 2) continue;
+          mainItems.push({
+            id: n.id,
+            node: n,
+            was,
+            rp: was === 0 ? n.rp : 0,
+            sl: n.sl,
+            train: n.train,
+          });
+        }
+
+        const eligible = [];
+        for (const o of seg.optional) {
+          if (o._parentIndex >= L) continue;
+          const was = status[o.id] || 0;
+          if (was === 2) continue;
+          eligible.push({
+            id: o.id,
+            node: o,
+            was,
+            rp: was === 0 ? o.rp : 0,
+            sl: o.sl,
+            train: o.train,
+          });
+        }
+
+        let targetBit = -1;
+        if (isTargetSeg && target._kind === "optional") {
+          targetBit = eligible.findIndex((e) => e.id === target.id);
+          if (targetBit < 0) continue;
+        }
+        const forcedBits = [];
+        for (let j = 0; j < eligible.length; j++) {
+          if (forcedOptional.has(eligible[j].id)) forcedBits.push(j);
+        }
+
+        /* One entry per subset of the optional children, together with the
+         * main-chain prefix up to L. */
+        const n = eligible.length;
+        if (n > 20) {
+          /* Defensive limit: an option explosion here would freeze the page. */
+          throw new Error(`segment ${seg.index}: too many optional children (${n})`);
+        }
+        for (let mask = 0; mask < 1 << n; mask++) {
+          if (targetBit >= 0 && !(mask & (1 << targetBit))) continue;
+          if (forcedBits.some((bit) => !(mask & (1 << bit)))) continue;
+          const items = mainItems.slice();
+          const counts = Array(maxRank).fill(0);
+          let rp = 0;
+          let sl = 0;
+          let train = 0;
+          for (const it of mainItems) {
+            counts[it.node.rank - 1] += 1;
+            rp += it.rp;
+            sl += it.sl;
+            train += it.train;
+          }
+          for (let j = 0; j < n; j++) {
+            if (!(mask & (1 << j))) continue;
+            const it = eligible[j];
+            items.push(it);
+            counts[it.node.rank - 1] += 1;
+            rp += it.rp;
+            sl += it.sl;
+            train += it.train;
+          }
+          if (!optionClosed(items, seg, constraints, status)) continue;
+          options.push({
+            segIndex: seg.index,
+            L,
+            mask,
+            items,
+            counts,
+            rp,
+            sl,
+            train,
+            count: items.length,
+          });
+        }
+      }
+
+      const byCounts = new Map();
+      for (const opt of options) {
+        const key = opt.counts.join(",");
+        const prev = byCounts.get(key);
+        if (!prev || better(opt, prev, objective)) byCounts.set(key, opt);
+      }
+      return [...byCounts.values()];
+    }
+
+    function planWithConstraints(
+      target,
+      status,
+      objective,
+      req,
+      fixed,
+      extraCover,
+      targetPath,
+      constraints
+    ) {
+      const optionsBySegment = segments.map((seg) => {
+        const isTargetSeg = target && target._seg === seg.index;
+        let options = segmentOptions(seg, target, req, status, objective, constraints);
+        if (!isTargetSeg) {
+          const empty = options.filter((o) => o.counts.every((c) => c === 0));
+          if (empty.length) {
+            const best = empty.reduce((a, b) => (better(a, b, objective) ? a : b));
+            options = options.filter((o) => !o.counts.every((c) => c === 0));
+            options.push(best);
+          }
+        }
+        return pruneOptions(options, objective);
+      });
+
+      const order = optionsBySegment
+        .map((options, index) => ({ index, size: options.length }))
+        .sort((a, b) => a.size - b.size || a.index - b.index)
+        .map((item) => item.index);
+      const mult = new Array(gateRanks);
+      let maxStates = 1;
+      for (let i = 0; i < gateRanks; i++) {
+        mult[i] = maxStates;
+        maxStates *= req[i] + 1;
+      }
+      const startCounts = new Array(gateRanks);
+      let startState = 0;
+      for (let i = 0; i < gateRanks; i++) {
+        startCounts[i] = Math.min(req[i], fixed[i] || 0);
+        startState += startCounts[i] * mult[i];
+      }
+      const goal = maxStates - 1;
+
+      const makeBuf = () => ({
+        rp: new Float64Array(maxStates),
+        sl: new Float64Array(maxStates),
+        train: new Float64Array(maxStates),
+        count: new Int32Array(maxStates),
+      });
+      let cur = makeBuf();
+      let next = makeBuf();
+      cur.rp.fill(Infinity);
+      cur.sl.fill(Infinity);
+      cur.train.fill(Infinity);
+      cur.rp[startState] = 0;
+      cur.sl[startState] = 0;
+      cur.train[startState] = 0;
+      cur.count[startState] = 0;
+      let curStates = [startState];
+      const parents = [];
+      const counts = new Uint8Array(gateRanks);
+      const bestPrev = new Int32Array(maxStates);
+      const bestOpt = new Int32Array(maxStates);
+
+      for (let step = 0; step < order.length; step++) {
+        const si = order[step];
+        next.rp.fill(Infinity);
+        next.sl.fill(Infinity);
+        next.train.fill(Infinity);
+        next.count.fill(0);
+        const nextStates = [];
+        const parent = new Map();
+        const options = optionsBySegment[si];
+        for (const state of curStates) {
+          const baseRp = cur.rp[state];
+          const baseSl = cur.sl[state];
+          const baseTrain = cur.train[state];
+          const baseCount = cur.count[state];
+          let rem = state;
+          for (let i = 0; i < gateRanks; i++) {
+            const radix = req[i] + 1;
+            counts[i] = rem % radix;
+            rem = (rem - counts[i]) / radix;
+          }
+          for (let oi = 0; oi < options.length; oi++) {
+            const opt = options[oi];
+            let ns = 0;
+            for (let i = 0; i < gateRanks; i++) {
+              let c = counts[i] + opt.counts[i];
+              if (c > req[i]) c = req[i];
+              ns += c * mult[i];
+            }
+            const nrp = baseRp + opt.rp;
+            const nsl = baseSl + opt.sl;
+            const ntrain = baseTrain + opt.train;
+            const ncount = baseCount + opt.count;
+            if (
+              betterValues(
+                nrp,
+                nsl,
+                ntrain,
+                ncount,
+                next.rp[ns],
+                next.sl[ns],
+                next.train[ns],
+                next.count[ns],
+                objective
+              )
+            ) {
+              if (next.rp[ns] === Infinity) nextStates.push(ns);
+              next.rp[ns] = nrp;
+              next.sl[ns] = nsl;
+              next.train[ns] = ntrain;
+              next.count[ns] = ncount;
+              bestPrev[ns] = state;
+              bestOpt[ns] = oi;
+            }
+          }
+        }
+        for (const ns of nextStates) {
+          parent.set(ns, bestPrev[ns] * 65536 + bestOpt[ns]);
+        }
+        const tmp = cur;
+        cur = next;
+        next = tmp;
+        curStates = nextStates;
+        parents.push(parent);
+      }
+
+      if (cur.rp[goal] === Infinity) {
+        return { error: "no-plan" };
+      }
+
+      let key = goal;
+      const chosen = [];
+      for (let step = order.length - 1; step >= 0; step--) {
+        const packed = parents[step].get(key);
+        if (packed === undefined) {
+          return { error: "no-plan" };
+        }
+        const prev = Math.floor(packed / 65536);
+        const oi = packed % 65536;
+        const opt = optionsBySegment[order[step]][oi];
+        chosen.push({ segIndex: opt.segIndex, opt });
+        key = prev;
+      }
+      chosen.reverse();
+
+      const plan = [];
+      const selected = new Set();
+      const byRank = emptyByRank();
+      const total = { rp: 0, sl: 0, train: 0 };
+
+      for (const { segIndex, opt } of chosen) {
+        for (const it of opt.items) {
+          if (selected.has(it.id)) continue;
+          selected.add(it.id);
+          const n = it.node;
+          plan.push({
+            id: n.id,
+            node: n,
+            line: n._line,
+            segIndex,
+            rank: n.rank,
+            was: it.was,
+            rp: it.rp,
+            sl: it.sl,
+            train: it.train,
+            isTarget: n.id === target.id,
+            onPath: false,
+            isGate: false,
+          });
+          total.rp += it.rp;
+          total.sl += it.sl;
+          total.train += it.train;
+          byRank[n.rank - 1].count += 1;
+          byRank[n.rank - 1].rp += it.rp;
+          byRank[n.rank - 1].sl += it.sl;
+          byRank[n.rank - 1].train += it.train;
+          byRank[n.rank - 1].names.push(n.name);
+        }
+      }
+
+      plan.sort(
+        (a, b) =>
+          a.line - b.line ||
+          a.rank - b.rank ||
+          a.segIndex - b.segIndex ||
+          nodeOrder(a.node) - nodeOrder(b.node)
+      );
+      for (const e of plan) {
+        e.onPath = targetPath.has(e.id);
+        e.isGate = !e.onPath;
+      }
+
+      const gates = gateStatus(req, fixed, byRank, extraCover);
+      const gatesRequired = req.filter((r) => r > 0).length;
+      const gatesMet = gates.filter((g) => g.required > 0 && g.after >= g.required).length;
+
+      return {
+        total,
+        selected: [...selected],
+        plan,
+        byRank,
+        gates,
+        gatesRequired,
+        gatesMet,
+        chosen,
+      };
     }
 
     /* options.startRank: see gateRequirement(). Default 1 = classic solve. */
@@ -1348,193 +1742,43 @@
         };
       }
 
-      const optionsBySegment = segments.map((seg) => {
-        const isTargetSeg = target && target._seg === seg.index;
-        let options = segmentOptions(seg, target, req, status, objective);
-        if (!isTargetSeg) {
-          const empty = options.filter((o) => o.counts.every((c) => c === 0));
-          if (empty.length) {
-            const best = empty.reduce((a, b) => (better(a, b, objective) ? a : b));
-            options = options.filter((o) => !o.counts.every((c) => c === 0));
-            options.push(best);
-          }
+      const targetReq = requirementFor(target.id);
+      const guaranteed = guaranteedFrom(targetReq);
+      const candidates = anchorCandidates(target, targetReq, status);
+      let best = null;
+      let bestKey = null;
+      for (const anchorPrefix of candidates) {
+        const constraints = {
+          minPrefix: targetReq.prefix,
+          forcedOptional: targetReq.optional,
+          anchorPrefix,
+          guaranteed,
+        };
+        const result = planWithConstraints(
+          target,
+          status,
+          objective,
+          req,
+          fixed,
+          extraCover,
+          targetPath,
+          constraints
+        );
+        if (result.error) continue;
+        const key = {
+          rp: result.total.rp,
+          sl: result.total.sl,
+          train: result.total.train,
+          count: result.plan.length,
+        };
+        if (!best || better(key, bestKey, objective)) {
+          best = result;
+          bestKey = key;
         }
-        return pruneOptions(options, objective);
-      });
-
-      const order = optionsBySegment
-        .map((options, index) => ({ index, size: options.length }))
-        .sort((a, b) => a.size - b.size || a.index - b.index)
-        .map((item) => item.index);
-      const mult = new Array(gateRanks);
-      let maxStates = 1;
-      for (let i = 0; i < gateRanks; i++) {
-        mult[i] = maxStates;
-        maxStates *= req[i] + 1;
       }
-      const startCounts = new Array(gateRanks);
-      let startState = 0;
-      for (let i = 0; i < gateRanks; i++) {
-        startCounts[i] = Math.min(req[i], fixed[i] || 0);
-        startState += startCounts[i] * mult[i];
-      }
-      const goal = maxStates - 1;
-
-      const makeBuf = () => ({
-        rp: new Float64Array(maxStates),
-        sl: new Float64Array(maxStates),
-        train: new Float64Array(maxStates),
-        count: new Int32Array(maxStates),
-      });
-      let cur = makeBuf();
-      let next = makeBuf();
-      cur.rp.fill(Infinity);
-      cur.sl.fill(Infinity);
-      cur.train.fill(Infinity);
-      cur.rp[startState] = 0;
-      cur.sl[startState] = 0;
-      cur.train[startState] = 0;
-      cur.count[startState] = 0;
-      let curStates = [startState];
-      const parents = [];
-      const counts = new Uint8Array(gateRanks);
-      const bestPrev = new Int32Array(maxStates);
-      const bestOpt = new Int32Array(maxStates);
-
-      for (let step = 0; step < order.length; step++) {
-        const si = order[step];
-        next.rp.fill(Infinity);
-        next.sl.fill(Infinity);
-        next.train.fill(Infinity);
-        next.count.fill(0);
-        const nextStates = [];
-        const parent = new Map();
-        const options = optionsBySegment[si];
-        for (const state of curStates) {
-          const baseRp = cur.rp[state];
-          const baseSl = cur.sl[state];
-          const baseTrain = cur.train[state];
-          const baseCount = cur.count[state];
-          let rem = state;
-          for (let i = 0; i < gateRanks; i++) {
-            const radix = req[i] + 1;
-            counts[i] = rem % radix;
-            rem = (rem - counts[i]) / radix;
-          }
-          for (let oi = 0; oi < options.length; oi++) {
-          const opt = options[oi];
-            let ns = 0;
-            for (let i = 0; i < gateRanks; i++) {
-              let c = counts[i] + opt.counts[i];
-              if (c > req[i]) c = req[i];
-              ns += c * mult[i];
-            }
-            const nrp = baseRp + opt.rp;
-            const nsl = baseSl + opt.sl;
-            const ntrain = baseTrain + opt.train;
-            const ncount = baseCount + opt.count;
-            if (
-              betterValues(
-                nrp,
-                nsl,
-                ntrain,
-                ncount,
-                next.rp[ns],
-                next.sl[ns],
-                next.train[ns],
-                next.count[ns],
-                objective
-              )
-            ) {
-              if (next.rp[ns] === Infinity) nextStates.push(ns);
-              next.rp[ns] = nrp;
-              next.sl[ns] = nsl;
-              next.train[ns] = ntrain;
-              next.count[ns] = ncount;
-              bestPrev[ns] = state;
-              bestOpt[ns] = oi;
-            }
-          }
-        }
-        for (const ns of nextStates) {
-          parent.set(ns, bestPrev[ns] * 65536 + bestOpt[ns]);
-        }
-        const tmp = cur;
-        cur = next;
-        next = tmp;
-        curStates = nextStates;
-        parents.push(parent);
-      }
-
-      if (cur.rp[goal] === Infinity) {
+      if (!best) {
         return { error: "no-plan", target, status, req, fixed, extraCover, targetPath };
       }
-
-      let key = goal;
-      const chosen = [];
-      for (let step = order.length - 1; step >= 0; step--) {
-        const packed = parents[step].get(key);
-        if (packed === undefined) {
-          return { error: "no-plan", target, status, req, fixed, extraCover, targetPath };
-        }
-        const prev = Math.floor(packed / 65536);
-        const oi = packed % 65536;
-        const opt = optionsBySegment[order[step]][oi];
-        chosen.push({ segIndex: opt.segIndex, opt });
-        key = prev;
-      }
-      chosen.reverse();
-
-      const plan = [];
-      const selected = new Set();
-      const byRank = emptyByRank();
-      const total = { rp: 0, sl: 0, train: 0 };
-
-      for (const { segIndex, opt } of chosen) {
-        for (const it of opt.items) {
-          if (selected.has(it.id)) continue;
-          selected.add(it.id);
-          const n = it.node;
-          plan.push({
-            id: n.id,
-            node: n,
-            line: n._line,
-            segIndex,
-            rank: n.rank,
-            was: it.was,
-            rp: it.rp,
-            sl: it.sl,
-            train: it.train,
-            isTarget: n.id === target.id,
-            onPath: false,
-            isGate: false,
-          });
-          total.rp += it.rp;
-          total.sl += it.sl;
-          total.train += it.train;
-          byRank[n.rank - 1].count += 1;
-          byRank[n.rank - 1].rp += it.rp;
-          byRank[n.rank - 1].sl += it.sl;
-          byRank[n.rank - 1].train += it.train;
-          byRank[n.rank - 1].names.push(n.name);
-        }
-      }
-
-      plan.sort(
-        (a, b) =>
-          a.line - b.line ||
-          a.rank - b.rank ||
-          a.segIndex - b.segIndex ||
-          nodeOrder(a.node) - nodeOrder(b.node)
-      );
-      for (const e of plan) {
-        e.onPath = targetPath.has(e.id);
-        e.isGate = !e.onPath;
-      }
-
-      const gates = gateStatus(req, fixed, byRank, extraCover);
-      const gatesRequired = req.filter((r) => r > 0).length;
-      const gatesMet = gates.filter((g) => g.required > 0 && g.after >= g.required).length;
 
       return {
         target,
@@ -1544,15 +1788,15 @@
         req,
         fixed,
         extraCover,
-        total,
-        selected: [...selected],
-        plan,
-        byRank,
-        gates,
-        gatesRequired,
-        gatesMet,
+        total: best.total,
+        selected: best.selected,
+        plan: best.plan,
+        byRank: best.byRank,
+        gates: best.gates,
+        gatesRequired: best.gatesRequired,
+        gatesMet: best.gatesMet,
         targetPath,
-        chosen,
+        chosen: best.chosen,
       };
     }
 
@@ -1766,6 +2010,7 @@
       MAX_RANK,
       GATE_RANKS,
       maxRank,
+      ranks,
       gateRanks,
       startRankApplies,
     };

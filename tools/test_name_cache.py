@@ -276,7 +276,7 @@ class LiveDatamineTest(unittest.TestCase):
         loc_names = gb.parse_localization_csv(self.files["units.csv"])
         costs = gb.parse_json_bytes(self.files["wpcost.blkx"], "wpcost.blkx")
         nodes = list(gb.iter_tree_nodes(trees))
-        self.assertEqual(len(nodes), 2662)
+        self.assertEqual(len(nodes), 3384)
         # an RB rating for every node (air RB, aircraft also via their tank
         # pool)
         self.assertTrue(all(cache.valid_br(n["br"]) for n in nodes))
@@ -304,9 +304,9 @@ class LiveDatamineTest(unittest.TestCase):
             for tree in types.values()
             for segment in tree["segments"]
         )
-        self.assertEqual(researchable, 1826)
-        self.assertEqual(sum(len(tree.get("extras") or []) for types in trees.values() for tree in types.values()), 836)
-        self.assertEqual(catalogue["report"]["after"]["br"], 2662)
+        self.assertEqual(researchable, 2328)
+        self.assertEqual(sum(len(tree.get("extras") or []) for types in trees.values() for tree in types.values()), 1056)
+        self.assertEqual(catalogue["report"]["after"]["br"], 3384)
 
     def test_no_catalogue_is_shipped_in_the_repository(self):
         # There is exactly one source of names/BRs/ranks: the datamine. A
@@ -356,6 +356,17 @@ def write_datamine(tmp: Path, *, br_bump: int = 0, add: list[str] | None = None)
                     "economicRankHistorical": (base + 3 + offset) % 42 + br_bump,
                     "rank": offset + 1,
                 }
+        # Helicopters start at rank V; the leading four gates stay zero.
+        for offset in range(3):
+            unit_id = f"{slug}_helicopters_{offset + 1}"
+            names[unit_id] = f"{label} helicopters {offset + 1}"
+            costs[unit_id] = {
+                "reqExp": 100 * (offset + 1),
+                "value": 10 * (offset + 1),
+                "trainCost": offset + 1,
+                "economicRankHistorical": (index * 10 + 12 + offset) % 42 + br_bump,
+                "rank": 5 + offset,
+            }
     for unit_id in add or []:
         names[unit_id] = f"Veh {unit_id[-1].upper()}"
         costs[unit_id] = {"reqExp": 1200, "value": 120, "trainCost": 12, "economicRankHistorical": 9 + br_bump, "rank": 3}
@@ -372,6 +383,16 @@ def write_datamine(tmp: Path, *, br_bump: int = 0, add: list[str] | None = None)
                 range_rows.append({TARGET: {"rank": 3}})
             shop[nation_key][type_key] = {"range": range_rows}
             block[f"needBuyToOpenNextInEra{gate}1"] = 1
+        heli_ids = [f"{slug}_helicopters_{index}" for index in (1, 2, 3)]
+        shop[nation_key]["helicopters"] = {
+            "range": [
+                {heli_ids[0]: {"rank": 5}},
+                {heli_ids[1]: {"rank": 6, "reqAir": ""}},
+                {heli_ids[2]: {"rank": 7}},
+            ]
+        }
+        for gate_index in range(1, 7):
+            block[f"needBuyToOpenNextInEraHelicopter{gate_index}"] = 0 if gate_index <= 4 else 1
     for unit_id in add or []:
         shop["country_sweden"]["aviation"]["range"][-1][unit_id] = {"rank": 3}
     rank = {"needBuyToOpenNextInEra": {nation_key: dict(block) for nation_key, _s, _l in gb.NATIONS}}

@@ -120,7 +120,14 @@ def multi_shop() -> dict:
                 {multi_vehicle_id(slug, "army", 3): {"rank": 3}},
             ]
         }
-        shop[_nation_key] = {"aviation": aviation, "army": army}
+        helicopters = {
+            "range": [
+                {multi_vehicle_id(slug, "helicopters", 1): {"rank": 5}},
+                {multi_vehicle_id(slug, "helicopters", 2): {"rank": 6, "reqAir": ""}},
+                {multi_vehicle_id(slug, "helicopters", 3): {"rank": 7}},
+            ]
+        }
+        shop[_nation_key] = {"aviation": aviation, "army": army, "helicopters": helicopters}
     return shop
 
 
@@ -137,6 +144,14 @@ def multi_costs() -> dict:
                     # RB BR = economicRankHistorical / 3 + 1 (see name_cache.py)
                     "economicRankHistorical": 3 * (index - 1) + 3,
                 }
+        for index, rank in ((1, 5), (2, 6), (3, 7)):
+            unit_id = multi_vehicle_id(slug, "helicopters", index)
+            costs[unit_id] = {
+                "reqExp": 100 * rank,
+                "value": 10 * rank,
+                "trainCost": rank,
+                "economicRankHistorical": 3 * (rank - 1) + 3,
+            }
     return costs
 
 
@@ -149,6 +164,14 @@ def multi_rank() -> dict:
                 "needBuyToOpenNextInEraAircraft2": 1,
                 "needBuyToOpenNextInEraTank1": 1,
                 "needBuyToOpenNextInEraTank2": 1,
+                # Helicopters start at rank V: the leading four gates belong
+                # to ranks I–IV and must not be trimmed.
+                "needBuyToOpenNextInEraHelicopter1": 0,
+                "needBuyToOpenNextInEraHelicopter2": 0,
+                "needBuyToOpenNextInEraHelicopter3": 0,
+                "needBuyToOpenNextInEraHelicopter4": 0,
+                "needBuyToOpenNextInEraHelicopter5": 1,
+                "needBuyToOpenNextInEraHelicopter6": 1,
             }
         )
     return {
@@ -174,6 +197,11 @@ def multi_units() -> list[dict]:
             unit_id = multi_vehicle_id(slug, "army", index)
             units.append(
                 cache_unit(unit_id, f"{label} Ground {index}", index, f"{index}.0")
+            )
+        for index, rank in ((1, 5), (2, 6), (3, 7)):
+            unit_id = multi_vehicle_id(slug, "helicopters", index)
+            units.append(
+                cache_unit(unit_id, f"{label} Helicopter {index}", rank, f"{index}.0")
             )
     return units
 
@@ -553,6 +581,40 @@ class ValidationTest(unittest.TestCase):
             10,
         )
 
+    def test_cross_line_req_air_becomes_prereq(self):
+        shop = base_shop()
+        shop["country_sweden"]["aviation"]["range"].append(
+            {"c_cross": {"rank": 2, "reqAir": "a_main"}}
+        )
+        costs = base_costs()
+        costs["c_cross"] = {"reqExp": 50, "value": 5, "trainCost": 1}
+        units = base_units() + [cache_unit("c_cross", "C Cross", 2, "2.0")]
+        payload, warnings = build_fixture(shop=shop, costs=costs, units=units)
+        gb.validate_payload(payload)
+        nodes = {
+            n["id"]: n
+            for segment in payload["segments"]
+            for n in segment["main"] + segment["optional"]
+        }
+        self.assertEqual(nodes["c_cross"]["prereq"], ["a_main"])
+        self.assertNotIn("prereq", nodes["a_main"])
+        self.assertTrue(any("Linienwechsel" in message for message in warnings))
+
+    def test_prereq_must_exist(self):
+        payload, _ = build_fixture()
+        payload["segments"][0]["main"][0]["prereq"] = ["does_not_exist"]
+        with self.assertRaises(gb.ValidationError) as ctx:
+            gb.validate_payload(payload)
+        self.assertIn("kein researchable Knoten", str(ctx.exception))
+
+    def test_prereq_cycle_is_rejected(self):
+        payload, _ = build_fixture()
+        payload["segments"][0]["main"][0]["prereq"] = ["saab_jas39e"]
+        payload["segments"][1]["main"][1]["prereq"] = ["a_main"]
+        with self.assertRaises(gb.ValidationError) as ctx:
+            gb.validate_payload(payload)
+        self.assertIn("prereq-Zyklus", str(ctx.exception))
+
 
 class SerializationAndDiffTest(unittest.TestCase):
     def test_roundtrip_and_semantic_noop(self):
@@ -642,14 +704,14 @@ class AllTreesTest(unittest.TestCase):
         )
         return trees, warnings
 
-    def test_build_all_20_trees(self):
+    def test_build_all_44_trees(self):
         trees, warnings = self._build()
         gb.validate_trees(trees)
         self.assertEqual(len(trees), 10)
         for nation in ("usa", "germany", "ussr", "britain", "japan", "china", "italy", "france", "sweden", "israel"):
             self.assertIn(nation, trees)
-            self.assertEqual(set(trees[nation]), {"aviation", "army"})
-            for type_key in ("aviation", "army"):
+            self.assertEqual(set(trees[nation]), {"aviation", "army", "helicopters"})
+            for type_key in ("aviation", "army", "helicopters"):
                 tree = trees[nation][type_key]
                 self.assertEqual(tree["fullTree"]["count"], 3)
                 self.assertEqual(tree["key"], f"{nation}:{type_key}")
@@ -659,10 +721,136 @@ class AllTreesTest(unittest.TestCase):
                     else f"{nation}_{type_key}_3"
                 )
                 self.assertEqual(tree["targetDefault"], expected_target)
-                self.assertEqual(tree["rankRequirements"], [1, 1])
+                expected_gates = [0, 0, 0, 0, 1, 1] if type_key == "helicopters" else [1, 1]
+                self.assertEqual(tree["rankRequirements"], expected_gates)
         self.assertFalse(any("Premium-/Event-/Staffel" in w for w in warnings))
 
-    def test_serialize_trees_roundtrip_and_alias(self):
+    def test_optional_naval_types_are_skipped_per_nation(self):
+        """Ships/boats are optional: only nations with a shop block get a tree."""
+        shop = multi_shop()
+        shop["country_usa"]["ships"] = {
+            "range": [
+                {"us_ship_1": {"rank": 1}},
+                {"us_ship_2": {"rank": 2, "reqAir": ""}},
+                {"us_ship_3": {"rank": 3}},
+            ]
+        }
+        costs = multi_costs()
+        for index in (1, 2, 3):
+            costs[f"us_ship_{index}"] = {
+                "reqExp": 100 * index,
+                "value": 10 * index,
+                "trainCost": index,
+                "economicRankHistorical": 3 * (index - 1) + 3,
+            }
+        rank = multi_rank()
+        rank["needBuyToOpenNextInEra"]["country_usa"].update(
+            {
+                "needBuyToOpenNextInEraShip1": 1,
+                "needBuyToOpenNextInEraShip2": 1,
+                "needBuyToOpenNextInEraShip3": 1,
+                "needBuyToOpenNextInEraShip4": 1,
+            }
+        )
+        units = multi_units() + [
+            cache_unit(f"us_ship_{index}", f"US Ship {index}", index, f"{index}.0")
+            for index in (1, 2, 3)
+        ]
+        trees, _ = gb.build_trees(
+            shop,
+            costs,
+            rank,
+            {u["slug"]: u for u in units},
+            source_commit="deadbeef",
+            source_hashes={name: "0" * 64 for name in gb.REQUIRED_FILES},
+            data_date="2026-12-09",
+            source_label="test",
+        )
+        gb.validate_trees(trees)
+        self.assertEqual(len(trees), 10)
+        self.assertEqual(set(trees["usa"]), {"aviation", "army", "helicopters", "ships"})
+        self.assertEqual(set(trees["germany"]), {"aviation", "army", "helicopters"})
+        self.assertEqual(trees["usa"]["ships"]["rankRequirements"], [1, 1])
+        self.assertEqual(
+            trees["usa"]["ships"]["fullTree"], {"count": 3, "rp": 600, "sl": 60}
+        )
+
+    def test_trailing_gates_are_trimmed_to_max_rank(self):
+        """rank.blkx has more Ship/Boat gates than the tree's highest rank."""
+        shop = multi_shop()
+        shop["country_usa"]["ships"] = {
+            "range": [
+                {"us_ship_1": {"rank": 1}},
+                {"us_ship_2": {"rank": 2, "reqAir": ""}},
+                {"us_ship_3": {"rank": 3}},
+            ]
+        }
+        shop["country_usa"]["boats"] = {
+            "range": [
+                {"us_boat_1": {"rank": 1}},
+                {"us_boat_2": {"rank": 2, "reqAir": ""}},
+                {"us_boat_3": {"rank": 3, "reqAir": ""}},
+                {"us_boat_4": {"rank": 4}},
+            ]
+        }
+        costs = multi_costs()
+        for prefix, ranks in (("ship", (1, 2, 3)), ("boat", (1, 2, 3, 4))):
+            for index in ranks:
+                costs[f"us_{prefix}_{index}"] = {
+                    "reqExp": 100 * index,
+                    "value": 10 * index,
+                    "trainCost": index,
+                    "economicRankHistorical": 3 * (index - 1) + 3,
+                }
+        rank = multi_rank()
+        block = rank["needBuyToOpenNextInEra"]["country_usa"]
+        for index, value in enumerate((1, 1, 1, 4, 5, 6, 7), start=1):
+            block[f"needBuyToOpenNextInEraShip{index}"] = value
+        for index, value in enumerate((1, 1, 1, 1), start=1):
+            block[f"needBuyToOpenNextInEraBoat{index}"] = value
+        units = multi_units() + [
+            cache_unit(f"us_ship_{index}", f"US Ship {index}", index, f"{index}.0")
+            for index in (1, 2, 3)
+        ] + [
+            cache_unit(f"us_boat_{index}", f"US Boat {index}", index, f"{index}.0")
+            for index in (1, 2, 3, 4)
+        ]
+        trees, warnings = gb.build_trees(
+            shop,
+            costs,
+            rank,
+            {u["slug"]: u for u in units},
+            source_commit="deadbeef",
+            source_hashes={name: "0" * 64 for name in gb.REQUIRED_FILES},
+            data_date="2026-12-09",
+            source_label="test",
+        )
+        gb.validate_trees(trees)
+        # max rank III -> the first two Ship gates stay, 3..7 are dropped.
+        self.assertEqual(trees["usa"]["ships"]["rankRequirements"], [1, 1])
+        # max rank IV -> Boat1..3 stay, Boat4 is dropped.
+        self.assertEqual(trees["usa"]["boats"]["rankRequirements"], [1, 1, 1])
+        self.assertTrue(
+            any("Gates gelesen" in message for message in warnings),
+            warnings,
+        )
+
+    def test_required_types_still_fail_when_missing(self):
+        shop = multi_shop()
+        del shop["country_usa"]["army"]
+        with self.assertRaises(gb.ValidationError):
+            gb.build_trees(
+                shop,
+                multi_costs(),
+                multi_rank(),
+                {u["slug"]: u for u in multi_units()},
+                source_commit="deadbeef",
+                source_hashes={name: "0" * 64 for name in gb.REQUIRED_FILES},
+                data_date="2026-12-09",
+                source_label="test",
+            )
+
+
         trees, _ = self._build()
         text = gb.serialize_trees(trees)
         self.assertTrue(text.startswith("/* generated"))
@@ -840,8 +1028,137 @@ class LiveExtrasRankTest(unittest.TestCase):
         self.assertEqual(sweden["fullTree"], {"count": 56, "rp": 6142000, "sl": 18507700})
         self.assertEqual(sweden["rankRequirements"], [6, 6, 6, 3, 5, 4, 5, 3])
         all_extras = [n for types in trees.values() for tree in types.values() for n in tree["extras"]]
-        self.assertEqual(len(all_extras), 836)
+        self.assertEqual(len(all_extras), 1056)
         self.assertTrue(all(n.get("rankSource") in gb.RANK_SOURCES for n in all_extras))
+
+    def test_naval_trees_br_formula_and_submarines(self):
+        trees = gb.parse_trees_text((ROOT / "grind-data.js").read_text(encoding="utf-8"))
+        naval = {
+            f"{nation}:{type_key}": tree
+            for nation, types in trees.items()
+            for type_key, tree in types.items()
+            if type_key in ("ships", "boats")
+        }
+        self.assertEqual(len(naval), 14)
+        self.assertEqual(set(naval), {
+            f"{nation}:{type_key}"
+            for nation in ("usa", "germany", "ussr", "britain", "japan", "italy", "france")
+            for type_key in ("ships", "boats")
+        })
+        ships = {
+            node["id"]: node
+            for segment in trees["usa"]["ships"]["segments"]
+            for node in segment["main"] + segment["optional"]
+        }
+        boats = {
+            node["id"]: node
+            for segment in trees["usa"]["boats"]["segments"]
+            for node in segment["main"] + segment["optional"]
+        }
+        self.assertEqual(ships["us_destroyer_fletcher"]["br"], "4.7")
+        self.assertEqual(ships["us_battleship_iowa_class_iowa"]["br"], "8.7")
+        self.assertEqual(boats["us_pt6"]["br"], "1.0")
+        # Submarines are in the shop range arrays (3 US + 4 German), so they
+        # are tree nodes: 4 researchable and 3 premium/event extras.
+        subs = [
+            node
+            for nation, types in trees.items()
+            for type_key, tree in types.items()
+            if type_key == "ships"
+            for segment in tree["segments"]
+            for node in segment["main"] + segment["optional"]
+            if node["id"].startswith(("us_sub_", "germ_sub_"))
+        ]
+        sub_extras = [
+            node
+            for nation, types in trees.items()
+            for type_key, tree in types.items()
+            if type_key == "ships"
+            for node in tree["extras"]
+            if node["id"].startswith(("us_sub_", "germ_sub_"))
+        ]
+        self.assertEqual(len(subs), 4)
+        self.assertEqual(len(sub_extras), 3)
+        self.assertTrue(all(node["name"] != node["id"] for node in subs + sub_extras))
+
+
+class LiveHelicopterTest(unittest.TestCase):
+    """The 10 helicopter trees: min rank V, leading zero gates, cross-line prereq."""
+
+    def _trees(self):
+        return gb.parse_trees_text((ROOT / "grind-data.js").read_text(encoding="utf-8"))
+
+    def test_live_helicopter_trees(self):
+        trees = self._trees()
+        heli = {
+            f"{nation}:helicopters": types["helicopters"]
+            for nation, types in trees.items()
+            if "helicopters" in types
+        }
+        self.assertEqual(len(heli), 10)
+        self.assertEqual(
+            set(heli),
+            {f"{slug}:helicopters" for _, slug, _ in gb.NATIONS},
+        )
+        researchable = 0
+        extras = {"premium": 0, "event": 0, "squadron": 0}
+        for key, tree in heli.items():
+            nodes = [
+                node
+                for segment in tree["segments"]
+                for node in segment["main"] + segment["optional"]
+            ]
+            researchable += len(nodes)
+            self.assertEqual(tree["rankRequirements"], [0, 0, 0, 0, 1, 1], key)
+            self.assertEqual(sorted({node["rank"] for node in nodes}), [5, 6, 7], key)
+            self.assertTrue(all(node["rank"] >= 5 for node in nodes), key)
+            self.assertTrue(all(node["name"] != node["id"] for node in nodes), key)
+            self.assertTrue(all(node["br"] != "—" for node in nodes), key)
+            self.assertTrue(all(node["rankSource"] == "datamine" for node in nodes), key)
+            for extra in tree["extras"]:
+                extras[extra["kind"]] += 1
+                self.assertTrue(5 <= extra["rank"] <= 7, key)
+        self.assertEqual(researchable, 84)
+        self.assertEqual(extras, {"premium": 24, "event": 6, "squadron": 5})
+
+        usa = heli["usa:helicopters"]
+        nodes = {
+            node["id"]: node
+            for segment in usa["segments"]
+            for node in segment["main"] + segment["optional"]
+        }
+        self.assertEqual(nodes["ah_1g"]["br"], "7.7")
+        self.assertEqual(nodes["uh_1b"]["br"], "9.0")
+        self.assertEqual(nodes["ah_64e"]["br"], "13.3")
+        self.assertEqual(nodes["ah_6m"]["prereq"], ["uh_1b"])
+        self.assertEqual(nodes["ah_64a"]["prereq"], ["ah_1f"])
+        declared = [
+            node
+            for tree in heli.values()
+            for segment in tree["segments"]
+            for node in segment["main"] + segment["optional"]
+            if node.get("prereq")
+        ]
+        self.assertEqual(len(declared), 12)
+
+    def test_prereq_cycle_is_rejected_in_payload(self):
+        trees = self._trees()
+        cyclic = json.loads(json.dumps(trees["usa"]["helicopters"]))
+        for segment in cyclic["segments"]:
+            for node in segment["main"]:
+                if node["id"] == "ah_1g":
+                    node["prereq"] = ["ah_6m"]
+        with self.assertRaises(gb.ValidationError) as ctx:
+            gb.validate_payload(cyclic)
+        self.assertIn("prereq-Zyklus", str(ctx.exception))
+
+    def test_missing_prereq_is_rejected_in_payload(self):
+        trees = self._trees()
+        broken = json.loads(json.dumps(trees["usa"]["helicopters"]))
+        broken["segments"][0]["main"][0]["prereq"] = ["does_not_exist"]
+        with self.assertRaises(gb.ValidationError) as ctx:
+            gb.validate_payload(broken)
+        self.assertIn("kein researchable Knoten", str(ctx.exception))
 
 
 class LiveNameCacheTest(unittest.TestCase):
@@ -871,8 +1188,8 @@ class LiveNameCacheTest(unittest.TestCase):
                         for segment in tree.get("segments", [])
                         for node in list(segment.get("main") or []) + list(segment.get("optional") or [])}
         extras = {n["id"] for types in trees.values() for tree in types.values() for n in tree.get("extras") or []}
-        self.assertEqual(len(researchable), 1826)
-        self.assertEqual(len(extras), 836)
+        self.assertEqual(len(researchable), 2328)
+        self.assertEqual(len(extras), 1056)
         self.assertTrue(researchable.issubset(set(units)), "alle researchable IDs im Katalog")
         self.assertTrue(extras.issubset(set(units)), "alle Extras im Katalog")
         # only a vehicle without any units.csv row keeps its raw id
@@ -880,7 +1197,7 @@ class LiveNameCacheTest(unittest.TestCase):
         self.assertEqual(raw, ["f_16bm_indonesia", "us_m551_football", "ussr_m551_football"])
         self.assertTrue(all(not name_cache.is_missing_br(e["br"]) for e in units.values()))
         self.assertTrue(all(name_cache.valid_rank(e.get("rank")) for e in units.values()))
-        self.assertEqual(report["after"]["vehicles"], 2662)
+        self.assertEqual(report["after"]["vehicles"], 3384)
 
 
 class SourceSafetyTest(unittest.TestCase):

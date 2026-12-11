@@ -1,1228 +1,580 @@
-/* i18n.js — bilingual UI copy (Deutsch/English) for the War Thunder planner.
+/* i18n.js — English UI copy for the War Thunder planner.
  *
  * One module for all pages. It owns
- *   - the de/en dictionaries (key parity is enforced by tools/test-tree.js),
- *   - t(key, params) with {name} placeholders,
- *   - localized numbers/dates (de-DE vs en-US) and rank numerals,
- *   - the language preference (URL ?lang=/#lang=, localStorage, default
- *     English) and the header switch,
- *   - the HTML annotations: data-i18n, data-i18n-title, data-i18n-aria-label,
- *     data-i18n-placeholder and data-i18n-doc.
+ *   - the single English dictionary DICT (every dynamic UI string),
+ *   - t(key, params) with {name} placeholders and plural functions,
+ *   - en-US number/date formatting (n(), dateTime(), timeOnly()), rank
+ *     numerals (roman()) and the price text (formatPrice()).
  *
- * Vehicle/nation names come from the data and stay untranslated. The choice
- * is stored under wt-lang-v1 and never touches the progress/share payload, so
- * canonical IDs, states, profile export and share links stay language-neutral.
+ * The site is English only: there is no second language, no language
+ * preference, no ?lang= parameter and no switch. Static page text lives
+ * directly in the HTML; only text that is built while the page runs goes
+ * through t(). Vehicle/nation names come from the data and stay untranslated.
+ *
+ * Plural phrases keep a single t() call: a plural key (e.g.
+ * "summary.partGates") is a function of the params,
+ *     "summary.partGates": (p) => (p.n === 1 ? "1 gate" : `${p.n} gates`)
+ * t() calls it with the params; the "…Unit" keys are the same phrase without
+ * the count. Optional fragments resolve to "" when their param is absent.
  */
 (function (global) {
   "use strict";
 
-  /* Chrome: the page (window). Node tests: the vm context's own window, which
-     holds navigator/localStorage/document — never the outer Node globals. */
+  /* Chrome: the page (window). Node tests: the vm context's own window. */
   const env = (typeof window !== "undefined" && window) || global;
-
-  const LANG_KEY = "wt-lang-v1";
-  const LANGS = ["de", "en"];
-  const FALLBACK_LANG = "en";
+  const LOCALE = "en-US";
 
   const DICT = {
-    de: {
-      /* ---- shared header / switch ---- */
-      "meta.index.title": "War Thunder Planer — Forschungsbaum & Zielplan",
-      "meta.index.desc":
-        "Alle 20 Forschungsbäume für War Thunder mit Zielplan, Optimierung und RP-/SL-Kosten bis zum Zielfahrzeug – offline, ohne Login, Fortschritt bleibt im Browser.",
-      "meta.tree.title": "Forschungsbaum — {nation} {type} | War Thunder",
-      "meta.tree.titleFallback": "Forschungsbaum — Alle Nationen | War Thunder",
-      "meta.header.title": "Forschungsbaum",
-      "type.aviation": "Aviation",
-      "type.army": "Ground (Army)",
-      "status.open": "offen",
-      "status.researched": "erforscht",
-      "status.bought": "gekauft",
-      "nation.usa": "USA",
-      "nation.germany": "Deutschland",
-      "nation.ussr": "UdSSR",
-      "nation.britain": "Großbritannien",
-      "nation.japan": "Japan",
-      "nation.china": "China",
-      "nation.italy": "Italien",
-      "nation.france": "Frankreich",
-      "nation.sweden": "Schweden",
-      "nation.israel": "Israel",
-      "brand.tagline": "Forschungsbäume, Ziele und RP-/SL-Kosten",
-      "brand.planer": "War Thunder Planer",
-      "brand.groundTagline": "Ground (Army) · Besitz, Forschung & Zielplan",
-      "nav.home": "Startseite",
-      "nav.tree": "Forschungsbaum",
-      "lang.switch": "Sprache wechseln",
-      "lang.switched": "Sprache: {lang}.",
-      "lang.de": "Deutsch",
-      "lang.en": "English",
 
-      /* ---- landing page ---- */
-      "index.eyebrow": "Offline-Planer · kein Login · kein Server",
-      "index.hero.title": "Vom Forschungsbaum bis zum Zielfahrzeug",
-      "index.hero.lead":
-        "Der Planer zeigt alle <b>20 forschbaren Bäume</b>. Fortschritt, Ziele und Profile bleiben ausschließlich in diesem Browser – ohne Login und ohne Server.",
-      "index.hero.openTree": "Forschungsbaum öffnen",
-      "index.tree.kicker": "Alle Nationen",
-      "index.tree.title": "Forschungsbaum",
-      "index.tree.copy":
-        "10 Nationen × Aviation und Ground (Army). Klick auf eine Karte wechselt offen → erforscht → gekauft. Ziele per Pin, Rechtsklick oder Auswahl hinzufügen; der Plan markiert Ziel, Zielpfad und Rank-Gates.",
-      "index.tree.li1": "{count} forschbare Fahrzeuge",
-      "index.tree.li2": "Optimierung nach minimalen RP oder minimalen SL",
-      "index.tree.li3": "Start ab jedem Rang, Crew-Training auf Wunsch",
-      "index.tree.li4": "Profile, JSON-Export/Import und Share-Links",
-      "index.tree.li5": "Spiele-Schätzung und Ausgabenübersicht",
-      "index.tree.link": "Baum öffnen →",
-      "index.cost.kicker": "Schweden · Aviation",
-      "index.cost.title": "Alle Kalkulationen im Forschungsbaum",
-      "index.cost.copy":
-        "Ziele, Optimierung (minimale RP oder minimale SL), Rest-RP/SL, Rank-Gates, Crew-Training und der Startrang stecken im Forschungsbaum. Beispiel <b class=\"text-base-content\">JAS39E</b> ab Rank I:",
-      "index.cost.li1": "JAS39E ab Rank I: {rp} RP / {sl} SL",
-      "index.cost.li2": "{count} Fahrzeuge und {gates} Gates im Plan",
-      "index.cost.li3": "Schnellstart wechselt den Baum auf Rank I, Rank II oder minimale SL",
-      "index.foot.legal":
-        "War Thunder und zugehörige Marken sind Eigentum von Gaijin Entertainment. Kein offizielles Angebot.",
+  /* ---- shared header ---- */
+  "meta.index.title": "War Thunder Planner — Research Trees & Target Plans",
+  "meta.index.desc":
+    "All research trees with target plans, optimisation and RP/SL costs up to the target vehicle: offline, without login, progress stays in your browser.",
+  "meta.tree.title": "Research Tree — {nation} {type} | War Thunder",
+  "meta.tree.titleFallback": "Research Tree — All Nations | War Thunder",
+  "meta.header.title": "Research Tree",
+  "type.aviation": "Aviation",
+  "type.army": "Ground (Army)",
+  "type.helicopters": "Helicopters",
+  "type.ships": "Bluewater",
+  "type.boats": "Coastal",
+  "status.open": "open",
+  "status.researched": "researched",
+  "status.bought": "purchased",
+  "nation.usa": "USA",
+  "nation.germany": "Germany",
+  "nation.ussr": "USSR",
+  "nation.britain": "Great Britain",
+  "nation.japan": "Japan",
+  "nation.china": "China",
+  "nation.italy": "Italy",
+  "nation.france": "France",
+  "nation.sweden": "Sweden",
+  "nation.israel": "Israel",
+  "brand.planer": "War Thunder Planner",
+  "brand.tagline": "Research trees, targets and RP/SL costs",
+  "brand.groundTagline": "Ground (Army) · ownership, research & target plan",
+  "brand.helicopterTagline": "Helicopters · ownership, research & target plan",
+  "brand.navalTagline": "Naval · ownership, research & target plan",
+  "nav.home": "Home",
+  "nav.tree": "Research Tree",
+  "index.tree.li1": "{count} researchable vehicles",
+  "index.tree.trees": "{count} researchable trees",
+  "index.tree.li2": "Optimise for minimum RP or minimum SL",
+  "index.tree.li6": "{nations} nations, {trees} researchable trees",
+  "index.tree.li3": "Start from any rank, crew training included on request",
+  "index.tree.li4": "Profiles, JSON export/import and share links",
+  "index.tree.li5": "Match estimate and spending overview",
+  "index.tree.link": "Open tree →",
+  "index.foot.legal":
+    "War Thunder and related trademarks are property of Gaijin Entertainment. Not an official offering.",
 
-      /* ---- tree: header chrome ---- */
-      "tree.subtitle": "{nation} · {type} · Besitz, Forschung & Zielplan",
-      "tree.profile.label": "Profil",
-      "tree.profile.select": "Aktives Profil",
-      "tree.profile.manage": "Profile…",
-      "tree.profile.manageTitle": "Profile anlegen, umbenennen, löschen, importieren und exportieren",
-      "tree.profile.manageTitleActive": "Aktives Profil: {name} · Profile verwalten",
-      "tree.update.badgeTitle": "Datenstand",
-      "tree.update.badge": "Stand <b id=\"dataDateTop\">–</b>",
-      "tree.update.stale": "Datenstand {date}; die automatische Aktualisierung ist zuletzt fehlgeschlagen.",
-      "tree.store.title": "Fortschritt bleibt in diesem Browser; regelmäßig exportieren.",
-      "tree.store.text": "Lokal gespeichert",
-      "tree.hint": "Fortschritt bleibt in diesem Browser; über Profile… regelmäßig exportieren.",
+  /* ---- tree: header chrome ---- */
+  "tree.subtitle": "{nation} · {type} · Ownership, research & target plan",
+  "tree.profile.label": "Profile",
+  "tree.profile.select": "Active profile",
+  "tree.profile.manage": "Profiles…",
+  "tree.profile.manageTitle": "Create, rename, delete, import and export profiles",
+  "tree.profile.manageTitleActive": "Active profile: {name} · manage profiles",
+  "tree.update.badgeTitle": "Data date",
+  "tree.update.badge": "Data <b id=\"dataDateTop\">–</b>",
+  "tree.update.stale": "Data date {date}; the automatic refresh failed last time.",
+  "tree.store.title": "Progress stays in this browser; export regularly.",
+  "tree.store.text": "Saved locally",
+  "tree.hint": "Progress stays in this browser; export it via Profiles… regularly.",
 
-      /* ---- tree: toolbar ---- */
-      "tree.toolbar.aria": "Baum-Steuerung",
-      "tree.nation.aria": "Nation",
-      "tree.search.placeholder": "Suchen: Name, BR, Rang …",
-      "tree.search.aria": "Suche im Baum",
-      "tree.targetAdd": "Ziel hinzufügen",
-      "tree.targetAdd.placeholder": "+ Ziel hinzufügen …",
-      "tree.objective": "Optimierung",
-      "tree.objective.rp": "Min. RP",
-      "tree.objective.sl": "Min. SL",
-      "tree.kindFilter": "Anzeige",
-      "tree.kindFilter.aria": "Premium, Event und Staffel anzeigen",
-      "tree.start": "Start",
-      "tree.start.aria": "Start ab Rang",
-      "tree.start.rank1": "ab Rank I (ganzer Baum)",
-      "tree.start.rankN": "ab Rank {rank} (niedriger erledigt)",
-      "tree.presets": "Schnellstart",
-      "tree.preset.rank1": "JAS39E ab Rank I",
-      "tree.preset.rank2": "JAS39E ab Rank II",
-      "tree.preset.sl": "JAS39E · min. SL",
-      "tree.preset.reset": "Standard",
-      "tree.startNote": "Start ab Rank {rank}: die Gates darunter gelten als erledigt.",
-      "tree.crew": "Crew-Training",
-      "tree.share": "Link kopieren",
-      "tree.reset": "Reset",
+  /* ---- tree: toolbar ---- */
+  "tree.toolbar.aria": "Tree controls",
+  "tree.nation.aria": "Nation",
+  "tree.search.placeholder": "Search: name, BR, rank …",
+  "tree.search.aria": "Search the tree",
+  "tree.targetAdd": "Add target",
+  "tree.targetAdd.placeholder": "+ Add target …",
+  "tree.objective": "Optimise",
+  "tree.objective.rp": "Min. RP",
+  "tree.objective.sl": "Min. SL",
+  "tree.kindFilter": "Show",
+  "tree.kindFilter.aria": "Show premium, event and squadron vehicles",
+  "tree.start": "Start",
+  "tree.start.aria": "Start from rank",
+  "tree.start.rank1": "From rank I (full tree)",
+  "tree.start.rankN": "From rank {rank} (lower ranks done)",
+  "tree.presets": "Quick start",
+  "tree.preset.rank1": "From rank I",
+  "tree.preset.rank2": "From rank II",
+  "tree.preset.rankN": "From rank {rank}",
+  "tree.preset.sl": "Min. SL",
+  "tree.preset.reset": "Default",
+  "tree.startNote": "Starting at rank {rank}: the gates below count as done.",
+  "tree.crew": "Crew training",
+  "tree.share": "Copy link",
+  "tree.reset": "Reset",
 
-      /* ---- tree: sidebar ---- */
-      "tree.sidebar.aria": "Typen und Legende",
-      "tree.sidebar.type": "Typ",
-      "tree.sidebar.heli": "Helikopter",
-      "tree.sidebar.naval": "Marine",
-      "tree.sidebar.scopeTitle": "Noch nicht im Scope",
-      "tree.sidebar.legend": "Legende",
-      "tree.sidebar.plan": "Plan",
-      "tree.sidebar.activity": "Aktivität",
-      "legend.open": "offen",
-      "legend.researched": "erforscht",
-      "legend.bought": "gekauft",
-      "legend.target": "Ziel",
-      "legend.premium": "Premium",
-      "legend.event": "Event",
-      "legend.squadron": "Staffel",
-      "legend.planTarget": "Ziel",
-      "legend.planPath": "Zielpfad",
-      "legend.planGate": "Rank-Gate",
+  /* ---- tree: sidebar ---- */
+  "tree.sidebar.aria": "Types and legend",
+  "tree.sidebar.type": "Type",
+  "tree.sidebar.naval": "Naval",
+  "tree.sidebar.legend": "Legend",
+  "tree.sidebar.plan": "Plan",
+  "tree.sidebar.activity": "Activity",
+  "legend.open": "open",
+  "legend.researched": "researched",
+  "legend.bought": "purchased",
+  "legend.target": "target",
+  "legend.premium": "Premium",
+  "legend.event": "Event",
+  "legend.squadron": "Squadron",
+  "legend.planTarget": "Target",
+  "legend.planPath": "Target path",
+  "legend.planGate": "Rank gate",
 
-      /* ---- tree: board ---- */
-      "tree.board.aria": "Forschungsbaum {nation} {type}",
-      "tree.board.title": "Forschungsbaum · {nation} · {type}",
-      "tree.board.meta": "{count} forschbare Fahrzeuge · Ränge I–{last} · {lines} Linien{extras} · {key}",
-      "tree.board.metaExtras": " · {count} Premium/Event/Staffel (ohne RP)",
-      "tree.extras.aria": "Premium-, Event- und Staffelfahrzeuge",
-      "tree.board.foot":
-        "Klick: offen → erforscht → gekauft · Rechtsklick oder Pin: Ziel hinzufügen/entfernen · Plan: Gold Ziel, Blau Pfad, Orange Gate · Premium/Event/Staffel rechts: ohne RP und Vorstufe, Besitz zählt fürs Rank-Gate",
-      "tree.meta.researchableSpecials": "{researchable} forschbar · {count} Extras",
-      "tree.meta.researchable": "{count} forschbar",
-      "tree.line": "Linie {n}",
-      "tree.rankCorner": "Rang",
-      "tree.rankNeeded": "{n} nötig",
-      "tree.rankNoGate": "kein Gate",
-      "tree.searchCount": "{hits}/{total} Treffer",
+  /* ---- tree: board ---- */
+  "tree.board.aria": "Research tree {nation} {type}",
+  "tree.board.title": "Research Tree · {nation} · {type}",
+  "tree.board.meta": "{count} researchable vehicles · ranks {first}–{last} · {lines} lines{extras} · {key}",
+  "tree.board.metaExtras": " · {count} premium/event/squadron (no RP)",
+  "tree.extras.aria": "Premium, event and squadron vehicles",
+  "tree.board.foot":
+    "Click: open → researched → purchased · right-click or pin: add/remove target · plan: gold target, blue path, orange gate · premium/event/squadron: no RP, prerequisite or gate",
+  "tree.meta.researchableSpecials": "{researchable} researchable · {count} extras",
+  "tree.meta.researchable": "{count} researchable",
+  "tree.line": "Line {n}",
+  "tree.rankCorner": "Rank",
+  "tree.rankNeeded": "{n} needed",
+  "tree.rankNoGate": "no gate",
+  "tree.searchCount": "{hits}/{total} matches",
 
-      /* ---- tree: cards ---- */
-      "node.rank": "Rang {rank}",
-      "node.aria": "{name} · Rang {rank} · BR {br}{kind} · Status {status}{reserve}{target}{plan}",
-      "node.titleKind": " · {kind}{price}",
-      "node.titlePrice": " · {price}",
-      "node.titleReserve": " · Reserve",
-      "node.titleTarget": " · Ziel",
-      "node.planTarget": "Plan-Ziel",
-      "node.planPath": "Zielpfad",
-      "node.planReady": "Ziel · Kauf direkt",
-      "node.planGate": "Rank-Gate",
-      "node.planDone": ", bereits erledigt",
-      "node.gateOwnedCount": "zählt für Rank-Gate {rank} (Besitz)",
-      "node.offPlan": "nicht im Plan",
-      "node.reserveTag": "Reserve",
-      "node.optionalTag": "optional",
-      "node.owned": "im Besitz",
-      "node.reserveCost": "Reserve · 0 RP / 0 SL",
-      "node.costResearched": "0 RP · {sl} SL",
-      "node.costOpen": "{rp} RP · {sl} SL",
-      "node.badgeTarget": "Ziel",
-      "node.badgePath": "Pfad",
-      "node.badgeReady": "Kauf",
-      "node.badgeGate": "Gate",
-      "node.badgeGateLong": "Rank-Gate",
-      "node.badgeDoneTitle": "Bereits erledigter Zielpfad",
-      "node.badgeGateTitle": "Rank-Gate",
-      "node.badgeReadyTitle": "Direktes Ziel ohne Vorstufe",
-      "node.badgePathTitle": "Zielpfad",
-      "node.badgeGateOwnedTitle": "Bereits im Besitz · zählt für Rank-Gate {rank}",
-      "node.badgeOffTitleResearched": "Erforscht · Kauf nicht im aktuellen Restplan",
-      "node.badgeOffTitleOwned": "Im Besitz · für den aktuellen Restplan nicht nötig",
-      "node.badgeOff": "nicht im Plan",
-      "node.badgeGateOwned": "Gate ✓",
-      "node.restBuy": "Kauf",
-      "node.restRest": "Rest",
-      "node.planOwned": "<span class=\"plan-rest-label\">Kauf</span><b>Besitz</b><span class=\"plan-rest-zero\">0 RP · 0 SL</span>",
-      "node.planDirect": "<span class=\"plan-rest-label\">Kauf</span><b>{price}</b><span class=\"plan-rest-zero\">direkt · kein RP</span>",
-      "node.planRestOwned": "<span class=\"plan-rest-label\">Rest</span><b>Besitz</b><span class=\"plan-rest-zero\">0 RP · 0 SL</span>",
-      "node.planRest": "<span class=\"plan-rest-rp\"><b>{rp}</b> RP</span><span class=\"plan-rest-sl\"><b>{sl}</b> SL</span>",
-      "node.planTotal": "Plan gesamt: <b>{rp}</b> RP · <b>{sl}</b> SL{crew}",
-      "node.planTotalCrew": " · inkl. Crew",
-      "node.planGateCounts": "<span class=\"plan-rest-label\">Gate</span><b>zählt</b><span class=\"plan-rest-zero\">Besitz</span>",
-      "node.planOff": "<span class=\"plan-rest-label\">Plan</span><b>nicht im Plan</b><span class=\"plan-rest-zero\">{state}</span>",
-      "node.offBuyNotPlanned": "Kauf nicht geplant",
-      "node.offOwnedNotNeeded": "Besitz, nicht nötig",
-      "node.pinRemove": "Ziel entfernen",
-      "node.pinAdd": "Als Ziel hinzufügen",
-      "node.pinRemoveAria": "{name} als Ziel entfernen",
-      "node.pinAddAria": "{name} als Ziel hinzufügen",
+  /* ---- tree: cards ---- */
+  "node.rank": "Rank {rank}",
+  "node.aria": "{name} · rank {rank} · BR {br}{kind} · {status}{reserve}{target}{plan}",
+  "node.titleKind": " · {kind}{price}",
+  "node.titlePrice": " · {price}",
+  "node.titleReserve": " · reserve",
+  "node.titleTarget": " · target",
+  "node.planTarget": "plan target",
+  "node.planPath": "target path",
+  "node.planReady": "target · direct purchase",
+  "node.planGate": "rank gate",
+  "node.planDone": ", already done",
+  "node.gateOwnedCount": "counts toward rank gate {rank} (owned)",
+  "node.offPlan": "not in plan",
+  "node.reserveTag": "Reserve",
+  "node.optionalTag": "optional",
+  "node.owned": "owned",
+  "node.reserveCost": "Reserve · 0 RP / 0 SL",
+  "node.costResearched": "0 RP · {sl} SL",
+  "node.costOpen": "{rp} RP · {sl} SL",
+  "node.badgeTarget": "TARGET",
+  "node.badgePath": "PATH",
+  "node.badgeReady": "BUY",
+  "node.badgeGate": "GATE",
+  "node.badgeDoneTitle": "Target path already done",
+  "node.badgeGateTitle": "Rank gate",
+  "node.badgeReadyTitle": "Direct target without prerequisite",
+  "node.badgePathTitle": "Target path",
+  "node.badgeGateOwnedTitle": "Already owned · counts toward rank gate {rank}",
+  "node.badgeOffTitleResearched": "Researched · purchase not part of the current remaining plan",
+  "node.badgeOffTitleOwned": "Owned · not needed for the current remaining plan",
+  "node.badgeOff": "not in plan",
+  "node.badgeGateOwned": "Gate ✓",
+  "node.restBuy": "Buy",
+  "node.restRest": "Left",
+  "node.planOwned": "<span class=\"plan-rest-label\">Buy</span><b>Owned</b><span class=\"plan-rest-zero\">0 RP · 0 SL</span>",
+  "node.planDirect": "<span class=\"plan-rest-label\">Buy</span><b>{price}</b><span class=\"plan-rest-zero\">direct · no RP</span>",
+  "node.planRestOwned": "<span class=\"plan-rest-label\">Left</span><b>Owned</b><span class=\"plan-rest-zero\">0 RP · 0 SL</span>",
+  "node.planRest": "<span class=\"plan-rest-rp\"><b>{rp}</b> RP</span><span class=\"plan-rest-sl\"><b>{sl}</b> SL</span>",
+  "node.planTotal": "Plan total: <b>{rp}</b> RP · <b>{sl}</b> SL{crew}",
+  "node.planTotalCrew": " · incl. crew",
+  "node.planGateCounts": "<span class=\"plan-rest-label\">Gate</span><b>counts</b><span class=\"plan-rest-zero\">owned</span>",
+  "node.planOff": "<span class=\"plan-rest-label\">Plan</span><b>not in plan</b><span class=\"plan-rest-zero\">{state}</span>",
+  "node.offBuyNotPlanned": "purchase not planned",
+  "node.offOwnedNotNeeded": "owned, not needed",
+  "node.pinRemove": "Remove target",
+  "node.pinAdd": "Add as target",
+  "node.pinRemoveAria": "Remove {name} as target",
+  "node.pinAddAria": "Add {name} as target",
 
-      /* ---- tree: extras ---- */
-      "extras.group": "{kind} <small>{count}</small>",
-      "extras.meta": "{premium} Premium · {event} Event · {squadron} Staffel · 0 RP, ohne Gates",
-      "extras.panelHead":
-        "<b>Premium · Event · Staffel</b><span class=\"muted\">ohne RP-Baum und ohne Rank-Gate · Klick auf die Karte im Baum oder hier kauft/entfernt</span>",
-      "extras.chipTitle": "{name} · Rang {rank} · {kind} · {price}",
-      "extras.columnTitle": "Premium · Event · Staffel",
-      "extras.columnMeta": "{shown}/{total} sichtbar",
-      "extras.blockAria": "Rank {rank}: {n} Premium/Event/Staffel",
-      "extras.blockCount": " · {n} Extras",
-      "extras.noRankNote": "ohne Rank",
-      "extras.noGateNote": "kein Gate",
-      "extras.gateHint": "Besitz zählt fürs Gate ({required} nötig)",
-      "extras.gateCount": "{owned} im Besitz · {required} nötig",
-      "extras.tableTitle": "Premium · Event · Staffel",
-      "extras.tableIntro": "{count} von {total} Extras dieses Baums",
-      "extras.tableLegend":
-        "Rechts im Baum steht jede Premium-, Event- und Staffelfahrzeug-Karte auf ihrer Rang-Zeile. Diese Übersicht ordnet dieselben Fahrzeuge nach Rank; Besitz zählt für das Rank-Gate des jeweiligen Rangs.",
-      "extras.noRankRow": "Ohne Rank",
-      "extras.noRankRowNote": "ohne Rank",
-      "extras.noRankSummary":
-        "{count} Extras ohne Rank: separat gelistet, keinem Rank zugeordnet und ohne Gate-Wirkung.",
-      "extras.label": "Extras",
-      "extras.targetAddGroup": "Premium · Event · Staffel",
-      "extras.researchable": "Forschbar",
-      "extras.filterAll": "Alle",
+  /* ---- tree: extras ---- */
+  "extras.group": "{kind} <small>{count}</small>",
+  "extras.meta": "{premium} premium · {event} event · {squadron} squadron · 0 RP, no gates",
+  "extras.panelHead":
+    "<b>Premium · Event · Squadron</b><span class=\"muted\">no RP tree and no rank gate · click the card in the tree or here to purchase/remove</span>",
+  "extras.chipTitle": "{name} · rank {rank} · {kind} · {price}",
+  "extras.columnTitle": "Premium · Event · Squadron",
+  "extras.columnMeta": "{shown}/{total} shown",
+  "extras.blockAria": "Rank {rank}: {n} premium/event/squadron",
+  "extras.blockCount": " · {n} extras",
+  "extras.noRankNote": "no rank",
+  "extras.noGateNote": "no gate",
+  "extras.gateHint": "counts for the gate ({required} needed)",
+  "extras.gateCount": "{owned} owned · {required} needed",
+  "extras.tableTitle": "Premium · Event · Squadron",
+  "extras.tableIntro": "{count} of {total} extras in this tree",
+  "extras.tableLegend":
+    "Every premium, event and squadron card stands in the right-hand column on its rank row. This overview groups the same vehicles by rank; owning them counts for that rank's gate.",
+  "extras.noRankRow": "No rank",
+  "extras.noRankRowNote": "no rank",
+  "extras.noRankSummary":
+    "{count} extras without a rank: listed separately, placed in no rank and no gate effect.",
+  "extras.label": "Extras",
+  "extras.targetAddGroup": "Premium · Event · Squadron",
+  "extras.researchable": "Researchable",
+  "extras.filterAll": "All",
 
-      /* ---- tree: summary ---- */
-      "summary.aria": "Zusammenfassung",
-      "summary.rp": "Rest-RP",
-      "summary.sl": "Rest-SL",
-      "summary.count": "Fahrzeuge",
-      "summary.owned": "Besitz",
-      "summary.targets": "Ziele",
-      "summary.gates": "Rank-Gates",
-      "summary.ownedNote": "von {researchable} forschbar{extras}",
-      "summary.ownedNoteExtras": " + {owned}/{count} Extras",
-      "summary.noTargets": "keine Ziele",
-      "summary.targetLabel": "{count} Ziele",
-      "summary.targetTitle": "{name} · Rang {rank} · BR {br}",
-      "summary.targetTitleMulti": "{name} · Rang {rank} · {status}",
-      "summary.targetNote": "Rang {rank} · {status}",
-      "summary.targetOpen": "{n} offen",
-      "summary.targetResearched": "{n} erforscht",
-      "summary.targetOwned": "{n} gekauft",
-      "summary.directNoRp": "Direktkauf ohne RP",
-      "summary.directGe": "+ {ge} GE · kein RP",
-      "summary.directUnknown": "kein RP, Preis unbekannt",
-      "summary.directAllOwned": "alle Ziele im Besitz",
-      "summary.directGates": "Direktziele ohne Rank-Gate",
-      "summary.noPlan": "kein gültiger Plan",
-      "summary.error": "Fehler",
-      "summary.targetOwnedOne": "Ziel bereits im Besitz",
-      "summary.allOwned": "alle Ziele im Besitz",
-      "summary.noRest": "keine Restkosten",
-      "summary.noRestPlan": "kein Restplan",
-      "summary.ownedGatesNotNeeded": "Ziele im Besitz · Gates nicht nötig",
-      "summary.slOptimized": "SL-optimiert",
-      "summary.minRp": "minimale RP",
-      "summary.combined": " · kombiniert",
-      "summary.startRank": " · ab Rank {rank}",
-      "summary.crewIncluded": "inkl. Crew {crew}",
-      "summary.slNoCrew": "Kauf-SL ohne Crew",
-      "summary.geSuffix": " · + {ge} GE",
-      "summary.partPath": (p) => (p.n === 1 ? "1 Zielpfad" : `${p.n} Zielpfade`),
-      "summary.partGates": (p) =>
-        (Number(p.raw) === 1 ? "1 Gate" : `${p.n} Gates`) + (p.extra || "") + (p.saved || ""),
-      "summary.extraSuffix": " · {n} durch Extras",
-      "summary.savedSuffix": " · {rp} RP gespart",
-      "summary.partDirect": (p) => (p.n === 1 ? "1 Direktkauf" : `${p.n} Direktkäufe`),
-      "summary.partDirectOne": "1 Direktkauf",
-      "summary.noVehicle": "kein Fahrzeug",
-      "summary.targetsDone": (p) => ` · ${p.n} Ziele erledigt`,
-      "summary.targetsDoneOne": " · 1 Ziel erledigt",
-      "summary.offPlan": (p) => ` · ${p.n} außerhalb des Plans`,
-      "summary.gatesMet": "nach Plan erfüllt",
-      "summary.gatesOpen": "Plan unvollständig",
-      "summary.directTargetNoGate": (p) => ` · ${p.n} Direktziel ohne Gate`,
-      "summary.directTargetNoGateOne": " · 1 Direktziel ohne Gate",
+  /* ---- tree: summary ---- */
+  "summary.aria": "Summary",
+  "summary.rp": "RP left",
+  "summary.sl": "SL left",
+  "summary.count": "Vehicles",
+  "summary.owned": "Owned",
+  "summary.targets": "Targets",
+  "summary.gates": "Rank gates",
+  "summary.ownedNote": "of {researchable} researchable{extras}",
+  "summary.ownedNoteExtras": " + {owned}/{count} extras",
+  "summary.noTargets": "no targets",
+  "summary.targetLabel": "{count} targets",
+  "summary.targetTitle": "{name} · rank {rank} · BR {br}",
+  "summary.targetTitleMulti": "{name} · rank {rank} · {status}",
+  "summary.targetNote": "Rank {rank} · {status}",
+  "summary.targetOpen": "{n} open",
+  "summary.targetResearched": "{n} researched",
+  "summary.targetOwned": "{n} purchased",
+  "summary.directNoRp": "Direct purchase without RP",
+  "summary.directGe": "+ {ge} GE · no RP",
+  "summary.directUnknown": "no RP, price unknown",
+  "summary.directAllOwned": "all targets owned",
+  "summary.directGates": "Direct targets without rank gate",
+  "summary.noPlan": "no valid plan",
+  "summary.error": "error",
+  "summary.targetOwnedOne": "target already owned",
+  "summary.allOwned": "all targets owned",
+  "summary.noRest": "no remaining cost",
+  "summary.noRestPlan": "no remaining plan",
+  "summary.ownedGatesNotNeeded": "targets owned · gates not needed",
+  "summary.slOptimized": "SL-optimised",
+  "summary.minRp": "minimum RP",
+  "summary.combined": " · combined",
+  "summary.startRank": " · from rank {rank}",
+  "summary.crewIncluded": "incl. crew {crew}",
+  "summary.slNoCrew": "purchase SL without crew",
+  "summary.geSuffix": " · + {ge} GE",
+  "summary.partPath": (p) => (p.n === 1 ? "1 target path" : `${p.n} target path`),
+  "summary.partGates": (p) =>
+    (Number(p.raw) === 1 ? "1 gate" : `${p.n} gates`) + (p.extra || "") + (p.saved || ""),
+  "summary.extraSuffix": " · {n} covered by extras",
+  "summary.savedSuffix": " · {rp} RP saved",
+  "summary.partDirect": (p) => (p.n === 1 ? "1 direct" : `${p.n} direct`),
+  "summary.partDirectOne": "1 direct",
+  "summary.noVehicle": "no vehicle",
+  "summary.targetsDone": (p) => ` · ${p.n} targets done`,
+  "summary.targetsDoneOne": " · 1 target done",
+  "summary.offPlan": (p) => ` · ${p.n} outside the plan`,
+  "summary.gatesMet": "met per plan",
+  "summary.gatesOpen": "plan incomplete",
+  "summary.directTargetNoGate": (p) => ` · ${p.n} direct targets without gate`,
+  "summary.directTargetNoGateOne": " · 1 direct target without gate",
 
-      /* ---- tree: spent ---- */
-      "spent.open": "Ausgaben",
-      "spent.label": "Ausgegeben: <b>{rp}</b> RP / <b>{sl}</b> SL",
-      "spent.note": "{owned} gekauft · {researched} erforscht{extras}",
-      "spent.noteExtras": (p) => ` · ${p.count} Extras${p.ge}${p.unknown}`,
-      "spent.noteGe": " ({ge} GE)",
-      "spent.noteUnknown": " ({n} ohne Preisangabe)",
-      "spent.title": "Ausgaben",
-      "spent.intro":
-        "RP = erforscht + gekauft; SL = gekauft; ohne Crew/Mods; keine Teil-Forschung; Listenpreise. Extras (Premium/Event/Staffel) haben kein RP/SL – Spalte <b>Extras</b> zählt sie und die bekannten GE-Preise.",
-      "spent.close": "Ausgaben schließen",
-      "spent.closeBtn": "Schließen",
-      "spent.colNation": "Nation",
-      "spent.colType": "Typ",
-      "spent.colOwned": "Besitz",
-      "spent.colResearched": "Erforscht",
-      "spent.colExtras": "Extras (GE)",
-      "spent.colRp": "RP ausgegeben",
-      "spent.colSl": "SL ausgegeben",
-      "spent.active": "aktiv",
-      "spent.total": "Gesamt ({n} Bäume)",
-      "spent.meta": (p) => `${p.trees} Bäume · ${p.owned} gekauft · ${p.researched} erforscht · ${p.extras} Extras ohne RP/SL${p.ge}${p.unknown} · Listenpreise, ohne Crew/Mods`,
-      "spent.metaGe": " · {ge} GE",
-      "spent.metaUnknown": (p) => (p.n === 1 ? " · 1 Extra ohne Preisangabe" : ` · ${p.n} Extras ohne Preisangabe`),
-      "spent.unknownShort": "{n} ?",
+  /* ---- tree: spent ---- */
+  "spent.open": "Spending",
+  "spent.label": "Spent: <b>{rp}</b> RP / <b>{sl}</b> SL",
+  "spent.note": "{owned} purchased · {researched} researched{extras}",
+  "spent.noteExtras": (p) => ` · ${p.count} ${p.count === 1 ? "extra" : "extras"}${p.ge}${p.unknown}`,
+  "spent.noteGe": " ({ge} GE)",
+  "spent.noteUnknown": " ({n} without price)",
+  "spent.title": "Spending",
+  "spent.intro":
+    "RP = researched + purchased; SL = purchased; without crew/mods; no partial research; list prices. Extras (premium/event/squadron) have no RP/SL – the <b>Extras</b> column counts them and their known GE prices.",
+  "spent.close": "Close spending",
+  "spent.closeBtn": "Close",
+  "spent.colNation": "Nation",
+  "spent.colType": "Type",
+  "spent.colOwned": "Owned",
+  "spent.colResearched": "Researched",
+  "spent.colExtras": "Extras (GE)",
+  "spent.colRp": "RP spent",
+  "spent.colSl": "SL spent",
+  "spent.active": "active",
+  "spent.total": "Total ({n} trees)",
+  "spent.meta": (p) => `${p.trees} trees · ${p.owned} purchased · ${p.researched} researched · ${p.extras} extras without RP/SL${p.ge}${p.unknown} · list prices, without crew/mods`,
+  "spent.metaGe": " · {ge} GE",
+  "spent.metaUnknown": (p) => ` · ${p.n} ${p.n === 1 ? "extra" : "extras"} without price`,
+  "spent.unknownShort": "{n} ?",
 
-      /* ---- tree: estimate ---- */
-      "estimate.aria": "Spiele-Schätzung",
-      "estimate.title": "Spiele-Schätzung",
-      "estimate.hint": "Ø pro Spiel – leer oder 0 lassen, wenn unbekannt.",
-      "estimate.avgRp": "Ø RP pro Spiel",
-      "estimate.avgSl": "Ø SL pro Spiel",
-      "estimate.placeholderRp": "z. B. 12000",
-      "estimate.placeholderSl": "z. B. 40000",
-      "estimate.needInput": "Ø RP/SL pro Spiel eingeben",
-      "estimate.detailIdle": "Beide Ressourcen werden pro Spiel gleichzeitig verdient.",
-      "estimate.noTargets": "Keine Ziele",
-      "estimate.noTargetsDetail": "Pin, Rechtsklick oder Auswahl fügt Ziele hinzu.",
-      "estimate.noRp": "keine RP",
-      "estimate.zeroGames": "0 Spiele",
-      "estimate.direct": "(Direktkauf ohne RP)",
-      "estimate.ownedOne": "(Ziel bereits im Besitz)",
-      "estimate.ownedAll": "(alle Ziele im Besitz)",
-      "estimate.directDetail": "Premium/Event/Staffel kosten kein RP – Kauf mit {prices}.",
-      "estimate.noRestCost": "Keine Restkosten – keine Spiele nötig.",
-      "estimate.noPlan": "Kein gültiger Plan",
-      "estimate.noPlanDetail": "Ziel oder Plan prüfen.",
-      "estimate.enterPositive": "Bitte Ø-Werte größer als 0 eingeben",
-      "estimate.ignored": "Leer oder 0 wird ignoriert.",
-      "estimate.games": (p) => `${p.n} ${Number(p.raw) === 1 ? "Spiel" : "Spiele"}`,
-      "estimate.gamesUnit": (p) => (Number(p.raw) === 1 ? "Spiel" : "Spiele"),
-      "estimate.gamesEmpty": "Spiele",
-      "estimate.noteBoth": "(RP & SL gleichauf)",
-      "estimate.noteRpLimited": "(RP-limitierend)",
-      "estimate.noteSlLimited": "(SL-limitierend)",
-      "estimate.noteOnlyRp": "(nur RP)",
-      "estimate.noteOnlySl": "(nur SL)",
-      "estimate.partRp": "RP {n}",
-      "estimate.partSl": "SL {n}",
+  /* ---- tree: estimate ---- */
+  "estimate.aria": "Match estimate",
+  "estimate.title": "Match estimate",
+  "estimate.hint": "Average per match – leave empty or 0 if unknown.",
+  "estimate.avgRp": "Avg. RP per match",
+  "estimate.avgSl": "Avg. SL per match",
+  "estimate.placeholderRp": "e.g. 12000",
+  "estimate.placeholderSl": "e.g. 40000",
+  "estimate.needInput": "Enter avg. RP/SL per match",
+  "estimate.detailIdle": "Both resources are earned at the same time per match.",
+  "estimate.noTargets": "No targets",
+  "estimate.noTargetsDetail": "Pin, right-click or the selector adds targets.",
+  "estimate.noRp": "no RP",
+  "estimate.zeroGames": "0 matches",
+  "estimate.direct": "(direct purchase without RP)",
+  "estimate.ownedOne": "(target already owned)",
+  "estimate.ownedAll": "(all targets owned)",
+  "estimate.directDetail": "Premium/event/squadron cost no RP – purchase with {prices}.",
+  "estimate.noRestCost": "No remaining cost – no matches needed.",
+  "estimate.noPlan": "No valid plan",
+  "estimate.noPlanDetail": "Check the target or the plan.",
+  "estimate.enterPositive": "Please enter averages greater than 0",
+  "estimate.ignored": "Empty or 0 is ignored.",
+  "estimate.games": (p) => `${p.n} ${Number(p.raw) === 1 ? "match" : "matches"}`,
+  "estimate.gamesUnit": (p) => (Number(p.raw) === 1 ? "match" : "matches"),
+  "estimate.gamesEmpty": "matches",
+  "estimate.noteBoth": "(RP & SL tie)",
+  "estimate.noteRpLimited": "(RP-limited)",
+  "estimate.noteSlLimited": "(SL-limited)",
+  "estimate.noteOnlyRp": "(RP only)",
+  "estimate.noteOnlySl": "(SL only)",
+  "estimate.partRp": "RP {n}",
+  "estimate.partSl": "SL {n}",
 
-      /* ---- tree: target bar ---- */
-      "targets.empty": "Keine Ziele – Pin, Rechtsklick oder Auswahl fügt ein Ziel hinzu.",
-      "targets.noneAria": "Keine Ziele ausgewählt",
-      "targets.aria": "{count} Ziele: {names}{rest}",
-      "targets.ariaOne": "1 Ziel: {names}{rest}",
-      "targets.chipTitle": "{name} · Rang {rank} · BR {br}{price} · {status}",
-      "targets.removeAria": "{name} als Ziel entfernen",
-      "targets.remove": "Ziel entfernen",
-      "targets.label": "Ziele",
-      "targets.direct": (p) => `Direktkauf: <b>${p.count}</b> ${p.count === 1 ? "Fahrzeug" : "Fahrzeuge"}${p.ge} · kein RP`,
-      "targets.directAria": (p) => `${p.count} ${p.count === 1 ? "Direktkauf" : "Direktkäufe"}${p.ge}`,
-      "targets.directAriaOne": (p) => `1 Direktkauf${p.ge}`,
-      "targets.directGe": " · <b>{ge} GE</b>",
-      "targets.directAriaGe": ", {ge} GE",
-      "targets.restOwned": "Rest gesamt: <b>0 RP</b> · <b>0 SL</b> · im Besitz",
-      "targets.restOwnedAria": "alle Ziele im Besitz, 0 RP, 0 SL",
-      "targets.rest": "Rest gesamt: <b>{rp} RP</b> · <b>{sl} SL</b>{ge} · {count} Fahrzeuge",
-      "targets.restAria": "Rest gesamt {rp} RP, {sl} SL{ge}, {count} Fahrzeuge",
-      "targets.restAriaGe": ", {ge} GE",
+  /* ---- tree: target bar ---- */
+  "targets.empty": "No targets – pin, right-click or the selector adds a target.",
+  "targets.noneAria": "No targets selected",
+  "targets.aria": "{count} targets: {names}{rest}",
+  "targets.ariaOne": "1 target: {names}{rest}",
+  "targets.chipTitle": "{name} · rank {rank} · BR {br}{price} · {status}",
+  "targets.removeAria": "Remove {name} as target",
+  "targets.remove": "Remove target",
+  "targets.label": "Targets",
+  "targets.direct": (p) => `Direct purchase: <b>${p.count}</b> ${p.count === 1 ? "vehicle" : "vehicles"}${p.ge} · no RP`,
+  "targets.directAria": (p) => `${p.count} direct ${p.count === 1 ? "purchase" : "purchases"}${p.ge}`,
+  "targets.directAriaOne": (p) => `1 direct purchase${p.ge}`,
+  "targets.directGe": " · <b>{ge} GE</b>",
+  "targets.directAriaGe": ", {ge} GE",
+  "targets.restOwned": "Total left: <b>0 RP</b> · <b>0 SL</b> · owned",
+  "targets.restOwnedAria": "all targets owned, 0 RP, 0 SL",
+  "targets.rest": "Total left: <b>{rp} RP</b> · <b>{sl} SL</b>{ge} · {count} vehicles",
+  "targets.restAria": "Total left {rp} RP, {sl} SL{ge}, {count} vehicles",
+  "targets.restAriaGe": ", {ge} GE",
 
-      /* ---- tree: gates ---- */
-      "gates.aria": "Rank-Gates",
-      "gates.title": "Rank-Gates",
-      "gates.note":
-        "Ein Rank-Gate zählt <b>gekaufte forschbare Fahrzeuge plus Premium-, Event- und Staffelfahrzeuge im Besitz des Rangs</b>. Drei Premiums in Rank I senken die sechs nötigen Käufe auf drei. Extras in Rank I oder Rängen ohne Gate zählen nicht, mehr Extras als nötig werden gekappt. Erforschte Fahrzeuge kosten 0 RP, aber der Kauf-SL bleibt und sie zählen erst nach dem Kauf.",
-      "gates.ownedNote": "Besitz {owned}/{required}{extra}",
-      "gates.ownedNoteReduced": " · {extra} Premium/Event/Staffel zählen, noch {need}",
-      "gates.titleAttr": "Rang {rank}: {current} von {required} im Besitz ({bought} forschbar{owned}), Plan +{added}",
-      "gates.titleOwned": ", inkl. {extras} Extras",
-      "gates.extraOne": "1 Extra",
-      "gates.extraMany": "{n} Extras",
-      "gates.extraPart": "{n} {kind} zählt ({extra})",
-      "gates.planAdded": "→ Plan +{n}{extra}",
-      "gates.planAddedReduced": " · {extra} Extras zählen",
-      "gates.infoExtra": " · {extra} Gate-Plätze durch Extras",
-      "gates.ariaOne": "Rang {rank}: {count} gezählt ({extra}), {plan}",
-      "gates.noTargets": "keine Ziele",
-      "gates.met": "erfüllt",
-      "gates.ownedCovers": "Besitz deckt",
-      "gates.missing": "fehlt {n}",
-      "gates.notNeeded": "nicht nötig",
-      "gates.infoOwned": "Ziele im Besitz · Gates nicht nötig",
-      "gates.infoDirect": "Direktziele · keine Gates nötig",
-      "gates.info": "{met}/{needed} Gates nach Plan · höchster offener Ziel-Rang {rank}{extra}",
+  /* ---- tree: gates ---- */
+  "gates.aria": "Rank gates",
+  "gates.title": "Rank gates",
+  "gates.note":
+    "A rank gate counts <b>purchased researchable vehicles plus owned premium/event/squadron vehicles of that rank</b>. Three owned premiums in rank I reduce the six purchases needed to three. Extras at rank I or in a rank without a gate count for nothing, extras beyond the requirement are capped. Researched vehicles cost 0 RP, but the purchase SL remain and they only count after purchase.",
+  "gates.ownedNote": "Owned {owned}/{required}{extra}",
+  "gates.ownedNoteReduced": " · {extra} premium/event/squadron count, {need} left",
+  "gates.titleAttr": "Rank {rank}: {current} of {required} owned ({bought} researchable{owned}), plan +{added}",
+  "gates.titleOwned": ", incl. {extras} extras",
+  "gates.extraOne": "1 extra",
+  "gates.extraMany": "{n} extras",
+  "gates.extraPart": "{n} {kind} count ({extra})",
+  "gates.planAdded": "→ plan +{n}{extra}",
+  "gates.planAddedReduced": " · {extra} extras count",
+  "gates.infoExtra": " · {extra} gate slots from extras",
+  "gates.ariaOne": "Rank {rank}: {count} counted ({extra}), {plan}",
+  "gates.noTargets": "no targets",
+  "gates.met": "met",
+  "gates.ownedCovers": "covered by ownership",
+  "gates.missing": "missing {n}",
+  "gates.notNeeded": "not needed",
+  "gates.infoOwned": "targets owned · gates not needed",
+  "gates.infoDirect": "direct targets · no gates needed",
+  "gates.info": "{met}/{needed} gates per plan · highest open target rank {rank}{extra}",
 
-      /* ---- tree: plan ---- */
-      "plan.aria": "Forschungsplan",
-      "plan.title": "Forschungsplan",
-      "plan.empty": "Keine Ziele ausgewählt – Pin, Rechtsklick oder die Auswahl oben fügt Ziele hinzu.",
-      "plan.noPlanTargets": "Für diese Ziele wurde kein gültiger Plan gefunden.",
-      "plan.noPlan": "Kein Plan verfügbar.",
-      "plan.zero": "0 RP · 0 SL",
-      "plan.ownedOne": "Ziel bereits im Besitz.",
-      "plan.ownedAll": "Alle Ziele bereits im Besitz.",
-      "plan.ownedDetail": "Kein Restplan nötig – 0 RP / 0 SL.",
-      "plan.info": (p) => `${p.count === 1 ? `${p.count} Fahrzeug` : `${p.count} Fahrzeuge`} · ${p.rp} RP · ${p.sl} SL${p.ge} · ${p.targets}${p.offPlan}`,
-      "plan.ge": " · {ge} GE",
-      "plan.targetOne": "1 Ziel",
-      "plan.targetMany": (p) => (p.n === 1 ? "1 Ziel" : `${p.n} Ziele`),
-      "plan.offPlan": (p) => (p.n === 1 ? " · 1 außerhalb des Plans" : ` · ${p.n} außerhalb des Plans`),
-      "plan.lineHead": "<b>Linie {n}</b>{name}",
-      "plan.lineSum": "{count} Fahrzeuge · {rp} RP · {sl} SL",
-      "plan.rankLabel": "Rang {rank} <span>{n}</span>",
-      "plan.tagTarget": "Ziel",
-      "plan.tagPath": "Zielpfad",
-      "plan.tagGate": "Rank-Gate",
-      "plan.tagDirect": "Direktkauf",
-      "plan.tagResearched": "bereits erforscht",
-      "plan.tagOptional": "optional",
-      "plan.subOptional": " · optional",
-      "plan.crew": "+{n} Crew",
-      "plan.extrasHead": "<b>Premium · Event · Staffel</b> · Direktkauf ohne RP und ohne Gate",
-      "plan.extrasSum": "{count} Fahrzeuge{ge}{sl}{unknown}",
-      "plan.extrasSl": " · {sl} SL",
-      "plan.extrasUnknown": " · {n} ohne Preisangabe",
-      "plan.offPlanExtraGateNote": "Folgende Extras zählen fürs Rank-Gate ({ranks}): {names}",
-      "plan.offPlanExtraNote": "Extras im Besitz ohne Gate-Wirkung im Restplan: {names}",
-      "plan.offPlanOne": " · 1 außerhalb des Plans",
-      "plan.gateExtraNote": "Premium/Event/Staffel im Besitz decken Gate-Plätze: {list}",
-      "plan.gateExtraItem": "Rank {rank}: {n}",
-      "plan.rankExtraNote": " · {n} durch Extras gedeckt",
-      "plan.offPlanGateNote": "Zählt für Gates (Besitz): {names}",
-      "plan.offPlanOtherNote": "Nicht im Restplan (Besitz/Forschung): {names}",
-      "plan.moreNames": " … +{n}",
-      "plan.emptyNoRest": "Kein Restplan.",
+  /* ---- tree: plan ---- */
+  "plan.aria": "Research plan",
+  "plan.title": "Research plan",
+  "plan.empty": "No targets selected – pin, right-click or the selector above adds targets.",
+  "plan.noPlanTargets": "No valid plan was found for these targets.",
+  "plan.noPlan": "No plan available.",
+  "plan.zero": "0 RP · 0 SL",
+  "plan.ownedOne": "Target already owned.",
+  "plan.ownedAll": "All targets already owned.",
+  "plan.ownedDetail": "No remaining plan needed – 0 RP / 0 SL.",
+  "plan.info": (p) => `${p.count === 1 ? `${p.count} vehicle` : `${p.count} vehicles`} · ${p.rp} RP · ${p.sl} SL${p.ge} · ${p.targets}${p.offPlan}`,
+  "plan.ge": " · {ge} GE",
+  "plan.targetOne": "1 target",
+  "plan.targetMany": (p) => (p.n === 1 ? "1 target" : `${p.n} targets`),
+  "plan.offPlan": (p) => (p.n === 1 ? " · 1 outside the plan" : ` · ${p.n} outside the plan`),
+  "plan.lineHead": "<b>Line {n}</b>{name}",
+  "plan.lineSum": "{count} vehicles · {rp} RP · {sl} SL",
+  "plan.rankLabel": "Rank {rank} <span>{n}</span>",
+  "plan.tagTarget": "Target",
+  "plan.tagPath": "Target path",
+  "plan.tagGate": "Rank gate",
+  "plan.tagDirect": "Direct purchase",
+  "plan.tagResearched": "already researched",
+  "plan.tagOptional": "optional",
+  "plan.subOptional": " · optional",
+  "plan.crew": "+{n} crew",
+  "plan.extrasHead": "<b>Premium · Event · Squadron</b> · direct purchase without RP and without gate",
+  "plan.extrasSum": "{count} vehicles{ge}{sl}{unknown}",
+  "plan.extrasSl": " · {sl} SL",
+  "plan.extrasUnknown": " · {n} without price",
+  "plan.offPlanExtraGateNote": "Extras counting for a rank gate ({ranks}): {names}",
+  "plan.offPlanExtraNote": "Owned extras without a gate effect in the remaining plan: {names}",
+  "plan.offPlanOne": " · 1 outside the plan",
+  "plan.gateExtraNote": "Owned premium/event/squadron vehicles cover gate slots: {list}",
+  "plan.gateExtraItem": "rank {rank}: {n}",
+  "plan.rankExtraNote": " · {n} covered by extras",
+  "plan.offPlanGateNote": "Counts toward gates (owned): {names}",
+  "plan.offPlanOtherNote": "Not in the remaining plan (owned/researched): {names}",
+  "plan.moreNames": " … +{n}",
+  "plan.emptyNoRest": "No remaining plan.",
 
-      /* ---- tree: footer notes (short, visitor-facing) ---- */
-      "notes.data": "Datenstand: <span id=\"dataDate\">–</span> · <span>20 forschbare Bäume</span>",
-      "notes.dataSource":
-        "War-Thunder-Datamine",
-      "notes.privacy":
-        "Fortschritt, Ziele und Profile liegen nur in diesem Browser. Browserdaten löschen oder ein anderes Gerät bedeuten einen leeren Stand – deshalb regelmäßig über Profile… exportieren.",
-      "notes.legal":
-        "Kein offizielles Angebot von Gaijin Entertainment. War Thunder und zugehörige Marken sind Eigentum von Gaijin Entertainment.",
+  /* ---- tree: footer notes (short, visitor-facing) ---- */
+  "notes.data": "Data: <span id=\"dataDate\">–</span> · <span id=\"footerTrees\">researchable trees</span>",
+  "notes.trees": "{count} researchable trees",
+  "notes.dataSource":
+    "War Thunder Datamine",
+  "notes.privacy":
+    "Progress, targets and profiles stay in this browser only. Clearing browser data or using another device starts empty, so export regularly via Profiles…",
+  "notes.legal":
+    "Not an official Gaijin Entertainment offering. War Thunder and related trademarks are property of Gaijin Entertainment.",
 
-      /* ---- tree: first start without complete data ---- */
-      "boot.loadingData": "Daten werden noch geladen",
-      "boot.loadingDataNote":
-        "Die Fahrzeugdaten werden beim ersten Start aufgebaut. Die Seite lädt sich automatisch neu, sobald der Stand bereitsteht.",
-      "boot.loadingDataTitle":
-        "Noch kein vollständiger Datenstand: der erste Start baut Namen, BR und Ränge auf. Die Seite lädt nach dem Start alle {n} s neu.",
+  /* ---- tree: first start without complete data ---- */
+  "boot.loadingData": "Data is still loading",
+  "boot.loadingDataNote":
+    "The vehicle data is built on the first start. The page reloads by itself as soon as the stand is ready.",
+  "boot.loadingDataTitle":
+    "No complete data stand yet: the first start builds names, BRs and ranks. The page reloads every {n} s.",
 
-      /* ---- tree: profiles ---- */
-      "profile.title": "Profile",
-      "profile.intro":
-        "Jedes Profil speichert Besitz, Forschung, Ziele und Optimierung getrennt. <b>default</b> bleibt erhalten; Import legt ein neues Profil an.",
-      "profile.close": "Profile schließen",
-      "profile.nameLabel": "Profilname",
-      "profile.namePlaceholder": "z. B. Hauptaccount",
-      "profile.namePlaceholderNamed": "z. B. {name}",
-      "profile.create": "Profil anlegen",
-      "profile.rename": "Aktives umbenennen",
-      "profile.export": "Aktives Profil exportieren",
-      "profile.exportAll": "Alle Profile exportieren",
-      "profile.import": "Profil importieren",
-      "profile.foot": "JSON-Import wird validiert; es wird kein Code ausgeführt. Bei Namenskonflikten wird ein Suffix ergänzt.",
-      "profile.closeBtn": "Schließen",
-      "profile.none": "Keine Profile geladen.",
-      "profile.switchTitle": "Zu {name} wechseln",
-      "profile.notDeletable": " · nicht löschbar",
-      "profile.active": "aktiv",
-      "profile.delete": "Löschen",
-      "profile.defaultStays": "default bleibt erhalten",
-      "profile.deleteTitle": "Profil löschen",
-      "profile.confirmDelete": "Profil „{name}“ mit allen Fortschritten löschen?",
+  /* ---- tree: profiles ---- */
+  "profile.title": "Profiles",
+  "profile.intro":
+    "Each profile stores ownership, research, targets and optimisation separately. <b>default</b> is kept; import creates a new profile.",
+  "profile.close": "Close profiles",
+  "profile.nameLabel": "Profile name",
+  "profile.namePlaceholder": "e.g. main account",
+  "profile.namePlaceholderNamed": "e.g. {name}",
+  "profile.create": "Create profile",
+  "profile.rename": "Rename active",
+  "profile.export": "Export active profile",
+  "profile.exportAll": "Export all profiles",
+  "profile.import": "Import profile",
+  "profile.foot": "The JSON import is validated; no code is executed. Name conflicts get a suffix.",
+  "profile.closeBtn": "Close",
+  "profile.none": "No profiles loaded.",
+  "profile.switchTitle": "Switch to {name}",
+  "profile.notDeletable": " · cannot be deleted",
+  "profile.active": "active",
+  "profile.delete": "Delete",
+  "profile.defaultStays": "default is kept",
+  "profile.deleteTitle": "Delete profile",
+  "profile.confirmDelete": "Delete profile “{name}” with all progress?", 
 
-      /* profile errors/messages */
-      "err.maxProfiles": "Maximal 50 Profile.",
-      "err.profileNotFound": "Profil nicht gefunden.",
-      "err.defaultDelete": "default kann nicht gelöscht werden.",
-      "err.nameRequired": "Bitte einen Profilnamen eingeben.",
-      "err.nameTooLong": "Profilname darf höchstens 64 Zeichen haben.",
-      "err.createFailed": "Profil konnte nicht angelegt werden.",
-      "err.renameFailed": "Profil konnte nicht umbenannt werden.",
-      "err.deleteFailed": "Profil konnte nicht gelöscht werden.",
-      "err.exportFailed": "Profile konnten nicht exportiert werden.",
-      "msg.profileCreated": "Profil „{name}“ angelegt.",
-      "msg.profileCreatedActive": "Profil „{name}“ angelegt und aktiv.",
-      "msg.profileRenamed": "Profil umbenannt: „{name}“.",
-      "msg.profileRenamedToast": "Profil umbenannt: {name}.",
-      "msg.profileDeleted": "Profil „{name}“ gelöscht.",
-      "msg.profileDeletedToast": "Profil gelöscht: {name}.",
-      "msg.profileSwitched": "Profil gewechselt: {name}.",
-      "msg.exported": "Aktives Profil „{name}“ exportiert.",
-      "msg.exportedAll": "Alle {count} Profile exportiert.",
-      "msg.stateLoaded": "Zustand aus lokalem Speicher geladen.",
-      "msg.shareLoaded": "Zustand aus Share-Link geladen.",
-      "msg.prefixLoad": "{n} Vorgänger beim Laden automatisch ergänzt.",
+  /* profile errors/messages */
+  "err.maxProfiles": "At most 50 profiles.",
+  "err.profileNotFound": "Profile not found.",
+  "err.defaultDelete": "default cannot be deleted.",
+  "err.nameRequired": "Please enter a profile name.",
+  "err.nameTooLong": "The profile name may have at most 64 characters.",
+  "err.createFailed": "The profile could not be created.",
+  "err.renameFailed": "The profile could not be renamed.",
+  "err.deleteFailed": "The profile could not be deleted.",
+  "err.exportFailed": "The profiles could not be exported.",
+  "msg.profileCreated": "Profile “{name}” created.",
+  "msg.profileCreatedActive": "Profile “{name}” created and active.",
+  "msg.profileRenamed": "Profile renamed: “{name}”.",
+  "msg.profileRenamedToast": "Profile renamed: {name}.",
+  "msg.profileDeleted": "Profile “{name}” deleted.",
+  "msg.profileDeletedToast": "Profile deleted: {name}.",
+  "msg.profileSwitched": "Profile switched: {name}.",
+  "msg.exported": "Active profile “{name}” exported.",
+  "msg.exportedAll": "All {count} profiles exported.",
+  "msg.stateLoaded": "State loaded from local storage.",
+  "msg.shareLoaded": "State loaded from share link.",
+  "msg.prefixLoad": "{n} prerequisites added automatically while loading.",
 
-      /* import validation */
-      "imp.objectExpected": "Profil import: Objekt erwartet.",
-      "imp.nameTooLong": "Profil import: Name zu lang (max. 64).",
-      "imp.ownedArray": "Profil import: owned muss ein Array sein.",
-      "imp.researchedArray": "Profil import: researched muss ein Array sein.",
-      "imp.idStrings": "Profil import: owned/researched dürfen nur Strings enthalten.",
-      "imp.targetsObject": "Profil import: targets muss ein Objekt sein.",
-      "imp.targetNotObject": "Profil import: Ziel für {key} ist kein Objekt.",
-      "imp.targetsNonString": "Profil import: Zielliste für {key} enthält Nicht-Strings.",
-      "imp.fieldArray": "Profil import: {key}.{field} muss ein Array sein.",
-      "imp.fieldNonString": "Profil import: {key}.{field} enthält Nicht-Strings.",
-      "imp.targetIdString": "Profil import: {key}.targetId muss ein String sein.",
-      "imp.targetIdsArray": "Profil import: targetIds muss ein Array sein.",
-      "imp.tooManyTargets": "Profil import: zu viele Ziele (max. {n}).",
-      "imp.noProfiles": "Profil import: keine Profile in der Datei.",
-      "imp.tooManyProfiles": "Profil import: zu viele Profile (max. 50).",
-      "imp.tooManyTotal": "Profil import: maximal 50 Profile insgesamt.",
-      "imp.tooLarge": "Profil import: Datei ist größer als 1 MiB.",
-      "imp.badJson": "Profil import: ungültiges JSON.",
-      "imp.failed": "Profil import fehlgeschlagen.",
-      "imp.summaryOne": "{name}: {owned} gekauft, {researched} erforscht, {targets} Ziele",
-      "imp.done": "Importiert: {summary}",
-      "imp.toast": "Profil importiert: {name}.",
-      "imp.importName": "Import",
-      "imp.suffixImport": " (Import)",
-      "imp.suffixImportN": " (Import {n})",
+  /* import validation */
+  "imp.objectExpected": "Profile import: object expected.",
+  "imp.nameTooLong": "Profile import: name too long (max. 64).",
+  "imp.ownedArray": "Profile import: owned must be an array.",
+  "imp.researchedArray": "Profile import: researched must be an array.",
+  "imp.idStrings": "Profile import: owned/researched may only contain strings.",
+  "imp.targetsObject": "Profile import: targets must be an object.",
+  "imp.targetNotObject": "Profile import: target for {key} is not an object.",
+  "imp.targetsNonString": "Profile import: target list for {key} contains non-strings.",
+  "imp.fieldArray": "Profile import: {key}.{field} must be an array.",
+  "imp.fieldNonString": "Profile import: {key}.{field} contains non-strings.",
+  "imp.targetIdString": "Profile import: {key}.targetId must be a string.",
+  "imp.targetIdsArray": "Profile import: targetIds must be an array.",
+  "imp.tooManyTargets": "Profile import: too many targets (max. {n}).",
+  "imp.noProfiles": "Profile import: no profiles in the file.",
+  "imp.tooManyProfiles": "Profile import: too many profiles (max. 50).",
+  "imp.tooManyTotal": "Profile import: at most 50 profiles in total.",
+  "imp.tooLarge": "Profile import: file is larger than 1 MiB.",
+  "imp.badJson": "Profile import: invalid JSON.",
+  "imp.failed": "Profile import failed.",
+  "imp.summaryOne": "{name}: {owned} purchased, {researched} researched, {targets} targets",
+  "imp.done": "Imported: {summary}",
+  "imp.toast": "Profile imported: {name}.",
+  "imp.importName": "Import",
+  "imp.suffixImport": " (Import)",
+  "imp.suffixImportN": " (Import {n})",
 
-      /* ---- tree: toasts / log ---- */
-      "toast.treeLoaded": (p) => {
-        const targets = !p.count
-          ? p.noTargets
-          : p.count === 1
-            ? `Ziel ${p.names}`
-            : `${p.count} Ziele: ${p.names}`;
-        return `${p.nation} · ${p.type} geladen · ${targets}.`;
-      },
-      "toast.noTargets": "keine Ziele",
-      "toast.targetOne": "Ziel {name}",
-      "toast.targetMany": (p) => `${p.count} Ziele: ${p.names}`,
-      "toast.reopen": "{name} → offen.",
-      "toast.depRemoved": " {n} abhängige Knoten entfernt.",
-      "toast.depRemovedOne": " 1 abhängiger Knoten entfernt.",
-      "toast.targetAffected": " Mindestens ein Ziel ist jetzt offen.",
-      "toast.extra": "{name} → {status}. {kind} · {price} · ohne RP / Vorstufe / Rank-Gate.",
-      "toast.status": "{name} → {status}.",
-      "toast.raised": " {n} Vorgänger automatisch markiert{names}.",
-      "toast.raisedOne": " 1 Vorgänger automatisch markiert{names}.",
-      "toast.raisedNames": " ({names})",
-      "toast.targetRemoved": "Ziel entfernt: {name}{rest}.",
-      "toast.targetRemovedRest": " · {n} verbleibend",
-      "toast.targetRemovedNone": " · keine Ziele",
-      "toast.targetMaxTree": "Maximal {n} Ziele pro Baum.",
-      "toast.targetMaxTotal": "Maximal {n} Ziele pro Profil.",
-      "toast.targetAdded": "Ziel hinzugefügt: {name} · {count} Ziele.",
-      "toast.reset": "Aktiver Baum zurückgesetzt: nichts im Besitz, keine Ziele, Min. RP.",
-      "toast.shareCopied": "Share-Link kopiert.",
-      "toast.shareManual": "Share-Link steht in der Adresszeile – bitte manuell kopieren.",
-      "toast.alreadyTarget": "{name} ist bereits Ziel.",
-      "toast.start": "Start: nichts im Besitz, {targets}, Min. RP.",
-      "toast.preset": "Schnellstart: {name} ab Rank {start} · {objective}.",
-      "toast.presetReset": "Standard hergestellt: Ziel des Baums, Min. RP, ab Rank I.",
+  /* ---- tree: toasts / log ---- */
+  "toast.treeLoaded": (p) => {
+    const targets = !p.count
+      ? p.noTargets
+      : p.count === 1
+        ? `target ${p.names}`
+        : `${p.count} targets: ${p.names}`;
+    return `${p.nation} · ${p.type} loaded · ${targets}.`;
+  },
+  "toast.noTargets": "no targets",
+  "toast.targetOne": "target {name}",
+  "toast.targetMany": (p) => (p.count === 1 ? `1 target: ${p.names}` : `${p.count} targets: ${p.names}`),
+  "toast.reopen": "{name} → open.",
+  "toast.depRemoved": " {n} dependent nodes removed.",
+  "toast.depRemovedOne": " 1 dependent node removed.",
+  "toast.targetAffected": " At least one target is now open.",
+  "toast.extra": "{name} → {status}. {kind} · {price} · no RP / prerequisite / rank gate.",
+  "toast.status": "{name} → {status}.",
+  "toast.raised": " {n} prerequisites marked automatically{names}.",
+  "toast.raisedOne": " 1 prerequisite marked automatically{names}.",
+  "toast.raisedNames": " ({names})",
+  "toast.targetRemoved": "Target removed: {name}{rest}.",
+  "toast.targetRemovedRest": " · {n} remaining",
+  "toast.targetRemovedNone": " · no targets",
+  "toast.targetMaxTree": "At most {n} targets per tree.",
+  "toast.targetMaxTotal": "At most {n} targets per profile.",
+  "toast.targetAdded": "Target added: {name} · {count} targets.",
+  "toast.reset": "Active tree reset: nothing owned, no targets, min. RP.",
+  "toast.shareCopied": "Share link copied.",
+  "toast.shareManual": "The share link is in the address bar – please copy it manually.",
+  "toast.alreadyTarget": "{name} is already a target.",
+  "toast.start": "Start: nothing owned, {targets}, min. RP.",
+  "toast.preset": "Quick start: {name} from rank {start} · {objective}.",
+  "toast.presetReset": "Default restored: the tree's target, min. RP, from rank I.",
 
-      /* ---- data labels (kind tags, price) ---- */
-      "kind.premium": "Premium",
-      "kind.event": "Event",
-      "kind.squadron": "Staffel",
-      "kind.researchable": "Forschbar",
-      "price.ge": "{n} GE",
-      "price.sl": "{n} SL",
-      "price.unknown": "Preis unbekannt",
+  /* ---- data labels (kind tags, price) ---- */
+  "kind.premium": "Premium",
+  "kind.event": "Event",
+  "kind.squadron": "Squadron",
+  "kind.researchable": "Researchable",
+  "price.ge": "{n} GE",
+  "price.sl": "{n} SL",
+  "price.unknown": "Price unknown",
 
-      /* ---- units / misc ---- */
-      "misc.dash": "–",
-    },
-
-    en: {
-      /* ---- shared header / switch ---- */
-      "meta.index.title": "War Thunder Planner — Research Trees & Target Plans",
-      "meta.index.desc":
-        "All 20 research trees with target plans, optimisation and RP/SL costs up to the target vehicle: offline, without login, progress stays in your browser.",
-      "meta.tree.title": "Research Tree — {nation} {type} | War Thunder",
-      "meta.tree.titleFallback": "Research Tree — All Nations | War Thunder",
-      "meta.header.title": "Research Tree",
-      "type.aviation": "Aviation",
-      "type.army": "Ground (Army)",
-      "status.open": "open",
-      "status.researched": "researched",
-      "status.bought": "purchased",
-      "nation.usa": "USA",
-      "nation.germany": "Germany",
-      "nation.ussr": "USSR",
-      "nation.britain": "Great Britain",
-      "nation.japan": "Japan",
-      "nation.china": "China",
-      "nation.italy": "Italy",
-      "nation.france": "France",
-      "nation.sweden": "Sweden",
-      "nation.israel": "Israel",
-      "brand.planer": "War Thunder Planner",
-      "brand.tagline": "Research trees, targets and RP/SL costs",
-      "brand.groundTagline": "Ground (Army) · ownership, research & target plan",
-      "nav.home": "Home",
-      "nav.tree": "Research Tree",
-      "lang.switch": "Switch language",
-      "lang.switched": "Language: {lang}.",
-      "lang.de": "Deutsch",
-      "lang.en": "English",
-
-      /* ---- landing page ---- */
-      "index.eyebrow": "Offline planner · no login · no server",
-      "index.hero.title": "From the research tree to your target vehicle",
-      "index.hero.lead":
-        "The planner covers all <b>20 researchable trees</b>. Progress, targets and profiles stay in this browser only – no login and no server.",
-      "index.hero.openTree": "Open research tree",
-      "index.tree.kicker": "All nations",
-      "index.tree.title": "Research Tree",
-      "index.tree.copy":
-        "10 nations × Aviation and Ground (Army). Clicking a card cycles open → researched → purchased. Add targets with the pin, right-click or the selector; the plan marks target, target path and rank gates.",
-      "index.tree.li1": "{count} researchable vehicles",
-      "index.tree.li2": "Optimise for minimum RP or minimum SL",
-      "index.tree.li3": "Start from any rank, crew training included on request",
-      "index.tree.li4": "Profiles, JSON export/import and share links",
-      "index.tree.li5": "Match estimate and spending overview",
-      "index.tree.link": "Open tree →",
-      "index.cost.kicker": "Sweden · Aviation",
-      "index.cost.title": "All calculations in the tree",
-      "index.cost.copy":
-        "Targets, optimisation (minimum RP or minimum SL), remaining RP/SL, rank gates, crew training and the start rank are all part of the research tree. Example <b class=\"text-base-content\">JAS39E</b> from rank I:",
-      "index.cost.li1": "JAS39E from rank I: {rp} RP / {sl} SL",
-      "index.cost.li2": "{count} vehicles and {gates} gates in the plan",
-      "index.cost.li3": "Quick starts switch the tree to rank I, rank II or minimum SL",
-      "index.foot.legal":
-        "War Thunder and related trademarks are property of Gaijin Entertainment. Not an official offering.",
-
-      /* ---- tree: header chrome ---- */
-      "tree.subtitle": "{nation} · {type} · Ownership, research & target plan",
-      "tree.profile.label": "Profile",
-      "tree.profile.select": "Active profile",
-      "tree.profile.manage": "Profiles…",
-      "tree.profile.manageTitle": "Create, rename, delete, import and export profiles",
-      "tree.profile.manageTitleActive": "Active profile: {name} · manage profiles",
-      "tree.update.badgeTitle": "Data date",
-      "tree.update.badge": "Data <b id=\"dataDateTop\">–</b>",
-      "tree.update.stale": "Data date {date}; the automatic refresh failed last time.",
-      "tree.store.title": "Progress stays in this browser; export regularly.",
-      "tree.store.text": "Saved locally",
-      "tree.hint": "Progress stays in this browser; export it via Profiles… regularly.",
-
-      /* ---- tree: toolbar ---- */
-      "tree.toolbar.aria": "Tree controls",
-      "tree.nation.aria": "Nation",
-      "tree.search.placeholder": "Search: name, BR, rank …",
-      "tree.search.aria": "Search the tree",
-      "tree.targetAdd": "Add target",
-      "tree.targetAdd.placeholder": "+ Add target …",
-      "tree.objective": "Optimise",
-      "tree.objective.rp": "Min. RP",
-      "tree.objective.sl": "Min. SL",
-      "tree.kindFilter": "Show",
-      "tree.kindFilter.aria": "Show premium, event and squadron vehicles",
-      "tree.start": "Start",
-      "tree.start.aria": "Start from rank",
-      "tree.start.rank1": "From rank I (full tree)",
-      "tree.start.rankN": "From rank {rank} (lower ranks done)",
-      "tree.presets": "Quick start",
-      "tree.preset.rank1": "JAS39E from rank I",
-      "tree.preset.rank2": "JAS39E from rank II",
-      "tree.preset.sl": "JAS39E · min. SL",
-      "tree.preset.reset": "Default",
-      "tree.startNote": "Starting at rank {rank}: the gates below count as done.",
-      "tree.crew": "Crew training",
-      "tree.share": "Copy link",
-      "tree.reset": "Reset",
-
-      /* ---- tree: sidebar ---- */
-      "tree.sidebar.aria": "Types and legend",
-      "tree.sidebar.type": "Type",
-      "tree.sidebar.heli": "Helicopters",
-      "tree.sidebar.naval": "Naval",
-      "tree.sidebar.scopeTitle": "Not in scope yet",
-      "tree.sidebar.legend": "Legend",
-      "tree.sidebar.plan": "Plan",
-      "tree.sidebar.activity": "Activity",
-      "legend.open": "open",
-      "legend.researched": "researched",
-      "legend.bought": "purchased",
-      "legend.target": "target",
-      "legend.premium": "Premium",
-      "legend.event": "Event",
-      "legend.squadron": "Squadron",
-      "legend.planTarget": "Target",
-      "legend.planPath": "Target path",
-      "legend.planGate": "Rank gate",
-
-      /* ---- tree: board ---- */
-      "tree.board.aria": "Research tree {nation} {type}",
-      "tree.board.title": "Research Tree · {nation} · {type}",
-      "tree.board.meta": "{count} researchable vehicles · ranks I–{last} · {lines} lines{extras} · {key}",
-      "tree.board.metaExtras": " · {count} premium/event/squadron (no RP)",
-      "tree.extras.aria": "Premium, event and squadron vehicles",
-      "tree.board.foot":
-        "Click: open → researched → purchased · right-click or pin: add/remove target · plan: gold target, blue path, orange gate · premium/event/squadron: no RP, prerequisite or gate",
-      "tree.meta.researchableSpecials": "{researchable} researchable · {count} extras",
-      "tree.meta.researchable": "{count} researchable",
-      "tree.line": "Line {n}",
-      "tree.rankCorner": "Rank",
-      "tree.rankNeeded": "{n} needed",
-      "tree.rankNoGate": "no gate",
-      "tree.searchCount": "{hits}/{total} matches",
-
-      /* ---- tree: cards ---- */
-      "node.rank": "Rank {rank}",
-      "node.aria": "{name} · rank {rank} · BR {br}{kind} · {status}{reserve}{target}{plan}",
-      "node.titleKind": " · {kind}{price}",
-      "node.titlePrice": " · {price}",
-      "node.titleReserve": " · reserve",
-      "node.titleTarget": " · target",
-      "node.planTarget": "plan target",
-      "node.planPath": "target path",
-      "node.planReady": "target · direct purchase",
-      "node.planGate": "rank gate",
-      "node.planDone": ", already done",
-      "node.gateOwnedCount": "counts toward rank gate {rank} (owned)",
-      "node.offPlan": "not in plan",
-      "node.reserveTag": "Reserve",
-      "node.optionalTag": "optional",
-      "node.owned": "owned",
-      "node.reserveCost": "Reserve · 0 RP / 0 SL",
-      "node.costResearched": "0 RP · {sl} SL",
-      "node.costOpen": "{rp} RP · {sl} SL",
-      "node.badgeTarget": "TARGET",
-      "node.badgePath": "PATH",
-      "node.badgeReady": "BUY",
-      "node.badgeGate": "GATE",
-      "node.badgeGateLong": "RANK GATE",
-      "node.badgeDoneTitle": "Target path already done",
-      "node.badgeGateTitle": "Rank gate",
-      "node.badgeReadyTitle": "Direct target without prerequisite",
-      "node.badgePathTitle": "Target path",
-      "node.badgeGateOwnedTitle": "Already owned · counts toward rank gate {rank}",
-      "node.badgeOffTitleResearched": "Researched · purchase not part of the current remaining plan",
-      "node.badgeOffTitleOwned": "Owned · not needed for the current remaining plan",
-      "node.badgeOff": "not in plan",
-      "node.badgeGateOwned": "Gate ✓",
-      "node.restBuy": "Buy",
-      "node.restRest": "Left",
-      "node.planOwned": "<span class=\"plan-rest-label\">Buy</span><b>Owned</b><span class=\"plan-rest-zero\">0 RP · 0 SL</span>",
-      "node.planDirect": "<span class=\"plan-rest-label\">Buy</span><b>{price}</b><span class=\"plan-rest-zero\">direct · no RP</span>",
-      "node.planRestOwned": "<span class=\"plan-rest-label\">Left</span><b>Owned</b><span class=\"plan-rest-zero\">0 RP · 0 SL</span>",
-      "node.planRest": "<span class=\"plan-rest-rp\"><b>{rp}</b> RP</span><span class=\"plan-rest-sl\"><b>{sl}</b> SL</span>",
-      "node.planTotal": "Plan total: <b>{rp}</b> RP · <b>{sl}</b> SL{crew}",
-      "node.planTotalCrew": " · incl. crew",
-      "node.planGateCounts": "<span class=\"plan-rest-label\">Gate</span><b>counts</b><span class=\"plan-rest-zero\">owned</span>",
-      "node.planOff": "<span class=\"plan-rest-label\">Plan</span><b>not in plan</b><span class=\"plan-rest-zero\">{state}</span>",
-      "node.offBuyNotPlanned": "purchase not planned",
-      "node.offOwnedNotNeeded": "owned, not needed",
-      "node.pinRemove": "Remove target",
-      "node.pinAdd": "Add as target",
-      "node.pinRemoveAria": "Remove {name} as target",
-      "node.pinAddAria": "Add {name} as target",
-
-      /* ---- tree: extras ---- */
-      "extras.group": "{kind} <small>{count}</small>",
-      "extras.meta": "{premium} premium · {event} event · {squadron} squadron · 0 RP, no gates",
-      "extras.panelHead":
-        "<b>Premium · Event · Squadron</b><span class=\"muted\">no RP tree and no rank gate · click the card in the tree or here to purchase/remove</span>",
-      "extras.chipTitle": "{name} · rank {rank} · {kind} · {price}",
-      "extras.columnTitle": "Premium · Event · Squadron",
-      "extras.columnMeta": "{shown}/{total} shown",
-      "extras.blockAria": "Rank {rank}: {n} premium/event/squadron",
-      "extras.blockCount": " · {n} extras",
-      "extras.noRankNote": "no rank",
-      "extras.noGateNote": "no gate",
-      "extras.gateHint": "counts for the gate ({required} needed)",
-      "extras.gateCount": "{owned} owned · {required} needed",
-      "extras.tableTitle": "Premium · Event · Squadron",
-      "extras.tableIntro": "{count} of {total} extras in this tree",
-      "extras.tableLegend":
-        "Every premium, event and squadron card stands in the right-hand column on its rank row. This overview groups the same vehicles by rank; owning them counts for that rank's gate.",
-      "extras.noRankRow": "No rank",
-      "extras.noRankRowNote": "no rank",
-      "extras.noRankSummary":
-        "{count} extras without a rank: listed separately, placed in no rank and no gate effect.",
-      "extras.label": "Extras",
-      "extras.targetAddGroup": "Premium · Event · Squadron",
-      "extras.researchable": "Researchable",
-      "extras.filterAll": "All",
-
-      /* ---- tree: summary ---- */
-      "summary.aria": "Summary",
-      "summary.rp": "RP left",
-      "summary.sl": "SL left",
-      "summary.count": "Vehicles",
-      "summary.owned": "Owned",
-      "summary.targets": "Targets",
-      "summary.gates": "Rank gates",
-      "summary.ownedNote": "of {researchable} researchable{extras}",
-      "summary.ownedNoteExtras": " + {owned}/{count} extras",
-      "summary.noTargets": "no targets",
-      "summary.targetLabel": "{count} targets",
-      "summary.targetTitle": "{name} · rank {rank} · BR {br}",
-      "summary.targetTitleMulti": "{name} · rank {rank} · {status}",
-      "summary.targetNote": "Rank {rank} · {status}",
-      "summary.targetOpen": "{n} open",
-      "summary.targetResearched": "{n} researched",
-      "summary.targetOwned": "{n} purchased",
-      "summary.directNoRp": "Direct purchase without RP",
-      "summary.directGe": "+ {ge} GE · no RP",
-      "summary.directUnknown": "no RP, price unknown",
-      "summary.directAllOwned": "all targets owned",
-      "summary.directGates": "Direct targets without rank gate",
-      "summary.noPlan": "no valid plan",
-      "summary.error": "error",
-      "summary.targetOwnedOne": "target already owned",
-      "summary.allOwned": "all targets owned",
-      "summary.noRest": "no remaining cost",
-      "summary.noRestPlan": "no remaining plan",
-      "summary.ownedGatesNotNeeded": "targets owned · gates not needed",
-      "summary.slOptimized": "SL-optimised",
-      "summary.minRp": "minimum RP",
-      "summary.combined": " · combined",
-      "summary.startRank": " · from rank {rank}",
-      "summary.crewIncluded": "incl. crew {crew}",
-      "summary.slNoCrew": "purchase SL without crew",
-      "summary.geSuffix": " · + {ge} GE",
-      "summary.partPath": (p) => (p.n === 1 ? "1 target path" : `${p.n} target path`),
-      "summary.partGates": (p) =>
-        (Number(p.raw) === 1 ? "1 gate" : `${p.n} gates`) + (p.extra || "") + (p.saved || ""),
-      "summary.extraSuffix": " · {n} covered by extras",
-      "summary.savedSuffix": " · {rp} RP saved",
-      "summary.partDirect": (p) => (p.n === 1 ? "1 direct" : `${p.n} direct`),
-      "summary.partDirectOne": "1 direct",
-      "summary.noVehicle": "no vehicle",
-      "summary.targetsDone": (p) => ` · ${p.n} targets done`,
-      "summary.targetsDoneOne": " · 1 target done",
-      "summary.offPlan": (p) => ` · ${p.n} outside the plan`,
-      "summary.gatesMet": "met per plan",
-      "summary.gatesOpen": "plan incomplete",
-      "summary.directTargetNoGate": (p) => ` · ${p.n} direct targets without gate`,
-      "summary.directTargetNoGateOne": " · 1 direct target without gate",
-
-      /* ---- tree: spent ---- */
-      "spent.open": "Spending",
-      "spent.label": "Spent: <b>{rp}</b> RP / <b>{sl}</b> SL",
-      "spent.note": "{owned} purchased · {researched} researched{extras}",
-      "spent.noteExtras": (p) => ` · ${p.count} ${p.count === 1 ? "extra" : "extras"}${p.ge}${p.unknown}`,
-      "spent.noteGe": " ({ge} GE)",
-      "spent.noteUnknown": " ({n} without price)",
-      "spent.title": "Spending",
-      "spent.intro":
-        "RP = researched + purchased; SL = purchased; without crew/mods; no partial research; list prices. Extras (premium/event/squadron) have no RP/SL – the <b>Extras</b> column counts them and their known GE prices.",
-      "spent.close": "Close spending",
-      "spent.closeBtn": "Close",
-      "spent.colNation": "Nation",
-      "spent.colType": "Type",
-      "spent.colOwned": "Owned",
-      "spent.colResearched": "Researched",
-      "spent.colExtras": "Extras (GE)",
-      "spent.colRp": "RP spent",
-      "spent.colSl": "SL spent",
-      "spent.active": "active",
-      "spent.total": "Total ({n} trees)",
-      "spent.meta": (p) => `${p.trees} trees · ${p.owned} purchased · ${p.researched} researched · ${p.extras} extras without RP/SL${p.ge}${p.unknown} · list prices, without crew/mods`,
-      "spent.metaGe": " · {ge} GE",
-      "spent.metaUnknown": (p) => ` · ${p.n} ${p.n === 1 ? "extra" : "extras"} without price`,
-      "spent.unknownShort": "{n} ?",
-
-      /* ---- tree: estimate ---- */
-      "estimate.aria": "Match estimate",
-      "estimate.title": "Match estimate",
-      "estimate.hint": "Average per match – leave empty or 0 if unknown.",
-      "estimate.avgRp": "Avg. RP per match",
-      "estimate.avgSl": "Avg. SL per match",
-      "estimate.placeholderRp": "e.g. 12000",
-      "estimate.placeholderSl": "e.g. 40000",
-      "estimate.needInput": "Enter avg. RP/SL per match",
-      "estimate.detailIdle": "Both resources are earned at the same time per match.",
-      "estimate.noTargets": "No targets",
-      "estimate.noTargetsDetail": "Pin, right-click or the selector adds targets.",
-      "estimate.noRp": "no RP",
-      "estimate.zeroGames": "0 matches",
-      "estimate.direct": "(direct purchase without RP)",
-      "estimate.ownedOne": "(target already owned)",
-      "estimate.ownedAll": "(all targets owned)",
-      "estimate.directDetail": "Premium/event/squadron cost no RP – purchase with {prices}.",
-      "estimate.noRestCost": "No remaining cost – no matches needed.",
-      "estimate.noPlan": "No valid plan",
-      "estimate.noPlanDetail": "Check the target or the plan.",
-      "estimate.enterPositive": "Please enter averages greater than 0",
-      "estimate.ignored": "Empty or 0 is ignored.",
-      "estimate.games": (p) => `${p.n} ${Number(p.raw) === 1 ? "match" : "matches"}`,
-      "estimate.gamesUnit": (p) => (Number(p.raw) === 1 ? "match" : "matches"),
-      "estimate.gamesEmpty": "matches",
-      "estimate.noteBoth": "(RP & SL tie)",
-      "estimate.noteRpLimited": "(RP-limited)",
-      "estimate.noteSlLimited": "(SL-limited)",
-      "estimate.noteOnlyRp": "(RP only)",
-      "estimate.noteOnlySl": "(SL only)",
-      "estimate.partRp": "RP {n}",
-      "estimate.partSl": "SL {n}",
-
-      /* ---- tree: target bar ---- */
-      "targets.empty": "No targets – pin, right-click or the selector adds a target.",
-      "targets.noneAria": "No targets selected",
-      "targets.aria": "{count} targets: {names}{rest}",
-      "targets.ariaOne": "1 target: {names}{rest}",
-      "targets.chipTitle": "{name} · rank {rank} · BR {br}{price} · {status}",
-      "targets.removeAria": "Remove {name} as target",
-      "targets.remove": "Remove target",
-      "targets.label": "Targets",
-      "targets.direct": (p) => `Direct purchase: <b>${p.count}</b> ${p.count === 1 ? "vehicle" : "vehicles"}${p.ge} · no RP`,
-      "targets.directAria": (p) => `${p.count} direct ${p.count === 1 ? "purchase" : "purchases"}${p.ge}`,
-      "targets.directAriaOne": (p) => `1 direct purchase${p.ge}`,
-      "targets.directGe": " · <b>{ge} GE</b>",
-      "targets.directAriaGe": ", {ge} GE",
-      "targets.restOwned": "Total left: <b>0 RP</b> · <b>0 SL</b> · owned",
-      "targets.restOwnedAria": "all targets owned, 0 RP, 0 SL",
-      "targets.rest": "Total left: <b>{rp} RP</b> · <b>{sl} SL</b>{ge} · {count} vehicles",
-      "targets.restAria": "Total left {rp} RP, {sl} SL{ge}, {count} vehicles",
-      "targets.restAriaGe": ", {ge} GE",
-
-      /* ---- tree: gates ---- */
-      "gates.aria": "Rank gates",
-      "gates.title": "Rank gates",
-      "gates.note":
-        "A rank gate counts <b>purchased researchable vehicles plus owned premium/event/squadron vehicles of that rank</b>. Three owned premiums in rank I reduce the six purchases needed to three. Extras at rank I or in a rank without a gate count for nothing, extras beyond the requirement are capped. Researched vehicles cost 0 RP, but the purchase SL remain and they only count after purchase.",
-      "gates.ownedNote": "Owned {owned}/{required}{extra}",
-      "gates.ownedNoteReduced": " · {extra} premium/event/squadron count, {need} left",
-      "gates.titleAttr": "Rank {rank}: {current} of {required} owned ({bought} researchable{owned}), plan +{added}",
-      "gates.titleOwned": ", incl. {extras} extras",
-      "gates.extraOne": "1 extra",
-      "gates.extraMany": "{n} extras",
-      "gates.extraPart": "{n} {kind} count ({extra})",
-      "gates.planAdded": "→ plan +{n}{extra}",
-      "gates.planAddedReduced": " · {extra} extras count",
-      "gates.infoExtra": " · {extra} gate slots from extras",
-      "gates.ariaOne": "Rank {rank}: {count} counted ({extra}), {plan}",
-      "gates.noTargets": "no targets",
-      "gates.met": "met",
-      "gates.ownedCovers": "covered by ownership",
-      "gates.missing": "missing {n}",
-      "gates.notNeeded": "not needed",
-      "gates.infoOwned": "targets owned · gates not needed",
-      "gates.infoDirect": "direct targets · no gates needed",
-      "gates.info": "{met}/{needed} gates per plan · highest open target rank {rank}{extra}",
-
-      /* ---- tree: plan ---- */
-      "plan.aria": "Research plan",
-      "plan.title": "Research plan",
-      "plan.empty": "No targets selected – pin, right-click or the selector above adds targets.",
-      "plan.noPlanTargets": "No valid plan was found for these targets.",
-      "plan.noPlan": "No plan available.",
-      "plan.zero": "0 RP · 0 SL",
-      "plan.ownedOne": "Target already owned.",
-      "plan.ownedAll": "All targets already owned.",
-      "plan.ownedDetail": "No remaining plan needed – 0 RP / 0 SL.",
-      "plan.info": (p) => `${p.count === 1 ? `${p.count} vehicle` : `${p.count} vehicles`} · ${p.rp} RP · ${p.sl} SL${p.ge} · ${p.targets}${p.offPlan}`,
-      "plan.ge": " · {ge} GE",
-      "plan.targetOne": "1 target",
-      "plan.targetMany": (p) => (p.n === 1 ? "1 target" : `${p.n} targets`),
-      "plan.offPlan": (p) => (p.n === 1 ? " · 1 outside the plan" : ` · ${p.n} outside the plan`),
-      "plan.lineHead": "<b>Line {n}</b>{name}",
-      "plan.lineSum": "{count} vehicles · {rp} RP · {sl} SL",
-      "plan.rankLabel": "Rank {rank} <span>{n}</span>",
-      "plan.tagTarget": "Target",
-      "plan.tagPath": "Target path",
-      "plan.tagGate": "Rank gate",
-      "plan.tagDirect": "Direct purchase",
-      "plan.tagResearched": "already researched",
-      "plan.tagOptional": "optional",
-      "plan.subOptional": " · optional",
-      "plan.crew": "+{n} crew",
-      "plan.extrasHead": "<b>Premium · Event · Squadron</b> · direct purchase without RP and without gate",
-      "plan.extrasSum": "{count} vehicles{ge}{sl}{unknown}",
-      "plan.extrasSl": " · {sl} SL",
-      "plan.extrasUnknown": " · {n} without price",
-      "plan.offPlanExtraGateNote": "Extras counting for a rank gate ({ranks}): {names}",
-      "plan.offPlanExtraNote": "Owned extras without a gate effect in the remaining plan: {names}",
-      "plan.offPlanOne": " · 1 outside the plan",
-      "plan.gateExtraNote": "Owned premium/event/squadron vehicles cover gate slots: {list}",
-      "plan.gateExtraItem": "rank {rank}: {n}",
-      "plan.rankExtraNote": " · {n} covered by extras",
-      "plan.offPlanGateNote": "Counts toward gates (owned): {names}",
-      "plan.offPlanOtherNote": "Not in the remaining plan (owned/researched): {names}",
-      "plan.moreNames": " … +{n}",
-      "plan.emptyNoRest": "No remaining plan.",
-
-      /* ---- tree: footer notes (short, visitor-facing) ---- */
-      "notes.data": "Data: <span id=\"dataDate\">–</span> · <span>20 researchable trees</span>",
-      "notes.dataSource":
-        "War Thunder Datamine",
-      "notes.privacy":
-        "Progress, targets and profiles stay in this browser only. Clearing browser data or using another device starts empty, so export regularly via Profiles…",
-      "notes.legal":
-        "Not an official Gaijin Entertainment offering. War Thunder and related trademarks are property of Gaijin Entertainment.",
-
-      /* ---- tree: first start without complete data ---- */
-      "boot.loadingData": "Data is still loading",
-      "boot.loadingDataNote":
-        "The vehicle data is built on the first start. The page reloads by itself as soon as the stand is ready.",
-      "boot.loadingDataTitle":
-        "No complete data stand yet: the first start builds names, BRs and ranks. The page reloads every {n} s.",
-
-      /* ---- tree: profiles ---- */
-      "profile.title": "Profiles",
-      "profile.intro":
-        "Each profile stores ownership, research, targets and optimisation separately. <b>default</b> is kept; import creates a new profile.",
-      "profile.close": "Close profiles",
-      "profile.nameLabel": "Profile name",
-      "profile.namePlaceholder": "e.g. main account",
-      "profile.namePlaceholderNamed": "e.g. {name}",
-      "profile.create": "Create profile",
-      "profile.rename": "Rename active",
-      "profile.export": "Export active profile",
-      "profile.exportAll": "Export all profiles",
-      "profile.import": "Import profile",
-      "profile.foot": "The JSON import is validated; no code is executed. Name conflicts get a suffix.",
-      "profile.closeBtn": "Close",
-      "profile.none": "No profiles loaded.",
-      "profile.switchTitle": "Switch to {name}",
-      "profile.notDeletable": " · cannot be deleted",
-      "profile.active": "active",
-      "profile.delete": "Delete",
-      "profile.defaultStays": "default is kept",
-      "profile.deleteTitle": "Delete profile",
-      "profile.confirmDelete": "Delete profile “{name}” with all progress?", 
-
-      /* profile errors/messages */
-      "err.maxProfiles": "At most 50 profiles.",
-      "err.profileNotFound": "Profile not found.",
-      "err.defaultDelete": "default cannot be deleted.",
-      "err.nameRequired": "Please enter a profile name.",
-      "err.nameTooLong": "The profile name may have at most 64 characters.",
-      "err.createFailed": "The profile could not be created.",
-      "err.renameFailed": "The profile could not be renamed.",
-      "err.deleteFailed": "The profile could not be deleted.",
-      "err.exportFailed": "The profiles could not be exported.",
-      "msg.profileCreated": "Profile “{name}” created.",
-      "msg.profileCreatedActive": "Profile “{name}” created and active.",
-      "msg.profileRenamed": "Profile renamed: “{name}”.",
-      "msg.profileRenamedToast": "Profile renamed: {name}.",
-      "msg.profileDeleted": "Profile “{name}” deleted.",
-      "msg.profileDeletedToast": "Profile deleted: {name}.",
-      "msg.profileSwitched": "Profile switched: {name}.",
-      "msg.exported": "Active profile “{name}” exported.",
-      "msg.exportedAll": "All {count} profiles exported.",
-      "msg.stateLoaded": "State loaded from local storage.",
-      "msg.shareLoaded": "State loaded from share link.",
-      "msg.prefixLoad": "{n} prerequisites added automatically while loading.",
-
-      /* import validation */
-      "imp.objectExpected": "Profile import: object expected.",
-      "imp.nameTooLong": "Profile import: name too long (max. 64).",
-      "imp.ownedArray": "Profile import: owned must be an array.",
-      "imp.researchedArray": "Profile import: researched must be an array.",
-      "imp.idStrings": "Profile import: owned/researched may only contain strings.",
-      "imp.targetsObject": "Profile import: targets must be an object.",
-      "imp.targetNotObject": "Profile import: target for {key} is not an object.",
-      "imp.targetsNonString": "Profile import: target list for {key} contains non-strings.",
-      "imp.fieldArray": "Profile import: {key}.{field} must be an array.",
-      "imp.fieldNonString": "Profile import: {key}.{field} contains non-strings.",
-      "imp.targetIdString": "Profile import: {key}.targetId must be a string.",
-      "imp.targetIdsArray": "Profile import: targetIds must be an array.",
-      "imp.tooManyTargets": "Profile import: too many targets (max. {n}).",
-      "imp.noProfiles": "Profile import: no profiles in the file.",
-      "imp.tooManyProfiles": "Profile import: too many profiles (max. 50).",
-      "imp.tooManyTotal": "Profile import: at most 50 profiles in total.",
-      "imp.tooLarge": "Profile import: file is larger than 1 MiB.",
-      "imp.badJson": "Profile import: invalid JSON.",
-      "imp.failed": "Profile import failed.",
-      "imp.summaryOne": "{name}: {owned} purchased, {researched} researched, {targets} targets",
-      "imp.done": "Imported: {summary}",
-      "imp.toast": "Profile imported: {name}.",
-      "imp.importName": "Import",
-      "imp.suffixImport": " (Import)",
-      "imp.suffixImportN": " (Import {n})",
-
-      /* ---- tree: toasts / log ---- */
-      "toast.treeLoaded": (p) => {
-        const targets = !p.count
-          ? p.noTargets
-          : p.count === 1
-            ? `target ${p.names}`
-            : `${p.count} targets: ${p.names}`;
-        return `${p.nation} · ${p.type} loaded · ${targets}.`;
-      },
-      "toast.noTargets": "no targets",
-      "toast.targetOne": "target {name}",
-      "toast.targetMany": (p) => (p.count === 1 ? `1 target: ${p.names}` : `${p.count} targets: ${p.names}`),
-      "toast.reopen": "{name} → open.",
-      "toast.depRemoved": " {n} dependent nodes removed.",
-      "toast.depRemovedOne": " 1 dependent node removed.",
-      "toast.targetAffected": " At least one target is now open.",
-      "toast.extra": "{name} → {status}. {kind} · {price} · no RP / prerequisite / rank gate.",
-      "toast.status": "{name} → {status}.",
-      "toast.raised": " {n} prerequisites marked automatically{names}.",
-      "toast.raisedOne": " 1 prerequisite marked automatically{names}.",
-      "toast.raisedNames": " ({names})",
-      "toast.targetRemoved": "Target removed: {name}{rest}.",
-      "toast.targetRemovedRest": " · {n} remaining",
-      "toast.targetRemovedNone": " · no targets",
-      "toast.targetMaxTree": "At most {n} targets per tree.",
-      "toast.targetMaxTotal": "At most {n} targets per profile.",
-      "toast.targetAdded": "Target added: {name} · {count} targets.",
-      "toast.reset": "Active tree reset: nothing owned, no targets, min. RP.",
-      "toast.shareCopied": "Share link copied.",
-      "toast.shareManual": "The share link is in the address bar – please copy it manually.",
-      "toast.alreadyTarget": "{name} is already a target.",
-      "toast.start": "Start: nothing owned, {targets}, min. RP.",
-      "toast.preset": "Quick start: {name} from rank {start} · {objective}.",
-      "toast.presetReset": "Default restored: the tree's target, min. RP, from rank I.",
-
-      /* ---- data labels (kind tags, price) ---- */
-      "kind.premium": "Premium",
-      "kind.event": "Event",
-      "kind.squadron": "Squadron",
-      "kind.researchable": "Researchable",
-      "price.ge": "{n} GE",
-      "price.sl": "{n} SL",
-      "price.unknown": "Price unknown",
-
-      /* ---- units / misc ---- */
-      "misc.dash": "–",
-    },
+  /* ---- units / misc ---- */
+  "misc.dash": "–",
   };
-  /* Plural phrases keep a single t() call. In the dictionaries a plural key
-     (e.g. "summary.partGates") is a function for that language:
-         "summary.partGates": (p) => (p.n === 1 ? "1 Gate" : `${p.n} Gates`)
-     t() calls it with the interpolated params; the "…Unit" keys are the same
-     phrase without the count (used when the count is part of the phrase).
-     Keys are collected with the object's own keys, so functions count as
-     entries for the parity check in tools/test-tree.js. */
 
-  const listeners = new Set();
   const missing = [];
-  let lang = FALLBACK_LANG;
-  let formats = null;
   let dom = env.document || null;
 
-  function normalize(value) {
-    const v = String(value || "").toLowerCase();
-    if (!v) return "";
-    if (v.startsWith("de")) return "de";
-    if (v.startsWith("en")) return "en";
-    return "";
-  }
-
-  /* Reported for diagnostics only. It deliberately does NOT pick the UI
-     language: English is the primary language, and a German browser starts in
-     English until the visitor chooses Deutsch (switch, ?lang=de or a stored
-     choice). */
-  function browserLang() {
-    let list = [];
-    try {
-      if (env.navigator) {
-        if (Array.isArray(env.navigator.languages) && env.navigator.languages.length) {
-          list = env.navigator.languages.slice();
-        }
-        if (env.navigator.language) list.push(env.navigator.language);
-      }
-    } catch (err) {
-      list = [];
-    }
-    for (const entry of list) {
-      const n = normalize(entry);
-      if (n) return n;
-    }
-    return "";
-  }
-
-  function readStored() {
-    try {
-      const stored = env.localStorage.getItem(LANG_KEY);
-      return normalize(stored);
-    } catch (err) {
-      return "";
-    }
-  }
-
-  function writeStored(value) {
-    try {
-      env.localStorage.setItem(LANG_KEY, value);
-    } catch (err) {
-      /* file:// or private mode: the in-memory choice still works */
-    }
-  }
-
-  /* ?lang= in the query string (including a query behind the hash) or
-     #lang= in the hash. Only "de"/"en" are accepted; anything else is
-     ignored and the next rule applies. */
-  function readUrlLang() {
-    try {
-      const location = env.location || {};
-      const hash = String(location.hash || "");
-      const hashMatch = hash.match(/(?:^#|&)lang=([^&]*)/);
-      if (hashMatch) {
-        const value = normalize(decodeURIComponent(hashMatch[1]));
-        if (value) return value;
-      }
-      const search = String(location.search || "");
-      const params = new URLSearchParams(search);
-      const value = normalize(params.get("lang"));
-      if (value) return value;
-    } catch (err) {
-      return "";
-    }
-    return "";
-  }
-
-  /* Language rules (English is primary):
-       1. URL ?lang= / #lang= (de or en) wins and is stored,
-       2. the stored choice (wt-lang-v1),
-       3. English — never navigator.language.                    */
-  function initialLang() {
-    const url = readUrlLang();
-    if (url) {
-      writeStored(url);
-      return url;
-    }
-    const stored = readStored();
-    if (stored) return stored;
-    return FALLBACK_LANG;
-  }
+  const formats = {
+    locale: LOCALE,
+    number: new Intl.NumberFormat(LOCALE),
+    decimal00: new Intl.NumberFormat(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+    dateTime: new Intl.DateTimeFormat(LOCALE, {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }),
+    time: new Intl.DateTimeFormat(LOCALE, { hour: "2-digit", minute: "2-digit" }),
+  };
 
   function interpolate(template, params) {
     if (!template) return "";
@@ -1234,13 +586,12 @@
     });
   }
 
-  function formatNumber(n, options) {
-    const value = Number(n) || 0;
-    if (!formats) return String(Math.round(value));
+  function formatNumber(value) {
+    const number = Number(value) || 0;
     try {
-      return formats.number.format(options ? Number(value.toFixed(options)) : Math.round(value));
+      return formats.number.format(Math.round(number));
     } catch (err) {
-      return String(Math.round(value));
+      return String(Math.round(number));
     }
   }
 
@@ -1248,15 +599,11 @@
     return formatNumber(value);
   }
 
-  /* One lookup that understands plural stubs: if a key resolves to a string
-     containing plural{ … }, expand it with the count from params. */
   function t(key, params) {
-    const dict = DICT[lang] || DICT[FALLBACK_LANG];
-    let template = dict[key];
+    const template = DICT[key];
     if (template === undefined) {
       if (missing.indexOf(key) === -1) missing.push(key);
-      template = DICT[FALLBACK_LANG][key];
-      if (template === undefined) return key;
+      return key;
     }
     if (typeof template === "function") {
       try {
@@ -1270,21 +617,19 @@
   }
 
   function has(key) {
-    return Object.prototype.hasOwnProperty.call(DICT[lang], key);
+    return Object.prototype.hasOwnProperty.call(DICT, key);
   }
 
+  const ROMAN = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV", "XVI", "XVII", "XVIII", "XIX", "XX"];
   function roman(r) {
-    const ROMAN = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV", "XVI", "XVII", "XVIII", "XIX", "XX"];
     const value = Number(r);
     return ROMAN[value] || String(r);
   }
 
-  /* Intl locale for the active (or given) UI language, used for number/date
-     formatting and Intl.Collator. German uses de-DE (the project's existing
-     formatting), English en-US, so a switch only swaps separators. */
-  function indexLocale(l) {
-    const value = l == null ? lang : l;
-    return value === "de" ? "de-DE" : "en-US";
+  /* The site formats in en-US only; kept for callers that pass it to
+     Intl.Collator. */
+  function indexLocale() {
+    return LOCALE;
   }
 
   function dateTime(value) {
@@ -1310,207 +655,17 @@
   function formatPrice(node, options) {
     const core = (options && options.core) || env.WTTreeCore;
     if (core && typeof core.priceText === "function") {
-      return core.priceText(node, { lang, t, n });
+      return core.priceText(node, { t, n });
     }
     return "";
   }
 
   function kindLabel(kind) {
-    return t(`kind.${kind}` === "kind." ? "kind.researchable" : `kind.${kind}`);
+    const key = `kind.${kind}`;
+    return t(has(key) ? key : "kind.researchable");
   }
 
-  function buildFormats() {
-    const locale = lang === "de" ? "de-DE" : "en-US";
-    formats = {
-      locale,
-      number: new Intl.NumberFormat(locale),
-      decimal00: new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
-      dateTime: new Intl.DateTimeFormat(locale, {
-        day: "2-digit",
-        month: "2-digit",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-      time: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }),
-    };
-  }
-
-  /* CSS selectors by annotation name. */
-  /* HTML first: a block that carries both a plain fallback (`data-i18n`, whose
-     markup may contain <span> of its own) and an HTML translation
-     (`data-i18n-html`) must get the HTML variant last, otherwise the plain
-     text would replace that text node and leave the child elements behind. */
-  const ATTRS = {
-    "data-i18n-html": ["html"],
-    "data-i18n": ["text"],
-    "data-i18n-title": ["title"],
-    "data-i18n-aria-label": ["aria-label"],
-    "data-i18n-placeholder": ["placeholder"],
-    "data-i18n-doc": ["doc"],
-  };
-
-  function setDocTitle(key) {
-    if (!key) return;
-    const value = t(key);
-    if (value && value.indexOf("[missing:") === 0) return;
-    dom.title = value;
-  }
-
-  function apply(root) {
-    const doc = dom;
-    if (!doc) return;
-    const scope = root || doc;
-    doc.documentElement.lang = lang;
-    /* <title> keeps its data-i18n key as the "page default" marker: tree.js
-       overwrites document.title with the active tree after the first boot pass
-       (and re-renders it on a language switch). Whenever the current title is
-       just a static page default of either language (the markup fallback or an
-       earlier apply), the annotation still wins, so the boot pass applies the
-       stored/URL language; a page-owned title is left alone. */
-    const titleEl = doc.querySelector ? doc.querySelector("title") : null;
-    const before = doc.title;
-    const pageOwnsTitle = () =>
-      !!before &&
-      ["de", "en"].every((l) => ["meta.tree.titleFallback", "meta.index.title"].every((key) => DICT[l][key] !== before));
-    const ownsTitle = !!titleEl && titleEl.hasAttribute("data-i18n") && pageOwnsTitle();
-    for (const [attr, kinds] of Object.entries(ATTRS)) {
-      const nodes = scope.querySelectorAll ? scope.querySelectorAll(`[${attr}]`) : [];
-      for (const node of nodes) {
-        const key = node.getAttribute(attr);
-        if (!key) continue;
-        /* A block may carry both data-i18n (the no-script fallback text,
-           which may contain <span>/<s> elements of its own) and a
-           data-i18n-html key: the HTML variant is the translation. Writing
-           the plain text variant first would replace that text node and
-           leave the child elements behind. */
-        if (kinds[0] === "text" && node.hasAttribute("data-i18n-html")) continue;
-        if (node === titleEl && ownsTitle) continue;
-        const value = t(key);
-        for (const kind of kinds) {
-          switch (kind) {
-            case "text":
-              node.textContent = value;
-              break;
-            case "html":
-              node.innerHTML = value;
-              break;
-            case "doc":
-              setDocTitle(key);
-              break;
-            default:
-              node.setAttribute(kind, value);
-          }
-        }
-      }
-    }
-    const metaKeys = scope.querySelectorAll ? scope.querySelectorAll("[data-i18n-meta]") : [];
-    for (const node of metaKeys) {
-      const key = node.getAttribute("data-i18n-meta");
-      if (key) setDocTitle(key);
-    }
-    /* A meta description with a key of its own keeps its text for SEO and
-       no-script readers; the language switch still translates it. */
-    const descEl = doc.querySelector ? doc.querySelector('meta[name="description"][data-i18n-title]') : null;
-    if (descEl) {
-      const key = descEl.getAttribute("data-i18n-title");
-      const value = t(key);
-      if (value && value !== key) descEl.setAttribute("content", value);
-    }
-    const selects = scope.querySelectorAll ? scope.querySelectorAll("[data-i18n-option]") : [];
-    for (const node of selects) {
-      const key = node.getAttribute("data-i18n-option");
-      if (key) node.textContent = t(key);
-    }
-    syncSwitches();
-    doc.documentElement.setAttribute("data-lang", lang);
-  }
-
-  /* Mark an element for translation with a dynamically built key (e.g. a
-     nation or status label). An optional attribute name (title,
-     aria-label, placeholder) is translated instead of the text content. */
-  function mark(el, key, attribute) {
-    if (!el) return;
-    const attr = attribute || "i18n";
-    el.setAttribute(`data-${attr}`, key);
-    return el;
-  }
-
-  function syncSwitches() {
-    const doc = dom;
-    if (!doc) return;
-    for (const btn of doc.querySelectorAll("[data-lang-set]")) {
-      const active = btn.getAttribute("data-lang-set") === lang;
-      btn.setAttribute("aria-pressed", active ? "true" : "false");
-      btn.classList.toggle("active", active);
-      btn.classList.toggle("btn-primary", active);
-      btn.classList.toggle("btn-ghost", !active);
-      const label = btn.getAttribute("data-lang-label");
-      if (label) btn.title = t(label);
-    }
-    const current = doc.querySelector("[data-lang-current]");
-    if (current) current.textContent = lang.toUpperCase();
-  }
-
-  function setLang(next) {
-    const value = normalize(next) || FALLBACK_LANG;
-    lang = value;
-    buildFormats();
-    if (dom) apply();
-    for (const listener of [...listeners]) {
-      try {
-        listener(lang);
-      } catch (err) {
-        /* one broken re-render must not stop the others */
-      }
-    }
-    return lang;
-  }
-
-  function choose(next, options) {
-    const value = normalize(next);
-    if (!value) return lang;
-    writeStored(value);
-    if (value === lang) {
-      if (!(options && options.quiet)) syncSwitches();
-      return lang;
-    }
-    return setLang(value);
-  }
-
-  function onChange(listener) {
-    if (typeof listener !== "function") return () => {};
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  }
-
-  function bindSwitch() {
-    const doc = dom;
-    if (!doc) return;
-    const handler = (event) => {
-      const btn = event.target && event.target.closest ? event.target.closest("[data-lang-set]") : null;
-      if (!btn) return;
-      event.preventDefault();
-      const value = normalize(btn.getAttribute("data-lang-set"));
-      if (!value || value === lang) return;
-      choose(value);
-      try {
-        dom.body.dispatchEvent(new CustomEvent("wt-lang-changed", { detail: { lang: value } }));
-      } catch (err) {
-        /* optional hook for page scripts */
-      }
-    };
-    doc.addEventListener("click", handler);
-  }
-
-  function init() {
-    lang = initialLang();
-    buildFormats();
-    if (dom) bindSwitch();
-    return lang;
-  }
-
-  /* Diagnostics for the tests and the smoke run. */
+  /* Diagnostics for the tests and the browser smoke run. */
   function missingKeys() {
     return missing.slice();
   }
@@ -1519,23 +674,19 @@
     missing.length = 0;
   }
 
-  function lookup(l, key) {
-    return DICT[l] && DICT[l][key];
+  function keys() {
+    return Object.keys(DICT).sort();
   }
 
-  function keys(l) {
-    return Object.keys(DICT[l] || {}).sort();
+  /* The page scripts call init() once at boot; nothing changes at runtime. */
+  function init() {
+    return LOCALE;
   }
 
   global.WT_I18N = {
-    LANG_KEY,
-    LANGS,
-    FALLBACK_LANG,
+    LOCALE,
     DICT,
     init,
-    apply,
-    setLang,
-    choose,
     t,
     has,
     n,
@@ -1545,16 +696,9 @@
     dateTime,
     timeOnly,
     indexLocale,
-    syncSwitches,
-    mark,
-    onChange,
-    getLang: () => lang,
     getFormats: () => formats,
-    browserLang,
-    normalize,
     missingKeys,
     resetMissing,
-    lookup,
     keys,
     interpolate,
   };

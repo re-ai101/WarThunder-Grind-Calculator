@@ -33,6 +33,23 @@ function fail(message) {
   throw new Error(message);
 }
 
+/* German words that must not appear in the visitor-facing text any more
+ * (the UI is English only). Vehicle/nation names come from the data
+ * (Germany, USSR, Great Britain, Sweden), so only the old German spellings
+ * and German-only UI words are listed here. */
+const GERMAN_TEXT =
+  /Forschungsbaum|Forschung|Fahrzeug|Fahrzeuge|Zielpfad|Rang-Gate|nicht im Plan|erforscht|gekauft|offen\b|Besitz|Datenstand|Spiele?n?\b|Staffel|Schließen|Schnellstart|Optimierung|Ausgaben|Fortschritt|nötig|Preis unbekannt|Schweden|Deutschland|UdSSR|Großbritannien|\bLinie\b|\bSuche\b|Anzeige|Hinweise|Profil\b|nur in diesem Browser|einem anderen Gerät/;
+/* The data's own nation labels (Germany, USSR, Great Britain, Sweden) are
+ * proper names and stay; everything else from the list must be gone. */
+const GERMAN_ALLOWED = new Set(["Profil"]);
+function germansIn(text) {
+  const hits = new Set();
+  for (const m of String(text).matchAll(new RegExp(GERMAN_TEXT.source, "g"))) {
+    if (!GERMAN_ALLOWED.has(m[0])) hits.add(m[0]);
+  }
+  return [...hits];
+}
+
 function findChrome() {
   const env = process.env.CHROME || process.env.CHROMIUM;
   const candidates = [
@@ -455,7 +472,7 @@ async function main() {
     /* The short visitor footer: the text of its paragraphs (direct children's
      * textContent — Chromium's innerText drops single letters of text runs
      * that look like tags, the word "researchable" carries <s>), the data date
-     * inside it, its height, the one source link and the language. */
+     * inside it, its height, the one source link and <html lang>. */
     const footerState = () => ({
       text: [...document.querySelectorAll('.tree-notes p')].map((p) => p.textContent.replace(/\s+/g, ' ').trim()).join(' | '),
       date: (document.querySelector('.tree-notes #dataDate') || { textContent: '' }).textContent.trim(),
@@ -464,10 +481,9 @@ async function main() {
       links: document.querySelectorAll('.tree-notes a[href]').length,
       lang: document.documentElement.lang,
     });
-    /* First start and language switch: the translated footer is applied and
-     * tree.js filled the data date into it again. */
-    const footerReady = (lang) =>
-      `window.WT_I18N && window.WT_I18N.getLang() === "${lang}" && window.WT_TREE_APP && window.WT_TREE_APP.ui.booted && /\\d{4}-\\d{2}-\\d{2}/.test((document.querySelector('.tree-notes #dataDate') || {}).textContent || '')`;
+    /* The tree is booted and tree.js filled the data date into the footer. */
+    const footerReady =
+      `window.WT_TREE_APP && window.WT_TREE_APP.ui.booted && /\\d{4}-\\d{2}-\\d{2}/.test((document.querySelector('.tree-notes #dataDate') || {}).textContent || '')`;
     const treeReadyI18n =
       "document.readyState === 'complete' && document.querySelectorAll('#treeGrid .node-wrap').length > 0 && window.WT_TREE_APP && window.WT_TREE_APP.ui.booted";
 
@@ -506,14 +522,9 @@ async function main() {
       `PASS  index.html   landing · tree ${landing.treeLinks}× · 0 grind links · ${landing.cards} cards`
     );
 
-    // 2) Research tree page — first start without a stored choice is English,
-    //    even though Chromium reports a German locale.
+    // 2) Research tree page — English only.
     resetPhase("tree.html");
     await navigate(`${baseUrl}/tree.html`);
-    await evaluate(`localStorage.removeItem("wt-lang-v1")`);
-    const reloadFirstStart = waitEvent("Page.loadEventFired");
-    await cdp.send("Page.reload", { ignoreCache: true });
-    await reloadFirstStart;
     await waitFor(treeReady, "tree grid");
     const tree = await evaluate(`(() => {
       const trees = window.WT_TREES || {};
@@ -570,7 +581,7 @@ async function main() {
     check(tree.rp === "3,641,000", `tree JAS39E RP is ${tree.rp}, expected 3,641,000`);
     check(tree.sl === "10,836,200", `tree JAS39E SL is ${tree.sl}, expected 10,836,200`);
     check(tree.nations === 10, `WT_TREES has ${tree.nations} nations instead of 10`);
-    check(tree.trees === 20, `WT_TREES has ${tree.trees} trees instead of 20`);
+    check(tree.trees === 44, `WT_TREES has ${tree.trees} trees instead of 44`);
     check(tree.profileOptions >= 1, "profile selector is empty");
     check(tree.updateTone === "ok", `update badge is '${tree.updateTone}', expected 'ok'`);
     // The header badge shows the data date only; updater internals stay out
@@ -607,6 +618,239 @@ async function main() {
     assertClean("tree.html");
     console.log(
       `PASS  tree.html    ${tree.cards} cards · RP ${tree.rp} · SL ${tree.sl} · ${tree.trees} trees · data ${tree.dataDateTop} · badge "${tree.badge}" · footer ${foot.height}px/${foot.paragraphs} lines`
+    );
+
+    // 2) Naval and helicopter trees: Bluewater/Coastal/Helicopters are active
+    // types, nations without a naval block fall back to Aviation.
+    resetPhase("tree.html naval");
+    await evaluate(`document.querySelector('[data-nation="usa"]').click()`);
+    await waitFor(`document.querySelector('#boardTitle').textContent.includes('USA')`, "USA tree");
+    const navalButtons = await evaluate(`(() => {
+      const btn = (type) => document.querySelector('#typeButtons [data-type="' + type + '"]');
+      const disabled = [...document.querySelectorAll('aside button:disabled')].map((b) => b.textContent.trim());
+      return {
+        ships: !!btn('ships'), boats: !!btn('boats'), helicopters: !!btn('helicopters'),
+        shipsDisabled: btn('ships') ? btn('ships').disabled : true,
+        boatsDisabled: btn('boats') ? btn('boats').disabled : true,
+        helicoptersDisabled: btn('helicopters') ? btn('helicopters').disabled : true,
+        navalHead: [...document.querySelectorAll('#typeButtons .sidebar-title')].map((el) => el.textContent.trim()),
+        disabled,
+      };
+    })()`);
+    check(navalButtons.ships && navalButtons.boats, "Bluewater/Coastal type buttons are missing");
+    check(!navalButtons.shipsDisabled && !navalButtons.boatsDisabled, "Bluewater/Coastal are disabled for the USA");
+    check(navalButtons.helicopters && !navalButtons.helicoptersDisabled, "Helicopters type button is missing or disabled");
+    check(navalButtons.navalHead.includes("Naval"), `Naval group heading is '${navalButtons.navalHead.join(", ")}'`);
+    check(
+      navalButtons.disabled.length === 0,
+      `disabled type buttons are ${JSON.stringify(navalButtons.disabled)}, expected none`
+    );
+
+    await evaluate(`document.querySelector('#typeButtons [data-type="ships"]').click()`);
+    await waitFor(`document.querySelector('#boardTitle').textContent.includes('Bluewater')`, "Bluewater tree");
+    const blue = await evaluate(`(() => {
+      const tree = window.WT_TREES.usa.ships;
+      const core = window.WTTreeCore.create(tree);
+      const res = core.solveMany({}, [tree.targetDefault], "rp", { startRank: 1 });
+      const target = core.byId.get(tree.targetDefault);
+      return {
+        title: document.querySelector('#boardTitle').textContent.trim(),
+        meta: document.querySelector('#treeBoardMeta').textContent.trim(),
+        researchable: document.querySelectorAll('#treeGrid .node-wrap:not(.is-extra)').length,
+        expectedResearchable: tree.fullTree.count,
+        extras: document.querySelectorAll('#extrasColumn .node-wrap.is-extra').length,
+        expectedExtras: tree.extras.length,
+        rp: document.querySelector('#sumRp').textContent.trim(),
+        expectedRp: window.WT_I18N.n(res.total.rp),
+        sl: document.querySelector('#sumSl').textContent.trim(),
+        expectedSl: window.WT_I18N.n(res.total.sl),
+        count: document.querySelector('#sumCount').textContent.trim(),
+        expectedCount: String(res.plan.length),
+        gates: document.querySelectorAll('#gateGrid .gate').length,
+        expectedGates: core.gateRanks,
+        startOptions: document.querySelectorAll('#startRank option').length,
+        expectedStartOptions: core.ranks.length,
+        startFirst: (document.querySelector('#startRank option') || {}).textContent || '',
+        iowa: !!document.querySelector('#treeGrid [data-id="us_battleship_iowa_class_iowa"]'),
+        body: document.querySelector('#treeGrid').innerText,
+        targetName: target ? target.name : '',
+        targetBr: target ? target.br : '',
+        missing: window.WT_I18N.missingKeys(),
+      };
+    })()`);
+    check(/USA · Bluewater/.test(blue.title), `Bluewater board title is '${blue.title}'`);
+    check(blue.researchable === blue.expectedResearchable, `Bluewater tree has ${blue.researchable} researchable cards instead of ${blue.expectedResearchable}`);
+    check(blue.extras === blue.expectedExtras, `Bluewater extras column shows ${blue.extras} cards instead of ${blue.expectedExtras}`);
+    check(blue.rp === blue.expectedRp && blue.sl === blue.expectedSl, `Bluewater target costs are ${blue.rp}/${blue.sl}, expected ${blue.expectedRp}/${blue.expectedSl}`);
+    check(blue.count === blue.expectedCount, `Bluewater target plan has ${blue.count} vehicles instead of ${blue.expectedCount}`);
+    check(blue.gates === blue.expectedGates, `Bluewater renders ${blue.gates} gates instead of ${blue.expectedGates}`);
+    check(blue.startOptions === blue.expectedStartOptions && blue.startFirst === "From rank I (full tree)", `Bluewater start options are ${blue.startOptions} ('${blue.startFirst}')`);
+    check(blue.iowa, "Bluewater tree does not show USS Iowa");
+    check(new RegExp(blue.targetBr.replace(".", "\\.")).test(blue.body), `Bluewater cards do not show the target BR ${blue.targetBr}`);
+    check(blue.missing.length === 0, `Bluewater missing i18n keys: ${JSON.stringify(blue.missing)}`);
+    shots.push(await screenshot("tree-naval-bluewater"));
+
+    await evaluate(`document.querySelector('#typeButtons [data-type="boats"]').click()`);
+    await waitFor(`document.querySelector('#boardTitle').textContent.includes('Coastal')`, "Coastal tree");
+    const coastal = await evaluate(`(() => {
+      const tree = window.WT_TREES.usa.boats;
+      const core = window.WTTreeCore.create(tree);
+      const res = core.solveMany({}, [tree.targetDefault], "rp", { startRank: 1 });
+      const target = core.byId.get(tree.targetDefault);
+      return {
+        title: document.querySelector('#boardTitle').textContent.trim(),
+        researchable: document.querySelectorAll('#treeGrid .node-wrap:not(.is-extra)').length,
+        expectedResearchable: tree.fullTree.count,
+        extras: document.querySelectorAll('#extrasColumn .node-wrap.is-extra').length,
+        expectedExtras: tree.extras.length,
+        rp: document.querySelector('#sumRp').textContent.trim(),
+        expectedRp: window.WT_I18N.n(res.total.rp),
+        sl: document.querySelector('#sumSl').textContent.trim(),
+        expectedSl: window.WT_I18N.n(res.total.sl),
+        gates: document.querySelectorAll('#gateGrid .gate').length,
+        expectedGates: core.gateRanks,
+        startOptions: document.querySelectorAll('#startRank option').length,
+        expectedStartOptions: core.ranks.length,
+        node: !!document.querySelector('#treeGrid [data-id="us_pt6"]'),
+        body: document.querySelector('#treeGrid').innerText,
+        targetName: target ? target.name : '',
+        targetBr: target ? target.br : '',
+      };
+    })()`);
+    check(/USA · Coastal/.test(coastal.title), `Coastal board title is '${coastal.title}'`);
+    check(coastal.researchable === coastal.expectedResearchable, `Coastal tree has ${coastal.researchable} researchable cards instead of ${coastal.expectedResearchable}`);
+    check(coastal.extras === coastal.expectedExtras, `Coastal extras column shows ${coastal.extras} cards instead of ${coastal.expectedExtras}`);
+    check(coastal.rp === coastal.expectedRp && coastal.sl === coastal.expectedSl, `Coastal target costs are ${coastal.rp}/${coastal.sl}, expected ${coastal.expectedRp}/${coastal.expectedSl}`);
+    check(coastal.gates === coastal.expectedGates, `Coastal renders ${coastal.gates} gates instead of ${coastal.expectedGates}`);
+    check(coastal.startOptions === coastal.expectedStartOptions, `Coastal start options are ${coastal.startOptions} instead of ${coastal.expectedStartOptions}`);
+    check(coastal.node && /PT-6/.test(coastal.body) && /1\.0/.test(coastal.body), "Coastal cards do not show PT-6/BR 1.0");
+    shots.push(await screenshot("tree-naval-coastal"));
+
+    // Helicopters start at rank V: the board shows V–VII only, the start
+    // select offers V–VII, and the default AH-64E plan carries the cross-line
+    // AH-1F/UH-1B prerequisites.
+    await evaluate(`document.querySelector('#typeButtons [data-type="helicopters"]').click()`);
+    await waitFor(`document.querySelector('#boardTitle').textContent.includes('Helicopters')`, "Helicopter tree");
+    const heli = await evaluate(`(() => {
+      const tree = window.WT_TREES.usa.helicopters;
+      const core = window.WTTreeCore.create(tree);
+      const res = core.solveMany({}, [tree.targetDefault], "rp", { startRank: 1 });
+      const target = core.byId.get(tree.targetDefault);
+      return {
+        title: document.querySelector('#boardTitle').textContent.trim(),
+        meta: document.querySelector('#treeBoardMeta').textContent.trim(),
+        researchable: document.querySelectorAll('#treeGrid .node-wrap:not(.is-extra)').length,
+        expectedResearchable: tree.fullTree.count,
+        extras: document.querySelectorAll('#extrasColumn .node-wrap.is-extra').length,
+        expectedExtras: tree.extras.length,
+        rp: document.querySelector('#sumRp').textContent.trim(),
+        expectedRp: window.WT_I18N.n(res.total.rp),
+        sl: document.querySelector('#sumSl').textContent.trim(),
+        expectedSl: window.WT_I18N.n(res.total.sl),
+        count: document.querySelector('#sumCount').textContent.trim(),
+        expectedCount: String(res.plan.length),
+        gates: document.querySelectorAll('#gateGrid .gate').length,
+        expectedGates: core.ranks.filter((rank) => rank <= core.gateRanks).length,
+        startOptions: document.querySelectorAll('#startRank option').length,
+        expectedStartOptions: core.ranks.length,
+        startFirst: (document.querySelector('#startRank option') || {}).textContent || '',
+        preset1: (document.querySelector('[data-preset="rank1"]') || {}).textContent || '',
+        preset2: (document.querySelector('[data-preset="rank2"]') || {}).textContent || '',
+        rankRows: [...document.querySelectorAll('#treeGrid .tree-rank')].map((el) => el.dataset.rank),
+        extraBlocks: [...document.querySelectorAll('#extrasColumn [data-extra-block]')]
+          .map((el) => el.dataset.extraBlock)
+          .filter((value) => value !== 'none'),
+        planText: document.querySelector('#plan').innerText,
+        body: document.querySelector('#treeGrid').innerText,
+        targetName: target ? target.name : '',
+        targetBr: target ? target.br : '',
+        missing: window.WT_I18N.missingKeys(),
+      };
+    })()`);
+    check(/USA · Helicopters/.test(heli.title), `Helicopter board title is '${heli.title}'`);
+    check(/ranks V–VII/.test(heli.meta), `Helicopter board meta is '${heli.meta}'`);
+    check(heli.researchable === heli.expectedResearchable, `Helicopter tree has ${heli.researchable} researchable cards instead of ${heli.expectedResearchable}`);
+    check(heli.extras === heli.expectedExtras, `Helicopter extras column shows ${heli.extras} cards instead of ${heli.expectedExtras}`);
+    check(heli.rp === heli.expectedRp && heli.sl === heli.expectedSl, `Helicopter target costs are ${heli.rp}/${heli.sl}, expected ${heli.expectedRp}/${heli.expectedSl}`);
+    check(heli.rp === "1,809,000" && heli.sl === "5,300,000", `AH-64E plan is ${heli.rp} RP / ${heli.sl} SL, expected 1,809,000 / 5,300,000`);
+    check(heli.count === heli.expectedCount && heli.count === "7", `Helicopter target plan has ${heli.count} vehicles instead of ${heli.expectedCount}`);
+    check(heli.gates === heli.expectedGates && heli.gates === 2, `Helicopter renders ${heli.gates} gates instead of ${heli.expectedGates}`);
+    check(heli.startOptions === heli.expectedStartOptions && heli.expectedStartOptions === 3, `Helicopter start options are ${heli.startOptions} instead of ${heli.expectedStartOptions}`);
+    check(heli.startFirst === "From rank V (lower ranks done)", `Helicopter first start option is '${heli.startFirst}'`);
+    check(heli.preset1 === "From rank V" && heli.preset2 === "From rank VI", `Helicopter quick starts are '${heli.preset1}'/'${heli.preset2}' (expected V/VI)`);
+    check(heli.rankRows.join(",") === "5,6,7", `Helicopter rank rows are ${heli.rankRows.join(",")} (expected 5,6,7, no empty I–IV)`);
+    check(heli.extraBlocks.join(",") === "5,6,7", `Helicopter extras blocks are ${heli.extraBlocks.join(",")} (expected 5,6,7)`);
+    check(/UH-1B/.test(heli.planText) && /AH-1F/.test(heli.planText), "Helicopter plan does not list the cross-line prerequisites UH-1B/AH-1F");
+    check(/AH-64E/.test(heli.body) && /13\.3/.test(heli.body), "Helicopter cards do not show AH-64E/BR 13.3");
+    check(heli.missing.length === 0, `Helicopter missing i18n keys: ${JSON.stringify(heli.missing)}`);
+    shots.push(await screenshot("tree-helicopters"));
+
+    // China has no ships/boats block: switching there from a naval tree must
+    // land on Aviation and both naval buttons must be disabled.
+    await evaluate(`document.querySelector('#typeButtons [data-type="boats"]').click()`);
+    await waitFor(`document.querySelector('#boardTitle').textContent.includes('Coastal')`, "Coastal before China fallback");
+    await evaluate(`document.querySelector('[data-nation="china"]').click()`);
+    await waitFor(`document.querySelector('#boardTitle').textContent.includes('China')`, "China fallback");
+    const china = await evaluate(`(() => {
+      const btn = (type) => document.querySelector('#typeButtons [data-type="' + type + '"]');
+      return {
+        title: document.querySelector('#boardTitle').textContent.trim(),
+        shipsDisabled: btn('ships') ? btn('ships').disabled : true,
+        boatsDisabled: btn('boats') ? btn('boats').disabled : true,
+        researchable: document.querySelectorAll('#treeGrid .node-wrap:not(.is-extra)').length,
+        expectedResearchable: window.WT_TREES.china.aviation.fullTree.count,
+      };
+    })()`);
+    check(/China · Aviation/.test(china.title), `China fallback title is '${china.title}'`);
+    check(china.shipsDisabled && china.boatsDisabled, "China naval type buttons are not disabled");
+    check(china.researchable === china.expectedResearchable, `China fallback tree has ${china.researchable} cards instead of ${china.expectedResearchable}`);
+
+    // A tree without rank I: Israel starts at IV, so the start select must
+    // offer IV–IX only (no blank or meaningless I–III options).
+    await evaluate(`document.querySelector('[data-nation="israel"]').click()`);
+    await waitFor(`document.querySelector('#boardTitle').textContent.includes('Israel')`, "Israel tree");
+    const israelUi = await evaluate(`(() => ({
+      options: [...document.querySelectorAll('#startRank option')].map((o) => o.textContent.trim()),
+      value: document.querySelector('#startRank').value,
+      meta: document.querySelector('#treeBoardMeta').textContent.trim(),
+      expectedOptions: window.WTTreeCore.create(window.WT_TREES.israel.aviation).ranks.length,
+    }))()`);
+    check(israelUi.options.length === israelUi.expectedOptions, `Israel start options are ${israelUi.options.length} instead of ${israelUi.expectedOptions}`);
+    check(israelUi.options[0] === "From rank IV (lower ranks done)", `Israel first start option is '${israelUi.options[0]}'`);
+    check(israelUi.value === "4", `Israel start select value is '${israelUi.value}' instead of 4`);
+    check(/ranks IV–IX/.test(israelUi.meta), `Israel board meta is '${israelUi.meta}'`);
+
+    // Spending table: one row per existing tree, no empty rows for the
+    // nations without a naval block.
+    await evaluate(`document.querySelector('#spentOpen').click()`);
+    await waitFor(`document.querySelector('#spentModal').open`, "spending modal");
+    const spent = await evaluate(`(() => {
+      const rows = [...document.querySelectorAll('#spentBody tr')].map((tr) => [...tr.cells].map((td) => td.textContent.trim()));
+      const trees = window.WT_TREES || {};
+      return {
+        rows: rows.length,
+        expectedRows: Object.values(trees).reduce((sum, types) => sum + Object.keys(types || {}).length, 0),
+        empty: rows.filter((cells) => !cells[0] || !cells[1]).length,
+        chinaNaval: rows.filter((cells) => cells[0] === 'China' && (cells[1] === 'Bluewater' || cells[1] === 'Coastal')).length,
+        types: [...new Set(rows.map((cells) => cells[1]))].sort(),
+      };
+    })()`);
+    check(spent.rows === spent.expectedRows, `spending table has ${spent.rows} rows instead of ${spent.expectedRows}`);
+    check(spent.empty === 0, `spending table has ${spent.empty} empty rows`);
+    check(spent.chinaNaval === 0, "spending table shows a Chinese naval tree");
+    check(spent.types.join(",") === "Aviation,Bluewater,Coastal,Ground (Army),Helicopters", `spending types are '${spent.types.join(", ")}'`);
+    await evaluate(`document.querySelector('#spentClose').click()`);
+    await waitFor(`!document.querySelector('#spentModal').open`, "spending modal closed");
+
+    // Back to the Sweden aviation tree for the following phases.
+    await evaluate(`document.querySelector('[data-nation="sweden"]').click()`);
+    await waitFor(
+      `document.querySelector('#boardTitle').textContent.includes('Sweden') && document.querySelector('#sumRp').textContent.trim() === '3,641,000'`,
+      "Sweden aviation restored"
+    );
+    assertClean("tree.html naval");
+    console.log(
+      `PASS  tree.html naval   Bluewater ${blue.expectedResearchable}/${blue.expectedExtras} · Coastal ${coastal.expectedResearchable}/${coastal.expectedExtras} · Helicopters ${heli.expectedResearchable}/${heli.expectedExtras} (AH-64E ${heli.rp}/${heli.sl}) · China falls back to Aviation`
     );
 
     // 2a) live re-solve after owned/researched, gate, objective and crew changes
@@ -1131,36 +1375,30 @@ async function main() {
     shots.push(await screenshot("tree"));
     console.log("PASS  localStorage survives reload (no server state)");
 
-    // 2b) Footer proof: the bottom of the landing page and the tree in both
-    //     languages, exactly as a visitor scrolls to the end.
+    // 2b) Footer proof: the bottom of the landing page and the tree, exactly
+    //     as a visitor scrolls to the end (English only).
     resetPhase("footers");
     await waitFor(treeReadyI18n, "tree booted before the footer proof");
-    await waitFor(footerReady("en"), "English footer before the footer proof");
-    for (const [page, lang] of [
-      ["index.html", "en"],
-      ["index.html", "de"],
-      ["tree.html", "en"],
-      ["tree.html", "de"],
-    ]) {
+    await waitFor(footerReady, "footer before the footer proof");
+    for (const page of ["index.html", "tree.html"]) {
       const loaded = waitEvent("Page.loadEventFired");
-      await cdp.send("Page.navigate", { url: `${baseUrl}/${page}?lang=${lang}` });
+      await cdp.send("Page.navigate", { url: `${baseUrl}/${page}` });
       await loaded;
-      await waitFor("document.readyState === 'complete'", `footer ${page} ${lang}`);
+      await waitFor("document.readyState === 'complete'", `footer ${page}`);
       if (page === "tree.html") {
-        await waitFor(footerReady(lang), `footer ${page} ${lang} date`);
+        await waitFor(footerReady, `footer ${page} date`);
       } else {
-        const closing = lang === "de" ? "Kein offizielles Angebot" : "Not an official";
         await waitFor(
-          `document.documentElement.lang === "${lang}" && (document.querySelector("footer") || {}).textContent.includes("${closing}")`,
-          `footer ${page} ${lang}`
+          `document.documentElement.lang === "en" && (document.querySelector("footer") || {}).textContent.includes("Not an official")`,
+          `footer ${page}`
         );
       }
       await delay(400);
-      shots.push(await screenshot(`footer-${page.replace(".html", "")}-${lang}`, "window.scrollTo(0, document.documentElement.scrollHeight)"));
+      shots.push(await screenshot(`footer-${page.replace(".html", "")}`, "window.scrollTo(0, document.documentElement.scrollHeight)"));
     }
     await evaluate("window.scrollTo(0, 0)");
     assertClean("footers");
-    console.log("PASS  footers · index/tree x en/de captured at the page end");
+    console.log("PASS  footers · index/tree captured at the page end");
 
     // 3) grind.html only redirects old bookmarks to the research tree, and
     //    the tree itself offers the former calculator's quick starts and the
@@ -1171,7 +1409,6 @@ async function main() {
       localStorage.removeItem("wt-tree-profiles-v1");
       localStorage.removeItem("wt-tree-profile-v1");
       localStorage.removeItem("wt-tree-v1");
-      localStorage.removeItem("wt-lang-v1");
     })()`);
     await navigate(`${baseUrl}/grind.html`);
     await waitFor(
@@ -1205,12 +1442,12 @@ async function main() {
     })()`);
     check(quick.startOptions === "1,2,3,4,5,6,7,8,9", `start-rank options are '${quick.startOptions}'`);
     check(quick.start === "1", `tree start rank is '${quick.start}', expected 1`);
-    check(quick.presets === "jas-rank1,jas-rank2,jas-sl,off", `tree presets are '${quick.presets}'`);
+    check(quick.presets === "rank1,rank2,sl,off", `tree presets are '${quick.presets}'`);
     check(quick.gridLinks === 0, "tree header still links to the removed grind calculator");
     check(quick.rp === "3,641,000" && quick.sl === "10,836,200", `tree JAS39E numbers are ${quick.rp}/${quick.sl}`);
     check(quick.count === "39" && quick.gates === "8/8", `tree plan is ${quick.count} vehicles / ${quick.gates} gates`);
-    // Quick start "JAS39E from rank II" = the former calculator's rank-II plan.
-    await evaluate(`document.querySelector('[data-preset="jas-rank2"]').click()`);
+    // Quick start "From rank II" = the same tree's default target from rank II.
+    await evaluate(`document.querySelector('[data-preset="rank2"]').click()`);
     await waitFor(
       "document.querySelector('#startRank').value === '2' && document.querySelector('#sumRp').textContent.trim() === '3,628,300'",
       "quick start rank II"
@@ -1240,12 +1477,11 @@ async function main() {
     console.log(`PASS  0 console errors · 0 failed requests · 0 /api requests · 0 external requests`);
     console.log(`Screenshots: ${shots.join(", ")}`);
 
-    /* 4) First start + two languages. English is primary: a fresh profile
-     *    with a German Chromium locale starts in English. Then the DE
-     *    switch, its reload persistence, ?lang=de, the language-neutral
-     *    share link and the locale numbers are proven; 0 missing keys in
-     *    both languages. */
-    resetPhase("i18n first start");
+    /* 4) English only. The site has one language: no ?lang=, no stored
+     *    choice, no DE/EN switch, no German text anywhere; numbers use en-US,
+     *    the dynamic texts resolve every key (0 missing keys) and a share
+     *    link carries no language. */
+    resetPhase("english only tree");
     suppressStatusMisses = true;
     const reEnableStub = cdp.send("Fetch.enable", {
       patterns: [{ urlPattern: "*update-status.json*", requestStage: "Request" }],
@@ -1254,8 +1490,8 @@ async function main() {
     await reEnableStub;
     await waitFor("document.readyState === 'complete' && window.WT_I18N", "tree.html for storage");
     /* Earlier phases can leave a reset tree behind (no targets) or a target
-       that is already owned; clear the profile state so the pinned Sweden
-       JAS39E numbers apply to this phase. */
+     * that is already owned; clear the profile state so the pinned Sweden
+     * JAS39E numbers apply to this phase. */
     await evaluate(`(() => {
       localStorage.removeItem("wt-tree-profiles-v1");
       localStorage.removeItem("wt-tree-profile-v1");
@@ -1267,7 +1503,7 @@ async function main() {
     await cdp.send("Page.reload", { ignoreCache: true });
     await reloadFirst;
     await waitFor(`document.querySelector('#sumRp').textContent.trim() === "3,641,000" && window.WT_TREE_APP && window.WT_TREE_APP.ui.booted`, "clean tree first start");
-    await waitFor(footerReady("en"), "English footer first start");
+    await waitFor(footerReady, "footer on the clean tree");
     await delay(300);
     const langView = () => evaluate(`(() => {
       const text = (sel) => {
@@ -1276,8 +1512,6 @@ async function main() {
       };
       return {
         lang: document.documentElement.lang,
-        stored: localStorage.getItem("wt-lang-v1"),
-        navigatorLanguage: navigator.language,
         title: document.title,
         boardCaption: text("#boardTitle"),
         subtitle: text("#pageSubtitle"),
@@ -1297,17 +1531,21 @@ async function main() {
         i18nMissing: window.WT_I18N ? window.WT_I18N.missingKeys() : ["no-i18n"],
         targets: window.WT_TREE_APP ? window.WT_TREE_APP.targetIds() : [],
         shareHash: location.hash,
-        langButtons: [...document.querySelectorAll("[data-lang-set]")].map((b) => b.getAttribute("data-lang-set") + ":" + b.getAttribute("aria-pressed")),
         footer: [...document.querySelectorAll('.tree-notes p')].map((p) => p.textContent.replace(/\\s+/g, ' ').trim()).join(' | '),
         footerDate: text(".tree-notes #dataDate"),
         hint: text("#localHint"),
         dataBadge: text("#updateBadge"),
+        switches: document.querySelectorAll("[data-lang-set], [data-i18n], [data-i18n-html], [data-i18n-title], [data-i18n-aria-label], [data-i18n-placeholder]").length,
+        langKey: localStorage.getItem("wt-lang-v1"),
       };
     })()`);
+    /* The whole body text, for the German-remnant check below. */
+    const visitText = await evaluate(`document.body.innerText`);
     const first = await langView();
-    check(/^de/i.test(first.navigatorLanguage), `the smoke browser should report a German locale, got '${first.navigatorLanguage}'`);
-    check(first.lang === "en" && first.stored === null, `first start language/stored is '${first.lang}/${first.stored}', expected 'en/null'`);
-    check(first.title === "Research Tree — Sweden Aviation | War Thunder", `EN first-start title is '${first.title}'`);
+    check(first.lang === "en", `tree <html lang> is '${first.lang}', expected 'en'`);
+    check(first.switches === 0, `tree still has ${first.switches} language switch / data-i18n attributes`);
+    check(first.langKey === null, `tree stored a language choice: '${first.langKey}'`);
+    check(first.title === "Research Tree — Sweden Aviation | War Thunder", `EN tree title is '${first.title}'`);
     check(first.boardCaption === "Research Tree · Sweden · Aviation", `EN board title is '${first.boardCaption}'`);
     check(first.subtitle === "Sweden · Aviation · Ownership, research & target plan", `EN subtitle is '${first.subtitle}'`);
     check(first.nation === "Sweden", `EN nation tab is '${first.nation}'`);
@@ -1319,181 +1557,114 @@ async function main() {
     check(/matches/.test(first.estimate), `EN estimate text is '${first.estimate}'`);
     check(!/\b(Rang-Gate|Fahrzeuge|Rest gesamt|Zielpfad)\b/.test(first.planInfo), `German words left in EN plan info: '${first.planInfo}'`);
     check(first.missing.length === 0 && first.i18nMissing.length === 0, `EN missing keys: ${JSON.stringify(first.missing.concat(first.i18nMissing))}`);
-    check(/en:true/.test(first.langButtons.join(" ")) && /de:false/.test(first.langButtons.join(" ")), `EN switch state: ${first.langButtons}`);
     check(/War Thunder Datamine/.test(first.footer) && /browser only/i.test(first.footer) && /Gaijin/.test(first.footer), `EN footer is '${first.footer}'`);
-    check(!/Datenstand|Fortschritt|Forschbare/.test(first.footer), `German text in the EN footer: '${first.footer}'`);
     check(/^\d{4}-\d{2}-\d{2}$/.test(first.footerDate), `EN footer data date is '${first.footerDate}'`);
     check(/stays in this browser/i.test(first.hint), `EN hint is '${first.hint}'`);
     check(/^Data \d{4}-\d{2}-\d{2}$/.test(first.dataBadge), `EN data badge is '${first.dataBadge}'`);
-    assertClean("i18n first start");
-    shots.push(await screenshot("i18n-tree-en"));
-    console.log(`PASS  i18n first start en (navigator ${first.navigatorLanguage}) · ${first.boardCaption} · RP ${first.rp} · ${first.status} · 0 missing keys`);
+    const germanLeft = germansIn(visitText);
+    check(germanLeft.length === 0, `German text left on the tree page: ${JSON.stringify(germanLeft.slice(0, 6))}`);
+    assertClean("english only tree");
+    shots.push(await screenshot("english-tree"));
+    console.log(`PASS  english only tree · ${first.boardCaption} · RP ${first.rp} · ${first.status} · 0 missing keys · no language switch`);
 
-    // toggle DE in place: state must survive (same targets, same hash)
-    resetPhase("i18n toggle de");
-    await evaluate(`document.querySelector('[data-lang-set="de"]').click()`);
-    await waitFor(`document.documentElement.lang === "de" && document.querySelector('#sumRp').textContent.trim() === "3.641.000"`, "DE toggle");
-    await waitFor(footerReady("de"), "German footer after the DE toggle");
-    await delay(300);
-    const de = await langView();
-    check(de.lang === "de" && de.stored === "de", `DE language/stored is '${de.lang}/${de.stored}'`);
-    check(/^Forschungsbaum — Schweden (Luftwaffe|Aviation)/.test(de.title) && /\| War Thunder$/.test(de.title), `DE title is '${de.title}'`);
-    check(de.boardCaption === "Forschungsbaum · Schweden · Aviation", `DE board title is '${de.boardCaption}'`);
-    check(de.rp === "3.641.000" && de.sl === "10.836.200", `DE numbers are ${de.rp}/${de.sl}`);
-    check(/^offen$/i.test(de.status), `DE status is '${de.status}'`);
-    check(/offen/.test(de.legend) && /erforscht/.test(de.legend) && /gekauft/.test(de.legend), `DE legend is '${de.legend}'`);
-    check(de.search === "Suchen: Name, BR, Rang …", `DE search placeholder is '${de.search}'`);
-    check(de.gatePlan.length > 0 && !/met|missing|not needed/.test(de.gatePlan), `DE gate plan text is '${de.gatePlan}'`);
-    check(/Spiel/.test(de.estimate), `DE estimate text is '${de.estimate}'`);
-    check(de.missing.length === 0 && de.i18nMissing.length === 0, `DE missing keys: ${JSON.stringify(de.missing.concat(de.i18nMissing))}`);
-    check(JSON.stringify(de.targets) === JSON.stringify(first.targets), `targets changed on switch: ${JSON.stringify(first.targets)} -> ${JSON.stringify(de.targets)}`);
-    check(de.shareHash === first.shareHash || de.shareHash === "", `share hash changed on switch: '${first.shareHash}' -> '${de.shareHash}'`);
-    check(/de:true/.test(de.langButtons.join(" ")) && /en:false/.test(de.langButtons.join(" ")), `DE switch state: ${de.langButtons}`);
-    check(/War-Thunder-Datamine/.test(de.footer) && /bleibt|liegen/.test(de.footer) && /Gaijin/.test(de.footer), `DE footer is '${de.footer}'`);
-    check(/^\d{4}-\d{2}-\d{2}$/.test(de.footerDate), `DE footer data date is '${de.footerDate}'`);
-    check(/bleibt in diesem Browser/i.test(de.hint), `DE hint is '${de.hint}'`);
-    check(/^Stand \d{4}-\d{2}-\d{2}$/.test(de.dataBadge), `DE data badge is '${de.dataBadge}'`);
-    assertClean("i18n toggle de");
-    shots.push(await screenshot("i18n-tree-de"));
-    console.log(`PASS  i18n toggle de · ${de.boardCaption} · RP ${de.rp} · ${de.status} · 0 missing keys`);
-
-    // reload keeps German (localStorage)
-    resetPhase("i18n reload de");
-    const reloadDe = waitEvent("Page.loadEventFired");
-    await cdp.send("Page.reload", { ignoreCache: true });
-    await reloadDe;
-    await waitFor(treeReadyI18n, "tree grid after reload (de)");
-    const afterReload = await langView();
-    check(afterReload.lang === "de" && afterReload.stored === "de", `language after reload is '${afterReload.lang}/${afterReload.stored}'`);
-    check(afterReload.rp === "3.641.000", `RP after reload is '${afterReload.rp}'`);
-    check(afterReload.missing.length === 0 && afterReload.i18nMissing.length === 0, `missing keys after reload: ${JSON.stringify(afterReload.missing.concat(afterReload.i18nMissing))}`);
-    assertClean("i18n reload de");
-    console.log("PASS  i18n reload keeps German (localStorage)");
-
-    // ?lang=de wins over the stored choice and is stored in turn
-    resetPhase("i18n url lang");
-    await evaluate(`localStorage.setItem("wt-lang-v1", "en")`);
-    await navigate(`${baseUrl}/index.html?lang=de`);
-    await waitFor(`document.readyState === 'complete' && document.documentElement.lang === "de" && window.WT_I18N`, "?lang=de landing");
-    const urlDe = await evaluate(`(() => ({
-      lang: document.documentElement.lang,
-      stored: localStorage.getItem("wt-lang-v1"),
-      h1: document.querySelector('h1').textContent.trim(),
-      description: document.querySelector('meta[name="description"]').content,
-      missing: window.WT_I18N.missingKeys(),
-    }))()`);
-    check(urlDe.lang === "de" && urlDe.stored === "de", `?lang=de language/stored is '${urlDe.lang}/${urlDe.stored}'`);
-    check(urlDe.h1 === "War Thunder Planer", `?lang=de landing h1 is '${urlDe.h1}'`);
-    check(/Forschungsbäume/.test(urlDe.description), `?lang=de meta description is '${urlDe.description}'`);
-    check(urlDe.missing.length === 0, `?lang=de missing keys: ${JSON.stringify(urlDe.missing)}`);
-    await navigate(`${baseUrl}/tree.html?lang=de`);
-    await waitFor(treeReadyI18n, "?lang=de tree");
-    await waitFor(`document.documentElement.lang === "de" && document.querySelector('#sumRp').textContent.trim() === "3.641.000"`, "?lang=de tree numbers");
-    const urlTreeDe = await evaluate(`(() => ({ lang: document.documentElement.lang, title: document.title, start: document.querySelector('#startRank').value, startOption: document.querySelector('#startRank option:checked').textContent.trim(), missing: window.WT_I18N.missingKeys() }))()`);
-    check(urlTreeDe.lang === "de" && /Forschungsbaum/.test(urlTreeDe.title), `?lang=de tree title is '${urlTreeDe.title}'`);
-    check(urlTreeDe.start === "1" && /Rank I/.test(urlTreeDe.startOption), `?lang=de start option is '${urlTreeDe.startOption}'`);
-    check(urlTreeDe.missing.length === 0, `?lang=de tree missing keys: ${JSON.stringify(urlTreeDe.missing)}`);
-    assertClean("i18n url lang");
-    console.log(`PASS  i18n ?lang=de wins and is stored (${urlTreeDe.title})`);
-
-    // share link: language-neutral payload, the recipient's language wins
-    resetPhase("i18n share");
-    await evaluate(`localStorage.setItem("wt-lang-v1", "en")`);
-    await navigate(`${baseUrl}/tree.html`);
-    await waitFor(treeReadyI18n, "tree grid before share link");
-    const shareLang = await evaluate(`document.documentElement.lang`);
+    // the share link stays language-neutral and carries no ?lang=/#lang=
+    resetPhase("share link");
+    /* The share button writes the current payload as #s=… (copied to the
+     * clipboard when the browser allows it); read the hash the page itself
+     * produced before settling the same-document navigation. */
     await evaluate(`document.querySelector('#share').click()`);
-    await delay(300);
+    await delay(400);
     const hashAfterShare = await evaluate(`location.hash`);
-    check(/#s=/.test(hashAfterShare), `copy link did not write a share hash: '${hashAfterShare}'`);
+    check(/^#s=/.test(hashAfterShare), `share link hash is '${hashAfterShare}'`);
     check(!/lang/.test(hashAfterShare), `share hash contains a language: '${hashAfterShare}'`);
-    // open the copied link in German: store the choice on the landing page,
-    // then load the deeply-linked URL as a fresh navigation.
-    await navigate(`${baseUrl}/index.html`);
-    await waitFor("document.readyState === 'complete'", "landing before share link");
-    await evaluate(`localStorage.setItem("wt-lang-v1", "de")`);
+    const sharedTree = await evaluate(`document.querySelector('#startRank').value`);
+    const sharedTargets = await evaluate(`window.WT_TREE_APP.targetIds()`);
+    /* Settle any queued same-document navigation so the next navigate does
+     * not consume its load event. */
+    await evaluate(`location.replace(location.pathname + location.search)`);
+    await delay(300);
     await navigate(`${baseUrl}/tree.html${hashAfterShare}`);
-    await waitFor(treeReadyI18n, "tree grid from share link (de)");
+    await waitFor(treeReadyI18n, "tree grid from share link");
     const shared = await langView();
-    check(shared.lang === "de" && shared.rp === "3.641.000", `share link in DE renders '${shared.lang}' ${shared.rp}`);
-    check(JSON.stringify(shared.targets) === JSON.stringify(afterReload.targets), `share link changed the targets: ${JSON.stringify(shared.targets)}`);
+    check(shared.lang === "en" && shared.rp === "3,641,000", `share link renders '${shared.lang}' ${shared.rp}`);
+    check(JSON.stringify(shared.targets) === JSON.stringify(sharedTargets), `share link changed the targets: ${JSON.stringify(shared.targets)}`);
     check(shared.missing.length === 0 && shared.i18nMissing.length === 0, `missing keys from share link: ${JSON.stringify(shared.missing.concat(shared.i18nMissing))}`);
-    assertClean("i18n share");
-    console.log(`PASS  i18n share link is language-neutral and opens in the stored language (copied in ${shareLang}, opened in de)`);
+    assertClean("share link");
+    console.log(`PASS  share link #s=… opens in English (rank ${sharedTree}, ${shared.targets.length} targets)`);
 
-    // share link from a fresh profile opens in English (the new default)
-    resetPhase("i18n share default");
-    await evaluate(`localStorage.removeItem("wt-lang-v1")`);
-    const reloadShareDefault = waitEvent("Page.loadEventFired");
-    await cdp.send("Page.reload", { ignoreCache: true });
-    await reloadShareDefault;
-    await waitFor(treeReadyI18n, "tree grid from share link (default)");
-    const sharedDefault = await langView();
-    check(sharedDefault.lang === "en" && sharedDefault.rp === "3,641,000", `share link without a stored choice renders '${sharedDefault.lang}' ${sharedDefault.rp}`);
-    check(JSON.stringify(sharedDefault.targets) === JSON.stringify(shared.targets), `share link without a stored choice changed the targets: ${JSON.stringify(sharedDefault.targets)}`);
-    check(sharedDefault.missing.length === 0 && sharedDefault.i18nMissing.length === 0, `missing keys from default share link: ${JSON.stringify(sharedDefault.missing.concat(sharedDefault.i18nMissing))}`);
-    assertClean("i18n share default");
-    console.log("PASS  i18n share link without a stored choice opens in English");
-
-    // the tree in English offers the same start-rank control and presets
-    resetPhase("i18n pages");
-    await evaluate(`localStorage.setItem("wt-lang-v1", "en")`);
+    // the tree offers the start-rank control and the quick starts in English
+    resetPhase("tree start");
     await navigate(`${baseUrl}/tree.html`);
-    await waitFor(treeReadyI18n, "tree EN start control");
+    await waitFor(treeReadyI18n, "tree start control");
     const startEn = await evaluate(`(() => ({
       lang: document.documentElement.lang,
       startLabel: document.querySelector('#startRank').labels && document.querySelector('#startRank').labels.length ? document.querySelector('#startRank').labels[0].textContent.trim() : '',
       startOption: document.querySelector('#startRank option:checked').textContent.trim(),
-      preset: document.querySelector('[data-preset="jas-rank2"]').textContent.trim(),
+      preset: document.querySelector('[data-preset="rank2"]').textContent.trim(),
       rp: document.querySelector('#sumRp').textContent.trim(),
       missing: window.WT_I18N.missingKeys(),
     }))()`);
-    check(startEn.lang === "en" && /^Start/.test(startEn.startLabel), `tree EN start label is '${startEn.startLabel}'`);
-    check(/From rank I/.test(startEn.startOption), `tree EN start option is '${startEn.startOption}'`);
-    check(startEn.preset === "JAS39E from rank II", `tree EN preset is '${startEn.preset}'`);
-    check(startEn.rp === "3,641,000", `tree EN RP is '${startEn.rp}'`);
-    check(startEn.missing.length === 0, `tree EN missing keys: ${JSON.stringify(startEn.missing)}`);
-    assertClean("i18n tree start");
-    console.log(`PASS  i18n tree en · start '${startEn.startOption}' · preset '${startEn.preset}'`);
+    check(startEn.lang === "en" && /^Start/.test(startEn.startLabel), `tree start label is '${startEn.startLabel}'`);
+    check(/From rank I/.test(startEn.startOption), `tree start option is '${startEn.startOption}'`);
+    check(startEn.preset === "From rank II", `tree preset is '${startEn.preset}'`);
+    check(startEn.rp === "3,641,000", `tree RP is '${startEn.rp}'`);
+    check(startEn.missing.length === 0, `tree missing keys: ${JSON.stringify(startEn.missing)}`);
+    assertClean("tree start");
+    console.log(`PASS  tree start · '${startEn.startOption}' · preset '${startEn.preset}'`);
 
+    // landing page: English text, English numbers, no language choice
+    resetPhase("landing page");
     await navigate(`${baseUrl}/index.html`);
-    await waitFor("document.querySelectorAll('a[href=\"tree.html\"]').length > 0", "landing EN");
-    const indexEn = await evaluate(`(() => ({
-      lang: document.documentElement.lang,
-      title: document.title,
-      h1: document.querySelector('h1').textContent.trim(),
-      rp: document.querySelector('[data-i18n-html="index.cost.li1"]').textContent.trim(),
-      vehicles: document.querySelector('[data-i18n="index.tree.li1"]').textContent.trim(),
-      grindLinks: document.querySelectorAll('a[href="grind.html"]').length,
-      missing: window.WT_I18N.missingKeys(),
-    }))()`);
-    check(indexEn.lang === "en" && indexEn.h1 === "War Thunder Planner", `landing EN h1 is '${indexEn.h1}'`);
-    check(indexEn.title === "War Thunder Planner — Research Trees & Target Plans", `landing EN title is '${indexEn.title}'`);
+    await waitFor("document.querySelectorAll('a[href=\"tree.html\"]').length > 0", "landing page");
+    const indexEn = await evaluate(`(() => {
+      const trees = window.WT_TREES || {};
+      let vehicles = 0;
+      let nationCount = 0;
+      let treeCount = 0;
+      for (const types of Object.values(trees)) {
+        const own = Object.values(types || {}).filter((tree) => tree && Array.isArray(tree.segments));
+        if (!own.length) continue;
+        nationCount += 1;
+        treeCount += own.length;
+        for (const tree of own) vehicles += tree.fullTree.count;
+      }
+      return {
+        lang: document.documentElement.lang,
+        title: document.title,
+        h1: document.querySelector('h1').textContent.trim(),
+        vehicles: document.querySelector('[data-plan-count]').textContent.trim(),
+        expectedVehicles: window.WT_I18N.n(vehicles),
+        trees: document.querySelector('[data-plan-trees]').textContent.trim(),
+        expectedTrees: window.WT_I18N.n(treeCount),
+        nations: document.querySelector('[data-plan-nations]').textContent.trim(),
+        expectedNations: window.WT_I18N.n(nationCount),
+        grindLinks: document.querySelectorAll('a[href="grind.html"]').length,
+        switches: document.querySelectorAll("[data-lang-set], [data-i18n], [data-i18n-html], [data-i18n-title], [data-i18n-aria-label], [data-i18n-placeholder]").length,
+        langKeys: document.querySelectorAll("[data-lang-set]").length,
+        description: (document.querySelector('meta[name="description"]') || {}).content || '',
+        text: document.body.innerText,
+        missing: window.WT_I18N.missingKeys(),
+      };
+    })()`);
+    check(indexEn.lang === "en" && indexEn.h1 === "War Thunder Planner", `landing h1 is '${indexEn.h1}'`);
+    check(indexEn.title === "War Thunder Planner — Research Trees & Target Plans", `landing title is '${indexEn.title}'`);
+    check(indexEn.switches === 0 && indexEn.langKeys === 0, `landing still has ${indexEn.switches} language switch / data-i18n attributes`);
     check(indexEn.grindLinks === 0, "landing page still links to the removed grind calculator");
-    check(/3,641,000 RP \/ 10,836,200 SL/.test(indexEn.rp), `landing EN RP line is '${indexEn.rp}'`);
-    check(indexEn.vehicles === "1,826 researchable vehicles", `landing EN vehicle line is '${indexEn.vehicles}'`);
+    check(indexEn.vehicles === `${indexEn.expectedVehicles} researchable vehicles`, `landing vehicle line is '${indexEn.vehicles}', expected '${indexEn.expectedVehicles} researchable vehicles'`);
+    check(indexEn.nations === `${indexEn.expectedNations} nations, ${indexEn.expectedTrees} researchable trees`, `landing nations line is '${indexEn.nations}'`);
+    check(indexEn.trees === `${indexEn.expectedTrees} researchable trees`, `landing tree count line is '${indexEn.trees}'`);
+    /* All 44 trees are treated alike: no Sweden-only example, heading or
+     * badge on the landing page (Sweden is only one selectable tree). */
+    check(!/Sweden|Schweden|JAS39E|saab_/i.test(indexEn.text), "landing page singles out the Sweden tree");
     check(indexEn.missing.length === 0, `landing missing keys: ${JSON.stringify(indexEn.missing)}`);
-    assertClean("i18n landing");
-    shots.push(await screenshot("i18n-index-en"));
-    console.log(`PASS  i18n index.html en · ${indexEn.vehicles}`);
-
-    await evaluate(`document.querySelector('[data-lang-set="de"]').click()`);
-    await delay(250);
-    const indexDe = await evaluate(`(() => ({
-      lang: document.documentElement.lang,
-      rp: document.querySelector('[data-i18n-html="index.cost.li1"]').textContent.trim(),
-      vehicles: document.querySelector('[data-i18n="index.tree.li1"]').textContent.trim(),
-      missing: window.WT_I18N.missingKeys(),
-    }))()`);
-    check(indexDe.lang === "de" && indexDe.vehicles === "1.826 forschbare Fahrzeuge", `landing DE vehicle line is '${indexDe.vehicles}'`);
-    check(/3\.641\.000 RP \/ 10\.836\.200 SL/.test(indexDe.rp), `landing DE RP line is '${indexDe.rp}'`);
-    check(indexDe.missing.length === 0, `landing DE missing keys: ${JSON.stringify(indexDe.missing)}`);
-    shots.push(await screenshot("i18n-index-de"));
-    console.log(`PASS  i18n index.html de · ${indexDe.vehicles}`);
+    const indexGerman = germansIn(indexEn.text + " " + indexEn.description);
+    check(indexGerman.length === 0, `German text left on the landing page: ${JSON.stringify(indexGerman.slice(0, 6))}`);
+    assertClean("landing page");
+    shots.push(await screenshot("english-index"));
+    console.log(`PASS  landing page english · ${indexEn.vehicles} · no language switch`);
 
     // narrow screen: the extras column moves below the researchable tree
     resetPhase("extras mobile");
-    await evaluate(`localStorage.removeItem("wt-lang-v1")`);
     await navigate(`${baseUrl}/tree.html`);
     await waitFor("document.readyState === 'complete' && window.WT_TREE_APP && window.WT_TREE_APP.ui.booted", "tree before mobile check");
     await cdp.send("Emulation.setDeviceMetricsOverride", {
@@ -1546,7 +1717,7 @@ async function main() {
     assertClean("extras mobile");
     console.log("PASS  extras column moves below the tree on a narrow screen (no horizontal page scroll)");
 
-    console.log(`PASS  i18n 0 missing keys · first start en · toggle + reload + ?lang=de + share link · de-DE vs en-US numbers`);
+    console.log("PASS  english only · 0 missing keys · no ?lang=/stored choice/switch · en-US numbers");
     console.log("Browser smoke passed.");
   } catch (error) {
     console.error(`FAIL  ${error.message}`);

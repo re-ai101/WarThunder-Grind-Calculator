@@ -71,6 +71,7 @@ try:
         ValidationError,
         WriteError,
         build_trees,
+        choose_target_default,
         diff_trees,
         format_trees_diff,
         git_blob_sha,
@@ -101,6 +102,7 @@ except ImportError:  # imported via importlib from another working directory
         ValidationError,
         WriteError,
         build_trees,
+        choose_target_default,
         diff_trees,
         format_trees_diff,
         git_blob_sha,
@@ -150,7 +152,9 @@ EXIT_WRITE = 5
 # commit-based check rebuilds instead of trusting an old output hash.
 # 10 = names/BRs of the catalogue come from the datamine (units.csv,
 #      wpcost economicRankHistorical), not from the previously served file.
-FORMAT_VERSION = 10
+# 11 = Bluewater/Coastal trees (ships/boats), optional per nation.
+# 12 = Helicopter trees (all 10 nations), cross-line prereq field.
+FORMAT_VERSION = 12
 CATALOGUE_FORMAT_VERSION = cache.FORMAT_VERSION
 ONE_LINE_LIMIT = 400
 
@@ -1179,7 +1183,8 @@ def _fill_from_catalogue(trees: dict, units: dict[str, dict]) -> int:
     """
     filled = 0
     for key, tree in flatten_trees(trees).items():
-        leg = "army" if key.endswith(":army") else "aviation"
+        type_key = key.rsplit(":", 1)[-1]
+        leg = "army" if type_key == "army" else "aviation" if type_key == "aviation" else None
         for node in iter_tree_nodes({"x": {"y": tree}}):
             unit_id = node["id"]
             entry = units.get(unit_id) or {}
@@ -1200,11 +1205,43 @@ def _fill_from_catalogue(trees: dict, units: dict[str, dict]) -> int:
     return filled
 
 
+def _apply_target_defaults(
+    trees: dict, costs: Any, previous_trees: dict | None
+) -> None:
+    """Keep a known target, otherwise pick one after the BRs are filled.
+
+    ``build_payload`` has to pick a target before the catalogue fills the BRs
+    (the tree data never takes its values from the catalogue), so a fresh tree
+    would order its top rank by "—" and index.  Recomputing here uses the
+    filled RB ratings.  An existing tree keeps its target as long as the
+    vehicle is still there, so a data update never silently moves the default
+    target of the 20 established trees.  Sweden Aviation stays pinned.
+    """
+    previous = flatten_trees(previous_trees)
+    for key, tree in flatten_trees(trees).items():
+        nodes: list[dict] = []
+        for segment in tree.get("segments") or []:
+            nodes.extend(segment.get("main") or [])
+            nodes.extend(segment.get("optional") or [])
+        ids = {node.get("id") for node in nodes}
+        old_target = (previous.get(key) or {}).get("targetDefault")
+        if isinstance(old_target, str) and old_target in ids:
+            tree["targetDefault"] = old_target
+            continue
+        if key == "sweden:aviation" and gb.TARGET_ID in ids:
+            tree["targetDefault"] = gb.TARGET_ID
+            continue
+        tree["targetDefault"] = choose_target_default(
+            nodes, costs, key.rsplit(":", 1)[-1]
+        )
+
+
 def _build(
     files: dict[str, bytes],
     source: dict,
     name_cache_path: str,
     previous_units: dict[str, dict] | None = None,
+    previous_trees: dict | None = None,
 ) -> tuple[dict, str, list[str], dict[str, dict], dict[str, Any]]:
     """Build the trees and the catalogue candidate from one datamine stand."""
     shop = parse_json_bytes(files["shop.blkx"], "shop.blkx")
@@ -1286,6 +1323,7 @@ def _build(
     filled = _fill_from_catalogue(trees, units)
     if filled:
         warnings.append(f"{filled} Name/BR-Werte aus dem Namensstand ergänzt (Datamine hatte keine).")
+    _apply_target_defaults(trees, costs, previous_trees)
     validate_trees(trees)
     text = serialize_trees(trees)
     validate_trees_text(text)
@@ -1659,19 +1697,20 @@ def run(args: argparse.Namespace) -> int:
         seed_path=seed_path,
         prefer_seed=first_seed or seeds_to_prefer(seed_path, name_cache_path),
     )
+    old_trees, old_error = _read_existing_trees(output)
+    if old_error:
+        warn(old_error)
     trees, text, warnings, units, catalogue = _build(
         files,
         source,
         name_cache_path,
         previous_units=merged_previous,
+        previous_trees=old_trees,
     )
     for message in warnings:
         warn(message)
     report = catalogue["report"]
 
-    old_trees, old_error = _read_existing_trees(output)
-    if old_error:
-        warn(old_error)
     diff = diff_trees(old_trees, trees)
     _print_header(source, files, mode)
     for line in format_trees_diff(diff):

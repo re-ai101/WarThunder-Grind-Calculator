@@ -4,14 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='M24 3 45 14v20L24 45 3 34V14Z' fill='none' stroke='%23dcb05e' stroke-width='2.2'/%3E%3Cpath d='M24 12v24M14 19l10 5 10-5' fill='none' stroke='%23dcb05e' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E">
-<title data-i18n="meta.index.title">War Thunder Planner — Research Trees &amp; Target Plans</title>
-<meta name="description" data-i18n-title="meta.index.desc" content="All 20 research trees with target plans, optimisation and RP/SL costs up to the target vehicle: offline, without login, progress stays in your browser.">
+<title>War Thunder Planner — Research Trees &amp; Target Plans</title>
+<meta name="description" content="All research trees with target plans, optimisation and RP/SL costs up to the target vehicle: offline, without login, progress stays in your browser.">
 <link rel="stylesheet" href="assets/app.css?v=2026-12-10">
 <link rel="stylesheet" href="style.css?v=2026-12-10">
 <script src="i18n.js?v=2026-12-10"></script>
 <script src="grind-data.js?v=2026-12-10"></script>
 <script src="tree-core.js?v=2026-12-10"></script>
-<script src="boot-i18n.js?v=2026-12-10"></script>
 </head>
 <body class="min-h-screen bg-base-100 text-base-content">
 <header class="sticky top-0 z-30 border-b border-base-300 bg-base-100/95 backdrop-blur">
@@ -21,16 +20,12 @@
         <svg viewBox="0 0 48 48" width="34" height="34"><path d="M24 3 45 14v20L24 45 3 34V14Z" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M24 12v24M14 19l10 5 10-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
       </div>
       <div>
-        <h1 class="text-xl font-semibold tracking-wide" data-i18n="brand.planer">War Thunder Planner</h1>
-        <p class="text-sm text-base-content/60" data-i18n="brand.tagline">Research trees, targets and RP/SL costs</p>
+        <h1 class="text-xl font-semibold tracking-wide">War Thunder Planner</h1>
+        <p class="text-sm text-base-content/60">Research trees, targets and RP/SL costs</p>
       </div>
     </div>
     <div class="flex flex-wrap items-center gap-2">
-      <div class="join" role="group" data-i18n-aria-label="lang.switch" aria-label="Switch language">
-        <button type="button" class="btn btn-xs join-item" data-lang-set="de" data-lang-label="lang.de" title="Deutsch" aria-pressed="false">DE</button>
-        <button type="button" class="btn btn-xs join-item" data-lang-set="en" data-lang-label="lang.en" title="English" aria-pressed="false">EN</button>
-      </div>
-      <a class="btn btn-primary btn-sm" href="tree.html" data-i18n="nav.tree">Research Tree</a>
+      <a class="btn btn-primary btn-sm" href="tree.html">Research Tree</a>
     </div>
   </div>
 </header>
@@ -38,53 +33,55 @@
 <main class="wrap space-y-4 py-6">
   <section class="card border border-base-300 bg-base-200 shadow-xl">
     <div class="card-body gap-4 p-6 md:p-10">
-      <p class="text-xs font-semibold uppercase tracking-[0.18em] text-primary" data-i18n="index.eyebrow">Offline planner · no login · no server</p>
-      <h2 class="max-w-3xl text-3xl font-bold leading-tight md:text-4xl" data-i18n="index.hero.title">From the research tree to your target vehicle</h2>
-      <p class="max-w-prose text-base text-base-content/70" data-i18n-html="index.hero.lead">
-        The planner covers all <b class="text-base-content">20 researchable trees</b>. Progress, targets and
+      <p class="text-xs font-semibold uppercase tracking-[0.18em] text-primary">Offline planner · no login · no server</p>
+      <h2 class="max-w-3xl text-3xl font-bold leading-tight md:text-4xl">From the research tree to your target vehicle</h2>
+      <p class="max-w-prose text-base text-base-content/70">
+        The planner covers all <b class="text-base-content" data-plan-trees>researchable trees</b>. Progress, targets and
         profiles stay in this browser only — no login and no server.
       </p>
       <div class="flex flex-wrap gap-2 pt-2">
-        <a class="btn btn-primary" href="tree.html" data-i18n="index.hero.openTree">Open research tree</a>
+        <a class="btn btn-primary" href="tree.html">Open research tree</a>
       </div>
     </div>
   </section>
 
   <a class="card border border-base-300 bg-base-200 shadow-lg transition hover:-translate-y-0.5 hover:border-primary/60" href="tree.html">
     <div class="card-body">
-      <span class="badge badge-outline badge-primary badge-sm" data-i18n="index.tree.kicker">All nations</span>
-      <h2 class="card-title" data-i18n="index.tree.title">Research Tree</h2>
-      <p class="text-sm text-base-content/70" data-i18n="index.tree.copy">10 nations × Aviation and Ground (Army). Clicking a card cycles
+      <span class="badge badge-outline badge-primary badge-sm">All nations</span>
+      <h2 class="card-title">Research Tree</h2>
+      <p class="text-sm text-base-content/70">Aviation, Ground (Army) and Helicopters for all nations, plus Naval
+        (Bluewater/Coastal) for the seven naval nations.
+        Clicking a card cycles
         open → researched → purchased. Add targets with the pin, right-click or
         the selector; the plan marks target, target path and rank gates.</p>
       <ul class="mt-2 list-disc space-y-1 pl-5 text-sm text-base-content/70 marker:text-primary">
-        <li data-i18n="index.tree.li1">{count} researchable vehicles</li>
-        <li data-i18n="index.tree.li2">Optimise for minimum RP or minimum SL</li>
-        <li data-i18n="index.tree.li3">Start from any rank, crew training included on request</li>
-        <li data-i18n="index.tree.li4">Profiles, JSON export/import and share links</li>
-        <li data-i18n="index.tree.li5">Match estimate and spending overview</li>
+        <li data-plan-count>researchable vehicles</li>
+        <li data-plan-nations>all nations and types</li>
+        <li>Optimise for minimum RP or minimum SL</li>
+        <li>Start from any rank, crew training included on request</li>
+        <li>Profiles, JSON export/import and share links</li>
+        <li>Match estimate and spending overview</li>
       </ul>
-      <span class="mt-2 text-sm font-semibold text-primary" data-i18n="index.tree.link">Open tree →</span>
+      <span class="mt-2 text-sm font-semibold text-primary">Open tree →</span>
     </div>
   </a>
 
   <section class="card border border-primary/40 bg-primary/5 shadow-lg">
     <div class="card-body gap-2">
-      <span class="badge badge-outline badge-primary badge-sm" data-i18n="index.cost.kicker">Sweden · Aviation</span>
-      <h2 class="card-title text-lg" data-i18n="index.cost.title">All calculations in the tree</h2>
-      <p class="text-sm text-base-content/70" data-i18n-html="index.cost.copy">Targets, optimisation (minimum RP or minimum SL), remaining RP/SL,
-        rank gates, crew training and the start rank are all part of the research tree. Example
-        <b class="text-base-content">JAS39E</b> from rank I:</p>
+      <span class="badge badge-outline badge-primary badge-sm">Every tree</span>
+      <h2 class="card-title text-lg">All calculations in the tree</h2>
+      <p class="text-sm text-base-content/70">Targets, optimisation (minimum RP or minimum SL), remaining RP/SL,
+        rank gates, crew training and the start rank are all part of the research tree, for every nation and type.</p>
       <ul class="mt-1 list-disc space-y-1 pl-5 text-sm text-base-content/70 marker:text-primary">
-        <li data-i18n-html="index.cost.li1">JAS39E from rank I: {rp} RP / {sl} SL</li>
-        <li data-i18n="index.cost.li2">{count} vehicles and {gates} gates in the plan</li>
-        <li data-i18n="index.cost.li3">Quick starts switch the tree to rank I, rank II or minimum SL</li>
+        <li>Pick any target in any research tree</li>
+        <li>The plan lists path, rank gates and remaining RP/SL</li>
+        <li>Quick starts switch to rank I, rank II or minimum SL</li>
       </ul>
     </div>
   </section>
 
   <footer class="footer footer-center gap-1 py-4 text-xs text-base-content/50">
-    <span data-i18n="index.foot.legal">War Thunder and related trademarks are property of Gaijin Entertainment. Not an official offering.</span>
+    <span>War Thunder and related trademarks are property of Gaijin Entertainment. Not an official offering.</span>
   </footer>
 </main>
 <script src="index.js?v=2026-12-10"></script>

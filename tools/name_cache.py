@@ -23,13 +23,13 @@ Where the values come from
       BR_RB = economicRankHistorical / 3 + 1
 
   ``economicRankArcade`` is AB, ``economicRankSimulation`` is SB and the plain
-  ``economicRank`` key is *not* a mode BR.  Aircraft that also fly in ground
-  battles carry ``economicRankTankHistorical`` (RB in tank battles); the
-  catalogue keeps the air RB rating and only falls back to the tank pool when
-  the air value is missing.  The formula is geometric (0 -> 1.0, 42 -> 15.0),
-  so it is only applied to aviation: ground vehicles use their own economic
-  rank scale in this datamine (``sw_strv_122`` = 33 would map to 12.0, which
-  is not its BR).  Result: ``round(economicRank/3 + 1, 1)``, e.g. ``"3.7"``.
+  ``economicRank`` key is *not* a mode BR.  The Historical field is the RB
+  rating for aircraft, ground vehicles and ships (Fletcher 4.7, Iowa 8.7,
+  PT-6 1.0).  Aircraft that also fly in ground battles carry
+  ``economicRankTankHistorical`` (RB in tank battles); the catalogue keeps the
+  air RB rating and only falls back to the tank pool when the air value is
+  missing.  ``economicRankShipHistorical`` is a naval-aircraft pool, not the
+  ship BR.  Result: ``round(economicRank/3 + 1, 1)``, e.g. ``"3.7"``.
 * **Rank** — ``wpcost.blkx`` ``rank`` (the shop ``rank`` is checked first by
   the tree builder, so both normally agree).
 
@@ -39,8 +39,8 @@ A BR must match ``^[0-9]{1,2}\\.[0-9]$`` and stay within 1.0..18.0, a rank must
 be 1..9, a name must be non-empty, free of control characters, unpaired
 surrogates and Private Use Area glyphs, at most 48 characters and not the raw
 vehicle id.  A value that fails is dropped: the entry keeps BR ``"—"`` (or the
-resolved name), and the warning is logged.  A ground vehicle or a vehicle
-without ``economicRankHistorical`` never receives a guessed BR.
+resolved name), and the warning is logged.  A vehicle without
+``economicRankHistorical`` never receives a guessed BR.
 
 Entries
 -------
@@ -257,8 +257,8 @@ def build_catalogue(
             else:
                 rejected.append({"id": unit_id, "field": "br", "value": candidate})
         elif isinstance(cost, dict):
-            # aviation without an economic rank: no BR is derivable here, a
-            # ground vehicle's rank scale is never mapped to a BR
+            # no economicRankHistorical: no BR is derivable here, the plain
+            # economicRank field is not a mode BR
             rejected.append(
                 {"id": unit_id, "field": "br", "value": "kein economicRankHistorical"}
             )

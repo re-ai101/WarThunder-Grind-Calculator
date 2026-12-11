@@ -4,14 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='M24 3 45 14v20L24 45 3 34V14Z' fill='none' stroke='%23dcb05e' stroke-width='2.2'/%3E%3Cpath d='M24 12v24M14 19l10 5 10-5' fill='none' stroke='%23dcb05e' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E">
-<title data-i18n="meta.tree.titleFallback">Research Tree — All Nations | War Thunder</title>
+<title>Research Tree — All Nations | War Thunder</title>
 <link rel="stylesheet" href="assets/app.css?v=2026-12-10">
 <link rel="stylesheet" href="style.css?v=2026-12-10">
 <link rel="stylesheet" href="tree.css?v=2026-12-10">
 <script src="i18n.js?v=2026-12-10"></script>
 <script src="grind-data.js?v=2026-12-10"></script>
 <script src="tree-core.js?v=2026-12-10"></script>
-<script src="boot-i18n.js?v=2026-12-10"></script>
 </head>
 <body class="min-h-screen bg-base-100 text-base-content">
 <header class="sticky top-0 z-30 border-b border-base-300 bg-base-100/95 backdrop-blur">
@@ -21,27 +20,23 @@
         <svg viewBox="0 0 48 48" width="34" height="34"><path d="M24 3 45 14v20L24 45 3 34V14Z" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M24 12v24M14 19l10 5 10-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
       </div>
       <div>
-        <h1 class="text-xl font-semibold tracking-wide" data-i18n="meta.header.title">Research Tree</h1>
-        <p id="pageSubtitle" class="text-sm text-base-content/60" data-i18n="brand.groundTagline">Ground (Army) · ownership, research &amp; target plan</p>
+        <h1 class="text-xl font-semibold tracking-wide">Research Tree</h1>
+        <p id="pageSubtitle" class="text-sm text-base-content/60">Ground (Army) · ownership, research &amp; target plan</p>
       </div>
     </div>
     <div class="flex flex-wrap items-center gap-2">
-      <div class="join" role="group" data-i18n-aria-label="lang.switch" aria-label="Switch language">
-        <button type="button" class="btn btn-xs join-item" data-lang-set="de" data-lang-label="lang.de" title="Deutsch" aria-pressed="false">DE</button>
-        <button type="button" class="btn btn-xs join-item" data-lang-set="en" data-lang-label="lang.en" title="English" aria-pressed="false">EN</button>
-      </div>
-      <label class="join" title="Active profile" data-i18n-title="tree.profile.select">
-        <span class="btn btn-sm join-item btn-ghost pointer-events-none text-base-content/60" data-i18n="tree.profile.label">Profile</span>
-        <select id="profileSelect" class="select select-bordered select-sm join-item max-w-[11rem]" aria-label="Active profile" data-i18n-aria-label="tree.profile.select"></select>
+      <label class="join" title="Active profile">
+        <span class="btn btn-sm join-item btn-ghost pointer-events-none text-base-content/60">Profile</span>
+        <select id="profileSelect" class="select select-bordered select-sm join-item max-w-[11rem]" aria-label="Active profile"></select>
       </label>
-      <button class="btn btn-ghost btn-sm" id="profileManage" type="button" title="Create, rename, delete, import and export profiles" data-i18n-title="tree.profile.manageTitle" data-i18n="tree.profile.manage">Profiles…</button>
-      <span class="badge badge-outline gap-1.5 border-base-300 bg-base-200 px-2.5 py-2 text-[0.68rem] font-semibold text-base-content/70" id="updateBadge" data-status="unknown" title="Data date" data-i18n-title="tree.update.badgeTitle">
-        <i class="h-2 w-2 rounded-full bg-current" aria-hidden="true"></i><span data-i18n-html="tree.update.badge">Data <b id="dataDateTop" class="text-base-content">–</b></span>
+      <button class="btn btn-ghost btn-sm" id="profileManage" type="button" title="Create, rename, delete, import and export profiles">Profiles…</button>
+      <span class="badge badge-outline gap-1.5 border-base-300 bg-base-200 px-2.5 py-2 text-[0.68rem] font-semibold text-base-content/70" id="updateBadge" data-status="unknown" title="Data date">
+        <i class="h-2 w-2 rounded-full bg-current" aria-hidden="true"></i><span>Data <b id="dataDateTop" class="text-base-content">–</b></span>
       </span>
-      <span class="badge badge-outline gap-1.5 border-base-300 bg-base-200 px-2.5 py-2 text-[0.68rem] font-semibold text-base-content/70" id="storeBadge" data-mode="local" title="Progress stays in this browser; export regularly." data-i18n-title="tree.store.title" role="status">
-        <i class="h-2 w-2 rounded-full bg-current" aria-hidden="true"></i><span id="storeBadgeText" data-i18n="tree.store.text">Saved locally</span>
+      <span class="badge badge-outline gap-1.5 border-base-300 bg-base-200 px-2.5 py-2 text-[0.68rem] font-semibold text-base-content/70" id="storeBadge" data-mode="local" title="Progress stays in this browser; export regularly." role="status">
+        <i class="h-2 w-2 rounded-full bg-current" aria-hidden="true"></i><span id="storeBadgeText">Saved locally</span>
       </span>
-      <a class="btn btn-ghost btn-sm" href="index.html" data-i18n="nav.home">Home</a>
+      <a class="btn btn-ghost btn-sm" href="index.html">Home</a>
     </div>
   </div>
 </header>
@@ -49,96 +44,94 @@
 <main class="wrap space-y-4 py-5">
   <div class="alert alert-warning border-warning/40 bg-warning/10 text-sm text-base-content/80" id="localHint" role="note">
     <svg viewBox="0 0 24 24" width="18" height="18" class="shrink-0 text-warning" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-    <span data-i18n="tree.hint">Progress stays in this browser; export it via Profiles… regularly.</span>
+    <span>Progress stays in this browser; export it via Profiles… regularly.</span>
   </div>
 
-  <section class="card tree-toolbar border border-base-300 bg-base-200 shadow-lg" aria-label="Tree controls" data-i18n-aria-label="tree.toolbar.aria">
+  <section class="card tree-toolbar border border-base-300 bg-base-200 shadow-lg" aria-label="Tree controls">
     <div class="card-body gap-3 p-4">
-      <div class="nation-tabs tabs tabs-boxed flex flex-wrap gap-1 border border-base-300 bg-base-100/60 p-1" id="nationTabs" role="tablist" aria-label="Nation" data-i18n-aria-label="tree.nation.aria"></div>
+      <div class="nation-tabs tabs tabs-boxed flex flex-wrap gap-1 border border-base-300 bg-base-100/60 p-1" id="nationTabs" role="tablist" aria-label="Nation"></div>
 
       <div class="tree-toolbar-row flex flex-wrap items-end gap-2.5">
         <label class="input input-bordered input-sm flex flex-1 basis-56 items-center gap-2 tree-search">
           <svg viewBox="0 0 24 24" width="18" height="18" class="text-base-content/50" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m16 16 5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-          <input id="search" type="search" class="grow bg-transparent" placeholder="Search: name, BR, rank …" data-i18n-placeholder="tree.search.placeholder" aria-label="Search the tree" data-i18n-aria-label="tree.search.aria" autocomplete="off">
+          <input id="search" type="search" class="grow bg-transparent" placeholder="Search: name, BR, rank …" aria-label="Search the tree" autocomplete="off">
         </label>
-        <label class="flex flex-col gap-1 text-[0.68rem] uppercase tracking-wider text-base-content/60 tree-target-field"><span data-i18n="tree.targetAdd">Add target</span>
-          <select id="targetSelect" class="select select-bordered select-sm w-full" aria-label="Add target" data-i18n-aria-label="tree.targetAdd"></select>
+        <label class="flex flex-col gap-1 text-[0.68rem] uppercase tracking-wider text-base-content/60 tree-target-field"><span>Add target</span>
+          <select id="targetSelect" class="select select-bordered select-sm w-full" aria-label="Add target"></select>
         </label>
-        <label class="flex flex-col gap-1 text-[0.68rem] uppercase tracking-wider text-base-content/60 tree-objective-field"><span data-i18n="tree.objective">Optimise</span>
-          <div class="join" id="objective" role="group" aria-label="Optimise" data-i18n-aria-label="tree.objective">
-            <button type="button" data-obj="rp" class="btn btn-sm join-item btn-active btn-primary" aria-pressed="true" data-i18n="tree.objective.rp">Min. RP</button>
-            <button type="button" data-obj="sl" class="btn btn-sm join-item" aria-pressed="false" data-i18n="tree.objective.sl">Min. SL</button>
+        <label class="flex flex-col gap-1 text-[0.68rem] uppercase tracking-wider text-base-content/60 tree-objective-field"><span>Optimise</span>
+          <div class="join" id="objective" role="group" aria-label="Optimise">
+            <button type="button" data-obj="rp" class="btn btn-sm join-item btn-active btn-primary" aria-pressed="true">Min. RP</button>
+            <button type="button" data-obj="sl" class="btn btn-sm join-item" aria-pressed="false">Min. SL</button>
           </div>
         </label>
-        <label class="flex flex-col gap-1 text-[0.68rem] uppercase tracking-wider text-base-content/60 tree-start-field"><span data-i18n="tree.start">Start</span>
-          <select id="startRank" class="select select-bordered select-sm w-full" aria-label="Start rank" data-i18n-aria-label="tree.start.aria">
-            <option value="1" data-i18n="tree.start.rank1">From rank I (full tree)</option>
+        <label class="flex flex-col gap-1 text-[0.68rem] uppercase tracking-wider text-base-content/60 tree-start-field"><span>Start</span>
+          <select id="startRank" class="select select-bordered select-sm w-full" aria-label="Start rank">
+            <option value="1">From rank I (full tree)</option>
           </select>
         </label>
-        <div class="flex flex-col gap-1 text-[0.68rem] uppercase tracking-wider text-base-content/60 tree-filter-field"><span data-i18n="tree.kindFilter">Show</span>
-          <div class="kind-filter flex flex-wrap gap-1" id="kindFilter" role="group" aria-label="Show premium, event and squadron vehicles" data-i18n-aria-label="tree.kindFilter.aria"></div>
+        <div class="flex flex-col gap-1 text-[0.68rem] uppercase tracking-wider text-base-content/60 tree-filter-field"><span>Show</span>
+          <div class="kind-filter flex flex-wrap gap-1" id="kindFilter" role="group" aria-label="Show premium, event and squadron vehicles"></div>
         </div>
         <label class="label cursor-pointer justify-start gap-2 py-2 tree-crew">
           <input type="checkbox" id="crew" class="checkbox checkbox-primary checkbox-sm">
-          <span class="label-text text-sm text-base-content/70" data-i18n="tree.crew">Crew training</span>
+          <span class="label-text text-sm text-base-content/70">Crew training</span>
         </label>
         <div class="ml-auto flex flex-wrap gap-1">
-          <button class="btn btn-primary btn-sm" id="share" type="button" data-i18n="tree.share">Copy link</button>
-          <button class="btn btn-ghost btn-sm" id="reset" type="button" data-i18n="tree.reset">Reset</button>
+          <button class="btn btn-primary btn-sm" id="share" type="button">Copy link</button>
+          <button class="btn btn-ghost btn-sm" id="reset" type="button">Reset</button>
         </div>
       </div>
 
       <div class="tree-presets flex flex-wrap items-center gap-1.5 border-t border-base-300 pt-2.5">
-        <span class="tree-presets-label text-[0.68rem] uppercase tracking-wider text-base-content/60" data-i18n="tree.presets">Quick start</span>
-        <button class="btn btn-outline btn-xs" type="button" data-preset="jas-rank1" data-i18n="tree.preset.rank1">JAS39E from rank I</button>
-        <button class="btn btn-outline btn-xs" type="button" data-preset="jas-rank2" data-i18n="tree.preset.rank2">JAS39E from rank II</button>
-        <button class="btn btn-outline btn-xs" type="button" data-preset="jas-sl" data-i18n="tree.preset.sl">JAS39E · min. SL</button>
-        <button class="btn btn-ghost btn-xs" type="button" data-preset="off" data-i18n="tree.preset.reset">Default</button>
+        <span class="tree-presets-label text-[0.68rem] uppercase tracking-wider text-base-content/60">Quick start</span>
+        <button class="btn btn-outline btn-xs" type="button" data-preset="rank1">From rank I</button>
+        <button class="btn btn-outline btn-xs" type="button" data-preset="rank2">From rank II</button>
+        <button class="btn btn-outline btn-xs" type="button" data-preset="sl">Min. SL</button>
+        <button class="btn btn-ghost btn-xs" type="button" data-preset="off">Default</button>
       </div>
     </div>
   </section>
 
   <div class="tree-layout">
-    <aside class="card tree-sidebar border border-base-300 bg-base-200 shadow-lg" aria-label="Types and legend" data-i18n-aria-label="tree.sidebar.aria">
+    <aside class="card tree-sidebar border border-base-300 bg-base-200 shadow-lg" aria-label="Types and legend">
       <div class="card-body gap-3 p-3">
         <div class="sidebar-block">
-          <div class="sidebar-title text-[0.68rem] font-semibold uppercase tracking-wider text-base-content/60" data-i18n="tree.sidebar.type">Type</div>
+          <div class="sidebar-title text-[0.68rem] font-semibold uppercase tracking-wider text-base-content/60">Type</div>
           <div id="typeButtons" class="space-y-1.5"></div>
-          <button class="btn btn-sm w-full justify-start" type="button" disabled title="Not in scope yet" data-i18n-title="tree.sidebar.scopeTitle" data-i18n="tree.sidebar.heli">Helicopters</button>
-          <button class="btn btn-sm w-full justify-start" type="button" disabled title="Not in scope yet" data-i18n-title="tree.sidebar.scopeTitle" data-i18n="tree.sidebar.naval">Naval</button>
         </div>
         <div class="sidebar-block border-t border-base-300 pt-3">
-          <div class="sidebar-title text-[0.68rem] font-semibold uppercase tracking-wider text-base-content/60" data-i18n="tree.sidebar.legend">Legend</div>
+          <div class="sidebar-title text-[0.68rem] font-semibold uppercase tracking-wider text-base-content/60">Legend</div>
           <div class="legend grid gap-1.5 text-sm text-base-content/70">
-            <span class="flex items-center gap-2"><i class="sw open"></i><span data-i18n="legend.open">open</span></span>
-            <span class="flex items-center gap-2"><i class="sw researched"></i><span data-i18n="legend.researched">researched</span></span>
-            <span class="flex items-center gap-2"><i class="sw bought"></i><span data-i18n="legend.bought">purchased</span></span>
-            <span class="flex items-center gap-2"><i class="sw target"></i><span data-i18n="legend.target">target</span></span>
-            <span class="flex items-center gap-2"><i class="sw kind-premium"></i><span data-i18n="legend.premium">Premium</span></span>
-            <span class="flex items-center gap-2"><i class="sw kind-event"></i><span data-i18n="legend.event">Event</span></span>
-            <span class="flex items-center gap-2"><i class="sw kind-squadron"></i><span data-i18n="legend.squadron">Squadron</span></span>
+            <span class="flex items-center gap-2"><i class="sw open"></i><span>open</span></span>
+            <span class="flex items-center gap-2"><i class="sw researched"></i><span>researched</span></span>
+            <span class="flex items-center gap-2"><i class="sw bought"></i><span>purchased</span></span>
+            <span class="flex items-center gap-2"><i class="sw target"></i><span>target</span></span>
+            <span class="flex items-center gap-2"><i class="sw kind-premium"></i><span>Premium</span></span>
+            <span class="flex items-center gap-2"><i class="sw kind-event"></i><span>Event</span></span>
+            <span class="flex items-center gap-2"><i class="sw kind-squadron"></i><span>Squadron</span></span>
           </div>
         </div>
         <div class="sidebar-block border-t border-base-300 pt-3">
-          <div class="sidebar-title text-[0.68rem] font-semibold uppercase tracking-wider text-base-content/60" data-i18n="tree.sidebar.plan">Plan</div>
+          <div class="sidebar-title text-[0.68rem] font-semibold uppercase tracking-wider text-base-content/60">Plan</div>
           <div class="legend grid gap-1.5 text-sm text-base-content/70">
-            <span class="flex items-center gap-2"><i class="sw plan-target"></i><span data-i18n="legend.planTarget">Target</span></span>
-            <span class="flex items-center gap-2"><i class="sw plan-path"></i><span data-i18n="legend.planPath">Target path</span></span>
-            <span class="flex items-center gap-2"><i class="sw plan-gate"></i><span data-i18n="legend.planGate">Rank gate</span></span>
+            <span class="flex items-center gap-2"><i class="sw plan-target"></i><span>Target</span></span>
+            <span class="flex items-center gap-2"><i class="sw plan-path"></i><span>Target path</span></span>
+            <span class="flex items-center gap-2"><i class="sw plan-gate"></i><span>Rank gate</span></span>
           </div>
         </div>
         <div class="sidebar-block log-block border-t border-base-300 pt-3">
-          <div class="sidebar-title text-[0.68rem] font-semibold uppercase tracking-wider text-base-content/60" data-i18n="tree.sidebar.activity">Activity</div>
+          <div class="sidebar-title text-[0.68rem] font-semibold uppercase tracking-wider text-base-content/60">Activity</div>
           <div class="log-list flex max-h-60 flex-col gap-1 overflow-auto" id="logList"></div>
         </div>
       </div>
     </aside>
 
-    <section class="card tree-board min-w-0 overflow-hidden border border-base-300 bg-base-200 shadow-lg" aria-label="Research tree" data-i18n-aria-label="tree.board.aria">
+    <section class="card tree-board min-w-0 overflow-hidden border border-base-300 bg-base-200 shadow-lg" aria-label="Research tree">
       <div class="tree-board-head flex flex-wrap items-start justify-between gap-3 p-4 pb-2">
         <div>
-          <h2 id="boardTitle" class="text-lg font-semibold">Research Tree · Sweden · Aviation</h2>
-          <p class="muted mt-0.5 text-sm text-base-content/60" id="treeBoardMeta">56 researchable vehicles · ranks I–IX · 4 lines</p>
+          <h2 id="boardTitle" class="text-lg font-semibold">Research Tree</h2>
+          <p class="muted mt-0.5 text-sm text-base-content/60" id="treeBoardMeta">Research trees by nation and type</p>
         </div>
         <div class="target-bar flex flex-wrap items-center justify-end gap-1.5 rounded-box border border-base-300 bg-base-100/70 px-2.5 py-1.5 text-sm text-base-content/70" id="targetBar"></div>
       </div>
@@ -146,80 +139,80 @@
         <div class="tree-grid" id="treeGrid"></div>
       </div>
       <div class="tree-board-foot flex flex-wrap justify-between gap-2 p-3 text-xs text-base-content/60">
-        <span class="muted" data-i18n="tree.board.foot">Click: open → researched → purchased · right-click or pin: add/remove target · plan: gold target, blue path, orange gate · premium/event/squadron in the right column: no RP, no prerequisite, owned extras count for their rank gate</span>
+        <span class="muted">Click: open → researched → purchased · right-click or pin: add/remove target · plan: gold target, blue path, orange gate · premium/event/squadron right: no RP and no prerequisite, owning them counts for the rank gate</span>
         <span class="muted" id="searchCount"></span>
       </div>
     </section>
 
-    <aside class="card tree-extras-col scroll-mt-24 border border-base-300 bg-base-200 shadow-lg" id="extrasColumn" aria-label="Premium, event and squadron vehicles by rank" data-i18n-aria-label="tree.extras.aria" hidden></aside>
+    <aside class="card tree-extras-col scroll-mt-24 border border-base-300 bg-base-200 shadow-lg" id="extrasColumn" aria-label="Premium, event and squadron vehicles by rank" hidden></aside>
   </div>
 
-  <section class="tree-summary grid gap-2.5" aria-live="polite" aria-label="Summary" data-i18n-aria-label="summary.aria">
-    <div class="card tcard border border-base-300 bg-base-200 shadow"><div class="card-body gap-1 p-4"><span class="text-[0.66rem] uppercase tracking-wider text-base-content/60" data-i18n="summary.rp">RP left</span><b id="sumRp" class="text-2xl font-bold text-primary">–</b><small id="sumRpNote" class="text-xs text-base-content/60"></small></div></div>
-    <div class="card tcard border border-base-300 bg-base-200 shadow"><div class="card-body gap-1 p-4"><span class="text-[0.66rem] uppercase tracking-wider text-base-content/60" data-i18n="summary.sl">SL left</span><b id="sumSl" class="text-2xl font-bold text-primary">–</b><small id="sumSlNote" class="text-xs text-base-content/60"></small></div></div>
-    <div class="card tcard border border-base-300 bg-base-200 shadow"><div class="card-body gap-1 p-4"><span class="text-[0.66rem] uppercase tracking-wider text-base-content/60" data-i18n="summary.count">Vehicles</span><b id="sumCount" class="text-2xl font-bold text-primary">–</b><small id="sumCountNote" class="text-xs text-base-content/60"></small></div></div>
-    <div class="card tcard border border-base-300 bg-base-200 shadow"><div class="card-body gap-1 p-4"><span class="text-[0.66rem] uppercase tracking-wider text-base-content/60" data-i18n="summary.owned">Owned</span><b id="sumOwned" class="text-2xl font-bold text-primary">–</b><small id="sumOwnedNote" class="text-xs text-base-content/60"></small></div></div>
-    <div class="card tcard target-card border border-primary/40 bg-primary/5 shadow"><div class="card-body gap-1 p-4"><span class="text-[0.66rem] uppercase tracking-wider text-base-content/60" data-i18n="summary.targets">Targets</span><b id="sumTarget" class="text-2xl font-bold text-primary">–</b><small id="sumTargetNote" class="text-xs text-base-content/60"></small></div></div>
-    <div class="card tcard border border-base-300 bg-base-200 shadow"><div class="card-body gap-1 p-4"><span class="text-[0.66rem] uppercase tracking-wider text-base-content/60" data-i18n="summary.gates">Rank gates</span><b id="sumGates" class="text-2xl font-bold text-primary">–</b><small id="sumGatesNote" class="text-xs text-base-content/60"></small></div></div>
+  <section class="tree-summary grid gap-2.5" aria-live="polite" aria-label="Summary">
+    <div class="card tcard border border-base-300 bg-base-200 shadow"><div class="card-body gap-1 p-4"><span class="text-[0.66rem] uppercase tracking-wider text-base-content/60">RP left</span><b id="sumRp" class="text-2xl font-bold text-primary">–</b><small id="sumRpNote" class="text-xs text-base-content/60"></small></div></div>
+    <div class="card tcard border border-base-300 bg-base-200 shadow"><div class="card-body gap-1 p-4"><span class="text-[0.66rem] uppercase tracking-wider text-base-content/60">SL left</span><b id="sumSl" class="text-2xl font-bold text-primary">–</b><small id="sumSlNote" class="text-xs text-base-content/60"></small></div></div>
+    <div class="card tcard border border-base-300 bg-base-200 shadow"><div class="card-body gap-1 p-4"><span class="text-[0.66rem] uppercase tracking-wider text-base-content/60">Vehicles</span><b id="sumCount" class="text-2xl font-bold text-primary">–</b><small id="sumCountNote" class="text-xs text-base-content/60"></small></div></div>
+    <div class="card tcard border border-base-300 bg-base-200 shadow"><div class="card-body gap-1 p-4"><span class="text-[0.66rem] uppercase tracking-wider text-base-content/60">Owned</span><b id="sumOwned" class="text-2xl font-bold text-primary">–</b><small id="sumOwnedNote" class="text-xs text-base-content/60"></small></div></div>
+    <div class="card tcard target-card border border-primary/40 bg-primary/5 shadow"><div class="card-body gap-1 p-4"><span class="text-[0.66rem] uppercase tracking-wider text-base-content/60">Targets</span><b id="sumTarget" class="text-2xl font-bold text-primary">–</b><small id="sumTargetNote" class="text-xs text-base-content/60"></small></div></div>
+    <div class="card tcard border border-base-300 bg-base-200 shadow"><div class="card-body gap-1 p-4"><span class="text-[0.66rem] uppercase tracking-wider text-base-content/60">Rank gates</span><b id="sumGates" class="text-2xl font-bold text-primary">–</b><small id="sumGatesNote" class="text-xs text-base-content/60"></small></div></div>
     <div class="tree-spent-line card col-span-full flex flex-wrap items-center gap-2 border border-base-300 bg-base-200 px-3 py-2 shadow">
       <span class="spent-label text-sm text-base-content/70" id="spentLabel"></span>
       <span class="spent-note text-xs text-base-content/50" id="spentNote"></span>
-      <button class="btn btn-ghost btn-xs spent-open ml-auto" id="spentOpen" type="button" data-i18n="spent.open">Spending</button>
+      <button class="btn btn-ghost btn-xs spent-open ml-auto" id="spentOpen" type="button">Spending</button>
     </div>
   </section>
 
-  <section class="card tree-estimate border border-base-300 bg-base-200 shadow" aria-label="Match estimate" data-i18n-aria-label="estimate.aria">
+  <section class="card tree-estimate border border-base-300 bg-base-200 shadow" aria-label="Match estimate">
     <div class="card-body flex flex-row flex-wrap items-center gap-4 p-4">
       <div class="estimate-copy min-w-0 flex-1 basis-52">
-        <h2 class="text-base font-semibold" data-i18n="estimate.title">Match estimate</h2>
-        <p class="muted text-xs text-base-content/60" data-i18n="estimate.hint">Average per match – leave empty or 0 if unknown.</p>
+        <h2 class="text-base font-semibold">Match estimate</h2>
+        <p class="muted text-xs text-base-content/60">Average per match – leave empty or 0 if unknown.</p>
       </div>
       <div class="estimate-fields flex flex-wrap gap-2">
-        <label class="flex flex-col gap-1 text-[0.68rem] uppercase tracking-wider text-base-content/60 estimate-field"><span data-i18n="estimate.avgRp">Avg. RP per match</span>
-          <input id="avgRp" type="number" inputmode="numeric" min="0" step="1" class="input input-bordered input-sm w-40" placeholder="e.g. 12000" data-i18n-placeholder="estimate.placeholderRp" autocomplete="off">
+        <label class="flex flex-col gap-1 text-[0.68rem] uppercase tracking-wider text-base-content/60 estimate-field"><span>Avg. RP per match</span>
+          <input id="avgRp" type="number" inputmode="numeric" min="0" step="1" class="input input-bordered input-sm w-40" placeholder="e.g. 12000" autocomplete="off">
         </label>
-        <label class="flex flex-col gap-1 text-[0.68rem] uppercase tracking-wider text-base-content/60 estimate-field"><span data-i18n="estimate.avgSl">Avg. SL per match</span>
-          <input id="avgSl" type="number" inputmode="numeric" min="0" step="1" class="input input-bordered input-sm w-40" placeholder="e.g. 40000" data-i18n-placeholder="estimate.placeholderSl" autocomplete="off">
+        <label class="flex flex-col gap-1 text-[0.68rem] uppercase tracking-wider text-base-content/60 estimate-field"><span>Avg. SL per match</span>
+          <input id="avgSl" type="number" inputmode="numeric" min="0" step="1" class="input input-bordered input-sm w-40" placeholder="e.g. 40000" autocomplete="off">
         </label>
       </div>
       <div class="estimate-result ml-auto flex flex-wrap items-baseline gap-2 rounded-box border border-primary/40 bg-primary/5 px-3 py-2" id="estimateResult" aria-live="polite">
         <b id="estimateGames" class="text-xl font-bold text-primary">–</b> <b id="estimateGamesUnit" class="text-sm text-primary">matches</b>
-        <span id="estimateNote" class="text-sm font-medium text-primary" data-i18n="estimate.needInput">Enter avg. RP/SL per match</span>
-        <small id="estimateDetail" class="basis-full text-xs text-base-content/60" data-i18n="estimate.detailIdle">Both resources are earned at the same time per match.</small>
+        <span id="estimateNote" class="text-sm font-medium text-primary">Enter avg. RP/SL per match</span>
+        <small id="estimateDetail" class="basis-full text-xs text-base-content/60">Both resources are earned at the same time per match.</small>
       </div>
     </div>
   </section>
 
   <div class="tree-bottom grid gap-4">
-    <section class="card tree-gates min-w-0 border border-base-300 bg-base-200 shadow" aria-label="Rank gates" data-i18n-aria-label="gates.aria">
+    <section class="card tree-gates min-w-0 border border-base-300 bg-base-200 shadow" aria-label="Rank gates">
       <div class="section-head flex flex-wrap items-baseline justify-between gap-3 px-4 pb-2 pt-4">
-        <h2 class="text-lg font-semibold" data-i18n="gates.title">Rank gates</h2>
+        <h2 class="text-lg font-semibold">Rank gates</h2>
         <span class="muted text-sm text-base-content/60" id="gateInfo"></span>
       </div>
       <div class="gate-grid grid gap-1.5 px-4 pb-2" id="gateGrid"></div>
-      <p class="gate-note muted px-4 pb-4 text-xs text-base-content/60" data-i18n-html="gates.note">A rank gate counts <b>purchased researchable vehicles plus owned premium/event/squadron vehicles of that rank</b>. Three owned premiums in rank I reduce the six purchases needed to three. Extras at rank I or in a rank without a gate count for nothing, and extras beyond the requirement are capped. Researched vehicles cost 0 RP, but the purchase SL remain and they only count after purchase.</p>
+      <p class="gate-note muted px-4 pb-4 text-xs text-base-content/60">A rank gate counts <b>purchased researchable vehicles plus owned premium/event/squadron vehicles of that rank</b>. Three owned premiums in rank I reduce the six purchases needed to three. Extras at rank I or in a rank without a gate count for nothing, and extras beyond the requirement are capped. Researched vehicles cost 0 RP, but the purchase SL remain and they only count after purchase.</p>
     </section>
 
-    <section class="card tree-plan-panel min-w-0 border border-base-300 bg-base-200 shadow" aria-label="Research plan" data-i18n-aria-label="plan.aria">
+    <section class="card tree-plan-panel min-w-0 border border-base-300 bg-base-200 shadow" aria-label="Research plan">
       <div class="section-head flex flex-wrap items-baseline justify-between gap-3 px-4 pb-2 pt-4">
-        <h2 class="text-lg font-semibold" data-i18n="plan.title">Research plan</h2>
+        <h2 class="text-lg font-semibold">Research plan</h2>
         <span class="muted text-sm text-base-content/60" id="planInfo"></span>
       </div>
       <div id="plan" class="plan flex flex-col gap-3 px-4 pb-4"></div>
     </section>
   </div>
 
-  <section class="card tree-extras border border-base-300 bg-base-200 p-4 shadow" id="extrasPanel" aria-label="Premium, event and squadron vehicles" data-i18n-aria-label="tree.extras.aria" hidden></section>
+  <section class="card tree-extras border border-base-300 bg-base-200 p-4 shadow" id="extrasPanel" aria-label="Premium, event and squadron vehicles" hidden></section>
 
   <section class="card tree-notes border border-base-300 bg-base-200 shadow">
     <div class="flex flex-col gap-1 px-4 py-3 text-xs text-base-content/60">
       <p class="flex flex-wrap items-baseline gap-x-1 text-base-content/70">
-        <span data-i18n-html="notes.data">Data: <span id="dataDate">–</span> · <span>20 researchable trees</span></span>
+        <span>Data: <span id="dataDate">–</span> · <span id="footerTrees">researchable trees</span></span>
         <span aria-hidden="true">·</span>
-        <a class="link link-primary" href="https://github.com/gszabi99/War-Thunder-Datamine" target="_blank" rel="noopener" data-i18n="notes.dataSource">War Thunder Datamine</a>
+        <a class="link link-primary" href="https://github.com/gszabi99/War-Thunder-Datamine" target="_blank" rel="noopener">War Thunder Datamine</a>
       </p>
-      <p data-i18n="notes.privacy">Progress, targets and profiles stay in this browser only. Clearing browser data or using another device starts empty, so export regularly via Profiles…</p>
-      <p data-i18n="notes.legal">Not an official Gaijin Entertainment offering. War Thunder and related trademarks are property of Gaijin Entertainment.</p>
+      <p>Progress, targets and profiles stay in this browser only. Clearing browser data or using another device starts empty, so export regularly via Profiles…</p>
+      <p>Not an official Gaijin Entertainment offering. War Thunder and related trademarks are property of Gaijin Entertainment.</p>
     </div>
   </section>
 </main>
@@ -228,22 +221,22 @@
   <div class="modal-box flex max-h-[88vh] w-11/12 max-w-5xl flex-col overflow-hidden p-0">
     <div class="flex items-start justify-between gap-4 border-b border-base-300 p-4">
       <div>
-        <h2 id="spentTitle" class="text-lg font-semibold" data-i18n="spent.title">Spending</h2>
-        <p class="spent-note mt-1 max-w-2xl text-xs text-base-content/60" data-i18n-html="spent.intro">RP = researched + purchased; SL = purchased; without crew/mods; no partial research; list prices. Extras (premium/event/squadron) have no RP/SL – the <b>Extras</b> column counts them and their known GE prices.</p>
+        <h2 id="spentTitle" class="text-lg font-semibold">Spending</h2>
+        <p class="spent-note mt-1 max-w-2xl text-xs text-base-content/60">RP = researched + purchased; SL = purchased; without crew/mods; no partial research; list prices. Extras (premium/event/squadron) have no RP/SL – the <b>Extras</b> column counts them and their known GE prices.</p>
       </div>
-      <button class="btn btn-ghost btn-sm btn-square" id="spentClose" type="button" aria-label="Close spending" data-i18n-aria-label="spent.close">×</button>
+      <button class="btn btn-ghost btn-sm btn-square" id="spentClose" type="button" aria-label="Close spending">×</button>
     </div>
     <div class="spent-table-wrap min-h-0 flex-1 overflow-auto">
       <table class="table table-sm table-pin-rows spent-table">
         <thead>
           <tr>
-            <th scope="col" data-i18n="spent.colNation">Nation</th>
-            <th scope="col" data-i18n="spent.colType">Type</th>
-            <th scope="col" class="num text-right" data-i18n="spent.colOwned">Owned</th>
-            <th scope="col" class="num text-right" data-i18n="spent.colResearched">Researched</th>
-            <th scope="col" class="num text-right" data-i18n="spent.colExtras">Extras (GE)</th>
-            <th scope="col" class="num text-right" data-i18n="spent.colRp">RP spent</th>
-            <th scope="col" class="num text-right" data-i18n="spent.colSl">SL spent</th>
+            <th scope="col">Nation</th>
+            <th scope="col">Type</th>
+            <th scope="col" class="num text-right">Owned</th>
+            <th scope="col" class="num text-right">Researched</th>
+            <th scope="col" class="num text-right">Extras (GE)</th>
+            <th scope="col" class="num text-right">RP spent</th>
+            <th scope="col" class="num text-right">SL spent</th>
           </tr>
         </thead>
         <tbody id="spentBody"></tbody>
@@ -252,7 +245,7 @@
     </div>
     <div class="flex flex-wrap items-center justify-between gap-3 border-t border-base-300 p-4">
       <span class="muted text-xs text-base-content/60" id="spentMeta"></span>
-      <button class="btn btn-primary btn-sm" id="spentClose2" type="button" data-i18n="spent.closeBtn">Close</button>
+      <button class="btn btn-primary btn-sm" id="spentClose2" type="button">Close</button>
     </div>
   </div>
   <form method="dialog" class="modal-backdrop"><button aria-hidden="true" tabindex="-1"></button></form>
@@ -262,34 +255,34 @@
   <div class="modal-box flex max-h-[88vh] w-11/12 max-w-3xl flex-col overflow-hidden p-0">
     <div class="flex items-start justify-between gap-4 border-b border-base-300 p-4">
       <div>
-        <h2 id="profileTitle" class="text-lg font-semibold" data-i18n="profile.title">Profiles</h2>
-        <p class="profile-note mt-1 max-w-xl text-xs text-base-content/60" data-i18n-html="profile.intro">Each profile stores ownership, research, targets and optimisation separately. <b>default</b> is kept; import creates a new profile.</p>
+        <h2 id="profileTitle" class="text-lg font-semibold">Profiles</h2>
+        <p class="profile-note mt-1 max-w-xl text-xs text-base-content/60">Each profile stores ownership, research, targets and optimisation separately. <b>default</b> is kept; import creates a new profile.</p>
       </div>
-      <button class="btn btn-ghost btn-sm btn-square" id="profileClose" type="button" aria-label="Close profiles" data-i18n-aria-label="profile.close">×</button>
+      <button class="btn btn-ghost btn-sm btn-square" id="profileClose" type="button" aria-label="Close profiles">×</button>
     </div>
     <div class="profile-modal-body flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-4">
       <div class="profile-list flex flex-col gap-1.5" id="profileList" aria-live="polite"></div>
       <div class="profile-form flex flex-wrap items-end gap-2.5">
-        <label class="flex flex-1 basis-60 flex-col gap-1 text-[0.68rem] uppercase tracking-wider text-base-content/60"><span data-i18n="profile.nameLabel">Profile name</span>
-          <input id="profileNameInput" type="text" maxlength="64" class="input input-bordered input-sm" placeholder="e.g. main account" data-i18n-placeholder="profile.namePlaceholder" autocomplete="off">
+        <label class="flex flex-1 basis-60 flex-col gap-1 text-[0.68rem] uppercase tracking-wider text-base-content/60"><span>Profile name</span>
+          <input id="profileNameInput" type="text" maxlength="64" class="input input-bordered input-sm" placeholder="e.g. main account" autocomplete="off">
         </label>
         <div class="profile-form-actions flex flex-wrap gap-1.5">
-          <button class="btn btn-primary btn-sm" id="profileCreate" type="button" data-i18n="profile.create">Create profile</button>
-          <button class="btn btn-ghost btn-sm" id="profileRename" type="button" data-i18n="profile.rename">Rename active</button>
+          <button class="btn btn-primary btn-sm" id="profileCreate" type="button">Create profile</button>
+          <button class="btn btn-ghost btn-sm" id="profileRename" type="button">Rename active</button>
         </div>
       </div>
       <div class="profile-transfer flex flex-wrap gap-1.5 border-t border-base-300 pt-3">
-        <button class="btn btn-sm" id="profileExport" type="button" data-i18n="profile.export">Export active profile</button>
-        <button class="btn btn-ghost btn-sm" id="profileExportAll" type="button" data-i18n="profile.exportAll">Export all profiles</button>
-        <label class="btn btn-ghost btn-sm file-btn" for="profileImport"><span data-i18n="profile.import">Import profile</span>
+        <button class="btn btn-sm" id="profileExport" type="button">Export active profile</button>
+        <button class="btn btn-ghost btn-sm" id="profileExportAll" type="button">Export all profiles</button>
+        <label class="btn btn-ghost btn-sm file-btn" for="profileImport"><span>Import profile</span>
           <input id="profileImport" type="file" accept="application/json,.json">
         </label>
       </div>
       <p class="profile-message min-h-[1.2em] text-sm text-base-content/60" id="profileMessage" role="status"></p>
     </div>
     <div class="flex flex-wrap items-center justify-between gap-3 border-t border-base-300 p-4">
-      <span class="muted max-w-xl text-xs text-base-content/60" data-i18n="profile.foot">The JSON import is validated; no code is executed. Name conflicts get a suffix.</span>
-      <button class="btn btn-primary btn-sm" id="profileClose2" type="button" data-i18n="profile.closeBtn">Close</button>
+      <span class="muted max-w-xl text-xs text-base-content/60">The JSON import is validated; no code is executed. Name conflicts get a suffix.</span>
+      <button class="btn btn-primary btn-sm" id="profileClose2" type="button">Close</button>
     </div>
   </div>
   <form method="dialog" class="modal-backdrop"><button aria-hidden="true" tabindex="-1"></button></form>

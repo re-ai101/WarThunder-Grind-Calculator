@@ -409,7 +409,7 @@ liveOk(
   `${LIVE.fullTree.count} === ${liveNodes.length}`
 );
 liveOk(
-  "Live: 1.826 researchable Knoten im Schweden-Baum unverändert",
+  "Live: Schweden-Baum 56 researchable Knoten unverändert",
   liveNodes.length === 56 && LIVE.fullTree.count === 56,
   `${liveNodes.length} Knoten`
 );
@@ -462,8 +462,8 @@ liveOk(
   "Hauptkette + optionale Eltern"
 );
 
-/* ---------- all 20 trees ---------- */
-console.log("\nAlle 20 Bäume (WT_TREES)");
+/* ---------- all 44 trees ---------- */
+console.log("\nAlle 44 Bäume (WT_TREES)");
 let allChecks = 0;
 let allFailures = 0;
 
@@ -507,135 +507,156 @@ function planPrefixClosed(treeCore, result) {
 allOk("WT_TREES vorhanden", !!TREES && typeof TREES === "object");
 allOk("10 Nationen", TREES && Object.keys(TREES).length === 10, TREES ? Object.keys(TREES).join(", ") : "–");
 const EXPECTED_NATIONS = ["usa", "germany", "ussr", "britain", "japan", "china", "italy", "france", "sweden", "israel"];
-const EXPECTED_TYPES = ["aviation", "army"];
+const REQUIRED_TYPES = ["aviation", "army", "helicopters"];
+const MARINE_TYPES = ["ships", "boats"];
+const MARINE_NATIONS = new Set(["usa", "germany", "ussr", "britain", "japan", "italy", "france"]);
 const allIds = new Set();
 const counts = {};
 
+function checkTree(key, tree) {
+  const nodes = treeNodes(tree);
+  counts[key] = nodes.length;
+  allOk(`${key}: key/nationKey/typeKey`, tree.key === key && tree.nationKey === key.split(":")[0] && tree.typeKey === key.split(":")[1]);
+  allOk(`${key}: Knoten > 0`, nodes.length > 0, `${nodes.length}`);
+  allOk(
+    `${key}: keine doppelten IDs`,
+    new Set(nodes.map((n) => n.id)).size === nodes.length
+  );
+  for (const node of nodes) allIds.add(node.id);
+  allOk(
+    `${key}: Felder plausibel`,
+    nodes.every(
+      (n) =>
+        typeof n.id === "string" &&
+        n.id &&
+        typeof n.name === "string" &&
+        n.name &&
+        n.name !== n.id &&
+        Number.isInteger(n.rank) &&
+        n.rank >= 1 &&
+        typeof n.br === "string" &&
+        /^(\d+\.\d|—)$/.test(n.br) &&
+        Number.isInteger(n.rp) &&
+        n.rp >= 0 &&
+        Number.isInteger(n.sl) &&
+        n.sl >= 0 &&
+        Number.isInteger(n.train) &&
+        n.train >= 0
+    ),
+    "id/name/rank/br/rp/sl/train"
+  );
+  const full = tree.fullTree;
+  allOk(
+    `${key}: fullTree`,
+    full &&
+      full.count === nodes.length &&
+      full.rp === nodes.reduce((sum, n) => sum + n.rp, 0) &&
+      full.sl === nodes.reduce((sum, n) => sum + n.sl, 0),
+    JSON.stringify(full)
+  );
+  const extras = treeExtras(tree);
+  const declared = tree.extraCounts || {};
+  const extraKinds = { premium: 0, event: 0, squadron: 0 };
+  for (const extra of extras) extraKinds[extra.kind] += 1;
+  allOk(
+    `${key}: extras plausibel`,
+    extras.every(
+      (n) =>
+        typeof n.id === "string" &&
+        n.id &&
+        ["premium", "event", "squadron"].includes(n.kind) &&
+        !("parent" in n) &&
+        !("rp" in n && n.rp !== 0) &&
+        !("sl" in n && n.sl !== 0) &&
+        Number.isInteger(n.rank) &&
+        n.rank >= 1 &&
+        ["ge", "sl", "unknown"].includes(n.priceType) &&
+        Number.isInteger(n.price) &&
+        (n.priceType === "unknown" ? n.price === 0 : n.price > 0) &&
+        (n.kind !== "squadron" || n.priceType !== "ge")
+    ) &&
+      !extras.some((n) => nodes.some((m) => m.id === n.id)) &&
+      declared.premium === extraKinds.premium &&
+      declared.event === extraKinds.event &&
+      declared.squadron === extraKinds.squadron,
+    `${extras.length} Extras (${extraKinds.premium}/${extraKinds.event}/${extraKinds.squadron})`
+  );
+  const treeCore = require(path.join(ROOT, "tree-core.js")).create(tree);
+  allOk(`${key}: targetDefault vorhanden`, treeCore.byId.has(tree.targetDefault), tree.targetDefault);
+  const targetNode = treeCore.byId.get(tree.targetDefault);
+  allOk(
+    `${key}: Ziel auf höchstem Rang`,
+    !!targetNode && targetNode.rank === treeCore.maxRank,
+    targetNode ? `Rang ${targetNode.rank} / max ${treeCore.maxRank}` : "fehlt"
+  );
+  allOk(
+    `${key}: Rank-Gates plausibel`,
+    treeCore.rankRequirements.every((required, i) => {
+      const available = nodes.filter((n) => n.rank === i + 1).length;
+      return Number.isInteger(required) && required >= 0 && required <= available;
+    }),
+    treeCore.rankRequirements.join("/")
+  );
+  allOk(
+    `${key}: Gate-Anzahl = max. Rang - 1`,
+    treeCore.rankRequirements.length <= Math.max(0, treeCore.maxRank - 1),
+    `${treeCore.rankRequirements.length} Gates / max. Rang ${treeCore.maxRank}`
+  );
+  allOk(
+    `${key}: optionale Eltern gültig`,
+    tree.segments.every((segment) =>
+      segment.optional.every(
+        (n) => Number.isInteger(n.parent) && n.parent >= 0 && n.parent < segment.main.length
+      )
+    )
+  );
+  if (tree.lineNames) {
+    const maxLine = Math.max(...tree.segments.map((s) => s.line));
+    allOk(`${key}: lineNames`, tree.lineNames.length >= maxLine + 1, tree.lineNames.join(", "));
+  }
+  for (const objective of ["rp", "sl"]) {
+    const result = treeCore.solve({}, tree.targetDefault, objective);
+    allOk(`${key}: Solve ${objective}`, !result.error, result.error || "");
+    if (result.error) continue;
+    allOk(
+      `${key}: Plan ${objective} enthält Ziel`,
+      result.alreadyOwned || result.plan.some((entry) => entry.isTarget),
+      `${result.plan.length} Fahrzeuge`
+    );
+    allOk(
+      `${key}: Gates ${objective} erfüllt`,
+      result.gatesMet === result.gatesRequired,
+      `${result.gatesMet}/${result.gatesRequired}`
+    );
+    allOk(
+      `${key}: Plan ${objective} präfix-geschlossen`,
+      !planPrefixClosed(treeCore, result),
+      planPrefixClosed(treeCore, result) || "ok"
+    );
+    allOk(
+      `${key}: Plan ${objective} ohne Duplikate`,
+      new Set(result.plan.map((entry) => entry.id)).size === result.plan.length
+    );
+  }
+  return treeCore;
+}
+
 for (const nation of EXPECTED_NATIONS) {
   allOk(`Nation ${nation} vorhanden`, !!(TREES && TREES[nation]));
-  for (const type of EXPECTED_TYPES) {
+  for (const type of REQUIRED_TYPES) {
     const tree = TREES && TREES[nation] && TREES[nation][type];
     const key = treeKey(nation, type);
     allOk(`${key} vorhanden`, !!tree);
-    if (!tree) continue;
-    const nodes = treeNodes(tree);
-    counts[key] = nodes.length;
-    allOk(`${key}: key/nationKey/typeKey`, tree.key === key && tree.nationKey === nation && tree.typeKey === type);
-    allOk(`${key}: Knoten > 0`, nodes.length > 0, `${nodes.length}`);
-    allOk(
-      `${key}: keine doppelten IDs`,
-      new Set(nodes.map((n) => n.id)).size === nodes.length
-    );
-    for (const node of nodes) allIds.add(node.id);
-    allOk(
-      `${key}: Felder plausibel`,
-      nodes.every(
-        (n) =>
-          typeof n.id === "string" &&
-          n.id &&
-          typeof n.name === "string" &&
-          n.name &&
-          n.name !== n.id &&
-          Number.isInteger(n.rank) &&
-          n.rank >= 1 &&
-          typeof n.br === "string" &&
-          /^(\d+\.\d|—)$/.test(n.br) &&
-          Number.isInteger(n.rp) &&
-          n.rp >= 0 &&
-          Number.isInteger(n.sl) &&
-          n.sl >= 0 &&
-          Number.isInteger(n.train) &&
-          n.train >= 0
-      ),
-      "id/name/rank/br/rp/sl/train"
-    );
-    const full = tree.fullTree;
-    allOk(
-      `${key}: fullTree`,
-      full &&
-        full.count === nodes.length &&
-        full.rp === nodes.reduce((sum, n) => sum + n.rp, 0) &&
-        full.sl === nodes.reduce((sum, n) => sum + n.sl, 0),
-      JSON.stringify(full)
-    );
-    const extras = treeExtras(tree);
-    const declared = tree.extraCounts || {};
-    const extraKinds = { premium: 0, event: 0, squadron: 0 };
-    for (const extra of extras) extraKinds[extra.kind] += 1;
-    allOk(
-      `${key}: extras plausibel`,
-      extras.every(
-        (n) =>
-          typeof n.id === "string" &&
-          n.id &&
-          ["premium", "event", "squadron"].includes(n.kind) &&
-          !("parent" in n) &&
-          !("rp" in n && n.rp !== 0) &&
-          !("sl" in n && n.sl !== 0) &&
-          Number.isInteger(n.rank) &&
-          n.rank >= 1 &&
-          ["ge", "sl", "unknown"].includes(n.priceType) &&
-          Number.isInteger(n.price) &&
-          (n.priceType === "unknown" ? n.price === 0 : n.price > 0) &&
-          (n.kind !== "squadron" || n.priceType !== "ge")
-      ) &&
-        !extras.some((n) => nodes.some((m) => m.id === n.id)) &&
-        declared.premium === extraKinds.premium &&
-        declared.event === extraKinds.event &&
-        declared.squadron === extraKinds.squadron,
-      `${extras.length} Extras (${extraKinds.premium}/${extraKinds.event}/${extraKinds.squadron})`
-    );
-    const treeCore = require(path.join(ROOT, "tree-core.js")).create(tree);
-    allOk(`${key}: targetDefault vorhanden`, treeCore.byId.has(tree.targetDefault), tree.targetDefault);
-    const targetNode = treeCore.byId.get(tree.targetDefault);
-    allOk(
-      `${key}: Ziel auf höchstem Rang`,
-      !!targetNode && targetNode.rank === treeCore.maxRank,
-      targetNode ? `Rang ${targetNode.rank} / max ${treeCore.maxRank}` : "fehlt"
-    );
-    allOk(
-      `${key}: Rank-Gates plausibel`,
-      treeCore.rankRequirements.every((required, i) => {
-        const available = nodes.filter((n) => n.rank === i + 1).length;
-        return Number.isInteger(required) && required >= 0 && required <= available;
-      }),
-      treeCore.rankRequirements.join("/")
-    );
-    allOk(
-      `${key}: optionale Eltern gültig`,
-      tree.segments.every((segment) =>
-        segment.optional.every(
-          (n) => Number.isInteger(n.parent) && n.parent >= 0 && n.parent < segment.main.length
-        )
-      )
-    );
-    if (tree.lineNames) {
-      const maxLine = Math.max(...tree.segments.map((s) => s.line));
-      allOk(`${key}: lineNames`, tree.lineNames.length >= maxLine + 1, tree.lineNames.join(", "));
-    }
-    for (const objective of ["rp", "sl"]) {
-      const result = treeCore.solve({}, tree.targetDefault, objective);
-      allOk(`${key}: Solve ${objective}`, !result.error, result.error || "");
-      if (result.error) continue;
-      allOk(
-        `${key}: Plan ${objective} enthält Ziel`,
-        result.alreadyOwned || result.plan.some((entry) => entry.isTarget),
-        `${result.plan.length} Fahrzeuge`
-      );
-      allOk(
-        `${key}: Gates ${objective} erfüllt`,
-        result.gatesMet === result.gatesRequired,
-        `${result.gatesMet}/${result.gatesRequired}`
-      );
-      allOk(
-        `${key}: Plan ${objective} präfix-geschlossen`,
-        !planPrefixClosed(treeCore, result),
-        planPrefixClosed(treeCore, result) || "ok"
-      );
-      allOk(
-        `${key}: Plan ${objective} ohne Duplikate`,
-        new Set(result.plan.map((entry) => entry.id)).size === result.plan.length
-      );
+    if (tree) checkTree(key, tree);
+  }
+  for (const type of MARINE_TYPES) {
+    const tree = TREES && TREES[nation] && TREES[nation][type];
+    const key = treeKey(nation, type);
+    if (MARINE_NATIONS.has(nation)) {
+      allOk(`${key} vorhanden`, !!tree);
+      if (tree) checkTree(key, tree);
+    } else {
+      allOk(`${key} fehlt (keine Marine)`, !tree);
     }
   }
 }
@@ -646,9 +667,20 @@ allOk(
   `${allIds.size} IDs`
 );
 allOk(
-  "1.826 researchable Knoten über alle 20 Bäume",
-  Object.values(counts).reduce((sum, count) => sum + count, 0) === 1826,
+  "44 Bäume (10 Nationen × Aviation/Army/Helicopters + 7 × Bluewater/Coastal)",
+  Object.keys(counts).length === 44,
+  `${Object.keys(counts).length} Bäume`
+);
+allOk(
+  "2.328 researchable Knoten über alle 44 Bäume",
+  Object.values(counts).reduce((sum, count) => sum + count, 0) === 2328,
   `${Object.values(counts).reduce((sum, count) => sum + count, 0)}`
+);
+const allExtras = Object.values(TREES).flatMap((types) => Object.values(types)).flatMap(treeExtras);
+allOk(
+  "1.056 Extras über alle 44 Bäume",
+  allExtras.length === 1056,
+  `${allExtras.length}`
 );
 allOk(
   "Schweden Aviation ist ein WT_TREES-Baum",
@@ -662,6 +694,227 @@ allOk(
   LIVE.fullTree.count === 56 && LIVE.fullTree.rp === 6142000 && LIVE.fullTree.sl === 18507700,
   JSON.stringify(LIVE.fullTree)
 );
+
+/* The 20 established trees keep their researchable data, gates, targets and
+ * extras.  Only the BR plates may be completed from the datamine. */
+const OLD_TREE_PINS = {
+  "usa:aviation": { full: [134, 12274500, 38491100], gates: [6, 6, 6, 6, 5, 5, 5, 3], target: "f_15ex", extras: [59, 23, 2] },
+  "usa:army": { full: [95, 11192000, 33679700], gates: [6, 6, 6, 6, 5, 5, 5], target: "us_m1a2_sep3_abrams", extras: [44, 20, 2] },
+  "germany:aviation": { full: [131, 9027000, 27254000], gates: [6, 6, 6, 6, 5, 5, 5, 3], target: "ef_2000_aesa", extras: [48, 12, 2] },
+  "germany:army": { full: [118, 11075800, 34821200], gates: [6, 6, 6, 6, 5, 5, 5], target: "germ_leopard_2a8", extras: [47, 19, 1] },
+  "ussr:aviation": { full: [126, 10847700, 33347400], gates: [6, 6, 6, 6, 5, 5, 5, 3], target: "su_30sm2", extras: [61, 21, 3] },
+  "ussr:army": { full: [117, 12915000, 39601700], gates: [6, 6, 6, 6, 5, 5, 5], target: "ussr_t_80bvm", extras: [63, 17, 3] },
+  "britain:aviation": { full: [114, 9943700, 30728000], gates: [6, 6, 6, 6, 5, 5, 5, 3], target: "ef_2000_typhoon_aesa", extras: [43, 12, 3] },
+  "britain:army": { full: [101, 10370600, 33990500], gates: [6, 6, 6, 6, 5, 5, 5], target: "uk_m1a2_sep3_abrams", extras: [38, 8, 2] },
+  "japan:aviation": { full: [107, 8292200, 25213600], gates: [6, 6, 6, 6, 5, 5, 5, 3], target: "su_30mkm", extras: [34, 5, 1] },
+  "japan:army": { full: [72, 8654400, 26085600], gates: [6, 6, 6, 6, 5, 5, 5], target: "jp_tkx_prot", extras: [15, 1, 1] },
+  "china:aviation": { full: [71, 8511900, 24917600], gates: [6, 6, 6, 5, 5, 5, 5, 3], target: "j_15t", extras: [20, 3, 1] },
+  "china:army": { full: [76, 10042100, 30550400], gates: [6, 6, 6, 6, 5, 5, 5], target: "cn_hq_11", extras: [19, 7, 3] },
+  "italy:aviation": { full: [89, 7875600, 23008500], gates: [6, 6, 6, 6, 5, 5, 5, 3], target: "ef_2000a_aesa", extras: [23, 2, 0] },
+  "italy:army": { full: [86, 9437900, 28215500], gates: [6, 6, 6, 6, 5, 5, 5], target: "it_leopard_2a7_hungary", extras: [22, 1, 2] },
+  "france:aviation": { full: [85, 8576900, 24779600], gates: [6, 6, 6, 6, 5, 5, 5, 3], target: "rafale_m_f3r", extras: [26, 6, 1] },
+  "france:army": { full: [83, 9471300, 28513000], gates: [6, 6, 6, 6, 5, 5, 5], target: "fr_embt", extras: [23, 2, 1] },
+  "sweden:aviation": { full: [56, 6142000, 18507700], gates: [6, 6, 6, 3, 5, 4, 5, 3], target: "saab_jas39e", extras: [18, 1, 2] },
+  "sweden:army": { full: [76, 9869100, 29871100], gates: [6, 6, 6, 6, 5, 5, 5], target: "sw_leopard_2a8no", extras: [18, 4, 2] },
+  "israel:aviation": { full: [39, 7589000, 22690000], gates: [0, 0, 0, 6, 4, 5, 5, 3], target: "rafale_eg_greece", extras: [8, 3, 1] },
+  "israel:army": { full: [50, 7796000, 25585000], gates: [0, 0, 0, 6, 5, 5, 5], target: "il_merkava_mk_4m", extras: [6, 0, 1] },
+};
+for (const [key, pin] of Object.entries(OLD_TREE_PINS)) {
+  const [nation, type] = key.split(":");
+  const tree = TREES[nation][type];
+  allOk(
+    `${key}: alte 20 unverändert (FullTree)`,
+    tree.fullTree.count === pin.full[0] &&
+      tree.fullTree.rp === pin.full[1] &&
+      tree.fullTree.sl === pin.full[2],
+    JSON.stringify(tree.fullTree)
+  );
+  allOk(`${key}: alte 20 unverändert (Gates)`, tree.rankRequirements.join(",") === pin.gates.join(","), tree.rankRequirements.join("/"));
+  allOk(`${key}: alte 20 unverändert (Ziel)`, tree.targetDefault === pin.target, tree.targetDefault);
+  allOk(
+    `${key}: alte 20 unverändert (Extras)`,
+    [tree.extraCounts.premium, tree.extraCounts.event, tree.extraCounts.squadron].join(",") === pin.extras.join(","),
+    `${tree.extraCounts.premium}/${tree.extraCounts.event}/${tree.extraCounts.squadron}`
+  );
+}
+
+/* The 14 naval trees: full-tree cost, gate row, target, start rank I and the
+ * target plan from zero.  These are the new regression pins of this change. */
+const MARINE_PINS = {
+  "usa:ships": { full: [42, 4147200, 12803100], gates: [3, 5, 6, 6, 5, 5], target: "us_battleship_iowa_class_iowa", solve: [3542200, 10607100, 34], extras: [14, 5, 0] },
+  "usa:boats": { full: [24, 2221000, 6492900], gates: [4, 4, 5, 5], target: "us_frigate_buckley_class_coolbaugh", solve: [1221000, 3672900, 20], extras: [12, 1, 0] },
+  "germany:ships": { full: [34, 3193200, 9852600], gates: [5, 4, 5, 5, 5, 4], target: "germ_battleship_pr_h39", solve: [3023200, 9007600, 30], extras: [13, 4, 0] },
+  "germany:boats": { full: [29, 3375200, 9714700], gates: [2, 5, 5, 6], target: "germ_frigate_koln", solve: [1395200, 4174700, 20], extras: [9, 1, 1] },
+  "ussr:ships": { full: [29, 2548200, 7835500], gates: [4, 4, 6, 3, 4, 4], target: "ussr_battleship_pr23_sovetskij_soyuz", solve: [2482200, 7420500, 27], extras: [13, 4, 0] },
+  "ussr:boats": { full: [32, 3105900, 8884400], gates: [5, 6, 5, 6], target: "ussr_mpk_pr_1124", solve: [1635900, 4764400, 25], extras: [13, 3, 1] },
+  "britain:ships": { full: [42, 4079400, 12428500], gates: [4, 6, 5, 6, 5, 5], target: "uk_battleship_lion_class", solve: [3256200, 9768500, 35], extras: [13, 4, 1] },
+  "britain:boats": { full: [28, 2090600, 5995100], gates: [6, 5, 6, 5], target: "uk_corvette_peacock", solve: [1270600, 3715100, 24], extras: [10, 1, 0] },
+  "japan:ships": { full: [36, 3727900, 11235500], gates: [3, 6, 6, 5, 5, 5], target: "jp_battleship_musashi", solve: [3297900, 9900500, 34], extras: [14, 5, 1] },
+  "japan:boats": { full: [25, 1966800, 5624100], gates: [4, 6, 6, 3], target: "jp_destroyer_ayanami", solve: [1216800, 3504100, 21], extras: [7, 1, 0] },
+  "italy:ships": { full: [28, 2445500, 7277500], gates: [5, 4, 5, 4, 5, 2], target: "it_battleship_littorio_class_littorio", solve: [1972500, 5897500, 26], extras: [10, 0, 0] },
+  "italy:boats": { full: [20, 1807100, 5257900], gates: [4, 4, 3, 4], target: "it_p494_saetta", solve: [1337100, 3917900, 18], extras: [6, 1, 0] },
+  "france:ships": { full: [29, 2039700, 6023600], gates: [5, 6, 4, 5, 4, 1], target: "fr_battleship_richelieu_class_clemenceau", solve: [1635200, 4857600, 27], extras: [8, 1, 0] },
+  "france:boats": { full: [20, 978000, 2848100], gates: [4, 3, 4, 3], target: "fr_frigate_corse_class_brestois", solve: [728000, 2148100, 16], extras: [8, 0, 0] },
+};
+for (const [key, pin] of Object.entries(MARINE_PINS)) {
+  const [nation, type] = key.split(":");
+  const tree = TREES[nation][type];
+  const treeCore = require(path.join(ROOT, "tree-core.js")).create(tree);
+  allOk(
+    `${key}: Marine FullTree`,
+    tree.fullTree.count === pin.full[0] &&
+      tree.fullTree.rp === pin.full[1] &&
+      tree.fullTree.sl === pin.full[2],
+    JSON.stringify(tree.fullTree)
+  );
+  allOk(`${key}: Marine Gates`, tree.rankRequirements.join(",") === pin.gates.join(","), tree.rankRequirements.join("/"));
+  allOk(`${key}: Marine Ziel`, tree.targetDefault === pin.target, tree.targetDefault);
+  allOk(
+    `${key}: Marine Extras`,
+    [tree.extraCounts.premium, tree.extraCounts.event, tree.extraCounts.squadron].join(",") === pin.extras.join(","),
+    `${tree.extraCounts.premium}/${tree.extraCounts.event}/${tree.extraCounts.squadron}`
+  );
+  const result = treeCore.solveMany({}, [pin.target], "rp", { startRank: 1 });
+  allOk(`${key}: Marine Startrang I`, treeCore.ranks[0] === 1 && result.startRank === 1, `${treeCore.ranks[0]} / ${result.startRank}`);
+  allOk(
+    `${key}: Marine Solve ab Rang I`,
+    result.total.rp === pin.solve[0] &&
+      result.total.sl === pin.solve[1] &&
+      result.plan.length === pin.solve[2] &&
+      result.gatesMet === result.gatesRequired &&
+      result.gatesRequired === pin.gates.length,
+    `${result.total.rp}/${result.total.sl}/${result.plan.length}/${result.gatesMet}/${result.gatesRequired}`
+  );
+  const single = treeCore.solve({}, pin.target, "rp", { startRank: 1 });
+  allOk(
+    `${key}: Marine solveMany = solve`,
+    !single.error && single.total.rp === result.total.rp && single.total.sl === result.total.sl,
+    single.error || `${single.total.rp}/${single.total.sl}`
+  );
+}
+
+/* The 10 helicopter trees: full-tree cost, gate row (leading zeros for the
+ * non-existent ranks I–IV), target, default plan and start rank V.  The
+ * leading zero gates must stay: they align the rank indices. */
+const HELI_PINS = {
+  "usa:helicopters": { full: [12, 3739000, 10330000], gates: [0, 0, 0, 0, 1, 1], target: "ah_64e", solve: [1809000, 5300000, 7], extras: [5, 3, 2] },
+  "germany:helicopters": { full: [9, 2570000, 7360000], gates: [0, 0, 0, 0, 1, 1], target: "h145m", solve: [1280000, 3870000, 5], extras: [3, 0, 0] },
+  "ussr:helicopters": { full: [12, 3760000, 10430000], gates: [0, 0, 0, 0, 1, 1], target: "mi_28nm", solve: [2070000, 5910000, 7], extras: [2, 3, 1] },
+  "britain:helicopters": { full: [7, 2090000, 5930000], gates: [0, 0, 0, 0, 1, 1], target: "ah_64e_britain", solve: [1690000, 4910000, 6], extras: [2, 0, 1] },
+  "japan:helicopters": { full: [6, 1910000, 5410000], gates: [0, 0, 0, 0, 1, 1], target: "ah_64e_indonesia", solve: [1540000, 4420000, 5], extras: [2, 0, 0] },
+  "china:helicopters": { full: [10, 3250000, 8960000], gates: [0, 0, 0, 0, 1, 1], target: "ah_64e_china", solve: [1320000, 3920000, 5], extras: [2, 0, 1] },
+  "italy:helicopters": { full: [7, 2130000, 5980000], gates: [0, 0, 0, 0, 1, 1], target: "aw_249_pre_serie", solve: [2130000, 5980000, 7], extras: [3, 0, 0] },
+  "france:helicopters": { full: [9, 2450000, 7470000], gates: [0, 0, 0, 0, 1, 1], target: "ah_64e_netherlands", solve: [1700000, 4920000, 6], extras: [3, 0, 0] },
+  "sweden:helicopters": { full: [5, 1280000, 3870000], gates: [0, 0, 0, 0, 1, 1], target: "ahs", solve: [1280000, 3870000, 5], extras: [1, 0, 0] },
+  "israel:helicopters": { full: [7, 2080000, 5910000], gates: [0, 0, 0, 0, 1, 1], target: "ah_64d_i_saraph", solve: [1530000, 4400000, 5], extras: [1, 0, 0] },
+};
+for (const [key, pin] of Object.entries(HELI_PINS)) {
+  const [nation, type] = key.split(":");
+  const tree = TREES[nation][type];
+  const heliCore = require(path.join(ROOT, "tree-core.js")).create(tree);
+  allOk(
+    `${key}: Heli FullTree`,
+    tree.fullTree.count === pin.full[0] &&
+      tree.fullTree.rp === pin.full[1] &&
+      tree.fullTree.sl === pin.full[2],
+    JSON.stringify(tree.fullTree)
+  );
+  allOk(`${key}: Heli Gates inkl. führender Nullen`, tree.rankRequirements.join(",") === pin.gates.join(","), tree.rankRequirements.join("/"));
+  allOk(`${key}: Heli Ziel`, tree.targetDefault === pin.target, tree.targetDefault);
+  allOk(
+    `${key}: Heli Extras`,
+    [tree.extraCounts.premium, tree.extraCounts.event, tree.extraCounts.squadron].join(",") === pin.extras.join(","),
+    `${tree.extraCounts.premium}/${tree.extraCounts.event}/${tree.extraCounts.squadron}`
+  );
+  allOk(`${key}: Heli Ränge V–VII`, heliCore.ranks.join(",") === "5,6,7", heliCore.ranks.join(","));
+  const result = heliCore.solveMany({}, [pin.target], "rp", { startRank: 1 });
+  allOk(
+    `${key}: Heli Solve ab Rang V`,
+    result.total.rp === pin.solve[0] &&
+      result.total.sl === pin.solve[1] &&
+      result.plan.length === pin.solve[2] &&
+      result.gatesMet === result.gatesRequired &&
+      result.gatesRequired === 2,
+    `${result.total.rp}/${result.total.sl}/${result.plan.length}/${result.gatesMet}/${result.gatesRequired}`
+  );
+  const fromFive = heliCore.solveMany({}, [pin.target], "rp", { startRank: 5 });
+  allOk(
+    `${key}: Startrang V wird angewandt`,
+    fromFive.startRank === 5 &&
+      fromFive.total.rp === pin.solve[0] &&
+      fromFive.total.sl === pin.solve[1] &&
+      fromFive.gatesMet === fromFive.gatesRequired,
+    `${fromFive.startRank} · ${fromFive.total.rp}/${fromFive.total.sl} · ${fromFive.gatesMet}/${fromFive.gatesRequired}`
+  );
+}
+
+/* Cross-line prerequisites: the shop reqAir branches point into another line
+ * and must be planned (and paid for), not just used as a segment separator. */
+{
+  const heliLib = require(path.join(ROOT, "tree-core.js"));
+  const usa = heliLib.create(TREES.usa.helicopters);
+  const ah6 = usa.solve({}, "ah_6m", "rp");
+  allOk(
+    "AH-6M-Plan enthält UH-1B",
+    !ah6.error && ah6.plan.some((entry) => entry.id === "uh_1b"),
+    ah6.error || ah6.plan.map((entry) => entry.id).join(",")
+  );
+  allOk(
+    "AH-6M = 469.000 RP / 1.750.000 SL / 3",
+    !ah6.error && ah6.total.rp === 469000 && ah6.total.sl === 1750000 && ah6.plan.length === 3,
+    ah6.error || `${ah6.total.rp}/${ah6.total.sl}/${ah6.plan.length}`
+  );
+  const ah64e = usa.solve({}, "ah_64e", "rp");
+  allOk(
+    "AH-64E-Plan enthält AH-1F",
+    !ah64e.error && ah64e.plan.some((entry) => entry.id === "ah_1f"),
+    ah64e.error || ah64e.plan.map((entry) => entry.id).join(",")
+  );
+  allOk(
+    "AH-64E = 1.809.000 RP / 5.300.000 SL / 7",
+    !ah64e.error && ah64e.total.rp === 1809000 && ah64e.total.sl === 5300000 && ah64e.plan.length === 7,
+    ah64e.error || `${ah64e.total.rp}/${ah64e.total.sl}/${ah64e.plan.length}`
+  );
+  const raised = usa.applyStatus({}, "ah_6m", 1).status;
+  allOk(
+    "normalizeStatus: AH-6M hebt UH-1B und AH-1G an",
+    raised.uh_1b === 1 && raised.ah_1g === 1,
+    JSON.stringify(raised)
+  );
+  const cyclic = JSON.parse(JSON.stringify(TREES.usa.helicopters));
+  for (const segment of cyclic.segments) {
+    for (const node of segment.main) {
+      if (node.id === "ah_1g") node.prereq = ["ah_6m"];
+    }
+  }
+  let cycleError = null;
+  try {
+    heliLib.create(cyclic);
+  } catch (error) {
+    cycleError = error.message;
+  }
+  allOk("prereq-Zyklus wird erkannt", /cycle/i.test(cycleError || ""), cycleError || "kein Fehler");
+  const declared = Object.values(TREES)
+    .flatMap((types) => Object.values(types))
+    .flatMap(treeNodes)
+    .filter((node) => Array.isArray(node.prereq) && node.prereq.length);
+  allOk(
+    "12 Cross-Line-Voraussetzungen in den Heli-Bäumen",
+    declared.length === 12,
+    `${declared.length}: ${declared.map((node) => node.id).join(", ")}`
+  );
+}
+
+/* Trees without rank I: the Israeli trees start at rank IV.  The core must
+ * expose only existing ranks and the start rank must be honoured. */
+{
+  const israel = require(path.join(ROOT, "tree-core.js")).create(TREES.israel.aviation);
+  allOk("Israel Aviation: Ränge erst ab IV", israel.ranks[0] === 4 && israel.ranks.join(",") === "4,5,6,7,8,9", israel.ranks.join(","));
+  const fromFour = israel.solveMany({}, [TREES.israel.aviation.targetDefault], "rp", { startRank: 4 });
+  allOk("Israel Aviation: Startrang IV wird angewandt", fromFour.startRank === 4 && fromFour.gatesMet === fromFour.gatesRequired, `${fromFour.startRank} · ${fromFour.gatesMet}/${fromFour.gatesRequired}`);
+  const fromOne = israel.solveMany({}, [TREES.israel.aviation.targetDefault], "rp", { startRank: 1 });
+  allOk("Israel Aviation: Rang I wird ignoriert", fromOne.startRank === 1 && fromOne.total.rp === fromFour.total.rp, `${fromOne.startRank} · ${fromOne.total.rp}`);
+}
 
 // Ground names/BR source sanity: reserve M2A4 and a classic Tiger.
 {
@@ -813,11 +1066,11 @@ const snapshotCore = coreLib.create(DATA);
     []
   );
   spentOk(
-    "alle 20 Bäume owned: Gesamt = Summe fullTree",
+    "alle 44 Bäume owned: Gesamt = Summe fullTree",
     allOwned.total.rp === expectedRp &&
       allOwned.total.sl === expectedSl &&
       allOwned.total.owned === expectedCount &&
-      allOwned.total.trees === 20,
+      allOwned.total.trees === 44,
     `${num(allOwned.total.rp)} RP / ${num(allOwned.total.sl)} SL / ${allOwned.total.owned}`
   );
 }
@@ -2225,25 +2478,95 @@ let startFailures = 0;
   startOk(
     "Tree-HTML: Start-Select + Schnellstart-Buttons",
     /id="startRank"/.test(treeHtml) &&
-      ["jas-rank1", "jas-rank2", "jas-sl", "off"].every((preset) => treeHtml.includes(`data-preset="${preset}"`))
+      ["rank1", "rank2", "sl", "off"].every((preset) => treeHtml.includes(`data-preset="${preset}"`))
   );
+  /* Quick starts are neutral: they never switch the tree and use the active
+     tree's default target, so all 44 trees are treated alike in the UI. */
+  const applyPresetBody = (treeSource.match(/function applyPreset\(name\) \{[\s\S]*?\n  \}/) || [""])[0];
   startOk(
-    "Tree-UI: Presets setzen JAS39E, Optimierung und Startrang",
+    "Tree-UI: Presets setzen Default-Ziel, Optimierung und Startrang (kein Baumwechsel)",
     /function applyPreset\(name\)/.test(treeSource) &&
-      /"saab_jas39e"/.test(treeSource) &&
-      /normalizeStartRank\(rank\)/.test(treeSource)
+      /normalizeStartRank\(rank\)/.test(treeSource) &&
+      /defaultTarget\(activeData\(\), key\)/.test(applyPresetBody) &&
+      !/sweden|jas|saab_jas39e/.test(applyPresetBody),
+    applyPresetBody.length ? `${applyPresetBody.length} Zeichen` : "applyPreset fehlt"
   );
-  /* The dictionary is loaded twice (DICT.de and DICT.en): a key that only
-     exists in one language shows up as one occurrence. */
+  /* One English dictionary: every start/preset string exists exactly once. */
   const dictEntries = (key) => {
     const hits = i18nSource.match(new RegExp(`^\\s*"${key.replace(/\./g, "\\.")}":`, "gm"));
     return hits ? hits.length : 0;
   };
   startOk(
-    "i18n: Start-/Preset-Texte in de und en",
+    "i18n: Start-/Preset-Texte im englischen Wörterbuch",
     ["tree.start", "tree.start.aria", "tree.start.rank1", "tree.start.rankN", "tree.presets", "tree.preset.rank1", "tree.preset.rank2", "tree.preset.sl", "tree.preset.reset", "tree.startNote"]
-      .every((key) => dictEntries(key) === 2),
+      .every((key) => dictEntries(key) === 1),
     ["tree.start", "tree.presets", "tree.startNote"].map((key) => `${key}:${dictEntries(key)}`).join(", ")
+  );
+  /* Neutrality of the UI across all 44 trees: every tree has a target and
+     the default plan solves. One pin per tree detects a change of a single
+     nation without relying on the Sweden example. */
+  const ALL_TREE_PINS = {
+  "usa:aviation": { rp: 4193200, sl: 12380800, count: 48, gates: "8/8" },
+  "usa:army": { rp: 4304600, sl: 12864800, count: 42, gates: "7/7" },
+  "germany:aviation": { rp: 4510200, sl: 13236900, count: 47, gates: "8/8" },
+  "germany:army": { rp: 4120900, sl: 13198500, count: 42, gates: "7/7" },
+  "ussr:aviation": { rp: 4569100, sl: 13463500, count: 46, gates: "8/8" },
+  "ussr:army": { rp: 3473900, sl: 10557800, count: 43, gates: "7/7" },
+  "britain:aviation": { rp: 4741000, sl: 13663100, count: 47, gates: "8/8" },
+  "britain:army": { rp: 3552900, sl: 10671800, count: 43, gates: "7/7" },
+  "japan:aviation": { rp: 5095200, sl: 14300500, count: 57, gates: "8/8" },
+  "japan:army": { rp: 3641100, sl: 11670100, count: 41, gates: "7/7" },
+  "china:aviation": { rp: 4048000, sl: 12304600, count: 45, gates: "8/8" },
+  "china:army": { rp: 4421100, sl: 13014400, count: 42, gates: "7/7" },
+  "italy:aviation": { rp: 4640800, sl: 13369200, count: 44, gates: "8/8" },
+  "italy:army": { rp: 3695600, sl: 10966200, count: 40, gates: "7/7" },
+  "france:aviation": { rp: 4005500, sl: 11786500, count: 43, gates: "8/8" },
+  "france:army": { rp: 5087200, sl: 14142700, count: 51, gates: "7/7" },
+  "sweden:aviation": { rp: 3641000, sl: 10836200, count: 39, gates: "8/8" },
+  "sweden:army": { rp: 5224200, sl: 15004600, count: 51, gates: "7/7" },
+  "israel:aviation": { rp: 3961000, sl: 11220000, count: 24, gates: "5/5" },
+  "israel:army": { rp: 3709000, sl: 11380000, count: 24, gates: "4/4" },
+  "usa:helicopters": { rp: 1809000, sl: 5300000, count: 7, gates: "2/2" },
+  "germany:helicopters": { rp: 1280000, sl: 3870000, count: 5, gates: "2/2" },
+  "ussr:helicopters": { rp: 2070000, sl: 5910000, count: 7, gates: "2/2" },
+  "britain:helicopters": { rp: 1690000, sl: 4910000, count: 6, gates: "2/2" },
+  "japan:helicopters": { rp: 1540000, sl: 4420000, count: 5, gates: "2/2" },
+  "china:helicopters": { rp: 1320000, sl: 3920000, count: 5, gates: "2/2" },
+  "italy:helicopters": { rp: 2130000, sl: 5980000, count: 7, gates: "2/2" },
+  "france:helicopters": { rp: 1700000, sl: 4920000, count: 6, gates: "2/2" },
+  "sweden:helicopters": { rp: 1280000, sl: 3870000, count: 5, gates: "2/2" },
+  "israel:helicopters": { rp: 1530000, sl: 4400000, count: 5, gates: "2/2" },
+  "usa:ships": { rp: 3542200, sl: 10607100, count: 34, gates: "6/6" },
+  "usa:boats": { rp: 1221000, sl: 3672900, count: 20, gates: "4/4" },
+  "germany:ships": { rp: 3023200, sl: 9007600, count: 30, gates: "6/6" },
+  "germany:boats": { rp: 1395200, sl: 4174700, count: 20, gates: "4/4" },
+  "ussr:ships": { rp: 2482200, sl: 7420500, count: 27, gates: "6/6" },
+  "ussr:boats": { rp: 1635900, sl: 4764400, count: 25, gates: "4/4" },
+  "britain:ships": { rp: 3256200, sl: 9768500, count: 35, gates: "6/6" },
+  "britain:boats": { rp: 1270600, sl: 3715100, count: 24, gates: "4/4" },
+  "japan:ships": { rp: 3297900, sl: 9900500, count: 34, gates: "6/6" },
+  "japan:boats": { rp: 1216800, sl: 3504100, count: 21, gates: "4/4" },
+  "italy:ships": { rp: 1972500, sl: 5897500, count: 26, gates: "6/6" },
+  "italy:boats": { rp: 1337100, sl: 3917900, count: 18, gates: "4/4" },
+  "france:ships": { rp: 1635200, sl: 4857600, count: 27, gates: "6/6" },
+  "france:boats": { rp: 728000, sl: 2148100, count: 16, gates: "4/4" },
+  };
+  const pinMisses = Object.entries(ALL_TREE_PINS).filter(([key, pin]) => {
+    const [nation, type] = key.split(":");
+    const tree = TREES[nation][type];
+    const solved = coreLib.create(tree).solveMany({}, [tree.targetDefault], "rp");
+    return (
+      solved.error ||
+      solved.total.rp !== pin.rp ||
+      solved.total.sl !== pin.sl ||
+      solved.plan.length !== pin.count ||
+      `${solved.gatesMet}/${solved.gatesRequired}` !== pin.gates
+    );
+  });
+  startOk(
+    "alle 44 Bäume: Default-Ziel löst (ein Pin je Baum)",
+    Object.keys(ALL_TREE_PINS).length === 44 && pinMisses.length === 0,
+    pinMisses.map(([key]) => key).join(", ") || "44 Bäume"
   );
   startOk(
     "Share-Payload bleibt sprachneutral (Startrang als r)",
@@ -2254,7 +2577,7 @@ let startFailures = 0;
 /* summary of extras per tree */
 console.log("\nExtras pro Nation/Typ (Premium/Event/Staffel)");
 for (const nation of EXPECTED_NATIONS) {
-  for (const type of EXPECTED_TYPES) {
+  for (const type of Object.keys(TREES[nation])) {
     const tree = TREES[nation][type];
     const counts = tree.extraCounts || { premium: 0, event: 0, squadron: 0 };
     console.log(
@@ -2265,7 +2588,7 @@ for (const nation of EXPECTED_NATIONS) {
   }
 }
 
-/* ---------- i18n: Deutsch/English ---------- */
+/* ---------- i18n: English only ---------- */
 let i18nChecks = 0;
 let i18nFailures = 0;
 
@@ -2283,62 +2606,27 @@ function i18nEq(name, actual, expected) {
   i18nOk(name, actual === expected, `${JSON.stringify(actual)} === ${JSON.stringify(expected)}`);
 }
 
-/* i18n.js only needs Intl plus (optionally) navigator/localStorage/document. */
-function loadI18n(options) {
-  const opts = options || {};
-  const map = new Map(opts.stored ? [[I18N_LANG_KEY, opts.stored]] : []);
-  const ctx = {
-    window: {},
-    Intl,
-    URLSearchParams,
-    navigator: opts.language == null ? {} : { language: opts.language },
-    location: { hash: opts.hash || "", search: opts.search || "" },
-    CustomEvent: class CustomEvent {
-      constructor(type, init) {
-        this.type = type;
-        this.detail = init && init.detail;
-      }
-    },
-  };
-  ctx.window = {
-    navigator: ctx.navigator,
-    location: ctx.location,
-    URLSearchParams,
-    CustomEvent: ctx.CustomEvent,
-  };
-  if (opts.stored) {
-    ctx.window.localStorage = {
-      getItem: (key) => (map.has(key) ? map.get(key) : null),
-      setItem: (key, value) => map.set(key, String(value)),
-      removeItem: (key) => map.delete(key),
-    };
-  }
-  ctx.window.WT_I18N_STORAGE = map;
+/* i18n.js only needs Intl; it never reads navigator, localStorage, location
+   or document any more (the site has one language and no switch). */
+function loadI18n() {
+  const ctx = { window: {}, Intl };
+  ctx.window = { Intl };
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(ROOT, "i18n.js"), "utf8"), ctx);
   return ctx.window.WT_I18N;
 }
 
-const I18N_LANG_KEY = "wt-lang-v1";
-const I18N = loadI18n({ language: "de-DE" });
-const DE = I18N.DICT.de;
-const EN = I18N.DICT.en;
-const I18N_DE = loadI18n({ language: "de-DE" });
-const I18N_EN = loadI18n({ language: "en-US" });
-I18N_DE.setLang("de");
-I18N_EN.setLang("en");
+const I18N = loadI18n();
+const EN = I18N.DICT;
 
-const renderIn = (i18n, value, params) =>
-  typeof value === "function" ? value(params || {}) : i18n.interpolate(value, params);
-const render = (value, params) => renderIn(I18N, value, params);
+const render = (value, params) =>
+  typeof value === "function" ? value(params || {}) : I18N.interpolate(value, params);
 
 /* Static usage scan: every t("key"), callMessage("key") and message key used
    in the page scripts, and every message key that may reach t() through the
    error/message objects (I18N_KEYS below mirrors those constructors). */
 /* Keys that only i18n.js itself or the number/date formatting uses. */
-const DE_REFS = [
-  "lang.de", "lang.en", "price.ge", "price.sl", "price.unknown", "misc.dash",
-];
+const I18N_OWN_REFS = ["price.ge", "price.sl", "price.unknown"];
 
 const I18N_KEYS = {
   errors: [
@@ -2352,400 +2640,81 @@ const I18N_KEYS = {
   dynamic: [
     "nation.usa", "nation.germany", "nation.ussr", "nation.britain", "nation.japan", "nation.china",
     "nation.italy", "nation.france", "nation.sweden", "nation.israel",
-    "type.aviation", "type.army",
+    "type.aviation", "type.army", "type.helicopters", "type.ships", "type.boats",
+    "tree.sidebar.naval",
     "status.open", "status.researched", "status.bought",
     "kind.premium", "kind.event", "kind.squadron", "kind.researchable",
-    "lang.de", "lang.en",
     "price.ge", "price.sl", "price.unknown",
     "targets.aria", "targets.ariaOne", "targets.directAria", "targets.directAriaOne",
     "summary.directTargetNoGate", "summary.directTargetNoGateOne",
     "plan.offPlan",
-    "node.badgeGate", "node.badgeGateLong",
+    "node.badgeGate",
     "toast.depRemoved", "toast.depRemovedOne", "toast.raised", "toast.raisedOne",
     "toast.shareCopied", "toast.shareManual",
-    "msg.shareLoaded", "brand.tagline", "brand.groundTagline",
+    "msg.shareLoaded", "brand.tagline", "brand.groundTagline", "brand.helicopterTagline", "brand.navalTagline",
     "toast.reopen",
   ],
 };
 
 {
-  console.log("\nÜbersetzung / i18n · de/en");
-  const deKeys = Object.keys(DE).sort();
+  console.log("\nÜbersetzung / i18n · English only");
   const enKeys = Object.keys(EN).sort();
-  const onlyDe = deKeys.filter((key) => !(key in EN));
-  const onlyEn = enKeys.filter((key) => !(key in DE));
+  i18nOk("ein englischer Wörterbuch-Satz", enKeys.length >= 400, `${enKeys.length} Keys`);
   i18nOk(
-    "Key-Parität de/en",
-    onlyDe.length === 0 && onlyEn.length === 0,
-    `de ${deKeys.length} · en ${enKeys.length} · nur de: [${onlyDe}] · nur en: [${onlyEn}]`
+    "keine zweite Sprache mehr (DICT.de/DICT.en/LANGS/getLang/onChange)",
+    !/DICT\.de|DICT\.en|\bLANGS\b|FALLBACK_LANG|getLang|setLang|choose\(|onChange|browserLang|syncSwitches|setLang/i.test(
+      fs.readFileSync(path.join(ROOT, "i18n.js"), "utf8")
+    ) &&
+      Object.keys(I18N).every((name) => /^(LOCALE|DICT|init|t|has|n|roman|kindLabel|formatPrice|dateTime|timeOnly|indexLocale|getFormats|missingKeys|resetMissing|keys|interpolate)$/.test(name)),
+    Object.keys(I18N).join(",")
   );
-  i18nOk("Wörterbücher decken die UI vollständig", deKeys.length >= 400, `${deKeys.length} Keys`);
-
-  const placeholders = (value) =>
-    typeof value === "function" ? "<fn>" : [...String(value).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(",");
-  const placeholderMismatch = deKeys.filter((key) => placeholders(DE[key]) !== placeholders(EN[key]));
   i18nOk(
-    "Platzhalter {…} identisch in de/en",
-    placeholderMismatch.length === 0,
-    placeholderMismatch.map((key) => `${key}: ${placeholders(DE[key])} vs ${placeholders(EN[key])}`).join(", ") || `${deKeys.length} Keys geprüft`
-  );
-
-  const untranslated = deKeys.filter((key) => render(EN[key], { n: "2", count: 2 }) === render(DE[key], { n: "2", count: 2 }) && /[ÄÖÜäöüß]|\b(der|die|das|und|nicht|kein|Ziel|Fahrzeug)\b/.test(render(DE[key], { n: "2" })));
-  i18nOk("kein deutscher Rest im englischen Wörterbuch", untranslated.length === 0, untranslated.join(", ") || "ok");
-
-  /* grind.html is kept as a redirect page only (old bookmarks), so its
-     annotations are checked with the other pages. */
-  const htmlFiles = ["index.html", "tree.html", "grind.html"];
-  /* grind.html is only a redirect page for old bookmarks: no calculator, no
-     script, a bilingual note and a meta refresh to tree.html. */
-  {
-    const redirect = fs.readFileSync(path.join(ROOT, "grind.html"), "utf8");
-    i18nOk(
-      "grind.html leitet auf tree.html um (Meta-Refresh + Link, kein Rechner)",
-      /<meta http-equiv="refresh" content="0; url=tree\.html">/.test(redirect) &&
-        /href="tree\.html"/.test(redirect) &&
-        /lang="de"/.test(redirect) &&
-        !/<script src="grind\.js/.test(redirect) &&
-        !/id="target"|id="rankRows"|id="sumRp"/.test(redirect),
-      `${redirect.length} Bytes`
-    );
-  }
-  const htmlSources = htmlFiles.map((file) => [file, fs.readFileSync(path.join(ROOT, file), "utf8")]);
-  const htmlKeys = [];
-  for (const [file, html] of htmlSources) {
-    for (const m of html.matchAll(/data-i18n(?:-[a-z-]+)?="([^"]+)"/g)) htmlKeys.push([file, m[1]]);
-  }
-  const htmlMissing = htmlKeys.filter(([, key]) => !(key in DE) || !(key in EN));
-  i18nOk(
-    "alle data-i18n*-Keys existieren in de und en",
-    htmlMissing.length === 0,
-    `${htmlKeys.length} Attribute · fehlend: ${htmlMissing.map(([file, key]) => `${file}:${key}`).join(", ")}`
+    "Sprachwahl-Code weg (wt-lang-v1, ?lang=/#lang=, data-lang-set, boot-i18n)",
+    !/wt-lang|readUrlLang|readStored|writeStored|URLSearchParams|data-lang-set|navigator|localStorage/.test(
+      fs.readFileSync(path.join(ROOT, "i18n.js"), "utf8")
+    ) && !fs.existsSync(path.join(ROOT, "boot-i18n.js")),
+    "i18n.js ohne Sprachwahl, boot-i18n.js gelöscht"
   );
 
-  const jsFiles = ["tree.js", "index.js"];
-  const jsKeys = new Set();
-  for (const file of jsFiles) {
-    const source = fs.readFileSync(path.join(ROOT, file), "utf8");
-    for (const m of source.matchAll(/\bt\(\s*"([^"]+)"/g)) jsKeys.add(m[1]);
-    for (const m of source.matchAll(/callMessage\(\s*"([^"]+)"/g)) jsKeys.add(m[1]);
-    for (const m of source.matchAll(/(?:errorKey|i18nError)\(\s*"([^"]+)"/g)) jsKeys.add(m[1]);
-  }
-  const jsStatic = [...jsKeys].sort();
-  const jsMissing = jsStatic.filter((key) => !(key in DE) || !(key in EN));
-  i18nOk(
-    "alle t()/callMessage()-Keys in den Seiten-Skripten existieren",
-    jsMissing.length === 0,
-    `${jsStatic.length} Keys · fehlend: ${jsMissing.join(", ")}`
-  );
-  const dynamicAll = [...new Set([...I18N_KEYS.errors, ...I18N_KEYS.dynamic])];
-  const dynamicMissing = dynamicAll.filter((key) => !(key in DE) || !(key in EN));
-  i18nOk("dynamische und Fehler-Keys existieren in de/en", dynamicMissing.length === 0, dynamicMissing.join(", ") || `${dynamicAll.length} Keys`);
-  const sourceAll = jsFiles.map((file) => fs.readFileSync(path.join(ROOT, file), "utf8")).join("\n");
-  const missingSourceKeys = dynamicAll.filter((key) => {
-    if (I18N_KEYS.dynamic.includes(key) || I18N_KEYS.errors.includes(key)) {
-      return !sourceAll.includes(key) && !sourceAll.includes(key.replace(/^(nation|type|status|kind|price|lang)\./, ""));
-    }
-    return false;
-  });
-  i18nOk(
-    "dynamische Keys werden im Skript tatsächlich gebildet",
-    missingSourceKeys.length === 0,
-    missingSourceKeys.join(", ") || "ok"
-  );
-  const productionFiles = ["tree.js", "index.js", "boot-i18n.js"];
-  const rpStringsInJs = productionFiles.filter((file) => {
-    const source = fs.readFileSync(path.join(ROOT, file), "utf8");
-    return /toLocaleString\(|"de-DE"|"3\.641\.000"|"10\.836\.200"|new Intl\.(NumberFormat|DateTimeFormat)/.test(source);
-  });
-  i18nOk(
-    "keine hartkodierten de-DE-Zahlen/Locales in den Seiten-Skripten",
-    rpStringsInJs.length === 0,
-    rpStringsInJs.join(", ") || "alle Zahlen über I18N.n()/dateTime()"
-  );
-
-  /* HTML: no German plain text in aria-label/title/placeholder that lacks a
-     translation annotation, and no German body text left unannotated. */
-  /* Attributes keep their German fallback text for no-JS/no-script readers; the
-     boot script rewrites them. The test only requires that each attribute with
-     German text also carries a data-i18n-*-annotation. */
-  const GERMAN_WORDS =
-    /\b(offen|erforscht|gekauft|Ziel|Ziele|Zielpfad|Fahrzeug|Fahrzeuge|Forschungsbaum|Forschung|Besitz|Rest|Reste|Ausgaben|Suche|Optimierung|Anzeige|Schließen|Hinweise|Profil|Profile|Spiel|Spiele|Nation|Linie|Staffel|nötig|kein|keine|nicht|Alle|Start|Kopieren|Exportieren|Importieren|Anlegen|Löschen|Umbenennen|Ausgewählt|Benötigt|Gesamt|Quelle|Vergleich|Datenstand|Lokal|gespeichert|Bitte|geladen|Suchen|Rang|Umfang|Kosten|Teilen)\b/;
-  const ALLOWED = ["War Thunder", "JAS39E", "Aviation", "Ground (Army)", "Helikopter", "Helicopters", "1.826", "3.641.000", "10.836.200"];
-  const attributesOf = (text) => {
-    const out = {};
-    for (const m of text.matchAll(/([\w-]+)\s*=\s*("([^"]*)"|'([^']*)')/g)) out[m[1]] = m[3] != null ? m[3] : m[4];
-    return out;
-  };
-  const germanAttrs = [];
-  const germanText = [];
-  for (const [file, html] of htmlSources) {
-    /* Attributes: the German default text stays in the HTML for no-script
-       readers, but every German aria-label/title/placeholder needs the
-       matching data-i18n-title/-aria-label/-placeholder annotation. */
-    for (const m of html.matchAll(/<([a-z][\w-]*)([^>]*)>/g)) {
-      const attrs = attributesOf(m[2]);
-      for (const kind of ["aria-label", "title", "placeholder"]) {
-        if (!attrs[kind] || !GERMAN_WORDS.test(attrs[kind])) continue;
-        if (attrs[`data-i18n-${kind}`]) continue;
-        germanAttrs.push(`${file} <${m[1]}> ${kind}="${attrs[kind]}"`);
-      }
-    }
-    /* Body text: every element whose whole text is German must carry a
-       data-i18n / data-i18n-html annotation (inline <b> fragments inside an
-       annotated parent are replaced with that parent). */
-    const annotatedSpans = [];
-    for (const m of html.matchAll(/<(\w+)([^>]*)>/g)) {
-      if (!/data-i18n(?:-[a-z-]+)?\s*=/.test(m[2])) continue;
-      const close = html.indexOf(`</${m[1]}>`, m.index + m[0].length);
-      if (close > 0) annotatedSpans.push([m.index, close]);
-    }
-    const textOnly = html.replace(/<(script|style|svg)\b[\s\S]*?<\/\1>/gi, (block) => block.replace(/[^<]/g, " "));
-    for (const m of textOnly.matchAll(/<([a-z][\w-]*)([^>]*)>([^<]*)</g)) {
-      const value = m[3].replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
-      if (!value || !GERMAN_WORDS.test(value)) continue;
-      if (ALLOWED.some((word) => value.includes(word))) continue;
-      const position = m.index + m[0].length - m[3].length;
-      if (annotatedSpans.some(([start, end]) => position > start && position < end)) continue;
-      germanText.push(`${file} <${m[1]}>: ${value.slice(0, 60)}`);
-    }
-  }
-  i18nOk("deutsche Attribute tragen eine data-i18n-Annotation", germanAttrs.length === 0, germanAttrs.join(" | ") || "ok");
-  i18nOk("deutscher HTML-Klartext trägt eine data-i18n-Annotation", germanText.length === 0, germanText.join(" | ") || "ok");
-
-  /* Texts are never empty and never leak an unresolved {placeholder}. */
-  const empty = deKeys.filter((key) => {
-    const d = String(renderIn(I18N_DE, DE[key], { n: "2", count: 2, raw: 2 }));
-    const e = String(renderIn(I18N_EN, EN[key], { n: "2", count: 2, raw: 2 }));
-    return !d.trim() || !e.trim();
-  });
-  i18nOk("keine leeren Texte", empty.length === 0, empty.join(", ") || `${deKeys.length} Keys`);
-
-  /* No orphaned keys: every dictionary key is referenced by the pages, the
-     page scripts, the helper lists above or i18n.js itself (e.g. the
-     per-kind/per-nation literals and module-internal keys). After the grind
-     calculator was folded into the tree, its keys must not linger. */
-  const staticRefs = [
-    ...htmlKeys.map(([, key]) => key),
-    ...jsStatic,
-    ...I18N_KEYS.dynamic,
-    ...I18N_KEYS.errors,
-    ...DE_REFS,
-  ];
-  const referenced = new Set(staticRefs);
-  for (const key of staticRefs) {
-    const segments = key.split(".");
-    if (segments.length > 1) {
-      referenced.add(segments[0]);
-      referenced.add(segments.slice(0, -1).join("."));
-    }
-  }
-  const i18nOwnSource = fs.readFileSync(path.join(ROOT, "i18n.js"), "utf8");
-  const orphans = deKeys.filter((key) => {
-    if (referenced.has(key)) return false;
-    const segments = key.split(".");
-    for (let i = segments.length - 1; i > 0; i--) {
-      if (referenced.has(segments.slice(0, i).join("."))) return false;
-    }
-    /* i18n.js builds a few keys itself (language names, internal fallbacks). */
-    const tail = segments[segments.length - 1];
-    const direct = i18nOwnSource.match(new RegExp(`"(?:${key}|${tail})"`, "g"));
-    return !direct || direct.length < 3;
-  });
-  i18nOk(
-    "keine verwaisten Keys (Referenz in HTML/JS/i18n nötig)",
-    orphans.length === 0,
-    orphans.join(", ") || `${deKeys.length} Keys referenziert`
-  );
-  const grindLeftovers = deKeys.filter((key) => /(^|\.)grind\.|^nav\.grind$|^brand\.grindTagline$|Grind-Rechner|Grind Calculator|grind calculator/i.test(key + " " + DE[key] + " " + EN[key]));
-  i18nOk(
-    "keine Keys des entfernten Grind-Rechners mehr",
-    grindLeftovers.length === 0,
-    grindLeftovers.join(", ") || "ok"
-  );
-
-  /* The page footer is visitor-facing and short: no updater internals
-     (commit, interval, last attempt, error log), no storage/container
-     technology and no test/scraper details. Both dictionaries must stay
-     free of them, in German and in English. */
-  const TECHNICAL_KEYS =
-    /^(update\.(standby|none|lastNone|interval|intervalHours|intervalSeconds|disabled|okLabel|okNote|okTitle|starting|startingNote|startingTitle|errorLabel|errorNote|errorTitle|disabledLabel|disabledNote|disabledTitle|unknownTitle|unknownError)|notes\.(title|meta|status\.|cost\.|persist\.|scope\.)|index\.note\.|index\.foot\.static|index\.hero\.readme)$/;
-  const technicalKeys = deKeys.filter((key) => TECHNICAL_KEYS.test(key));
-  i18nOk("keine Technik-/Updater-Keys für die Seiten-Fußzeile", technicalKeys.length === 0, technicalKeys.join(", ") || "ok");
-  const TECHNICAL_WORDS =
-    /localStorage|Datamine|datamine|gszabi99|grind-data|name cache|Name-Cache|<code>|\bCommit\b|UPDATE_INTERVAL|24 Stunden|24 hours|Container|backup|Backup|wpcost|shop\.blkx|file:\/\/|test-tree|test_update|Snapshot/i;
-  /* notes.dataSource is the one allowed source credit; it only links out
-     (no version, no file name, no interval). */
-  const technicalCopy = deKeys.filter(
-    (key) => key !== "notes.dataSource" && (TECHNICAL_WORDS.test(String(DE[key])) || TECHNICAL_WORDS.test(String(EN[key])))
-  );
-  i18nOk(
-    "keine Techniktexte in den UI-Texten (Datamine, Container, localStorage, Update-Intervall, Tests)",
-    technicalCopy.length === 0,
-    technicalCopy.join(", ") || `${deKeys.length} Keys geprüft`
-  );
-  const footerKeys = ["notes.data", "notes.dataSource", "notes.privacy", "notes.legal"];
-  i18nOk(
-    "Fußzeile: Datenstand, Quelle, lokaler Speicher, Disclaimer in de und en",
-    footerKeys.every((key) => key in DE && key in EN) &&
-      /dataDate/.test(String(EN["notes.data"])) &&
-      /browser/i.test(String(EN["notes.privacy"])) &&
-      /Export|export/.test(String(DE["notes.privacy"]) + String(EN["notes.privacy"])),
-    footerKeys.join(", ")
-  );
-  const treePage = htmlSources.find(([file]) => file === "tree.html")[1];
-  i18nOk(
-    "tree.html: keine Verhaltens-/Technik-Hinweisblöcke mehr (notes-grid, notesTests, notesScope, updateStatus)",
-    !/notes-grid|notes\.status\.|notes\.cost\.|notes\.persist\.|notes\.scope\.|id="notesTests"|id="notesScope"|id="updateStatus"|id="sourceDate"|id="updateBadgeText"/.test(treePage) &&
-      /id="dataDate"/.test(treePage) &&
-      /data-i18n="notes\.privacy"/.test(treePage),
-    `${treePage.length} Bytes`
-  );
-  const indexPage = htmlSources.find(([file]) => file === "index.html")[1];
-  i18nOk(
-    "index.html: Datenstand-/Container-Karte und README-Link entfernt, Disclaimer bleibt",
-    !/index\.note\.|index\.foot\.static|index\.hero\.readme|href="README\.md"/.test(indexPage) &&
-      /data-i18n="index\.foot\.legal"/.test(indexPage),
-    `${indexPage.length} Bytes`
-  );
-  const EN_SAMPLE = { n: "2", count: 2, name: "JAS39E", nation: "Sweden", type: "Aviation", rank: "IX", br: "14.7",
+  /* No German text left in the dictionary: no umlauts/ß and none of the old
+     German UI words. */
+  const GERMAN_WORD =
+    /[ÄÖÜäöüß]|\b(der|die|das|und|nicht|kein|keine|Ziel|Ziele|Fahrzeug|Fahrzeuge|Forschungsbaum|Besitz|nötig|Rang|Spiel|Spiele|gespeichert|geladen|löschen|schließen)\b/;
+  const SAMPLE = { n: "2", count: 2, name: "JAS39E", nation: "Sweden", type: "Aviation", rank: "IX", br: "14.7",
     kind: "Premium", status: "purchased", price: "9,270 GE", prices: "9,270 GE", date: "12/09/2026", dataDate: "2026-12-09",
     commit: "abc", interval: "every 24 h", error: "x", success: "12/08/2026", ge: "9,270", unknown: "", extras: "",
     key: "sweden:aviation", field: "ids", summary: "x", names: "JAS39E", rest: "", targets: "1 target", update: "Update –",
     crew: "1,000", path: "13", gates: "6", nodes: "1,826", rp: "3,641,000", sl: "10,836,200", owned: "1", researched: "0",
     required: "6", current: "6", added: "3", met: "8", needed: "8", trees: "20", premium: "18", event: "1", squadron: "2",
-    hits: "3", total: "56", last: "IX", lines: "4", researchable: "56", plan: "met", lang: "English", state: "owned",
+    hits: "3", total: "56", last: "IX", first: "I", lines: "4", researchable: "56", plan: "met", state: "owned",
     reserve: "", target: "", source: "2026-12-09", shown: "21", extra: "3", bought: "4", list: "rank VII: 1",
-    saved: " · 400,000 RP saved", need: "3", ranks: "rank VII: 1", start: "II", objective: "min. RP" };
-  /* Optional fragments ({reserve}, {crew}) resolve to "" when absent. */
-  const unresolved = deKeys.filter((key) => /\{[^}]+\}/.test(String(renderIn(I18N_EN, EN[key], EN_SAMPLE))));
-  i18nOk(
-    "englische Texte lösen alle Platzhalter auf",
-    unresolved.length === 0,
-    unresolved.map((key) => `${key}: ${renderIn(I18N_EN, EN[key], EN_SAMPLE)}`).join(" | ") || "ok"
-  );
+    saved: " · 400,000 RP saved", need: "3", ranks: "rank VII: 1", start: "II", objective: "min. RP", nations: "10" };
+  const germanValues = enKeys.filter((key) => GERMAN_WORD.test(String(render(EN[key], SAMPLE))));
+  i18nOk("keine deutschen Werte im Wörterbuch", germanValues.length === 0, germanValues.join(", ") || `${enKeys.length} Keys geprüft`);
 
-  /* The German and English placeholder sets are identical (checked above),
-     so an English text with a resolved placeholder set is complete. */
-  const enPlaceholderMismatch = deKeys.filter((key) => {
-    const d = typeof DE[key] === "function" ? DE[key](EN_SAMPLE) : DE[key];
-    const e = typeof EN[key] === "function" ? EN[key](EN_SAMPLE) : EN[key];
-    const setOf = (text) => [...new Set([...String(text).matchAll(/\{(\w+)\}/g)].map((m) => m[1]))].sort().join(",");
-    return setOf(d) !== setOf(e);
-  });
-  i18nOk("Pluraltexte de/en mit denselben Platzhaltern", enPlaceholderMismatch.length === 0, enPlaceholderMismatch.join(", ") || "ok");
+  /* Pages: static English text, no annotations, no switch, <html lang="en">. */
+  const htmlFiles = ["index.html", "tree.html", "grind.html"];
+  const htmlSources = htmlFiles.map((file) => [file, fs.readFileSync(path.join(ROOT, file), "utf8")]);
+  const annotated = [];
+  const langSwitches = [];
+  for (const [file, html] of htmlSources) {
+    for (const m of html.matchAll(/data-i18n(?:-[a-z-]+)?="([^"]+)"/g)) annotated.push(`${file}:${m[1]}`);
+    if (/data-lang-set|data-lang-label|data-lang-current|\?lang=|#lang=/.test(html)) langSwitches.push(file);
+  }
+  i18nOk("keine data-i18n-Attribute mehr im HTML", annotated.length === 0, annotated.join(", ") || "0 Attribute");
+  i18nOk("kein Sprachschalter / ?lang= mehr im HTML", langSwitches.length === 0, langSwitches.join(", ") || "0 Schalter");
+  const scriptTags = htmlSources.filter(([, html]) => /boot-i18n\.js/.test(html));
+  i18nOk("kein boot-i18n.js-Script mehr", scriptTags.length === 0, scriptTags.map(([file]) => file).join(", ") || "keine");
 
-  /* Number, price, plural and date formatting per language. */
-  I18N_DE.setLang("de");
-  i18nEq("de: JAS39E RP", I18N_DE.n(3641000), "3.641.000");
-  i18nEq("de: JAS39E SL", I18N_DE.n(10836200), "10.836.200");
-  i18nEq("de: 1826 Fahrzeuge", I18N_DE.n(1826), "1.826");
-  i18nEq("de: Locale", I18N_DE.indexLocale(), "de-DE");
-  i18nEq("de: 1 Spiel", I18N_DE.t("estimate.games", { n: I18N_DE.n(1), raw: 1 }), "1 Spiel");
-  i18nEq("de: 2 Spiele", I18N_DE.t("estimate.games", { n: I18N_DE.n(2), raw: 2 }), "2 Spiele");
-  i18nEq("de: 1 Gate", I18N_DE.t("summary.partGates", { n: I18N_DE.n(1), raw: 1 }), "1 Gate");
-  i18nEq("de: 2 Gates", I18N_DE.t("summary.partGates", { n: I18N_DE.n(2), raw: 2 }), "2 Gates");
-  const priceI18nDe = (node) => {
-    I18N_DE.setLang("de");
-    return I18N_DE.formatPrice(node, { core: coreLib });
-  };
-  i18nEq("de: GE-Preis", priceI18nDe({ priceType: "ge", price: 9270 }), "9.270 GE");
-  i18nEq("de: Preis unbekannt", priceI18nDe({ priceType: "unknown", price: 0 }), "Preis unbekannt");
-  i18nEq("de: Plan-Badge Ziel", I18N_DE.t("node.badgeTarget"), "Ziel");
-  i18nEq("de: Plan-Badge Kauf", I18N_DE.t("node.badgeReady"), "Kauf");
-  i18nEq("de: Plan-Badge nicht im Plan", I18N_DE.t("node.badgeOff"), "nicht im Plan");
-  i18nEq("de: Plan-Badge Gate ✓", I18N_DE.t("node.badgeGateOwned"), "Gate ✓");
-  i18nEq("de: Römisch IX", I18N_DE.roman(9), "IX");
-  i18nOk("de: Datum TT.MM.JJJJ", /^\d{2}\.\d{2}\.\d{4}/.test(I18N_DE.dateTime("2026-12-09T14:30:00Z")), I18N_DE.dateTime("2026-12-09T14:30:00Z"));
-  i18nEq("de: Rank-Gate-Note", I18N_DE.t("gates.notNeeded"), "nicht nötig");
-
-  I18N_EN.setLang("en");
-  i18nEq("en: JAS39E RP", I18N_EN.n(3641000), "3,641,000");
-  i18nEq("en: JAS39E SL", I18N_EN.n(10836200), "10,836,200");
-  i18nEq("en: 1826 Fahrzeuge", I18N_EN.n(1826), "1,826");
-  i18nEq("en: Locale", I18N_EN.indexLocale(), "en-US");
-  i18nEq("en: 1 Spiel", I18N_EN.t("estimate.games", { n: I18N_EN.n(1), raw: 1 }), "1 match");
-  i18nEq("en: 2 Spiele", I18N_EN.t("estimate.games", { n: I18N_EN.n(2), raw: 2 }), "2 matches");
-  I18N_EN.setLang("en");
-  i18nEq("en: GE-Preis", I18N_EN.formatPrice({ priceType: "ge", price: 9270 }, { core: coreLib }), "9,270 GE");
-  i18nEq("en: Preis unbekannt", I18N_EN.formatPrice({ priceType: "unknown", price: 0 }, { core: coreLib }), "Price unknown");
-  i18nEq("en: Plan-Badge Ziel", I18N_EN.t("node.badgeTarget"), "TARGET");
-  i18nEq("en: Plan-Badge Pfad", I18N_EN.t("node.badgePath"), "PATH");
-  i18nEq("en: Plan-Badge Gate", I18N_EN.t("node.badgeGate"), "GATE");
-  i18nEq("en: Plan-Badge Gate ✓", I18N_EN.t("node.badgeGateOwned"), "Gate ✓");
-  i18nEq("en: nicht im Plan", I18N_EN.t("node.badgeOff"), "not in plan");
-  i18nEq("en: Status purchased", I18N_EN.t("status.bought"), "purchased");
-  i18nEq("en: Kind Squadron", I18N_EN.t("kind.squadron"), "Squadron");
-  i18nEq("en: Nation Germany", I18N_EN.t("nation.germany"), "Germany");
-  i18nEq("en: Typ Army", I18N_EN.t("type.army"), "Ground (Army)");
-  i18nOk("en: Datum MM/DD/YYYY", /^\d{2}\/\d{2}\/\d{4}/.test(I18N_EN.dateTime("2026-12-09T14:30:00Z")), I18N_EN.dateTime("2026-12-09T14:30:00Z"));
-
-  /* Unknown keys are reported, never printed as a raw key. */
-  I18N.resetMissing();
-  i18nEq("Fallback: unbekannter Key liefert den Key", I18N.t("key.der.nicht.existiert"), "key.der.nicht.existiert");
-  i18nEq("Fallback: fehlende Keys werden gemeldet", I18N.missingKeys().join(","), "key.der.nicht.existiert");
-
-  /* Language resolution: URL ?lang=/#lang= > stored choice > English.
-     navigator.language never switches to German. */
-  const fresh = (options) => {
-    const i18n = loadI18n(options);
-    i18n.init();
-    return i18n;
-  };
-  i18nEq("Default: Erststart ohne Wahl ist en", fresh({ language: "de-DE" }).getLang(), "en");
-  i18nEq("Default: deutscher Browser startet en", fresh({ language: "de" }).getLang(), "en");
-  i18nEq("Default: Browser de-AT startet en", fresh({ language: "de-AT" }).getLang(), "en");
-  i18nEq("Default: Browser en-GB startet en", fresh({ language: "en-GB" }).getLang(), "en");
-  i18nEq("Default: Browser fr-FR → en", fresh({ language: "fr-FR" }).getLang(), "en");
-  i18nEq("Default: Browser ohne Sprache → en", fresh({}).getLang(), "en");
-  i18nEq("Default: navigator.language schaltet nie auf de", fresh({ language: "de-DE", stored: "en" }).getLang(), "en");
-  i18nEq("Stored: gespeicherte Wahl de schlägt Default en", fresh({ language: "de-DE", stored: "de" }).getLang(), "de");
-  i18nEq("Stored: gespeicherte Wahl en bleibt en", fresh({ language: "de-DE", stored: "en" }).getLang(), "en");
-  i18nEq("Stored: unbekannter Wert fällt auf en", fresh({ language: "de-DE", stored: "fr" }).getLang(), "en");
-  i18nEq("Stored: leerer Wert fällt auf en", fresh({ language: "de-DE", stored: "" }).getLang(), "en");
-
-  const chooser = loadI18n({ language: "en-US" });
-  i18nEq("Wechsel: Start ohne Wahl ist en", chooser.init(), "en");
-  const remembered = fresh({ language: "de-DE", stored: "de" }).getLang();
-  i18nEq("Wechsel: choose('de') setzt Sprache", chooser.choose("de"), "de");
-  i18nEq("Wechsel: Reload behält die Wahl de", remembered, "de");
-  i18nEq("Wechsel: Schalter persistiert de in localStorage", fresh({ language: "en-US", stored: "de" }).getLang(), "de");
-  i18nEq("Wechsel: en bleibt nach Reload", fresh({ language: "de-DE", stored: "en" }).getLang(), "en");
-  i18nEq("Wechsel: unbekannte Sprache wird ignoriert", chooser.choose("fr"), "de");
-  i18nEq("Wechsel: ?lang=de im Query gewinnt", fresh({ language: "en-US", search: "?lang=de" }).getLang(), "de");
-  const afterUrl = loadI18n({ language: "en-US", search: "?lang=de" });
-  afterUrl.init();
-  i18nEq("Wechsel: ?lang=de wird gespeichert", fresh({ language: "en-US", stored: afterUrl.getLang() }).getLang(), "de");
-  i18nEq("Wechsel: #lang=de gewinnt gegen gespeichertes en", fresh({ language: "en-US", stored: "en", hash: "#lang=de" }).getLang(), "de");
-  i18nEq("Wechsel: #lang=en gewinnt gegen gespeichertes de", fresh({ language: "de-DE", stored: "de", hash: "#lang=en" }).getLang(), "en");
-  i18nEq("Wechsel: unbekannter ?lang=fr nimmt die gespeicherte Wahl de", fresh({ language: "en-US", stored: "de", search: "?lang=fr" }).getLang(), "de");
-  i18nEq("Wechsel: unbekannter ?lang=fr ohne Wahl fällt auf en", fresh({ language: "de-DE", search: "?lang=fr" }).getLang(), "en");
-  i18nEq("Wechsel: Share-Hash ohne lang lässt die Wahl de", fresh({ language: "de-DE", stored: "de", hash: "#s=abc" }).getLang(), "de");
-  i18nEq("Wechsel: Share-Hash ohne Wahl startet en", fresh({ language: "de-DE", hash: "#s=abc" }).getLang(), "en");
-  const observer = fresh({ language: "de-DE" });
-  const seen = [];
-  observer.onChange((lang) => seen.push(lang));
-  observer.choose("de");
-  observer.choose("en");
-  i18nEq("Wechsel: Listener sehen jede Sprache", seen.join(","), "de,en");
-
-  /* Meta: every page starts with a static English fallback (html lang, title,
-     description); the dictionary switches it, but the no-script/SEO default
-     is English. */
   const htmlLang = htmlSources.map(([file, html]) => [file, (html.match(/<html[^>]*\blang="([^"]*)"/) || [])[1]]);
   i18nOk(
     "HTML: alle Seiten deklarieren lang=\"en\"",
     htmlLang.every(([, value]) => value === "en"),
     htmlLang.map(([file, value]) => `${file}:${value}`).join(", ")
   );
-  const staticGerman = htmlSources.filter(([, html]) => /<title[^>]*>[^<]*(Forschungsbaum|Planer|Grind-Rechner)/.test(html) || /<meta name="description"[^>]*content="[^"]*(Forschungsbaum|Planer)/.test(html));
-  i18nOk(
-    "HTML: title/meta-Beschreibung ohne Skript auf Englisch",
-    staticGerman.length === 0,
-    staticGerman.map(([file]) => file).join(", ") || "ok"
-  );
   const staticTitles = htmlSources.map(([file, html]) => [file, (html.match(/<title[^>]*>([^<]*)<\/title>/) || [])[1]]);
   i18nOk(
-    "HTML: Title-Text entspricht dem englischen meta-Key",
+    "HTML: Title ist statischer englischer Text ohne Annotation",
     staticTitles.every(([file, title]) => {
       if (/grind/.test(file)) return title === "Redirect — War Thunder Planner";
       const key = /INDEX|^index/.test(file) ? "meta.index.title" : "meta.tree.titleFallback";
@@ -2757,19 +2726,182 @@ const I18N_KEYS = {
   const indexDescTag = (indexDesc.match(/<meta name="description"[^>]*>/) || [""])[0];
   const indexDescContent = (/content="([^"]*)"/.exec(indexDescTag) || [])[1];
   i18nOk(
-    "HTML: index meta description entspricht meta.index.desc",
-    /data-i18n-title="meta.index.desc"/.test(indexDescTag) &&
-      indexDescContent === String(EN["meta.index.desc"]).replace(/&/g, "&amp;"),
+    "HTML: index meta description entspricht meta.index.desc (ohne data-i18n-title)",
+    !/data-i18n-title/.test(indexDescTag) && indexDescContent === String(EN["meta.index.desc"]).replace(/&/g, "&amp;"),
     indexDescContent || "fehlt"
   );
+
+  /* No German plain text or attributes left on any page; the UI is English. */
+  const GERMAN_HTML =
+    /[ÄÖÜäöüß]|\b(Forschungsbaum|Forschungsbäume|Forschung|Fahrzeug|Fahrzeuge|Ziel|Ziele|Zielpfad|Besitz|Rest|Ausgaben|Suche|Optimierung|Anzeige|Schließen|Hinweise|Spiele?|Linie|Staffel|nötig|kein|keine|nicht|Alle|Kopieren|Exportieren|Importieren|Anlegen|Löschen|Umbenennen|Gesamt|Datenstand|gespeichert|geladen|Rang|Umfang|Kosten|Teilen|Deutsch|offen|erforscht|gekauft)\b/;
+  const germanHtml = [];
+  for (const [file, html] of htmlSources) {
+    const body = html.replace(/<(script|style|svg)\b[\s\S]*?<\/\1>/gi, " ");
+    for (const m of body.matchAll(/([\w-]+)\s*=\s*("([^"]*)"|'([^']*)')/g)) {
+      const value = m[3] != null ? m[3] : m[4];
+      if (GERMAN_HTML.test(value)) germanHtml.push(`${file} @${m[1]}="${value.slice(0, 40)}"`);
+    }
+    const text = body.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&");
+    for (const m of text.matchAll(/[^.!?·|]{1,80}/g)) {
+      const value = m[0].replace(/\s+/g, " ").trim();
+      if (!value || !GERMAN_HTML.test(value)) continue;
+      germanHtml.push(`${file} "${value.slice(0, 60)}"`);
+    }
+  }
+  i18nOk("kein deutscher Text/Attribute im HTML", germanHtml.length === 0, germanHtml.slice(0, 8).join(" | ") || "ok");
+
+  /* grind.html is kept as a redirect page only (old bookmarks), in English. */
+  {
+    const redirect = fs.readFileSync(path.join(ROOT, "grind.html"), "utf8");
+    i18nOk(
+      "grind.html leitet auf tree.html um (Meta-Refresh + Link, kein Rechner)",
+      /<meta http-equiv="refresh" content="0; url=tree\.html">/.test(redirect) &&
+        /href="tree\.html"/.test(redirect) &&
+        !/lang="de"/.test(redirect) &&
+        !/<script src="grind\.js/.test(redirect) &&
+        !/id="target"|id="rankRows"|id="sumRp"/.test(redirect),
+      `${redirect.length} Bytes`
+    );
+  }
+  const treePage = htmlSources.find(([file]) => file === "tree.html")[1];
   i18nOk(
-    "Meta: DE-Bezeichnungen vorhanden",
-    /Forschungsbaum/.test(DE["meta.index.title"]) && /Forschungsbaum — Alle Nationen/.test(DE["meta.tree.titleFallback"]) && /Forschungsbäume/.test(DE["meta.index.desc"]),
-    DE["meta.index.title"]
+    "tree.html: keine Verhaltens-/Technik-Hinweisblöcke mehr (notes-grid, notesTests, notesScope, updateStatus)",
+    !/notes-grid|notes\.status\.|notes\.cost\.|notes\.persist\.|notes\.scope\.|id="notesTests"|id="notesScope"|id="updateStatus"|id="sourceDate"|id="updateBadgeText"/.test(treePage) &&
+      /id="dataDate"/.test(treePage) &&
+      /Progress, targets and profiles stay in this browser only/.test(treePage) &&
+      /War Thunder Datamine<\/a>/.test(treePage),
+    `${treePage.length} Bytes`
+  );
+  const indexPage = htmlSources.find(([file]) => file === "index.html")[1];
+  i18nOk(
+    "index.html: Datenstand-/Container-Karte und README-Link entfernt, Disclaimer bleibt",
+    !/index\.note\.|index\.foot\.static|index\.hero\.readme|href="README\.md"/.test(indexPage) &&
+      /Not an official offering/.test(indexPage),
+    `${indexPage.length} Bytes`
   );
 
-  /* The switch must not touch canonical state: share links and profile
-     exports are identical in both languages. */
+  /* Script keys: every t()/callMessage() literal and every dynamically built
+     key exists in the one dictionary, and nothing is orphaned. */
+  const jsFiles = ["tree.js", "index.js"];
+  const jsKeys = new Set();
+  for (const file of jsFiles) {
+    const source = fs.readFileSync(path.join(ROOT, file), "utf8");
+    for (const m of source.matchAll(/\bt\(\s*"([^"]+)"/g)) jsKeys.add(m[1]);
+    for (const m of source.matchAll(/callMessage\(\s*"([^"]+)"/g)) jsKeys.add(m[1]);
+    for (const m of source.matchAll(/(?:errorKey|i18nError)\(\s*"([^"]+)"/g)) jsKeys.add(m[1]);
+  }
+  const jsStatic = [...jsKeys].sort();
+  const jsMissing = jsStatic.filter((key) => !(key in EN));
+  i18nOk("alle t()/callMessage()-Keys in den Seiten-Skripten existieren", jsMissing.length === 0, `${jsStatic.length} Keys · fehlend: ${jsMissing.join(", ")}`);
+  const dynamicAll = [...new Set([...I18N_KEYS.errors, ...I18N_KEYS.dynamic])];
+  const dynamicMissing = dynamicAll.filter((key) => !(key in EN));
+  i18nOk("dynamische und Fehler-Keys existieren", dynamicMissing.length === 0, dynamicMissing.join(", ") || `${dynamicAll.length} Keys`);
+  const sourceAll = jsFiles.map((file) => fs.readFileSync(path.join(ROOT, file), "utf8")).join("\n");
+  const missingSourceKeys = dynamicAll.filter(
+    (key) => !sourceAll.includes(key) && !sourceAll.includes(key.replace(/^(nation|type|status|kind|price)\./, ""))
+  );
+  i18nOk("dynamische Keys werden im Skript tatsächlich gebildet", missingSourceKeys.length === 0, missingSourceKeys.join(", ") || "ok");
+  const productionFiles = ["tree.js", "index.js"];
+  const rpStringsInJs = productionFiles.filter((file) => {
+    const source = fs.readFileSync(path.join(ROOT, file), "utf8");
+    return /toLocaleString\(|"de-DE"|"3\.641\.000"|"10\.836\.200"|new Intl\.(NumberFormat|DateTimeFormat)/.test(source);
+  });
+  i18nOk("keine hartkodierten de-DE-Zahlen/Locales in den Seiten-Skripten", rpStringsInJs.length === 0, rpStringsInJs.join(", ") || "alle Zahlen über I18N.n()/dateTime()");
+  const languageState = jsFiles.filter((file) => /WT_I18N\.onChange|WT_I18N\.getLang|setLang\(|data-lang|wt-lang|lang\.switched/.test(fs.readFileSync(path.join(ROOT, file), "utf8")));
+  i18nOk("keine Sprachwechsel-Logik in den Seiten-Skripten", languageState.length === 0, languageState.join(", ") || "keine");
+
+  /* Texts are never empty and never leak an unresolved {placeholder}. */
+  const empty = enKeys.filter((key) => !String(render(EN[key], { n: "2", count: 2, raw: 2 })).trim());
+  i18nOk("keine leeren Texte", empty.length === 0, empty.join(", ") || `${enKeys.length} Keys`);
+  const unresolved = enKeys.filter((key) => /\{[^}]+\}/.test(String(render(EN[key], SAMPLE))));
+  i18nOk("englische Texte lösen alle Platzhalter auf", unresolved.length === 0, unresolved.map((key) => `${key}: ${render(EN[key], SAMPLE)}`).join(" | ") || "ok");
+
+  /* No orphaned keys: every dictionary key is referenced by the pages, the
+     page scripts, the helper lists above or i18n.js itself. */
+  const staticRefs = [...jsStatic, ...I18N_KEYS.dynamic, ...I18N_KEYS.errors, ...I18N_OWN_REFS];
+  const referenced = new Set(staticRefs);
+  for (const key of staticRefs) {
+    const segments = key.split(".");
+    if (segments.length > 1) {
+      referenced.add(segments[0]);
+      referenced.add(segments.slice(0, -1).join("."));
+    }
+  }
+  const i18nOwnSource = fs.readFileSync(path.join(ROOT, "i18n.js"), "utf8");
+  const orphans = enKeys.filter((key) => {
+    if (referenced.has(key)) return false;
+    const segments = key.split(".");
+    for (let i = segments.length - 1; i > 0; i--) {
+      if (referenced.has(segments.slice(0, i).join("."))) return false;
+    }
+    /* i18n.js builds a few keys itself (price/kind fallbacks). */
+    const tail = segments[segments.length - 1];
+    return !new RegExp(`"(?:${key}|${tail})"`).test(i18nOwnSource);
+  });
+  i18nOk("keine verwaisten Keys (Referenz in HTML/JS/i18n nötig)", orphans.length === 0, orphans.join(", ") || `${enKeys.length} Keys referenziert`);
+  const removedKeys = ["lang.switch", "lang.switched", "lang.de", "lang.en", "node.badgeGateLong"];
+  const stillThere = removedKeys.filter((key) => key in EN);
+  i18nOk("Sprawechsel-Keys restlos entfernt", stillThere.length === 0, stillThere.join(", ") || removedKeys.join(", ") + " fehlen");
+  const grindLeftovers = enKeys.filter((key) => /(^|\.)grind\.|^nav\.grind$|^brand\.grindTagline$|Grind Calculator|grind calculator/i.test(key + " " + EN[key]));
+  i18nOk("keine Keys des entfernten Grind-Rechners mehr", grindLeftovers.length === 0, grindLeftovers.join(", ") || "ok");
+
+  /* The page footer is visitor-facing and short: no updater internals, no
+     storage/container technology and no test/scraper details. */
+  const TECHNICAL_KEYS =
+    /^(update\.(standby|none|lastNone|interval|intervalHours|intervalSeconds|disabled|okLabel|okNote|okTitle|starting|startingNote|startingTitle|errorLabel|errorNote|errorTitle|disabledLabel|disabledNote|disabledTitle|unknownTitle|unknownError)|notes\.(title|meta|status\.|cost\.|persist\.|scope\.)|index\.note\.|index\.foot\.static|index\.hero\.readme)$/;
+  const technicalKeys = enKeys.filter((key) => TECHNICAL_KEYS.test(key));
+  i18nOk("keine Technik-/Updater-Keys für die Seiten-Fußzeile", technicalKeys.length === 0, technicalKeys.join(", ") || "ok");
+  const TECHNICAL_WORDS =
+    /localStorage|Datamine|datamine|gszabi99|grind-data|name cache|Name-Cache|<code>|\bCommit\b|UPDATE_INTERVAL|24 hours|Container|backup|Backup|wpcost|shop\.blkx|file:\/\/|test-tree|test_update|Snapshot/i;
+  /* notes.dataSource is the one allowed source credit; it only links out. */
+  const technicalCopy = enKeys.filter((key) => key !== "notes.dataSource" && TECHNICAL_WORDS.test(String(render(EN[key], SAMPLE))));
+  i18nOk(
+    "keine Techniktexte in den UI-Texten (Datamine, Container, localStorage, Update-Intervall, Tests)",
+    technicalCopy.length === 0,
+    technicalCopy.join(", ") || `${enKeys.length} Keys geprüft`
+  );
+  const footerKeys = ["notes.data", "notes.dataSource", "notes.privacy", "notes.legal"];
+  i18nOk(
+    "Fußzeile: Datenstand, Quelle, lokaler Speicher, Disclaimer",
+    footerKeys.every((key) => key in EN) &&
+      /dataDate/.test(String(EN["notes.data"])) &&
+      /browser/i.test(String(EN["notes.privacy"])) &&
+      /export/.test(String(EN["notes.privacy"])),
+    footerKeys.join(", ")
+  );
+
+  /* Number, price, plural and date formatting is en-US only. */
+  const priceEn = (node) => I18N.formatPrice(node, { core: coreLib });
+  i18nEq("en-US: JAS39E RP", I18N.n(3641000), "3,641,000");
+  i18nEq("en-US: JAS39E SL", I18N.n(10836200), "10,836,200");
+  i18nEq("en-US: 1826 vehicles", I18N.n(1826), "1,826");
+  i18nEq("en-US: Locale", I18N.indexLocale(), "en-US");
+  i18nEq("en-US: 1 match", I18N.t("estimate.games", { n: I18N.n(1), raw: 1 }), "1 match");
+  i18nEq("en-US: 2 matches", I18N.t("estimate.games", { n: I18N.n(2), raw: 2 }), "2 matches");
+  i18nEq("en-US: 1 gate", I18N.t("summary.partGates", { n: I18N.n(1), raw: 1 }), "1 gate");
+  i18nEq("en-US: 2 gates", I18N.t("summary.partGates", { n: I18N.n(2), raw: 2 }), "2 gates");
+  i18nEq("en-US: GE-Preis", priceEn({ priceType: "ge", price: 9270 }), "9,270 GE");
+  i18nEq("en-US: Preis unbekannt", priceEn({ priceType: "unknown", price: 0 }), "Price unknown");
+  i18nEq("en-US: Plan-Badge Ziel", I18N.t("node.badgeTarget"), "TARGET");
+  i18nEq("en-US: Plan-Badge Pfad", I18N.t("node.badgePath"), "PATH");
+  i18nEq("en-US: Plan-Badge Gate", I18N.t("node.badgeGate"), "GATE");
+  i18nEq("en-US: Plan-Badge Gate ✓", I18N.t("node.badgeGateOwned"), "Gate ✓");
+  i18nEq("en-US: nicht im Plan", I18N.t("node.badgeOff"), "not in plan");
+  i18nEq("en-US: Status purchased", I18N.t("status.bought"), "purchased");
+  i18nEq("en-US: Kind Squadron", I18N.t("kind.squadron"), "Squadron");
+  i18nEq("en-US: Nation Germany", I18N.t("nation.germany"), "Germany");
+  i18nEq("en-US: Typ Army", I18N.t("type.army"), "Ground (Army)");
+  i18nEq("en-US: Römisch IX", I18N.roman(9), "IX");
+  i18nOk("en-US: Datum MM/DD/YYYY", /^\d{2}\/\d{2}\/\d{4}/.test(I18N.dateTime("2026-12-09T14:30:00Z")), I18N.dateTime("2026-12-09T14:30:00Z"));
+  i18nEq("priceText default ohne n()", coreLib.priceText({ priceType: "ge", price: 9270 }, { t: I18N.t }), "9,270 GE");
+
+  /* Unknown keys are reported, never printed as a raw key. */
+  I18N.resetMissing();
+  i18nEq("Fallback: unbekannter Key liefert den Key", I18N.t("key.der.nicht.existiert"), "key.der.nicht.existiert");
+  i18nEq("Fallback: fehlende Keys werden gemeldet", I18N.missingKeys().join(","), "key.der.nicht.existiert");
+
+  /* Canonical state stays language-neutral: share links and profile exports
+     carry IDs/status only, never a language. */
   const payload = {
     v: 3,
     tree: "sweden:aviation",
@@ -2779,53 +2911,34 @@ const I18N_KEYS = {
     s: liveCore.applyStatus({}, "saab_105g", 2).status,
   };
   const share = coreLib.encodeShare(payload);
-  const switcher = fresh({ language: "de-DE" });
-  switcher.choose("en");
-  i18nEq("State: Share-Link bleibt beim Sprachwechsel gleich", coreLib.encodeShare(coreLib.decodeShare(share)), share);
-  const exported = { owned: ["saab_jas39e"], researched: [], targets: payload.trees };
-  const exportedDe = JSON.stringify(exported);
-  switcher.choose("de");
-  i18nEq("State: Profil-Export bleibt beim Sprachwechsel gleich", JSON.stringify(exported), exportedDe);
-  i18nOk(
-    "State: Share-Link enthält keine Sprachwahl",
-    !/lang=/.test(share) && !/wt-lang/.test(share),
-    `${share.length} Zeichen`
-  );
+  i18nEq("State: Share-Link ist stabil", coreLib.encodeShare(coreLib.decodeShare(share)), share);
+  i18nOk("State: Share-Link enthält keine Sprachwahl", !/lang=/.test(share) && !/wt-lang/.test(share), `${share.length} Zeichen`);
 
-  /* Re-render without state loss: a tree toast stores keys + params (not the
-     formatted text), so the same entry renders in the new language and keeps
-     vehicle names, IDs and numbers. Mirrors messageText() in tree.js. */
+  /* Toast entries keep keys + params and resolve through t(); mirrors
+     messageText() in tree.js. */
   const toastEntry = {
     parts: [
       { key: "toast.status", params: { name: "JAS39E", statusFrom: "status.researched" } },
-      { key: "toast.targetAdded", params: { name: "JAS39E", count: switcher.n(3) } },
+      { key: "toast.targetAdded", params: { name: "JAS39E", count: I18N.n(3) } },
     ],
   };
-  const message = (entry) => {
-    const dict = switcher.getLang() === "de" ? DE : EN;
-    const said = (key) => {
-      const value = dict[key];
-      return typeof value === "function" ? value({}) : value;
-    };
-    return entry.parts
+  const message = (entry) =>
+    entry.parts
       .map((part) => {
         const params = { ...part.params };
         if (params.statusFrom) {
-          params.status = said(params.statusFrom);
+          params.status = I18N.t(params.statusFrom);
           delete params.statusFrom;
         }
-        const value = dict[part.key];
-        return typeof value === "function" ? value(params) : switcher.interpolate(value, params);
+        return I18N.t(part.key, params);
       })
       .join("");
-  };
-  switcher.choose("de");
-  const deToast = message(toastEntry);
-  switcher.choose("en");
-  const enToast = message(toastEntry);
-  i18nOk("Rerender: Toast nach Wechsel neu übersetzt", /JAS39E → erforscht/.test(deToast) && /JAS39E → researched/.test(enToast), `${deToast} | ${enToast}`);
-  i18nOk("Rerender: Toast-Zahlen folgen der Sprache", deToast.includes("· 3 Ziele") && enToast.includes("· 3 targets"), `${deToast} | ${enToast}`);
-  i18nOk("Rerender: Toast behält die Daten (Kanäle/IDs)", deToast.startsWith("JAS39E") && enToast.startsWith("JAS39E"));
+  const toast = message(toastEntry);
+  i18nOk(
+    "Toast: Key + Params ergeben englischen Text",
+    /JAS39E → researched\./.test(toast) && /Target added: JAS39E · 3 targets\./.test(toast) && !/[ÄÖÜäöüß]/.test(toast),
+    toast
+  );
 
   console.log(`\n${i18nChecks} i18n-Checks · ${i18nFailures} Fehler`);
 }

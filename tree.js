@@ -1,9 +1,9 @@
-/* tree.js — multi-nation research tree UI (Aviation + Ground/Army).
+/* tree.js — multi-nation research tree UI (Aviation, Ground, Bluewater, Coastal).
  *
- * All visible copy goes through WT_I18N (i18n.js): t() for strings, n() for
- * numbers, roman() for ranks. A language switch re-renders every dynamic
- * block from the unchanged state; canonical IDs, status levels, share links
- * and profile exports stay language-neutral.
+ * All dynamic copy goes through WT_I18N (i18n.js): t() for English strings,
+ * n() for en-US numbers, roman() for ranks. The page is English only; static
+ * text lives in tree.html. Canonical IDs, status levels, share links and
+ * profile exports stay language-neutral.
  */
 (function () {
   "use strict";
@@ -34,20 +34,9 @@
       note.textContent = t("boot.loadingDataNote");
       box.title = t("boot.loadingDataTitle", { n: n(INTERVAL / 1000) });
       box.append(title, note);
-      const paint = () => {
+      const boot = () => {
         const main = document.querySelector("main") || document.body;
         main.prepend(box);
-      };
-      const applyLang = () => {
-        title.textContent = t("boot.loadingData");
-        note.textContent = t("boot.loadingDataNote");
-        box.title = t("boot.loadingDataTitle", { n: n(INTERVAL / 1000) });
-        document.documentElement.lang = I18N && I18N.getLang ? I18N.getLang() : "en";
-      };
-      const boot = () => {
-        paint();
-        applyLang();
-        if (I18N && I18N.onChange) I18N.onChange(applyLang);
         setInterval(() => window.location.reload(), INTERVAL);
       };
       if (document.readyState === "loading") {
@@ -67,27 +56,48 @@
      labels are display names translated through the dictionaries. */
   const NATIONS = [
     ["usa", "USA"],
-    ["germany", "Deutschland"],
-    ["ussr", "UdSSR"],
-    ["britain", "Großbritannien"],
+    ["germany", "Germany"],
+    ["ussr", "USSR"],
+    ["britain", "Great Britain"],
     ["japan", "Japan"],
     ["china", "China"],
-    ["italy", "Italien"],
-    ["france", "Frankreich"],
-    ["sweden", "Schweden"],
+    ["italy", "Italy"],
+    ["france", "France"],
+    ["sweden", "Sweden"],
     ["israel", "Israel"],
   ];
   const NATION_LABELS = Object.fromEntries(NATIONS);
   const TYPES = [
     ["aviation", "aviation"],
     ["army", "army"],
+    ["helicopters", "helicopters"],
+    ["ships", "ships"],
+    ["boats", "boats"],
   ];
   const TYPE_LABELS = Object.fromEntries(TYPES);
+  /* The sidebar keeps the established flat type selection: one button = one
+     tree key (`nation:type`).  Naval is a group heading over its two trees
+     instead of a nested Naval switch, so share links, profiles and switchTree
+     keep working with the same `nation:type` keys. */
+  const TYPE_GROUPS = [
+    { label: null, types: ["aviation", "army", "helicopters"] },
+    { label: "tree.sidebar.naval", types: ["ships", "boats"] },
+  ];
   function nationLabel(nation) {
     return t(`nation.${nation}`);
   }
   function typeLabel(type) {
     return t(`type.${type}`);
+  }
+  /* First available type of a nation, preferring the requested one.  China,
+   * Sweden and Israel have no naval trees; switching there while a naval tree
+   * is active must land on Aviation instead of leaving a blank board. */
+  function availableType(nation, preferred) {
+    if (preferred && dataFor(treeKey(nation, preferred))) return preferred;
+    for (const [type] of TYPES) {
+      if (dataFor(treeKey(nation, type))) return type;
+    }
+    return null;
   }
   const DEFAULT_TREE = "sweden:aviation";
   const STORAGE_KEY = "wt-tree-v1";
@@ -107,6 +117,7 @@
   const $ = (sel) => document.querySelector(sel);
   const brNum = (n) => parseFloat(n.br) || 0;
   const roman = (r) => I18N.roman(r);
+  const LOCALE = I18N.LOCALE || "en-US";
   const statusText = (level) => t(STATUS_KEYS[level] || STATUS_KEYS[0]);
   const treeKey = (nation, type) => `${nation}:${type}`;
   const splitKey = (key) => {
@@ -204,11 +215,10 @@
     profileBusy: false,
   };
   const FILTERS = ["all", "researchable", "premium", "event", "squadron"];
-  /* The log keeps keys + params so a language switch re-renders old lines. */
+  /* Log/toast entries keep keys + params and resolve them through t(). */
   let toastState = null;
-  let langTick = 0;
 
-  const KIND_LABELS = { premium: "Premium", event: "Event", squadron: "Staffel" };
+  const KIND_LABELS = { premium: "Premium", event: "Event", squadron: "Squadron" };
   function kindLabel(kind) {
     return t(`kind.${kind && KIND_LABELS[kind] ? kind : "researchable"}`);
   }
@@ -262,15 +272,18 @@
     entry.r = normalizeStartRank(entry.r);
   }
 
-  /* Start rank of a target list: 1 (from the bottom) up to the highest rank of
-   * the active tree. The solver treats the gates below it as done, exactly
-   * like the former standalone calculator's "from rank N". */
+  /* Start rank of a target list: one of the ranks that actually contain
+   * researchable vehicles (1..maxRank). A tree may start above rank I (the
+   * Israeli trees start at IV), so an unavailable rank snaps up to the next
+   * one that exists instead of producing a blank select. */
   function normalizeStartRank(value) {
     const core = activeCore();
-    const max = core ? core.maxRank : 1;
+    const ranks = core && Array.isArray(core.ranks) && core.ranks.length
+      ? core.ranks
+      : [1];
     const rank = Number(value);
-    if (!Number.isFinite(rank)) return 1;
-    return Math.max(1, Math.min(max, Math.trunc(rank)));
+    const wanted = Number.isFinite(rank) ? Math.max(1, Math.trunc(rank)) : ranks[0];
+    return ranks.find((candidate) => candidate >= wanted) || ranks[ranks.length - 1];
   }
 
   function activeStartRank() {
@@ -395,8 +408,7 @@
     return window.WTTreeCore.decodeShare(str);
   }
 
-  /* The language is a browser preference (localStorage), not part of the
-     share payload; ?lang=de|en in the URL is still honoured. */
+  /* The share link is language-neutral: only #s=/&state= payloads are read. */
   function readHashPayload() {
     const hash = location.hash || "";
     const m = hash.match(/(?:^|&)(?:s|state)=([^&]+)/);
@@ -631,7 +643,7 @@
 
     listLocalProfiles() {
       const store = this.readStore();
-      const collator = new Intl.Collator(I18N.indexLocale());
+      const collator = new Intl.Collator(LOCALE);
       return Object.entries(store.profiles)
         .map(([id, entry]) => ({
           id,
@@ -812,7 +824,7 @@
     if (!wrap) return;
     wrap.innerHTML = "";
     for (const [key] of NATIONS) {
-      const available = !!dataFor(treeKey(key, "aviation")) || !!dataFor(treeKey(key, "army"));
+      const available = TYPES.some(([type]) => !!dataFor(treeKey(key, type)));
       const btn = document.createElement("button");
       btn.className = "nation tab";
       btn.type = "button";
@@ -830,18 +842,26 @@
     const wrap = $("#typeButtons");
     if (!wrap) return;
     wrap.innerHTML = "";
-    for (const [key] of TYPES) {
-      const available = !!dataFor(treeKey(ui.nation, key));
-      const btn = document.createElement("button");
-      btn.className = "type btn btn-sm w-full justify-start";
-      btn.type = "button";
-      btn.dataset.type = key;
-      btn.textContent = typeLabel(key);
-      btn.disabled = !available;
-      btn.setAttribute("aria-pressed", key === ui.type ? "true" : "false");
-      if (key === ui.type) btn.classList.add("btn-primary");
-      else btn.classList.add("btn-outline");
-      wrap.appendChild(btn);
+    for (const group of TYPE_GROUPS) {
+      if (group.label) {
+        const head = document.createElement("div");
+        head.className = "sidebar-title mt-2 text-[0.68rem] font-semibold uppercase tracking-wider text-base-content/60";
+        head.textContent = t(group.label);
+        wrap.appendChild(head);
+      }
+      for (const key of group.types) {
+        const available = !!dataFor(treeKey(ui.nation, key));
+        const btn = document.createElement("button");
+        btn.className = "type btn btn-sm w-full justify-start";
+        btn.type = "button";
+        btn.dataset.type = key;
+        btn.textContent = typeLabel(key);
+        btn.disabled = !available;
+        btn.setAttribute("aria-pressed", key === ui.type ? "true" : "false");
+        if (key === ui.type) btn.classList.add("btn-primary");
+        else btn.classList.add("btn-outline");
+        wrap.appendChild(btn);
+      }
     }
   }
 
@@ -873,15 +893,38 @@
     }
   }
 
-  /* The data date sits inside the translated footer text (notes.data): the
-   * language pass replaces that text with fresh markup, so the span is filled
-   * again after boot and after every language switch. */
+  /* Dataset totals for the visitor footer: the number of existing trees is
+   * derived from WT_TREES, never hardcoded (34 today, fewer if a nation has
+   * no naval block). */
+  function datasetStats() {
+    let trees = 0;
+    let researchable = 0;
+    for (const types of Object.values(TREES || {})) {
+      for (const tree of Object.values(types || {})) {
+        if (!tree || !Array.isArray(tree.segments)) continue;
+        trees += 1;
+        for (const segment of tree.segments) {
+          researchable += (segment.main || []).length + (segment.optional || []).length;
+        }
+      }
+    }
+    return { trees, researchable };
+  }
+
+  /* The data date sits inside the footer text (notes.data): the span is
+   * filled after boot and on every tree change. */
   function renderFooterDate(data) {
     const date = $("#dataDate");
-    if (!date) return;
-    const stand = data || activeData();
-    const text = (stand && stand.dataDate) || t("misc.dash");
-    if (date.textContent !== text) date.textContent = text;
+    if (date) {
+      const stand = data || activeData();
+      const text = (stand && stand.dataDate) || t("misc.dash");
+      if (date.textContent !== text) date.textContent = text;
+    }
+    const trees = $("#footerTrees");
+    if (trees) {
+      const text = t("notes.trees", { count: fmt(datasetStats().trees) });
+      if (trees.textContent !== text) trees.textContent = text;
+    }
   }
 
   async function loadUpdateStatus() {
@@ -942,15 +985,23 @@
     const data = activeData();
     const core = activeCore();
     if (!data || !core) return;
+    updateQuickStartLabels(core);
     const nation = nationLabel(ui.nation);
     const type = typeLabel(ui.type);
     const subtitle = $("#pageSubtitle");
-    if (subtitle) {
-      subtitle.textContent = t("tree.subtitle", { nation, type });
-      subtitle.removeAttribute("data-i18n");
-    }
+    if (subtitle) subtitle.textContent = t("tree.subtitle", { nation, type });
     const brand = $("#brandTagline");
-    if (brand) brand.textContent = ui.type === "army" ? t("brand.groundTagline") : t("brand.tagline");
+    if (brand) {
+      const brandKey =
+        ui.type === "army"
+          ? "brand.groundTagline"
+          : ui.type === "helicopters"
+            ? "brand.helicopterTagline"
+            : ui.type === "ships" || ui.type === "boats"
+              ? "brand.navalTagline"
+              : "brand.tagline";
+      brand.textContent = t(brandKey);
+    }
     const title = $("#boardTitle");
     if (title) title.textContent = t("tree.board.title", { nation, type });
     const board = $(".tree-board");
@@ -963,6 +1014,7 @@
         : "";
       boardMeta.textContent = t("tree.board.meta", {
         count: fmt(core.nodes.filter((n) => !n._extra).length),
+        first: roman((core.ranks && core.ranks[0]) || 1),
         last: roman(core.maxRank),
         lines: fmt(lines.length),
         extras,
@@ -978,7 +1030,7 @@
     const sel = $("#targetSelect");
     const core = activeCore();
     if (!sel || !core) return;
-    const collator = new Intl.Collator(I18N.indexLocale());
+    const collator = new Intl.Collator(LOCALE);
     const researchable = core.nodes
       .filter((n) => !n._extra)
       .sort((a, b) => a.rank - b.rank || brNum(a) - brNum(b) || collator.compare(a.name, b.name));
@@ -1018,23 +1070,48 @@
     sel.value = "";
   }
 
-  /* Start rank: rank I plus every rank that can still open a later one. The
-   * option and the summary note are built for the active tree. */
+  /* Start rank: every rank that actually contains researchable vehicles.
+   * Israeli trees start at IV, so the select must not offer I–III. */
   function buildStartSelect() {
     const sel = $("#startRank");
     const core = activeCore();
     if (!sel || !core) return;
     const current = activeStartRank();
+    const ranks = Array.isArray(core.ranks) && core.ranks.length ? core.ranks : [1];
+    const first = ranks[0];
     sel.innerHTML = "";
-    for (let rank = 1; rank <= core.maxRank; rank++) {
+    for (const rank of ranks) {
       const opt = document.createElement("option");
       opt.value = String(rank);
       opt.textContent =
-        rank === 1 ? t("tree.start.rank1") : t("tree.start.rankN", { rank: roman(rank) });
+        rank === first && first === 1
+          ? t("tree.start.rank1")
+          : t("tree.start.rankN", { rank: roman(rank) });
       sel.appendChild(opt);
     }
     sel.value = String(current);
-    sel.title = current > 1 ? t("tree.startNote", { rank: roman(current) }) : t("tree.start.aria");
+    sel.title = current > first ? t("tree.startNote", { rank: roman(current) }) : t("tree.start.aria");
+  }
+
+  /* Quick starts follow the active tree's existing ranks: a helicopter tree
+   * starts at V, so its buttons must not say "From rank I/II". */
+  function updateQuickStartLabels(core) {
+    if (!core || !Array.isArray(core.ranks) || !core.ranks.length) return;
+    const first = core.ranks[0];
+    const second = core.ranks[1];
+    const rank1 = document.querySelector('[data-preset="rank1"]');
+    if (rank1) {
+      rank1.textContent =
+        first === 1 ? t("tree.preset.rank1") : t("tree.preset.rankN", { rank: roman(first) });
+    }
+    const rank2 = document.querySelector('[data-preset="rank2"]');
+    if (rank2) {
+      rank2.hidden = !second;
+      if (second) {
+        rank2.textContent =
+          second === 2 ? t("tree.preset.rank2") : t("tree.preset.rankN", { rank: roman(second) });
+      }
+    }
   }
 
   function setStartRank(rank) {
@@ -1164,7 +1241,7 @@
           : role === "ready"
             ? t("node.badgeReady")
             : role === "gate"
-              ? t(I18N.getLang() === "en" ? "node.badgeGate" : "node.badgeGateLong")
+              ? t("node.badgeGate")
               : "";
     const badgeTone =
       role === "path"
@@ -1311,7 +1388,7 @@
       );
     }
 
-    for (let rank = 1; rank <= core.maxRank; rank++) {
+    for (const rank of core.ranks) {
       const req = rank <= core.gateRanks ? core.rankRequirements[rank - 1] : 0;
       parts.push(
         `<div class="tree-rank" data-rank="${rank}"><b>${roman(rank)}</b>${
@@ -1352,7 +1429,8 @@
     const withoutRank = column.withoutRank.filter(extraVisible);
     const shown = [...visibleByRank.values()].reduce((sum, list) => sum + list.length, 0) + withoutRank.length;
     const blocks = [];
-    for (let rank = 1; rank <= core.maxRank; rank++) {
+    for (const entry of column.ranks) {
+      const rank = entry.rank;
       const extras = visibleByRank.get(rank) || [];
       const cover = rankExtraCover(core, rank);
       const req = rank <= core.gateRanks ? core.rankRequirements[rank - 1] || 0 : 0;
@@ -1390,7 +1468,7 @@
   function renderExtrasPanel(core, planInfo) {
     const panel = $("#extrasPanel");
     if (!panel) return;
-    const collator = new Intl.Collator(I18N.indexLocale());
+    const collator = new Intl.Collator(LOCALE);
     const visible = core.extras
       .filter(extraVisible)
       .sort((a, b) => (a.rank || 0) - (b.rank || 0) || a._rankPos - b._rankPos || collator.compare(a.name, b.name));
@@ -1717,6 +1795,9 @@
       for (const [type] of TYPES) {
         const key = treeKey(nation, type);
         const entry = data.perTree[key];
+        /* Nations without a naval tree have no row for it.  A row with
+           zeros would look like an existing, empty tree. */
+        if (!dataFor(key) || !entry) continue;
         const isActive = key === active;
         const extras = entry && entry.extras ? entry.extras : { owned: 0, ge: 0, unknownPrice: 0 };
         rows.push(
@@ -2029,8 +2110,12 @@
     if (!core) return;
     const now = core.stats(treeStatus(core));
     const emptyReq = Array.isArray(res && res.req) && res.req.every((value) => !value);
-    const gates =
+    const rawGates =
       res && Array.isArray(res.gates) && res.gates.length && !emptyReq ? res.gates : fallbackGates(now);
+    /* Only gates of ranks that actually contain researchable vehicles: a tree
+     * that starts at rank V (helicopters) has no I–IV rows and no I–IV gate
+     * tiles. */
+    const gates = rawGates.filter((gate) => core.ranks.includes(gate.rank));
     const targetIds = activeTargetIds();
     const targets = targetIds.map((id) => core.byId.get(id)).filter(Boolean);
     const targetOwned = !!(res && res.alreadyOwned) && targets.length > 0;
@@ -2432,11 +2517,12 @@
   }
 
   function switchTree(nation, type) {
-    if (!dataFor(treeKey(nation, type))) return;
-    const nextKey = treeKey(nation, type);
+    const nextType = availableType(nation, type);
+    if (!nextType) return;
+    const nextKey = treeKey(nation, nextType);
     if (nextKey === activeKey()) return;
     ui.nation = nation;
-    ui.type = type;
+    ui.type = nextType;
     ui.search = "";
     const search = $("#search");
     if (search) search.value = "";
@@ -2560,20 +2646,21 @@
     renderAll();
   }
 
-  /* Quick starts (the former grind calculator's presets) act on the active
-   * tree: targets, objective, start rank and crew. The tree switch happens
-   * first when the preset names one, so a preset always lands where it says. */
+  /* Quick starts act on the active tree only (no tree switch): the tree's own
+   * default target, objective and start rank, neutral for every nation. */
   function applyPreset(name) {
     if (!name) return;
     if (name === "off") {
       const key = activeKey();
       ensureTarget(key);
+      const core = activeCore();
       const fallback = defaultTarget(activeData(), key);
+      const firstRank = core && Array.isArray(core.ranks) && core.ranks.length ? core.ranks[0] : 1;
       if (ui.targets[key]) {
-        ui.targets[key] = { ids: fallback ? [fallback] : [], o: "rp", r: 1 };
+        ui.targets[key] = { ids: fallback ? [fallback] : [], o: "rp", r: firstRank };
       }
       ui.objective = "rp";
-      ui.startRank = 1;
+      ui.startRank = firstRank;
       ui.crew = false;
       const crew = $("#crew");
       if (crew) crew.checked = false;
@@ -2584,32 +2671,24 @@
       toast(callMessage("toast.presetReset"), "info");
       return;
     }
-    if (name.startsWith("jas")) {
-      const want = "sweden:aviation";
-      const parts = splitKey(want);
-      if (dataFor(want) && activeKey() !== want) {
-        ui.nation = parts.nation;
-        ui.type = parts.type;
-        ui.search = "";
-        const search = $("#search");
-        if (search) search.value = "";
-        ensureTarget(want);
-      }
+    if (name === "rank1" || name === "rank2" || name === "sl") {
+      /* Neutral for every tree: the active tree's default target, from rank I,
+       * from rank II or with minimum SL. */
       const key = activeKey();
       ensureTarget(key);
       const core = activeCore();
-      const targetId = core && core.byId.has("saab_jas39e") ? "saab_jas39e" : defaultTarget(activeData(), key);
+      const fallback = defaultTarget(activeData(), key);
+      const targetId = fallback && core && core.byId.has(fallback) ? fallback : null;
       if (ui.targets[key]) {
         ui.targets[key].ids = targetId ? [targetId] : [];
-        ui.targets[key].o = name === "jas-sl" ? "sl" : "rp";
+        ui.targets[key].o = name === "sl" ? "sl" : "rp";
       }
-      ui.objective = name === "jas-sl" ? "sl" : "rp";
-      const rank = name === "jas-rank2" ? 2 : 1;
+      ui.objective = name === "sl" ? "sl" : "rp";
+      const firstRank = core && Array.isArray(core.ranks) && core.ranks.length ? core.ranks[0] : 1;
+      const ranks = core && Array.isArray(core.ranks) && core.ranks.length ? core.ranks : [1];
+      const rank = name === "rank2" ? ranks[1] || firstRank : firstRank;
       if (ui.targets[key]) ui.targets[key].r = normalizeStartRank(rank);
       ui.startRank = normalizeStartRank(rank);
-      buildNationTabs();
-      buildTypeButtons();
-      buildFilterButtons();
       updateObjectiveButtons();
       buildStartSelect();
       saveState();
@@ -3507,42 +3586,6 @@
     bindProfileUI();
   }
 
-  /* Language switch: re-render every dynamic block from the unchanged state.
-     The static data-i18n annotations are applied by WT_I18N itself. */
-  function renderForLanguage() {
-    langTick += 1;
-    /* Estimate: "3.641 Spiele" -> "3,641" + localized unit, no re-solve. */
-    const estimateUnit = $("#estimateGamesUnit");
-    if (estimateUnit) {
-      const raw = estimateUnit.dataset.raw;
-      estimateUnit.textContent = raw ? t("estimate.gamesUnit", { raw, n: raw }) : t("estimate.gamesEmpty");
-    }
-    renderUpdateStatus();
-    renderFooterDate();
-    setStoreBadge();
-    buildNationTabs();
-    buildTypeButtons();
-    buildFilterButtons();
-    buildTargetSelect();
-    buildStartSelect();
-    buildProfileChrome();
-    if (!ui.booted) return;
-    renderAll();
-    renderLog();
-    if (toastState && $("#toastBox") && $("#toastBox").classList.contains("show")) {
-      $("#toastBox").textContent = messageText(toastState.message);
-    }
-    if (bootNote) bootNote = callMessage("msg.shareLoaded");
-    const nameInput = $("#profileNameInput");
-    if (nameInput && nameInput.placeholder) {
-      nameInput.placeholder = t("profile.namePlaceholderNamed", { name: ui.profileName });
-    }
-    pushLog(
-      callMessage("lang.switched", { lang: t(I18N.getLang() === "de" ? "lang.de" : "lang.en") }),
-      "info"
-    );
-  }
-
   async function boot() {
     buildNationTabs();
     buildTypeButtons();
@@ -3622,26 +3665,12 @@
     }
     if (bootNote) toast(bootNote, "info");
     ui.booted = true;
-    I18N.onChange(renderForLanguage);
-    /* boot() doubles as the DOMContentLoaded handler, so it also runs for a
-       document that was parsed under the blocking boot-i18n script. The
-       apply-on-DOMContentLoaded pass runs immediately after this one and
-       rewrites every data-i18n(‑html) block from the templates, which resets
-       the data date inside the footer text: fill it once more at that point
-       (and only there; the onChange re-render handles later switches). */
-    if (document.readyState === "loading") {
-      document.addEventListener("DOMContentLoaded", () => {
-        renderFooterDate();
-        renderUpdateStatus();
-      }, { once: true });
-    }
     renderLog();
   }
 
   /* A small runtime handle for debugging and the browser proof; it exposes
-     read-only helpers and the language module, never setters for progress. */
+     read-only helpers and the text module, never setters for progress. */
   window.WT_TREE_APP = {
-    getLanguage: () => I18N.getLang(),
     missingKeys: () => I18N.missingKeys(),
     targetIds: () => activeTargetIds(),
     status: () => ({ ...ui.status }),
