@@ -201,6 +201,46 @@ label.join .join-item.pointer-events-none,
 .node.bought .node-status { color: oklch(var(--su)); }
 .node-cost { color: oklch(var(--bc) / 0.8); font-size: 0.75rem; font-variant-numeric: tabular-nums; white-space: normal; overflow-wrap: anywhere; }
 
+/* Gate hint on a card: a quiet label, not an action button. The class names
+   deliberately avoid `.gate`, which is the rank-gate tile in the panel and
+   used to override the badge background/border (black text on base-100). */
+.plan-badge.gate-flag,
+.plan-badge.gate-flag-done {
+  gap: 0.22rem;
+  border-style: solid;
+  border-width: 1px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
+}
+.plan-badge.gate-flag {
+  color: oklch(var(--wa));
+  border-color: oklch(var(--wa) / 0.55);
+  background: oklch(var(--wa) / 0.08);
+}
+.plan-badge.gate-flag-done {
+  color: oklch(var(--su));
+  border-color: oklch(var(--su) / 0.55);
+  background: oklch(var(--su) / 0.1);
+}
+.plan-badge .gate-icon { width: 0.72rem; height: 0.72rem; flex: 0 0 auto; }
+
+/* Plan-row "Rank gate" tag: the same quiet warning outline as the card hint.
+   It must not use `.gate`, which is the rank-gate tile in the panel and used
+   to paint a dark background/border behind the badge text. */
+.tag2.plan-gate-flag {
+  gap: 0.22rem;
+  color: oklch(var(--wa));
+  border-color: oklch(var(--wa) / 0.55);
+  background: oklch(var(--wa) / 0.08);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
+}
+.tag2.plan-gate-flag .gate-icon { width: 0.72rem; height: 0.72rem; flex: 0 0 auto; }
+
 .pinbtn {
   position: absolute;
   top: 0.3rem;
@@ -238,13 +278,26 @@ label.join .join-item.pointer-events-none,
   padding: 0.5rem 0.6rem;
   background: oklch(var(--b1));
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
+  /* Rank and count share the first row, the plan sits below the count. Only
+     a tile with an ownership note gets the full-width third row; the old
+     auto 1fr grid placed that note in its own narrow column and squeezed the
+     plan to one character per line. */
+  grid-template-areas:
+    "rank count"
+    "rank plan";
   gap: 0.05rem 0.5rem;
   align-items: baseline;
 }
-.gate-rank { grid-row: span 2; color: oklch(var(--p)); font-weight: 700; font-size: 0.9rem; }
-.gate-count { font-size: 0.8rem; font-variant-numeric: tabular-nums; }
-.gate-plan { font-size: 0.75rem; color: oklch(var(--bc) / 0.8); word-break: normal; overflow-wrap: anywhere; }
+.gate.has-owned {
+  grid-template-areas:
+    "rank count"
+    "rank plan"
+    "owned owned";
+}
+.gate-rank { grid-area: rank; align-self: start; color: oklch(var(--p)); font-weight: 700; font-size: 0.9rem; }
+.gate-count { grid-area: count; font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+.gate-plan { grid-area: plan; min-width: 0; font-size: 0.75rem; color: oklch(var(--bc) / 0.8); word-break: normal; overflow-wrap: anywhere; }
 .gate-note { color: oklch(var(--bc) / 0.8); }
 .gate.met { border-color: oklch(var(--su) / 0.4); background: oklch(var(--su) / 0.055); }
 .gate.met .gate-plan { color: oklch(var(--su)); }
@@ -255,7 +308,20 @@ label.join .join-item.pointer-events-none,
 .gate.has-extra .gate-count { color: oklch(var(--wa)); }
 .gate.owned { border-color: oklch(var(--wa) / 0.5); background: oklch(var(--wa) / 0.07); }
 .gate.owned .gate-plan { color: oklch(var(--wa)); }
-.gate .gate-owned { display: block; width: 100%; overflow-wrap: anywhere; white-space: normal; }
+.gate .gate-owned {
+  grid-area: owned;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin-top: 0.15rem;
+  padding-top: 0.2rem;
+  border-top: 1px solid oklch(var(--wa) / 0.2);
+  color: oklch(var(--bc) / 0.8);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .gate-plan .gate-extra { color: oklch(var(--wa)); }
 
 .plan-line {

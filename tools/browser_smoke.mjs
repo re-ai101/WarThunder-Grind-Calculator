@@ -691,6 +691,121 @@ async function main() {
       tree.daisy.card && tree.daisy.btn && tree.daisy.table && tree.daisy.modal && tree.daisy.alert && tree.daisy.badge,
       `DaisyUI components missing: ${JSON.stringify(tree.daisy)}`
     );
+    /* The gate hint on a planned card is a quiet lock label ("Gate"), not an
+       all-caps warning button; it must not collide with the pin button. */
+    const gateHint = await evaluate(`(() => {
+      const card = document.querySelector('#treeGrid .node.plan-gate');
+      if (!card) return { missing: true };
+      const badge = card.querySelector('.plan-badge');
+      const pin = card.parentElement.querySelector('.pinbtn');
+      if (!badge || !pin) return { missing: true, cls: card.className };
+      const b = badge.getBoundingClientRect();
+      const p = pin.getBoundingClientRect();
+      return {
+        text: badge.textContent.trim(),
+        title: badge.title,
+        cls: badge.className,
+        icon: !!badge.querySelector('svg.gate-icon'),
+        transform: getComputedStyle(badge).textTransform,
+        badge: { left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height },
+        pin: { left: p.left, right: p.right, top: p.top, bottom: p.bottom },
+        overlap: !(b.right <= p.left || b.left >= p.right || b.bottom <= p.top || b.top >= p.bottom),
+        clipped: badge.scrollWidth > badge.clientWidth + 1
+      };
+    })()`);
+    check(!gateHint.missing, `no planned gate card with a gate hint: ${JSON.stringify(gateHint)}`);
+    check(gateHint.text === "Gate", `gate hint is '${gateHint.text}', expected 'Gate'`);
+    check(
+      /^Needed to open the next rank gate$/.test(gateHint.title),
+      `gate hint title is '${gateHint.title}'`
+    );
+    check(/gate-flag/.test(gateHint.cls) && gateHint.icon, `gate hint is not a lock badge: '${gateHint.cls}'`);
+    check(gateHint.transform === "none", `gate hint is uppercased: '${gateHint.transform}'`);
+    check(!gateHint.overlap, `gate hint overlaps the pin button: ${JSON.stringify(gateHint)}`);
+    check(!gateHint.clipped, "gate hint text is clipped");
+    /* The plan row's "Rank gate" tag used to reuse the panel tile class
+       `.gate`, which painted the dark tile background behind the badge text.
+       It is a quiet warning outline now, checked on the J6B row. */
+    const planGate = await evaluate(`(() => {
+      const row = [...document.querySelectorAll('#plan .plan-row')].find((entry) => {
+        const name = entry.querySelector('.plan-name b');
+        return name && name.textContent.trim() === 'J6B';
+      });
+      if (!row) return { missing: true };
+      const tag = row.querySelector('.plan-tags .plan-gate-flag');
+      if (!tag) return { missing: true, row: row.textContent.replace(/\\s+/g, ' ').trim().slice(0, 100) };
+      const r = tag.getBoundingClientRect();
+      const sibling = tag.nextElementSibling;
+      const sr = sibling ? sibling.getBoundingClientRect() : null;
+      const nr = row.querySelector('.plan-name').getBoundingClientRect();
+      const cr = row.querySelector('.plan-costs').getBoundingClientRect();
+      const overlaps = (a, b) => !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
+      return {
+        name: row.querySelector('.plan-name b').textContent.trim(),
+        text: tag.textContent.trim(),
+        cls: tag.className,
+        hasGateClass: tag.classList.contains('gate'),
+        icon: !!tag.querySelector('svg.gate-icon'),
+        width: r.width,
+        height: r.height,
+        clipped: tag.scrollWidth > tag.clientWidth + 1,
+        overlapTag: sibling ? overlaps(r, sr) : false,
+        overlapName: overlaps(r, nr),
+        overlapCosts: overlaps(r, cr)
+      };
+    })()`);
+    check(!planGate.missing, `no J6B plan gate tag: ${JSON.stringify(planGate)}`);
+    check(planGate.name === "J6B", `plan gate tag is on '${planGate.name}', expected J6B`);
+    check(planGate.text === "Rank gate", `plan gate tag text is '${planGate.text}', expected 'Rank gate'`);
+    check(
+      !planGate.hasGateClass && /plan-gate-flag/.test(planGate.cls),
+      `plan gate tag still uses the rank-gate tile class: '${planGate.cls}'`
+    );
+    check(planGate.icon, "plan gate tag has no lock icon");
+    check(planGate.width > 0 && planGate.height > 0, `plan gate tag has no size: ${JSON.stringify(planGate)}`);
+    check(!planGate.clipped, "plan gate tag text is clipped");
+    check(
+      !planGate.overlapTag && !planGate.overlapName && !planGate.overlapCosts,
+      `plan gate tag overlaps another element: ${JSON.stringify(planGate)}`
+    );
+
+    /* Before/after proof of the collision: the legacy classes are applied to
+       the same J6B tag for one screenshot, then the fixed markup is restored. */
+    const planGateMarkup = await evaluate(`(() => {
+      const row = [...document.querySelectorAll('#plan .plan-row')].find((entry) => {
+        const name = entry.querySelector('.plan-name b');
+        return name && name.textContent.trim() === 'J6B';
+      });
+      const tag = row && row.querySelector('.plan-tags .plan-gate-flag');
+      return tag ? tag.outerHTML : '';
+    })()`);
+    const planGateScroll = `(() => {
+      const row = [...document.querySelectorAll('#plan .plan-row')].find((entry) => {
+        const name = entry.querySelector('.plan-name b');
+        return name && name.textContent.trim() === 'J6B';
+      });
+      if (row) row.scrollIntoView({ block: 'center' });
+    })()`;
+    await evaluate(`(() => {
+      const row = [...document.querySelectorAll('#plan .plan-row')].find((entry) => {
+        const name = entry.querySelector('.plan-name b');
+        return name && name.textContent.trim() === 'J6B';
+      });
+      const tag = row && row.querySelector('.plan-tags .plan-gate-flag');
+      if (!tag) return;
+      tag.className = 'tag2 gate badge badge-sm badge-warning';
+      tag.textContent = 'Rank gate';
+    })()`);
+    shots.push(await screenshot("plan-gate-tag-before", planGateScroll));
+    await evaluate(`(() => {
+      const row = [...document.querySelectorAll('#plan .plan-row')].find((entry) => {
+        const name = entry.querySelector('.plan-name b');
+        return name && name.textContent.trim() === 'J6B';
+      });
+      const tag = row && row.querySelector('.plan-tags .gate');
+      if (tag) tag.outerHTML = ${JSON.stringify(planGateMarkup)};
+    })()`);
+    shots.push(await screenshot("plan-gate-tag-after", planGateScroll));
     /* Contrast and type size of the central meta text (BR, rank, remaining
        cost) in the dark theme. WCAG 2.x relative luminance, colors converted
        through a 1x1 canvas so oklch()/alpha values are resolved by Chromium. */
@@ -730,8 +845,7 @@ async function main() {
         for (let i = layers.length - 1; i >= 0; i--) base = over(layers[i], base);
         return base;
       };
-      return ['.node-meta', '.node-cost', '.tree-rank small', '.plan-row .plan-costs'].map((selector) => {
-        const el = document.querySelector(selector);
+      const measure = (selector, el) => {
         if (!el) return { selector, missing: true };
         const cs = getComputedStyle(el);
         const bg = background(el);
@@ -742,7 +856,16 @@ async function main() {
           contrast: Math.round(ratio(fg, bg) * 100) / 100,
           text: (el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 40),
         };
+      };
+      const entries = ['.node-meta', '.node-cost', '.tree-rank small', '.plan-row .plan-costs', '.plan-badge.gate-flag', '.gate-plan', '.plan-gate-flag'].map((selector) =>
+        measure(selector, document.querySelector(selector))
+      );
+      const j6b = [...document.querySelectorAll('#plan .plan-row')].find((row) => {
+        const name = row.querySelector('.plan-name b');
+        return name && name.textContent.trim() === 'J6B';
       });
+      entries.push(measure('J6B .plan-gate-flag', j6b ? j6b.querySelector('.plan-tags .plan-gate-flag') : null));
+      return entries;
     })()`);
     const contrastBad = contrast.filter((entry) => entry.missing || entry.fontSizePx < 12 || entry.contrast < 4.5);
     check(contrastBad.length === 0, `contrast/size below target: ${JSON.stringify(contrastBad)}`);
@@ -1008,6 +1131,8 @@ async function main() {
             ? {
                 cls: el.className,
                 badge: el.querySelector(".plan-badge") ? el.querySelector(".plan-badge").textContent.trim() : "",
+                badgeCls: el.querySelector(".plan-badge") ? el.querySelector(".plan-badge").className : "",
+                badgeIcon: !!el.querySelector(".plan-badge svg.gate-icon"),
                 rest: el.querySelector(".node-plan-rest") ? el.querySelector(".node-plan-rest").textContent.trim().replace(/\\s+/g, " ") : ""
               }
             : null;
@@ -1064,7 +1189,8 @@ async function main() {
     check(afterAltGate.planRows === 26, `after Fokker bought the plan has ${afterAltGate.planRows} rows instead of 26`);
     check(!afterAltGate.planNames.includes("B17B"), "B17B is still in the plan although Fokker covers the rank-I gate");
     check(
-      afterAltGate.fokker && /plan-offplan-gate/.test(afterAltGate.fokker.cls) && afterAltGate.fokker.badge === "Gate ✓",
+      afterAltGate.fokker && /plan-offplan-gate/.test(afterAltGate.fokker.cls) && afterAltGate.fokker.badge === "Gate" &&
+        /gate-flag-done/.test(afterAltGate.fokker.badgeCls) && afterAltGate.fokker.badgeIcon,
       `Fokker is not marked as a bought gate: ${JSON.stringify(afterAltGate.fokker)}`
     );
     check(
@@ -1459,6 +1585,84 @@ async function main() {
       `plan header is '${reduced.planInfo}'`
     );
 
+    /* A rank-VIII gate tile with an owned premium must keep the plan
+       horizontal: the ownership note spans the full tile width instead of
+       forcing the plan into a one-character column. */
+    for (const id of ["saab_ja37di_f21"]) {
+      await clickExtra(id);
+      await clickExtra(id);
+    }
+    await waitFor(
+      `document.querySelector('#gateGrid .gate[data-rank="8"] .gate-owned') !== null`,
+      "rank-VIII gate ownership note"
+    );
+    const gateVIII = await evaluate(`(() => {
+      const tile = document.querySelector('#gateGrid .gate[data-rank="8"]');
+      const plan = tile.querySelector('.gate-plan');
+      const owned = tile.querySelector('.gate-owned');
+      const count = tile.querySelector('.gate-count');
+      const rank = tile.querySelector('.gate-rank');
+      const rect = (el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
+      };
+      return {
+        tile: rect(tile),
+        plan: rect(plan),
+        owned: rect(owned),
+        count: rect(count),
+        rank: rect(rank),
+        planText: plan.textContent.trim().replace(/\\s+/g, ' '),
+        planScrollWidth: plan.scrollWidth,
+        planClientWidth: plan.clientWidth,
+        writingMode: getComputedStyle(plan).writingMode,
+        tileScrollWidth: tile.scrollWidth,
+        tileClientWidth: tile.clientWidth,
+        countText: count.textContent.trim(),
+        ownedText: owned.textContent.trim().replace(/\\s+/g, ' ')
+      };
+    })()`);
+    check(/^1\/3/.test(gateVIII.countText), `rank-VIII gate count is '${gateVIII.countText}'`);
+    check(
+      gateVIII.plan.width >= 100,
+      `rank-VIII gate plan is only ${gateVIII.plan.width}px wide: ${JSON.stringify(gateVIII)}`
+    );
+    check(
+      gateVIII.plan.height <= 40 && gateVIII.plan.width > gateVIII.plan.height,
+      `rank-VIII gate plan is vertical: ${JSON.stringify(gateVIII)}`
+    );
+    check(
+      gateVIII.writingMode === "horizontal-tb",
+      `rank-VIII gate plan writing mode is '${gateVIII.writingMode}'`
+    );
+    check(
+      gateVIII.planScrollWidth <= gateVIII.planClientWidth + 1,
+      `rank-VIII gate plan overflows: ${gateVIII.planScrollWidth}/${gateVIII.planClientWidth}`
+    );
+    check(
+      gateVIII.owned.width >= gateVIII.tile.width - 30,
+      `rank-VIII ownership note is only ${gateVIII.owned.width}px wide: ${JSON.stringify(gateVIII)}`
+    );
+    check(
+      gateVIII.owned.top >= gateVIII.plan.bottom - 1,
+      `rank-VIII ownership note is not below the plan: ${JSON.stringify(gateVIII)}`
+    );
+    check(
+      gateVIII.tileScrollWidth <= gateVIII.tileClientWidth + 1,
+      `rank-VIII gate tile overflows: ${gateVIII.tileScrollWidth}/${gateVIII.tileClientWidth}`
+    );
+    shots.push(
+      await screenshot(
+        "tree-gate-viii",
+        "document.querySelector('#gateGrid').scrollIntoView({ block: 'start' })"
+      )
+    );
+    check(await resetExtra("saab_ja37di_f21"), "rank-VIII extra is not open again");
+    await waitFor(
+      `document.querySelector('#gateGrid .gate[data-rank="8"] .gate-owned') === null`,
+      "rank-VIII gate ownership note cleared"
+    );
+
     // and back to a clean tree for the next phase
     for (const id of ["saab_j35xs", "saab_f35_wdns", "f-5ag_norway"]) {
       check(await resetExtra(id), `${id} is not open again`);
@@ -1480,7 +1684,7 @@ async function main() {
       )
     );
     console.log(
-      `PASS  tree.html extras  21 extras in the right column by rank · 3 rank-VII extras lower the gate · J35XS 9,270 GE · direct target · filter`
+      `PASS  tree.html extras  21 extras in the right column by rank · 3 rank-VII extras lower the gate · rank-VIII tile keeps a horizontal plan · J35XS 9,270 GE · direct target · filter`
     );
 
     // 2b) localStorage survives a reload (progress stays in the browser)
@@ -1901,28 +2105,106 @@ async function main() {
 
     // the share link stays language-neutral and carries no ?lang=/#lang=
     resetPhase("share link");
+    /* Put a known status and a second target into the payload: J8A bought and
+     * targeted. After clearing localStorage only the hash can restore them. */
+    await evaluate(`document.querySelector('.node[data-id="gladiator_j8a"]').click()`);
+    await evaluate(`document.querySelector('.node[data-id="gladiator_j8a"]').click()`);
+    await waitFor(`window.WT_TREE_APP.status().gladiator_j8a === 2`, "J8A bought for share link");
+    await evaluate(`(() => {
+      const sel = document.querySelector('#targetSelect');
+      sel.value = 'gladiator_j8a';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitFor(`window.WT_TREE_APP.targetIds().includes('gladiator_j8a')`, "J8A target for share link");
+    const shareState = await evaluate(`(() => ({
+      targets: window.WT_TREE_APP.targetIds(),
+      status: window.WT_TREE_APP.status(),
+      rp: document.querySelector('#sumRp').textContent.trim(),
+      sl: document.querySelector('#sumSl').textContent.trim(),
+      count: document.querySelector('#sumCount').textContent.trim(),
+      gates: document.querySelector('#sumGates').textContent.trim(),
+    }))()`);
+    check(shareState.status.gladiator_j8a === 2, `share status is ${JSON.stringify(shareState.status)}`);
+    check(shareState.targets.includes('gladiator_j8a'), `share targets are ${JSON.stringify(shareState.targets)}`);
+
     /* The share button writes the current payload as #s=… (copied to the
      * clipboard when the browser allows it); read the hash the page itself
-     * produced before settling the same-document navigation. */
+     * produced. */
     await evaluate(`document.querySelector('#share').click()`);
     await delay(400);
     const hashAfterShare = await evaluate(`location.hash`);
     check(/^#s=/.test(hashAfterShare), `share link hash is '${hashAfterShare}'`);
     check(!/lang/.test(hashAfterShare), `share hash contains a language: '${hashAfterShare}'`);
     const sharedTree = await evaluate(`document.querySelector('#startRank').value`);
-    const sharedTargets = await evaluate(`window.WT_TREE_APP.targetIds()`);
-    /* Settle any queued same-document navigation so the next navigate does
-     * not consume its load event. */
-    await evaluate(`location.replace(location.pathname + location.search)`);
-    await delay(300);
-    await navigate(`${baseUrl}/tree.html${hashAfterShare}`);
-    await waitFor(treeReadyI18n, "tree grid from share link");
-    const shared = await langView();
-    check(shared.lang === "en" && shared.rp === "3,641,000", `share link renders '${shared.lang}' ${shared.rp}`);
-    check(JSON.stringify(shared.targets) === JSON.stringify(sharedTargets), `share link changed the targets: ${JSON.stringify(shared.targets)}`);
-    check(shared.missing.length === 0 && shared.i18nMissing.length === 0, `missing keys from share link: ${JSON.stringify(shared.missing.concat(shared.i18nMissing))}`);
-    assertClean("share link");
-    console.log(`PASS  share link #s=… opens in English (rank ${sharedTree}, ${shared.targets.length} targets)`);
+    const sharedEncoded = hashAfterShare.slice(3);
+    check(sharedEncoded.length > 0, `share hash has no payload: '${hashAfterShare}'`);
+
+    /* Every accepted hash form: the leading #s=/#state= and the same payload
+     * after another hash parameter. The page saves to localStorage, so clear
+     * it and load a fresh document before each variant; without the hash the
+     * default target (JAS39E, no J8A status) would come back. */
+    const shareVariants = [
+      [`#s=${sharedEncoded}`, "#s="],
+      [`#state=${sharedEncoded}`, "#state="],
+      [`#other=1&s=${sharedEncoded}`, "&s="],
+      [`#other=1&state=${sharedEncoded}`, "&state="],
+    ];
+    for (const [hash, label] of shareVariants) {
+      await evaluate(`(() => {
+        localStorage.removeItem("wt-tree-profiles-v1");
+        localStorage.removeItem("wt-tree-profile-v1");
+        localStorage.removeItem("wt-tree-v1");
+        localStorage.removeItem("wt-tree-estimate-v1");
+        localStorage.removeItem("wt-lang-v1");
+      })()`);
+      await navigate("about:blank");
+      await navigate(`${baseUrl}/tree.html${hash}`);
+      await waitFor(treeReadyI18n, `tree grid from share link (${label})`);
+      const shared = await evaluate(`(() => ({
+        lang: document.documentElement.lang,
+        targets: window.WT_TREE_APP.targetIds(),
+        status: window.WT_TREE_APP.status(),
+        rp: document.querySelector('#sumRp').textContent.trim(),
+        sl: document.querySelector('#sumSl').textContent.trim(),
+        count: document.querySelector('#sumCount').textContent.trim(),
+        gates: document.querySelector('#sumGates').textContent.trim(),
+        missing: window.WT_TREE_APP.missingKeys(),
+        i18nMissing: window.WT_I18N.missingKeys(),
+      }))()`);
+      check(shared.lang === "en", `${label}: share link renders '${shared.lang}'`);
+      check(
+        JSON.stringify(shared.targets) === JSON.stringify(shareState.targets),
+        `${label}: share link changed the targets: ${JSON.stringify(shared.targets)}`
+      );
+      check(
+        shared.status.gladiator_j8a === 2,
+        `${label}: share link lost the J8A status: ${JSON.stringify(shared.status)}`
+      );
+      check(
+        shared.rp === shareState.rp && shared.sl === shareState.sl &&
+          shared.count === shareState.count && shared.gates === shareState.gates,
+        `${label}: share link changed the summary: ${JSON.stringify(shared)} vs ${JSON.stringify(shareState)}`
+      );
+      check(
+        shared.missing.length === 0 && shared.i18nMissing.length === 0,
+        `${label}: missing keys from share link: ${JSON.stringify(shared.missing.concat(shared.i18nMissing))}`
+      );
+      assertClean(`share link ${label}`);
+    }
+    /* Leave the clean default tree for the following phases. */
+    await evaluate(`(() => {
+      localStorage.removeItem("wt-tree-profiles-v1");
+      localStorage.removeItem("wt-tree-profile-v1");
+      localStorage.removeItem("wt-tree-v1");
+      localStorage.removeItem("wt-tree-estimate-v1");
+      localStorage.removeItem("wt-lang-v1");
+    })()`);
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "clean tree after share link");
+    console.log(
+      `PASS  share link #s=/#state=/&s=/&state=… restores target + J8A status without localStorage (rank ${sharedTree}, ${shareState.targets.length} targets)`
+    );
 
     // the tree offers the start-rank control and the quick starts in English
     resetPhase("tree start");
@@ -2009,6 +2291,11 @@ async function main() {
       const typeField = document.querySelector('#typeSelectMobile').closest('label');
       const moreToggle = document.querySelector('#moreToggle');
       const moreBody = document.querySelector('#moreFields');
+      const gateCard = document.querySelector('#treeGrid .node.plan-gate');
+      const gateBadge = gateCard ? gateCard.querySelector('.plan-badge') : null;
+      const gatePin = gateCard ? gateCard.parentElement.querySelector('.pinbtn') : null;
+      const gateBadgeRect = gateBadge ? gateBadge.getBoundingClientRect() : null;
+      const gatePinRect = gatePin ? gatePin.getBoundingClientRect() : null;
       return {
         docScroll: document.documentElement.scrollWidth,
         viewport: innerWidth,
@@ -2025,6 +2312,17 @@ async function main() {
         typeOptions: document.querySelectorAll('#typeSelectMobile option').length,
         moreDisplay: getComputedStyle(moreToggle).display,
         moreBodyDisplay: getComputedStyle(moreBody).display,
+        gateHint: gateBadge && gateBadgeRect && gatePinRect ? {
+          text: gateBadge.textContent.trim(),
+          title: gateBadge.title,
+          cls: gateBadge.className,
+          icon: !!gateBadge.querySelector('svg.gate-icon'),
+          whiteSpace: getComputedStyle(gateBadge).whiteSpace,
+          clipped: gateBadge.scrollWidth > gateBadge.clientWidth + 1,
+          overlap: !(gateBadgeRect.right <= gatePinRect.left || gateBadgeRect.left >= gatePinRect.right || gateBadgeRect.bottom <= gatePinRect.top || gateBadgeRect.top >= gatePinRect.bottom),
+          badge: { left: gateBadgeRect.left, right: gateBadgeRect.right, top: gateBadgeRect.top, bottom: gateBadgeRect.bottom, width: gateBadgeRect.width, height: gateBadgeRect.height },
+          pin: { left: gatePinRect.left, right: gatePinRect.right, top: gatePinRect.top, bottom: gatePinRect.bottom }
+        } : null
       };
     })()`);
     check(mobile.cards === 21, `mobile: ${mobile.cards} extras instead of 21`);
@@ -2039,6 +2337,24 @@ async function main() {
     );
     check(mobile.typeDisplay !== "none" && mobile.typeOptions >= 1, `mobile: type select is ${mobile.typeDisplay} with ${mobile.typeOptions} options`);
     check(mobile.moreDisplay !== "none" && mobile.moreBodyDisplay === "none", `mobile: options toggle is ${mobile.moreDisplay}, body ${mobile.moreBodyDisplay}`);
+    check(mobile.gateHint, "mobile: no planned gate hint on the tree");
+    check(mobile.gateHint && mobile.gateHint.text === "Gate", `mobile: gate hint is '${mobile.gateHint && mobile.gateHint.text}'`);
+    check(
+      mobile.gateHint && /^Needed to open the next rank gate$/.test(mobile.gateHint.title),
+      `mobile: gate hint title is '${mobile.gateHint && mobile.gateHint.title}'`
+    );
+    check(
+      mobile.gateHint && /gate-flag/.test(mobile.gateHint.cls) && mobile.gateHint.icon,
+      `mobile: gate hint is not a lock badge: '${mobile.gateHint && mobile.gateHint.cls}'`
+    );
+    check(
+      mobile.gateHint && mobile.gateHint.whiteSpace === "nowrap" && !mobile.gateHint.clipped,
+      `mobile: gate hint wraps or clips: ${JSON.stringify(mobile.gateHint)}`
+    );
+    check(
+      mobile.gateHint && !mobile.gateHint.overlap,
+      `mobile: gate hint overlaps the pin: ${JSON.stringify(mobile.gateHint)}`
+    );
     const moreOpen = await evaluate(`(() => {
       document.querySelector('#moreToggle').click();
       const body = document.querySelector('#moreFields');

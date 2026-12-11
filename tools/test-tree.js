@@ -3187,8 +3187,8 @@ const I18N_KEYS = {
   i18nEq("en-US: Preis unbekannt ohne price-Key", priceEn({ priceType: "unknown" }), "Price unknown");
   i18nEq("en-US: Plan-Badge Ziel", I18N.t("node.badgeTarget"), "TARGET");
   i18nEq("en-US: Plan-Badge Pfad", I18N.t("node.badgePath"), "PATH");
-  i18nEq("en-US: Plan-Badge Gate", I18N.t("node.badgeGate"), "GATE");
-  i18nEq("en-US: Plan-Badge Gate ✓", I18N.t("node.badgeGateOwned"), "Gate ✓");
+  i18nEq("en-US: Plan-Badge Gate", I18N.t("node.badgeGate"), "Gate");
+  i18nEq("en-US: Plan-Badge Gate owned", I18N.t("node.badgeGateOwned"), "Gate");
   i18nEq("en-US: nicht im Plan", I18N.t("node.badgeOff"), "not in plan");
   i18nEq("en-US: Status purchased", I18N.t("status.bought"), "purchased");
   i18nEq("en-US: Kind Squadron", I18N.t("kind.squadron"), "Squadron");

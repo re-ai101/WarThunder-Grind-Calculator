@@ -113,6 +113,12 @@
   const STATUS_KEYS = ["status.open", "status.researched", "status.bought"];
   const PIN_SVG =
     '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M9 3h6l-1 6 4 3v2H6v-2l4-3-1-6Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 14v7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+  /* Gate hint icons: a lock for "needed to open the gate", a check for an
+     owned gate vehicle. Both inherit the badge colour. */
+  const GATE_LOCK_SVG =
+    '<svg class="gate-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3.2" y="7" width="9.6" height="6.8" rx="1.4"/><path d="M5.4 7V5.2a2.6 2.6 0 0 1 5.2 0V7"/></svg>';
+  const GATE_CHECK_SVG =
+    '<svg class="gate-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m3.2 8.4 3.1 3.1 6.5-6.5"/></svg>';
 
   const $ = (sel) => document.querySelector(sel);
   const brNum = (n) => parseFloat(n.br) || 0;
@@ -410,13 +416,19 @@
     return window.WTTreeCore.decodeShare(str);
   }
 
-  /* The share link is language-neutral: only #s=/&state= payloads are read. */
+  /* The share link is language-neutral: only #s=/#state= payloads are read.
+     location.hash starts with "#", and other hash parameters may precede the
+     payload, so accept both the leading "#" and a later "&". */
+  function hashPayloadParam() {
+    const m = (location.hash || "").match(/(?:^|[#&])(?:s|state)=([^&]+)/);
+    return m ? m[1] : null;
+  }
+
   function readHashPayload() {
-    const hash = location.hash || "";
-    const m = hash.match(/(?:^|&)(?:s|state)=([^&]+)/);
-    if (!m) return null;
+    const value = hashPayloadParam();
+    if (!value) return null;
     try {
-      return decodePayload(m[1]);
+      return decodePayload(value);
     } catch (err) {
       return null;
     }
@@ -814,7 +826,7 @@
   }
 
   function syncHash() {
-    if (!/(?:^|&)(?:s|state)=/.test(location.hash || "")) return;
+    if (!hashPayloadParam()) return;
     const enc = encodePayload();
     const base = location.pathname + location.search;
     try {
@@ -1312,34 +1324,37 @@
             : role === "gate"
               ? t("node.badgeGate")
               : "";
-    const badgeTone =
-      role === "path"
-        ? "badge-info"
-        : role === "gate"
-          ? "badge-warning"
-          : "badge-primary";
+    const badgeTone = role === "path" ? "badge-info" : "badge-primary";
+    const gateBadge = (done) =>
+      `<span class="plan-badge badge badge-sm badge-outline ${
+        done ? "gate-flag-done" : "gate-flag"
+      }" title="${esc(
+        done ? t("node.badgeGateOwnedTitle", { rank: roman(n.rank) }) : t("node.badgeGateTitle")
+      )}">${done ? GATE_CHECK_SVG : GATE_LOCK_SVG}${esc(roleLabel)}</span>`;
     const badge = role
-      ? `<span class="plan-badge badge badge-sm ${badgeTone}${plan.done ? " badge-outline" : ""} ${role}${
-          plan.done ? " done" : ""
-        }" title="${
-          plan.done
-            ? t("node.badgeDoneTitle")
-            : role === "gate"
-              ? t("node.badgeGateTitle")
+      ? role === "gate"
+        ? gateBadge(plan.done)
+        : `<span class="plan-badge badge badge-sm ${badgeTone}${plan.done ? " badge-outline" : ""} ${role}${
+            plan.done ? " done" : ""
+          }" title="${
+            plan.done
+              ? t("node.badgeDoneTitle")
               : role === "ready"
                 ? t("node.badgeReadyTitle")
                 : t("node.badgePathTitle")
-        }">${roleLabel}${plan.done ? " ✓" : ""}</span>`
+          }">${roleLabel}${plan.done ? " ✓" : ""}</span>`
       : offPlan
-        ? `<span class="plan-badge badge badge-sm ${
-            offPlan.gateUseful ? "badge-warning badge-outline gate-owned" : "badge-ghost badge-outline offplan"
+        ? `<span class="plan-badge badge badge-sm badge-outline ${
+            offPlan.gateUseful ? "gate-flag-done" : "badge-ghost offplan"
           }" title="${
             offPlan.gateUseful
               ? t("node.badgeGateOwnedTitle", { rank: roman(offPlan.rank) })
               : offPlan.state === 1
                 ? t("node.badgeOffTitleResearched")
                 : t("node.badgeOffTitleOwned")
-          }">${offPlan.gateUseful ? t("node.badgeGateOwned") : t("node.badgeOff")}</span>`
+          }">${
+            offPlan.gateUseful ? `${GATE_CHECK_SVG}${esc(t("node.badgeGateOwned"))}` : t("node.badgeOff")
+          }</span>`
         : "";
 
     let planLine = "";
@@ -2330,6 +2345,7 @@
       else if (boughtOnlyMet) cls.push("owned");
       else cls.push("pending");
       if (extra > 0 && needed) cls.push("has-extra");
+      if (extraOwnedAtRank) cls.push("has-owned");
       const count = g.required > 0 ? `${g.current}/${g.required}` : `${g.current}/${t("misc.dash")}`;
       const extraText = extra
         ? t("gates.extraPart", {
@@ -2407,7 +2423,10 @@
     if (e.extra) tags.push(`<span class="tag2 kind badge badge-sm badge-outline">${esc(kindLabel(e.kind))}</span>`);
     if (e.isTarget) tags.push(`<span class="tag2 target badge badge-sm badge-primary">${t("plan.tagTarget")}</span>`);
     if (e.onPath && !e.isTarget && !e.extra) tags.push(`<span class="tag2 path badge badge-sm badge-info">${t("plan.tagPath")}</span>`);
-    if (e.isGate) tags.push(`<span class="tag2 gate badge badge-sm badge-warning">${t("plan.tagGate")}</span>`);
+    if (e.isGate)
+      tags.push(
+        `<span class="tag2 plan-gate-flag badge badge-sm badge-outline">${GATE_LOCK_SVG}${t("plan.tagGate")}</span>`
+      );
     if (e.extra) tags.push(`<span class="tag2 direct badge badge-sm badge-outline badge-primary">${t("plan.tagDirect")}</span>`);
     if (e.was === 1) tags.push(`<span class="tag2 researched badge badge-sm badge-info badge-outline">${t("plan.tagResearched")}</span>`);
     if (!e.extra && e.node._kind === "optional")
