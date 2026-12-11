@@ -266,12 +266,19 @@ class LiveDatamineTest(unittest.TestCase):
             if (DATAMINE / name).is_file()
         }
         cls.source = {"commit": "f" * 40, "dataDate": "2026-12-09", "sourceLabel": "test"}
+        # The build is the expensive part (~3 s). Compute the three variants
+        # once and let the tests assert on them; the assertions stay the same.
+        cls.first = updater._build(cls.files, cls.source, "")
+        cls.second = updater._build(
+            cls.files, cls.source, "", previous_units=cls.first[3]
+        )
+        cls.without_previous = updater._build(
+            cls.files, cls.source, "", previous_units={}
+        )
 
     def test_first_start_builds_every_name_and_rb_rating_from_the_datamine(self):
         """No catalogue is shipped: units.csv + wpcost.blkx must suffice."""
-        trees, text, _warnings, units, catalogue = updater._build(
-            self.files, self.source, ""
-        )
+        trees, text, _warnings, units, catalogue = self.first
         gb.validate_trees(trees)
         loc_names = gb.parse_localization_csv(self.files["units.csv"])
         costs = gb.parse_json_bytes(self.files["wpcost.blkx"], "wpcost.blkx")
@@ -307,6 +314,16 @@ class LiveDatamineTest(unittest.TestCase):
         self.assertEqual(researchable, 2328)
         self.assertEqual(sum(len(tree.get("extras") or []) for types in trees.values() for tree in types.values()), 1056)
         self.assertEqual(catalogue["report"]["after"]["br"], 3384)
+        meta = catalogue["meta"]
+        self.assertEqual(meta["formatVersion"], 13)
+        self.assertEqual(
+            (meta["trees"], meta["nations"], meta["researchable"], meta["extras"]),
+            (44, 10, 2328, 1056),
+        )
+        self.assertNotIn("source", trees["sweden"]["aviation"])
+        self.assertNotIn("sourceCommit", trees["sweden"]["aviation"])
+        summary = gb.validate_summary_text(catalogue["summary_text"], meta)
+        self.assertEqual((summary["trees"], summary["researchable"], summary["extras"]), (44, 2328, 1056))
 
     def test_no_catalogue_is_shipped_in_the_repository(self):
         # There is exactly one source of names/BRs/ranks: the datamine. A
@@ -319,11 +336,11 @@ class LiveDatamineTest(unittest.TestCase):
                          "tools/build_name_cache_seed.py darf nicht mehr existieren")
 
     def test_second_build_of_the_same_stand_is_identical(self):
-        first = updater._build(self.files, self.source, "")
-        second = updater._build(self.files, self.source, "", previous_units=first[3])
+        first = self.first
+        second = self.second
         self.assertEqual(first[1], second[1])
         self.assertEqual(first[4]["text"], second[4]["text"])
-        without_previous = updater._build(self.files, self.source, "", previous_units={})
+        without_previous = self.without_previous
         self.assertEqual(first[1], without_previous[1])
 
 

@@ -33,8 +33,10 @@ LABEL org.opencontainers.image.title="War Thunder Planer" \
       org.opencontainers.image.licenses="NOASSERTION"
 
 # python3 runs the updater; ca-certificates is required for GitHub HTTPS.
+# su-exec drops the updater to the unprivileged nginx user while the nginx
+# master keeps the privileges it needs for port 80 and worker setuid.
 # The base image's demo page is removed so the image contains only this site.
-RUN apk add --no-cache python3 ca-certificates \
+RUN apk add --no-cache python3 ca-certificates su-exec \
     && rm -rf /usr/share/nginx/html/*
 
 COPY nginx.conf /etc/nginx/conf.d/default.conf
@@ -42,8 +44,8 @@ COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY index.html tree.html grind.html \
      style.css tree.css \
      tree.js tree-core.js \
-     i18n.js index.js \
-     grind-data.js README.md \
+     i18n.js index.js grind-redirect.js \
+     grind-data.js site-summary.js README.md \
      /usr/share/nginx/html/
 
 # Built by the Node stage above; no node_modules or package files reach the
@@ -70,7 +72,8 @@ RUN chmod 755 /opt/warthunder/entrypoint.sh \
                 /opt/warthunder/data/backups \
                 /opt/warthunder/data/cache \
     && cp /usr/share/nginx/html/grind-data.js /opt/warthunder/work/grind-data.js \
-    && chmod 644 /opt/warthunder/work/grind-data.js
+    && chmod 644 /opt/warthunder/work/grind-data.js \
+    && chown -R nginx:nginx /usr/share/nginx/html /opt/warthunder/work /opt/warthunder/data
 
 ENV UPDATE_INTERVAL=86400 \
     UPDATE_BACKUP_RETENTION=10 \

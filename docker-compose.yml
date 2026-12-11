@@ -10,6 +10,24 @@ services:
     restart: unless-stopped
     # The webroot must be writable: the updater publishes grind-data.js with
     # an atomic rename and writes update-status.json.  Do not add read_only.
+    #
+    # Hardening: no default capabilities. The root nginx master keeps only
+    # what port 80, worker setuid and the one-time volume handover need; the
+    # updater itself runs as the unprivileged nginx user (su-exec). Do not
+    # replace this with `user:`: nginx must bind port 80 and hand the named
+    # volumes to nginx on first start.
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - KILL
+      - NET_BIND_SERVICE
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
     environment:
       UPDATE_INTERVAL: "${UPDATE_INTERVAL:-86400}"
       UPDATE_BACKUP_RETENTION: "${UPDATE_BACKUP_RETENTION:-10}"

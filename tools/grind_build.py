@@ -109,9 +109,6 @@ AIR_LINE_NAMES = {
     "Naval Aircraft": "Marineflugzeuge",
 }
 SWEDEN_AVIATION_LINES = ["Jakt", "Attack", "Bomber", "Finnland"]
-# Where an extra's tier row comes from: the shop entry (``unit_id.rank``),
-# the name cache, wpcost's rank, or nothing usable ("unknown" -> null rank).
-RANK_SOURCES = ("datamine", "cache", "unknown")
 
 
 class GrindError(Exception):
@@ -663,7 +660,14 @@ def _extra_node(
     rank_pos: int | None = None,
     tag: str | None = None,
 ) -> dict:
-    """Build one premium/event/squadron node (no RP, no prerequisites)."""
+    """Build one premium/event/squadron node (no RP, no prerequisites).
+
+    Extras have no RP-tree purchase cost, so they carry no ``sl`` key at all.
+    An unknown price (event/squadron, or a premium without a GE price) is
+    represented by ``priceType: "unknown"`` alone; the ``price`` key is
+    omitted instead of repeating ``0`` for every such vehicle. Every consumer
+    treats a missing price as 0 / "Price unknown".
+    """
     node = _make_node(
         unit_id,
         meta,
@@ -676,12 +680,13 @@ def _extra_node(
         allow_unknown_rank=True,
     )
     node.pop("rp", None)
+    node.pop("sl", None)
     node.pop("train", None)
-    node["sl"] = 0
     node["kind"] = kind
     price_type, price = classify_price(kind, meta, cost)
     node["priceType"] = price_type
-    node["price"] = price
+    if price_type != "unknown":
+        node["price"] = price
     if isinstance(meta, dict):
         if line is not None:
             node["line"] = line
@@ -692,7 +697,7 @@ def _extra_node(
         elif rank_pos is not None:
             node["rankPos"] = rank_pos
         # ``rankPos`` only orders the cards inside one rank row; the row itself
-        # comes from ``rank``/``rankSource`` (shop, cache, wpcost or unknown).
+        # comes from ``rank`` (shop, cache or wpcost).
     if tag:
         node["tag"] = tag
     return node
@@ -728,25 +733,23 @@ def _make_node(
 ) -> dict:
     """Researchable/extras node with name, BR, rank and costs.
 
-    The rank is taken from the shop entry first, then from the name cache and
-    finally from wpcost. With ``allow_unknown_rank`` (extras only) a missing
-    rank is not an error: the node gets ``rank: None``/``rankSource:
-    "unknown"`` so the UI can list it separately instead of guessing.
+    The rank is taken from the shop entry first, then from wpcost and finally
+    from the name cache. With ``allow_unknown_rank`` (extras only) a missing
+    rank is not an error: the node gets ``rank: None`` so the UI can list it
+    separately instead of guessing. The rank's provenance is not part of the
+    payload: it is only an internal build detail and no consumer reads it.
     """
     if not isinstance(meta, dict):
         meta = {}
 
-    source = "datamine"
     rank = meta.get("rank")
     if isinstance(rank, bool) or not isinstance(rank, int) or rank < 1:
         # The datamine's wpcost rank is preferred over the derived catalogue:
         # it is the same stand, so a rebuild stays byte-stable even when the
         # volume catalogue already knows the vehicle.
-        source = "datamine"
         cost_rank = costs.get(unit_id, {}).get("rank") if isinstance(costs.get(unit_id), dict) else None
         rank = cost_rank
     if isinstance(rank, bool) or not isinstance(rank, int) or rank < 1:
-        source = "cache"
         rank = cached.get("rank") if cached else None
     if isinstance(rank, bool) or not isinstance(rank, int) or rank < 1:
         if not allow_unknown_rank:
@@ -755,7 +758,6 @@ def _make_node(
                 f"(shop={meta.get('rank')!r}, cache={cached.get('rank') if cached else None!r})"
             )
         rank = None
-        source = "unknown"
 
     # The tree name comes from the datamine only (units.csv, then the id); the
     # name/BR catalogue never feeds it back, so a plate from the served file
@@ -796,7 +798,6 @@ def _make_node(
         "id": unit_id,
         "name": name,
         "rank": rank,
-        "rankSource": source,
         "br": br,
         "rp": cost_value("reqExp"),
         "sl": cost_value("value"),
@@ -873,10 +874,7 @@ def build_payload(
     rank: Any,
     catalog: dict[str, dict],
     *,
-    source_commit: str,
-    source_hashes: dict[str, str],
-    data_date: str,
-    source_label: str,
+    data_date: str | None = None,
     target_default: str | None = None,
     nation_key: str = NATION_KEY,
     type_key: str = AVIATION_KEY,
@@ -1174,10 +1172,6 @@ def build_payload(
         ),
         "typeKey": type_key,
         "key": f"{next((key for _, key, label in NATIONS if label == nation_label), nation_label.lower())}:{type_key}",
-        "dataDate": data_date,
-        "source": f"{SOURCE_PREFIX}, {source_label}",
-        "sourceCommit": source_commit,
-        "sourceHashes": dict(source_hashes),
         "rankRequirements": requirements,
         "segments": segments,
         "extras": extras,
@@ -1189,6 +1183,11 @@ def build_payload(
         },
         "targetDefault": target_default,
     }
+    # The data date stays on every tree: the footer and the update status
+    # read it without loading the top-level metadata object. The source,
+    # commit and hashes live once in WT_META.
+    if data_date is not None:
+        payload["dataDate"] = data_date
     if line_names is not None:
         payload["lineNames"] = line_names
     if extras:
@@ -1207,10 +1206,7 @@ def build_trees(
     rank: Any,
     catalog: dict[str, dict],
     *,
-    source_commit: str,
-    source_hashes: dict[str, str],
-    data_date: str,
-    source_label: str,
+    data_date: str | None = None,
     loc_names: dict[str, str] | None = None,
     tree_filter: set[str] | None = None,
 ) -> tuple[dict, list[str]]:
@@ -1238,10 +1234,7 @@ def build_trees(
                 costs,
                 rank,
                 tree_catalog,
-                source_commit=source_commit,
-                source_hashes=source_hashes,
                 data_date=data_date,
-                source_label=source_label,
                 target_default=TARGET_ID if nation_slug == "sweden" and type_key == "aviation" else None,
                 nation_key=nation_key,
                 type_key=type_key,
@@ -1285,7 +1278,7 @@ def validate_payload(payload: Any, *, expected_target: str | None = TARGET_ID) -
     """Validate one complete tree object before it may replace the file."""
     if not isinstance(payload, dict):
         raise ValidationError("WT_GRIND/WT_TREES-Baum muss ein JSON-Objekt sein")
-    for key in ("nation", "tree", "dataDate", "source", "sourceCommit"):
+    for key in ("nation", "tree"):
         _require_str(payload.get(key), key)
     if "nationKey" in payload:
         _require_str(payload.get("nationKey"), "nationKey")
@@ -1300,12 +1293,6 @@ def validate_payload(payload: Any, *, expected_target: str | None = TARGET_ID) -
                 raise ValidationError(
                     f"key={payload['key']!r} passt nicht zu {nation_key}:{type_key}"
                 )
-    hashes = payload.get("sourceHashes")
-    if not isinstance(hashes, dict):
-        raise ValidationError("sourceHashes muss ein Objekt sein")
-    for name in REQUIRED_FILES:
-        _require_str(hashes.get(name), f"sourceHashes.{name}")
-
     segments = payload.get("segments")
     if not isinstance(segments, list) or not segments:
         raise ValidationError("segments fehlt oder ist leer")
@@ -1502,22 +1489,17 @@ def _validate_extra_node(node: Any, label: str, ids: set[str]) -> str:
     if "prereq" in node:
         raise ValidationError(f"{label}.prereq: Extras haben keine Voraussetzung")
     _require_str(node.get("name"), f"{label}.name")
-    # Rank 1..N with a source, or null/"unknown" for an extra that the
-    # datamine cannot place. Only extras may have no rank; the UI lists them
-    # separately and they never count for a gate.
+    # Rank 1..N, or null for an extra that the datamine cannot place. Only
+    # extras may have no rank; the UI lists them separately and they never
+    # count for a gate.
     rank = node.get("rank")
-    source = node.get("rankSource")
-    if source is not None and source not in RANK_SOURCES:
-        raise ValidationError(f"{label}.rankSource muss datamine/cache/unknown sein, ist {source!r}")
     if rank is None:
-        if source not in (None, "unknown"):
-            raise ValidationError(f"{label}: rank null braucht rankSource unknown")
+        pass
     else:
         _require_int(rank, f"{label}.rank", 1)
-        if source == "unknown":
-            raise ValidationError(f"{label}: rank {rank} passt nicht zu rankSource unknown")
     _require_str(node.get("br"), f"{label}.br")
-    # No RP research path and no purchase SL from the RP tree.
+    # No RP research path and no purchase SL from the RP tree. The keys are
+    # omitted instead of carrying 0 for every extra; a present key must be 0.
     if node.get("rp", 0) != 0:
         raise ValidationError(f"{label}.rp muss 0 sein (keine RP-Kosten)")
     if node.get("train", 0) != 0:
@@ -1527,11 +1509,15 @@ def _validate_extra_node(node: Any, label: str, ids: set[str]) -> str:
     price_type = node.get("priceType")
     if price_type not in ("ge", "sl", "unknown"):
         raise ValidationError(f"{label}.priceType muss ge/sl/unknown sein, ist {price_type!r}")
-    price = _require_int(node.get("price"), f"{label}.price")
-    if price_type == "unknown" and price != 0:
-        raise ValidationError(f"{label}: priceType unknown braucht price 0")
-    if price_type in ("ge", "sl") and price <= 0:
-        raise ValidationError(f"{label}: priceType {price_type} braucht einen Preis > 0")
+    if price_type == "unknown":
+        # The unknown price is expressed by priceType alone; a present price
+        # must still be the neutral 0 (older payloads).
+        if "price" in node and node.get("price") != 0:
+            raise ValidationError(f"{label}: priceType unknown braucht price 0")
+    else:
+        price = _require_int(node.get("price"), f"{label}.price")
+        if price <= 0:
+            raise ValidationError(f"{label}: priceType {price_type} braucht einen Preis > 0")
     if kind == KIND_SQUADRON and price_type == "ge":
         raise ValidationError(f"{label}: Staffelfahrzeuge werden nicht mit GE gekauft")
     for field, minimum in (("line", 0), ("rankPos", 0)):
@@ -1642,25 +1628,112 @@ def serialize_payload(payload: dict) -> str:
     return f"{OUTPUT_COMMENT}\nwindow.WT_GRIND = {body};\n"
 
 
-def serialize_trees(trees: dict) -> str:
-    """Serialize all trees and keep the Swedish aviation compatibility alias."""
+def _json_body(value: Any, label: str) -> str:
     try:
         body = json.dumps(
-            trees,
+            value,
             ensure_ascii=False,
             separators=(",", ":"),
             allow_nan=False,
         )
     except (TypeError, ValueError) as exc:
-        raise ValidationError(f"WT_TREES ist nicht JSON-serialisierbar: {exc}") from exc
-    body = body.replace("</", "<\\/")
+        raise ValidationError(f"{label} ist nicht JSON-serialisierbar: {exc}") from exc
+    return body.replace("</", "<\\/")
+
+
+def tree_totals(trees: dict) -> dict[str, int]:
+    """Count trees, nations, researchable vehicles and extras from WT_TREES."""
+    totals = {"trees": 0, "nations": 0, "researchable": 0, "extras": 0}
+    if not isinstance(trees, dict):
+        return totals
+    for types in trees.values():
+        if not isinstance(types, dict):
+            continue
+        own = [
+            tree
+            for tree in types.values()
+            if isinstance(tree, dict) and isinstance(tree.get("segments"), list)
+        ]
+        if not own:
+            continue
+        totals["nations"] += 1
+        for tree in own:
+            totals["trees"] += 1
+            for segment in tree["segments"]:
+                if not isinstance(segment, dict):
+                    continue
+                totals["researchable"] += len(segment.get("main") or [])
+                totals["researchable"] += len(segment.get("optional") or [])
+            extras = tree.get("extras")
+            if isinstance(extras, list):
+                totals["extras"] += len(extras)
+    return totals
+
+
+def build_metadata(
+    trees: dict,
+    *,
+    source: str,
+    source_label: str,
+    source_commit: str,
+    source_hashes: dict[str, str],
+    data_date: str,
+    format_version: int,
+) -> dict:
+    """The one top-level metadata object for the generated data file.
+
+    ``source`` is a neutral label (never a local filesystem path); the
+    per-tree payloads no longer repeat source, commit and hashes 44 times.
+    The counts are derived from the trees so the landing-page summary and the
+    data file can never disagree.
+    """
+    meta = {
+        "formatVersion": format_version,
+        "source": source,
+        "sourceLabel": source_label,
+        "sourceCommit": source_commit,
+        "sourceHashes": dict(source_hashes),
+        "dataDate": data_date,
+    }
+    meta.update(tree_totals(trees))
+    return meta
+
+
+def summary_from_meta(meta: dict) -> dict:
+    """The small landing-page summary (site-summary.js, ``window.WT_SUMMARY``)."""
+    keys = (
+        "formatVersion",
+        "source",
+        "sourceCommit",
+        "dataDate",
+        "trees",
+        "nations",
+        "researchable",
+        "extras",
+    )
+    return {key: meta[key] for key in keys}
+
+
+def serialize_summary(summary: dict) -> str:
+    body = _json_body(summary, "WT_SUMMARY")
+    return f"{OUTPUT_COMMENT}\nwindow.WT_SUMMARY = {body};\n"
+
+
+def serialize_trees(trees: dict, meta: dict | None = None) -> str:
+    """Serialize all trees and keep the Swedish aviation compatibility alias.
+
+    With ``meta`` the file starts with the single ``window.WT_META`` object;
+    the per-tree payloads carry only tree data.
+    """
+    body = _json_body(trees, "WT_TREES")
     if "sweden" not in trees or "aviation" not in trees["sweden"]:
         raise ValidationError("WT_TREES ohne Schweden Aviation kann WT_GRIND nicht setzen")
-    return (
-        f"{OUTPUT_COMMENT}\n"
-        f"window.WT_TREES = {body};\n"
-        "window.WT_GRIND = window.WT_TREES.sweden.aviation;\n"
-    )
+    lines = [OUTPUT_COMMENT]
+    if meta is not None:
+        lines.append(f"window.WT_META = {_json_body(meta, 'WT_META')};")
+    lines.append(f"window.WT_TREES = {body};")
+    lines.append("window.WT_GRIND = window.WT_TREES.sweden.aviation;")
+    return "\n".join(lines) + "\n"
 
 
 def _extract_json(text: str, marker: str) -> dict | None:
@@ -1699,6 +1772,80 @@ def parse_grind_text(text: str) -> dict:
     raise ValidationError("Kein Aviation-Baum in der Datei gefunden")
 
 
+def parse_meta_text(text: str) -> dict | None:
+    """Parse the optional top-level ``window.WT_META`` object."""
+    return _extract_json(text, "WT_META")
+
+
+def parse_summary_text(text: str) -> dict:
+    summary = _extract_json(text, "WT_SUMMARY")
+    if summary is None:
+        raise ValidationError("window.WT_SUMMARY fehlt")
+    return summary
+
+
+def _validate_neutral_label(value: Any, label: str) -> str:
+    value = _require_str(value, label)
+    if (
+        value.startswith(("/", "~", "\\"))
+        or re.match(r"^[A-Za-z]:[\\/]", value)
+        or re.search(r"/(?:home|Users|tmp|var|opt)/", value)
+    ):
+        raise ValidationError(f"{label} darf kein lokaler Pfad sein: {value!r}")
+    return value
+
+
+def validate_metadata(meta: Any, trees: dict | None = None) -> None:
+    """Validate the top-level metadata object and, when given, its counts."""
+    if not isinstance(meta, dict):
+        raise ValidationError("WT_META muss ein Objekt sein")
+    _require_int(meta.get("formatVersion"), "WT_META.formatVersion", 1)
+    _validate_neutral_label(meta.get("source"), "WT_META.source")
+    _validate_neutral_label(meta.get("sourceLabel"), "WT_META.sourceLabel")
+    _require_str(meta.get("sourceCommit"), "WT_META.sourceCommit")
+    _require_str(meta.get("dataDate"), "WT_META.dataDate")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(meta.get("dataDate"))):
+        raise ValidationError(f"WT_META.dataDate ist kein ISO-Datum: {meta.get('dataDate')!r}")
+    hashes = meta.get("sourceHashes")
+    if not isinstance(hashes, dict):
+        raise ValidationError("WT_META.sourceHashes muss ein Objekt sein")
+    for name in REQUIRED_FILES:
+        _require_str(hashes.get(name), f"WT_META.sourceHashes.{name}")
+    for key in ("trees", "nations", "researchable", "extras"):
+        _require_int(meta.get(key), f"WT_META.{key}")
+    if trees is not None:
+        totals = tree_totals(trees)
+        for key, value in totals.items():
+            if meta.get(key) != value:
+                raise ValidationError(
+                    f"WT_META.{key}={meta.get(key)!r} passt nicht zu {value} im Baum"
+                )
+
+
+def validate_summary(summary: Any, meta: dict | None = None) -> None:
+    if not isinstance(summary, dict):
+        raise ValidationError("WT_SUMMARY muss ein Objekt sein")
+    _require_int(summary.get("formatVersion"), "WT_SUMMARY.formatVersion", 1)
+    _validate_neutral_label(summary.get("source"), "WT_SUMMARY.source")
+    _require_str(summary.get("sourceCommit"), "WT_SUMMARY.sourceCommit")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(summary.get("dataDate"))):
+        raise ValidationError(f"WT_SUMMARY.dataDate ist kein ISO-Datum: {summary.get('dataDate')!r}")
+    for key in ("trees", "nations", "researchable", "extras"):
+        _require_int(summary.get(key), f"WT_SUMMARY.{key}")
+    if meta is not None:
+        for key in ("formatVersion", "source", "sourceCommit", "dataDate", "trees", "nations", "researchable", "extras"):
+            if summary.get(key) != meta.get(key):
+                raise ValidationError(
+                    f"WT_SUMMARY.{key}={summary.get(key)!r} passt nicht zu WT_META ({meta.get(key)!r})"
+                )
+
+
+def validate_summary_text(text: str, meta: dict | None = None) -> dict:
+    summary = parse_summary_text(text)
+    validate_summary(summary, meta)
+    return summary
+
+
 def validate_grind_text(text: str, *, expected_target: str = TARGET_ID) -> dict:
     payload = parse_grind_text(text)
     validate_payload(payload, expected_target=expected_target)
@@ -1708,6 +1855,9 @@ def validate_grind_text(text: str, *, expected_target: str = TARGET_ID) -> dict:
 def validate_trees_text(text: str) -> dict:
     trees = parse_trees_text(text)
     validate_trees(trees)
+    meta = parse_meta_text(text)
+    if meta is not None:
+        validate_metadata(meta, trees)
     return trees
 
 
@@ -1808,7 +1958,6 @@ def _extra_map(payload: dict | None) -> dict[str, dict]:
 EXTRA_DIFF_FIELDS = (
     "name",
     "rank",
-    "rankSource",
     "br",
     "kind",
     "priceType",

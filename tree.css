@@ -5,6 +5,25 @@
 
 .tree-main { padding-bottom: 2.5rem; }
 
+/* <noscript>: the planner needs JavaScript; the data and the browser-only
+   progress are still explained without it. */
+.noscript-card {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+  border: 1px solid oklch(var(--wa) / 0.45);
+  border-radius: var(--rounded-box, 0.5rem);
+  background: oklch(var(--wa) / 0.1);
+  color: oklch(var(--bc));
+  padding: 0.9rem 1rem;
+}
+.noscript-icon { flex: 0 0 auto; color: oklch(var(--wa)); margin-top: 0.1rem; }
+.noscript-card h2 { margin: 0 0 0.25rem; font-size: 1rem; font-weight: 700; }
+.noscript-card p { margin: 0.2rem 0 0; font-size: 0.875rem; line-height: 1.5; color: oklch(var(--bc) / 0.85); }
+
+/* Keyboard focus leaves the tree on the board heading. */
+#boardTitle:focus-visible { outline: 2px solid oklch(var(--p) / 0.65); outline-offset: 3px; border-radius: 3px; }
+
 /* Toolbar rows */
 .nation-tabs { scrollbar-width: thin; }
 .tree-toolbar-row > * { min-width: 0; }
@@ -15,6 +34,23 @@
 .tree-filter-field { flex: 0 1 auto; }
 .tree-presets-label { margin-right: 0.25rem; }
 .tree-crew { padding-bottom: 0.35rem; }
+/* Field and section labels keep the 4.5:1 ratio instead of a 60% dim. */
+#pageSubtitle,
+label.join .join-item.pointer-events-none,
+.tree-toolbar-row label > span,
+.estimate-field > span,
+.profile-form label > span,
+.tree-presets-label,
+.sidebar-title,
+.profile-note,
+.profile-message,
+.spent-label,
+.spent-note { color: oklch(var(--bc) / 0.8); }
+/* Compact type choice and the collapsible secondary controls exist only on
+   narrow screens; on desktop the fields are direct flex children. */
+.tree-type-field { display: none; }
+.tree-more-toggle { display: none; }
+.tree-more-body { display: contents; }
 
 /* Main grid: sidebar · board · extras column */
 .tree-layout {
@@ -53,10 +89,10 @@
   z-index: 8;
   background: oklch(var(--b3));
   padding: 0.6rem 0.5rem;
-  font-size: 0.64rem;
+  font-size: 0.75rem;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  color: oklch(var(--bc) / 0.65);
+  color: oklch(var(--bc) / 0.8);
 }
 .tree-line-head {
   position: sticky;
@@ -70,7 +106,7 @@
   min-height: 2.6rem;
 }
 .tree-line-head b { font-size: 0.76rem; color: oklch(var(--bc)); }
-.tree-line-head small { color: oklch(var(--bc) / 0.45); font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.06em; }
+.tree-line-head small { color: oklch(var(--bc) / 0.8); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; }
 .line-dot { width: 7px; height: 7px; border-radius: 999px; background: oklch(var(--p)); flex: 0 0 auto; }
 .line-dot.l1 { background: oklch(var(--in)); }
 .line-dot.l2 { background: oklch(var(--s)); }
@@ -90,7 +126,7 @@
   gap: 0.1rem;
 }
 .tree-rank b { color: oklch(var(--p)); font-size: 0.9rem; line-height: 1; }
-.tree-rank small { color: oklch(var(--bc) / 0.45); font-size: 0.56rem; text-align: center; line-height: 1.15; }
+.tree-rank small { color: oklch(var(--bc) / 0.8); font-size: 0.75rem; text-align: center; line-height: 1.15; }
 .tree-rank small.rank-no-gate { opacity: 0.55; }
 .tree-cell {
   padding: 0.45rem;
@@ -158,12 +194,12 @@
 
 .node-head { display: flex; align-items: center; gap: 0.25rem; min-width: 0; flex-wrap: wrap; }
 .node-name { font-weight: 700; font-size: 0.8rem; line-height: 1.2; overflow-wrap: anywhere; }
-.node-meta { color: oklch(var(--bc) / 0.45); font-size: 0.62rem; margin-top: 1px; }
-.node-foot { display: flex; justify-content: space-between; align-items: baseline; gap: 0.35rem; margin-top: 0.2rem; }
-.node-status { font-size: 0.6rem; text-transform: uppercase; letter-spacing: 0.05em; color: oklch(var(--bc) / 0.6); }
+.node-meta { color: oklch(var(--bc) / 0.8); font-size: 0.75rem; margin-top: 1px; overflow-wrap: anywhere; }
+.node-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.15rem 0.35rem; margin-top: 0.2rem; }
+.node-status { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: oklch(var(--bc) / 0.8); }
 .node.researched .node-status { color: oklch(var(--in)); }
 .node.bought .node-status { color: oklch(var(--su)); }
-.node-cost { color: oklch(var(--bc) / 0.45); font-size: 0.58rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.node-cost { color: oklch(var(--bc) / 0.8); font-size: 0.75rem; font-variant-numeric: tabular-nums; white-space: normal; overflow-wrap: anywhere; }
 
 .pinbtn {
   position: absolute;
@@ -208,7 +244,8 @@
 }
 .gate-rank { grid-row: span 2; color: oklch(var(--p)); font-weight: 700; font-size: 0.9rem; }
 .gate-count { font-size: 0.8rem; font-variant-numeric: tabular-nums; }
-.gate-plan { font-size: 0.62rem; color: oklch(var(--bc) / 0.45); word-break: normal; overflow-wrap: anywhere; }
+.gate-plan { font-size: 0.75rem; color: oklch(var(--bc) / 0.8); word-break: normal; overflow-wrap: anywhere; }
+.gate-note { color: oklch(var(--bc) / 0.8); }
 .gate.met { border-color: oklch(var(--su) / 0.4); background: oklch(var(--su) / 0.055); }
 .gate.met .gate-plan { color: oklch(var(--su)); }
 .gate.pending { border-color: oklch(var(--p) / 0.35); }
@@ -235,23 +272,23 @@
   padding: 0.4rem 0.75rem;
   background: oklch(var(--p) / 0.05);
   border-bottom: 1px solid oklch(var(--bc) / 0.12);
-  font-size: 0.7rem;
-  color: oklch(var(--bc) / 0.65);
+  font-size: 0.75rem;
+  color: oklch(var(--bc) / 0.8);
 }
-.plan-line-head b { color: oklch(var(--bc)); font-size: 0.78rem; }
+.plan-line-head b { color: oklch(var(--bc)); font-size: 0.8rem; }
 .plan-rank { border-bottom: 1px solid oklch(var(--bc) / 0.1); }
 .plan-rank:last-child { border-bottom: 0; }
 .plan-rank-label {
   padding: 0.25rem 0.75rem;
-  font-size: 0.62rem;
+  font-size: 0.75rem;
   text-transform: uppercase;
   letter-spacing: 0.07em;
-  color: oklch(var(--bc) / 0.45);
+  color: oklch(var(--bc) / 0.8);
   background: oklch(var(--bc) / 0.015);
   display: flex;
   justify-content: space-between;
 }
-.plan-rank-label span { color: oklch(var(--bc) / 0.65); }
+.plan-rank-label span { color: oklch(var(--bc) / 0.8); }
 .plan-line-extras .plan-line-head b { color: oklch(var(--p)); }
 
 /* Extras column beside the board */
@@ -279,7 +316,7 @@
   background: oklch(var(--b3));
 }
 .extra-rank-head b { font-size: 0.76rem; color: oklch(var(--bc)); }
-.extra-rank-head small { color: oklch(var(--bc) / 0.45); font-size: 0.6rem; }
+.extra-rank-head small { color: oklch(var(--bc) / 0.8); font-size: 0.75rem; }
 .extra-rank-head.main { border-color: oklch(var(--p) / 0.35); }
 .extra-rank-head.main b { color: oklch(var(--p)); }
 .kind-dot-strip { display: inline-flex; gap: 2px; }
@@ -302,28 +339,34 @@
 .extra-rank-body { display: flex; flex-direction: column; gap: 0.35rem; }
 .extra-rank-body:empty { display: none; }
 .extra-rank-block .node-wrap { min-width: 0; }
-.extra-cell-note { display: block; font-size: 0.56rem; line-height: 1.2; color: oklch(var(--bc) / 0.45); font-variant-numeric: tabular-nums; }
+.extra-cell-note { display: block; font-size: 0.75rem; line-height: 1.25; color: oklch(var(--bc) / 0.8); font-variant-numeric: tabular-nums; }
 .extra-cell-note.partial { color: oklch(var(--wa)); }
 .extra-cell-note.full { color: oklch(var(--su)); }
 
 /* Extras table below the tree */
 .tree-extras[hidden] { display: none; }
 .extras-notes { display: flex; flex-direction: column; gap: 0.1rem; margin-bottom: 0.5rem; }
-.extras-notes p { margin: 0; font-size: 0.7rem; }
+.extras-notes p { margin: 0; font-size: 0.75rem; }
 .extras-no-rank { color: oklch(var(--p)); }
 .extras-table-wrap { overflow-x: auto; }
-.extras-table { width: 100%; font-size: 0.66rem; }
+.extras-table { width: 100%; font-size: 0.75rem; }
+.extras-table th,
+.extras-table td { font-size: 0.75rem; }
 .extras-table th { color: oklch(var(--p)); font-weight: 700; white-space: nowrap; width: 1%; }
-.extras-table th small { display: block; color: oklch(var(--bc) / 0.45); font-weight: 400; }
+.extras-table th small { display: block; color: oklch(var(--bc) / 0.8); font-weight: 400; }
 .extras-table td { min-width: 150px; }
 .extras-table td b { color: oklch(var(--bc)); font-weight: 600; }
-.extras-table td small { display: block; color: oklch(var(--bc) / 0.45); }
+.extras-table td small { display: block; color: oklch(var(--bc) / 0.8); }
+.extras-table small { font-size: 0.75rem; }
 .extras-table td.researched small { color: oklch(var(--in)); }
 .extras-table td.bought small { color: oklch(var(--su)); }
 
+/* Visitor footer: keep the note readable (>= 4.5:1) on the card. */
+.tree-notes > div { color: oklch(var(--bc) / 0.8); }
+.tree-notes p { color: oklch(var(--bc) / 0.8); }
+
 /* Spent overview table. */
-.spent-table .num { text-align: right; font-variant-numeric: tabular-nums; }
-.spent-table tbody tr.is-active {
+.spent-table .num { text-align: right; font-variant-numeric: tabular-nums; }.spent-table tbody tr.is-active {
   background: oklch(var(--p) / 0.1);
   box-shadow: inset 3px 0 0 oklch(var(--p));
 }
@@ -335,7 +378,7 @@
   border-radius: 3px;
   background: oklch(var(--p));
   color: oklch(var(--pc));
-  font-size: 0.52rem;
+  font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -347,13 +390,15 @@
 /* Responsive layout: sidebar and extras column stack around the board. */
 @media (max-width: 1180px) {
   .tree-layout { grid-template-columns: 1fr; }
-  .tree-extras-col { position: static; max-height: none; order: 3; }
+  .tree-board { order: 1; }
   .tree-sidebar {
+    order: 2;
     position: static;
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 0.75rem;
   }
+  .tree-extras-col { position: static; max-height: none; order: 3; }
   .tree-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .tree-bottom { grid-template-columns: 1fr; }
 }
@@ -362,6 +407,16 @@
   .tree-toolbar-row { align-items: stretch; }
   .tree-search { flex: 1 1 100%; }
   .tree-target-field { flex: 1 1 100%; }
+  .tree-type-field { display: flex; flex: 1 1 9rem; }
+  .tree-more-toggle { display: inline-flex; flex: 1 1 auto; align-self: end; }
+  .tree-more-body { display: none; flex: 1 1 100%; flex-wrap: wrap; align-items: flex-end; gap: 0.625rem; }
+  .tree-toolbar-row.more-open .tree-more-body { display: flex; }
+  #nationTabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+  #nationTabs .tab { flex: 0 0 auto; }
+  #localHint { display: none; }
+  .tree-board-head { gap: 0.5rem; padding: 0.75rem 0.75rem 0.5rem; }
+  #treeBoardMeta { font-size: 0.75rem; }
+  .target-bar { padding: 0.375rem 0.5rem; font-size: 0.75rem; }
   .tree-objective-field { flex: 1 1 auto; }
   .tree-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .estimate-result { margin-left: 0; width: 100%; }
@@ -374,6 +429,8 @@
   .profile-modal-body { padding: 0.75rem; }
 }
 @media (max-width: 520px) {
+  header .wrap { padding-top: 0.5rem; padding-bottom: 0.5rem; }
+  #pageSubtitle { display: none; }
   .tree-summary { grid-template-columns: 1fr; }
   .tree-sidebar { grid-template-columns: 1fr; }
   .estimate-fields { flex: 1 1 100%; }

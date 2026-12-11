@@ -567,12 +567,14 @@ function checkTree(key, tree) {
         ["premium", "event", "squadron"].includes(n.kind) &&
         !("parent" in n) &&
         !("rp" in n && n.rp !== 0) &&
-        !("sl" in n && n.sl !== 0) &&
+        !("sl" in n) &&
+        !("rankSource" in n) &&
         Number.isInteger(n.rank) &&
         n.rank >= 1 &&
         ["ge", "sl", "unknown"].includes(n.priceType) &&
-        Number.isInteger(n.price) &&
-        (n.priceType === "unknown" ? n.price === 0 : n.price > 0) &&
+        (n.priceType === "unknown"
+          ? !("price" in n) || n.price === 0
+          : Number.isInteger(n.price) && n.price > 0) &&
         (n.kind !== "squadron" || n.priceType !== "ge")
     ) &&
       !extras.some((n) => nodes.some((m) => m.id === n.id)) &&
@@ -1623,6 +1625,69 @@ multiEq("Share v2: altes Einzelziel", shareTargetsV2["sweden:aviation"].ids.join
 const shareV1 = coreLib.payloadTargets({ v: 1, t: "j6b", o: "sl" });
 multiEq("Share v1: Schweden-Ziel", shareV1["sweden:aviation"].ids.join(","), "j6b");
 multiEq("Share v1: Optimierung", shareV1["sweden:aviation"].objective, "sl");
+
+/* Length and validation budget: a link must stay well below common URL limits
+   (8 KiB) even for every tree, and corrupt payloads must be rejected. */
+{
+  const allTreesShare = { v: 3, tree: "sweden:aviation", trees: {}, c: 1, s: {} };
+  for (const [nation, types] of Object.entries(TREES)) {
+    for (const [typeKey, tree] of Object.entries(types)) {
+      const key = `${nation}:${typeKey}`;
+      allTreesShare.trees[key] = { ids: [tree.targetDefault], o: "rp" };
+      allTreesShare.s[tree.targetDefault] = 2;
+      const first = tree.segments[0] && tree.segments[0].main[0];
+      if (first && first.id) allTreesShare.s[first.id] = 1;
+    }
+  }
+  const encoded = coreLib.encodeShare(allTreesShare);
+  multiOk(
+    "Share-Link: alle 44 Bäume bleiben unter 8 KiB",
+    encoded.length < 8192,
+    `${encoded.length} Zeichen`
+  );
+  multiOk(
+    "Share-Link: base64url ohne Sonderzeichen",
+    /^[A-Za-z0-9_-]+$/.test(encoded),
+    `${encoded.slice(0, 24)}…`
+  );
+  const decodedAll = coreLib.decodeShare(encoded);
+  multiOk(
+    "Share-Link: kein Preis/Rang-Herkunft/Sprache im Payload",
+    !/price|rankSource|sourceCommit|"sl"|lang/i.test(JSON.stringify(decodedAll)),
+    `${Object.keys(decodedAll).join(",")}`
+  );
+  const rejects = (value) => {
+    try {
+      coreLib.decodeShare(value);
+      return false;
+    } catch (err) {
+      return true;
+    }
+  };
+  multiOk(
+    "Share-Link: kaputte Base64 wird abgelehnt",
+    rejects("!!!not-base64!!!"),
+    "decodeShare wirft"
+  );
+  multiOk(
+    "Share-Link: Nicht-JSON wird abgelehnt",
+    rejects(Buffer.from("not json", "utf8").toString("base64url")),
+    "decodeShare wirft"
+  );
+  const dirty = coreLib.payloadTargets({
+    trees: {
+      "sweden:aviation": { ids: ["saab_jas39e", 1, null, "", {}], o: "sl" },
+      "usa:aviation": "not an object",
+    },
+  });
+  multiOk(
+    "Share-Link: ungültige IDs/Tree-Werte werden verworfen",
+    dirty["sweden:aviation"].ids.join(",") === "saab_jas39e" &&
+      dirty["sweden:aviation"].objective === "sl" &&
+      !("usa:aviation" in dirty),
+    JSON.stringify(dirty)
+  );
+}
 const apiTargets = coreLib.payloadTargets({
   targets: {
     "sweden:aviation": { targetId: "saab_jas39e", targetIds: ["saab_jas39e", "saab_105g"], objective: "rp" },
@@ -1684,14 +1749,17 @@ extraOk(
     j35xs ? `${j35xs.kind}/${j35xs.priceType}/${j35xs.price}` : "fehlt"
   );
   extraOk(
-    "Premium ohne Vorstufe, ohne RP",
-    j35xs && !("parent" in j35xs) && !("rp" in j35xs) && j35xs.sl === 0,
-    JSON.stringify({ parent: j35xs && j35xs.parent, rp: j35xs && j35xs.rp })
+    "Premium ohne Vorstufe, ohne RP/SL",
+    j35xs && !("parent" in j35xs) && !("rp" in j35xs) && !("sl" in j35xs) && !("rankSource" in j35xs),
+    JSON.stringify({ parent: j35xs && j35xs.parent, rp: j35xs && j35xs.rp, sl: j35xs && j35xs.sl })
   );
   const squadron = swedenExtras.find((n) => n.id === SQUADRON);
   extraOk(
-    "Staffel: Preis unbekannt, nie GE",
-    squadron && squadron.kind === "squadron" && squadron.priceType === "unknown" && squadron.price === 0,
+    "Staffel: Preis unbekannt (ohne price-Key), nie GE",
+    squadron &&
+      squadron.kind === "squadron" &&
+      squadron.priceType === "unknown" &&
+      !("price" in squadron),
     squadron ? JSON.stringify(squadron) : "fehlt"
   );
   const event = swedenExtras.find((n) => n.id === EVENT);
@@ -1929,9 +1997,9 @@ const RANK1_EXTRAS = swedenExtras.filter((n) => n.rank === 1).map((n) => n.id);
 {
   gateEq("Schweden: alle 21 Extras haben einen Rank", swedenExtras.filter((n) => n.rank != null).length, 21);
   gateOk(
-    "Schweden: Rank stammt aus dem Datamine (rankSource datamine)",
-    swedenExtras.every((n) => n.rankSource === "datamine"),
-    [...new Set(swedenExtras.map((n) => n.rankSource))].join(",")
+    "Schweden: Rank ohne internes rankSource-Feld",
+    swedenExtras.every((n) => !("rankSource" in n)),
+    `${swedenExtras.filter((n) => "rankSource" in n).length} mit rankSource`
   );
   gateOk(
     "Schweden: Rank 1..8, keine Lücke im Extra-Rank",
@@ -2574,6 +2642,182 @@ let startFailures = 0;
   );
 }
 
+/* ---------- solver stress / core invariants ---------- */
+let stressChecks = 0;
+let stressFailures = 0;
+{
+  console.log("\nSolver-Stresstest / Kern-Invarianten");
+  const stressOk = (name, condition, detail) => {
+    stressChecks += 1;
+    if (condition) {
+      console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
+    } else {
+      stressFailures += 1;
+      console.error(`FAIL  ${name}${detail ? ` — ${detail}` : ""}`);
+    }
+  };
+
+  /* stats().researchable counts the RP tree only; extras are separate. */
+  const usaAviation = coreLib.create(TREES.usa.aviation);
+  const usaStats = usaAviation.stats({});
+  stressOk(
+    "stats().researchable: USA Aviation 134 (nicht 218 inkl. Extras)",
+    usaStats.researchable === 134 && usaStats.extraTotal === 84 && usaAviation.nodes.length === 218,
+    `${usaStats.researchable} researchable / ${usaStats.extraTotal} extras / ${usaAviation.nodes.length} nodes`
+  );
+  stressOk(
+    "stats().researchable: Schweden 56 (nicht 77 inkl. Extras)",
+    liveCore.stats({}).researchable === 56 && liveCore.stats({}).extraTotal === 21 && liveCore.nodes.length === 77,
+    `${liveCore.stats({}).researchable} researchable / ${liveCore.stats({}).extraTotal} extras / ${liveCore.nodes.length} nodes`
+  );
+  let researchableSum = 0;
+  let extraSum = 0;
+  for (const group of Object.values(TREES)) {
+    for (const tree of Object.values(group)) {
+      const treeStats = coreLib.create(tree).stats({});
+      researchableSum += treeStats.researchable;
+      extraSum += treeStats.extraTotal;
+    }
+  }
+  stressOk(
+    "stats().researchable summiert 2.328 (Extras separat 1.056)",
+    researchableSum === 2328 && extraSum === 1056,
+    `${researchableSum} researchable / ${extraSum} extras`
+  );
+
+  /* The largest state space (USA Aviation, 2,074,464 dense states) must
+   * solve exactly with a small solver buffer.  The old dense DP allocated
+   * two Float64/Int32 buffers (~126 MiB arrayBuffers); the sparse DP keeps
+   * only reachable states. */
+  const t0 = process.hrtime.bigint();
+  const stress = usaAviation.solve({}, "f_15ex", "rp");
+  const t1 = process.hrtime.bigint();
+  stressOk(
+    "USA Aviation (größter Baum): 4.193.200 RP / 12.380.800 SL / 48 / 8/8",
+    !stress.error &&
+      stress.total.rp === 4193200 &&
+      stress.total.sl === 12380800 &&
+      stress.plan.length === 48 &&
+      stress.gatesMet === 8 &&
+      stress.gatesRequired === 8,
+    stress.error || `${num(stress.total.rp)} RP / ${num(stress.total.sl)} SL / ${stress.plan.length} / ${stress.gatesMet}/${stress.gatesRequired}`
+  );
+  /* Isolated child process: a clean arrayBuffers baseline makes the memory
+   * assertion independent of GC state in the test runner.  The former dense
+   * DP allocated ~126 MiB here. */
+  const probeScript = [
+    'const fs=require("fs"),vm=require("vm");',
+    `const core=require(${JSON.stringify(path.join(ROOT, "tree-core.js"))});`,
+    `const sb={window:{}};vm.runInNewContext(fs.readFileSync(${JSON.stringify(path.join(ROOT, "grind-data.js"))},"utf8"),sb);`,
+    'const c=core.create(sb.window.WT_TREES.usa.aviation);',
+    'if(global.gc)global.gc();',
+    'const before=process.memoryUsage().arrayBuffers;',
+    'const r=c.solve({},"f_15ex","rp");',
+    'const after=process.memoryUsage().arrayBuffers;',
+    'process.stdout.write(JSON.stringify({delta:after-before,rp:r.total.rp,sl:r.total.sl,plan:r.plan.length,gates:r.gatesMet+"/"+r.gatesRequired}));',
+  ].join("\n");
+  const probeOut = JSON.parse(
+    require("child_process").execFileSync(process.execPath, ["--expose-gc", "-e", probeScript], {
+      encoding: "utf8",
+      timeout: 60000,
+    })
+  );
+  const probeMiB = Math.max(0, probeOut.delta) / 1048576;
+  stressOk(
+    "Solver-Puffer unter 50 MiB (isolierter Prozess)",
+    probeMiB < 50 &&
+      probeOut.rp === 4193200 &&
+      probeOut.sl === 12380800 &&
+      probeOut.plan === 48 &&
+      probeOut.gates === "8/8",
+    `${probeMiB.toFixed(1)} MiB arrayBuffers · ${Math.round(Number(t1 - t0) / 1e6)} ms`
+  );
+
+  /* Determinism: two identical solves must produce byte-identical results. */
+  const runA = JSON.stringify(usaAviation.solve({}, "f_15ex", "rp"));
+  const runB = JSON.stringify(usaAviation.solve({}, "f_15ex", "rp"));
+  stressOk("Determinismus: zweimal lösen = gleiches Ergebnis", runA === runB, `${runA.length} Zeichen`);
+  const manyA = JSON.stringify(usaAviation.solveMany({}, ["f_15ex", "f_35a"], "sl", { startRank: 2 }));
+  const manyB = JSON.stringify(usaAviation.solveMany({}, ["f_15ex", "f_35a"], "sl", { startRank: 2 }));
+  stressOk("Determinismus: solveMany zweimal = gleiches Ergebnis", manyA === manyB, `${manyA.length} Zeichen`);
+
+  /* Start rank above the target is ignored, never an empty plan. */
+  const aboveBase = usaAviation.solveMany({}, ["f_15ex"], "rp");
+  const above = usaAviation.solveMany({}, ["f_15ex"], "rp", { startRank: 9 });
+  stressOk(
+    "Startrang über dem Ziel wird ignoriert (USA Aviation)",
+    above.startRank === 1 && above.total.rp === aboveBase.total.rp && above.plan.length === aboveBase.plan.length,
+    `startRank ${above.startRank} · ${num(above.total.rp)} RP · ${above.plan.length} Fahrzeuge`
+  );
+
+  /* Extras beyond needBuy are capped for the gate but stay owned. */
+  const capCore = coreLib.create({
+    segments: [
+      {
+        line: 0,
+        main: [
+          { id: "cap_r1", name: "Cap R1", rank: 1, br: "1.0", rp: 0, sl: 0, train: 0 },
+          { id: "cap_r2", name: "Cap R2", rank: 2, br: "2.0", rp: 1000, sl: 1000, train: 0 },
+        ],
+        optional: [],
+      },
+    ],
+    rankRequirements: [1],
+    extras: [1, 2, 3, 4, 5].map((n) => ({
+      id: `cap_e${n}`,
+      name: `Cap E${n}`,
+      kind: "premium",
+      rank: 1,
+      rankSource: "datamine",
+      priceType: "ge",
+      price: 100,
+    })),
+  });
+  let capStatus = {};
+  for (let n = 1; n <= 5; n++) capStatus = capCore.applyStatus(capStatus, `cap_e${n}`, 2).status;
+  const capStats = capCore.stats(capStatus);
+  stressOk(
+    "Extras > needBuy: Gate bleibt auf 1 gekappt, 5 bleiben Besitz",
+    capStats.gateCountByRank[0] === 1 && capStats.extraGateByRank[0] === 1 && capStats.extraOwned === 5,
+    `gate ${capStats.gateCountByRank[0]}/1 · extraGate ${capStats.extraGateByRank[0]} · owned ${capStats.extraOwned}`
+  );
+
+  /* Empty/missing type: no crash, no phantom researchable nodes. */
+  let missingType = null;
+  try {
+    coreLib.create(null);
+  } catch (error) {
+    missingType = error.message;
+  }
+  stressOk("Fehlender Typ wirft einen klaren Fehler", /segments/i.test(missingType || ""), missingType || "kein Fehler");
+  stressOk("China hat keinen Marine-Typ", !TREES.china.ships && !TREES.china.boats, "ships/boats fehlen");
+  const emptyTree = coreLib.create({ segments: [] });
+  const emptyStats = emptyTree.stats({});
+  stressOk(
+    "Leerer Typ: 0 researchable / 0 Extras, kein Absturz",
+    emptyStats.researchable === 0 && emptyStats.extraTotal === 0 && emptyTree.nodes.length === 0,
+    `${emptyStats.researchable}/${emptyStats.extraTotal}`
+  );
+  stressOk(
+    "Leerer Typ: unbekanntes Ziel bleibt unknown-target",
+    emptyTree.solve({}, "missing", "rp").error === "unknown-target",
+    emptyTree.solve({}, "missing", "rp").error
+  );
+
+  /* Cross-line plans stay closed: AH-6M must plan the foreign UH-1B line. */
+  const heliCore = coreLib.create(TREES.usa.helicopters);
+  const ah6 = heliCore.solve({}, "ah_6m", "rp");
+  const ah6Ids = new Set((ah6.plan || []).map((entry) => entry.id));
+  const ah6Closed = (ah6.plan || []).every((entry) =>
+    entry.node.prereq.every((parentId) => ah6Ids.has(parentId) || (ah6.status[parentId] || 0) === 2)
+  );
+  stressOk(
+    "Cross-Line-Plan geschlossen: AH-6M plant UH-1B mit",
+    !ah6.error && ah6Closed && ah6Ids.has("uh_1b") && ah6.total.rp === 469000 && ah6.plan.length === 3,
+    ah6.error || `${ah6.total.rp} RP · ${ah6.plan.length} Fahrzeuge`
+  );
+}
+
 /* summary of extras per tree */
 console.log("\nExtras pro Nation/Typ (Premium/Event/Staffel)");
 for (const nation of EXPECTED_NATIONS) {
@@ -2684,6 +2928,7 @@ const I18N_KEYS = {
     kind: "Premium", status: "purchased", price: "9,270 GE", prices: "9,270 GE", date: "12/09/2026", dataDate: "2026-12-09",
     commit: "abc", interval: "every 24 h", error: "x", success: "12/08/2026", ge: "9,270", unknown: "", extras: "",
     key: "sweden:aviation", field: "ids", summary: "x", names: "JAS39E", rest: "", targets: "1 target", update: "Update –",
+    reason: "browser storage is full",
     crew: "1,000", path: "13", gates: "6", nodes: "1,826", rp: "3,641,000", sl: "10,836,200", owned: "1", researched: "0",
     required: "6", current: "6", added: "3", met: "8", needed: "8", trees: "20", premium: "18", event: "1", squadron: "2",
     hits: "3", total: "56", last: "IX", first: "I", lines: "4", researchable: "56", plan: "met", state: "owned",
@@ -2756,6 +3001,8 @@ const I18N_KEYS = {
     i18nOk(
       "grind.html leitet auf tree.html um (Meta-Refresh + Link, kein Rechner)",
       /<meta http-equiv="refresh" content="0; url=tree\.html">/.test(redirect) &&
+        /<script src="grind-redirect\.js/.test(redirect) &&
+        !/<script>location\.replace/.test(redirect) &&
         /href="tree\.html"/.test(redirect) &&
         !/lang="de"/.test(redirect) &&
         !/<script src="grind\.js/.test(redirect) &&
@@ -2778,6 +3025,61 @@ const I18N_KEYS = {
     !/index\.note\.|index\.foot\.static|index\.hero\.readme|href="README\.md"/.test(indexPage) &&
       /Not an official offering/.test(indexPage),
     `${indexPage.length} Bytes`
+  );
+
+  /* Storage failures and keyboard use need visible English copy; the static
+     page must not claim "Saved locally" before a write succeeded. */
+  const storeCopyKeys = [
+    "tree.store.text",
+    "tree.store.checking",
+    "tree.store.notSaved",
+    "tree.store.errorTitle",
+    "tree.store.reason.quota",
+    "tree.store.reason.security",
+    "tree.store.reason.unavailable",
+    "tree.store.reason.unknown",
+    "toast.storageError",
+    "toast.storageRecovered",
+  ];
+  i18nOk(
+    "Speicherzustand: englische Badge-/Toast-Texte",
+    storeCopyKeys.every((key) => key in EN) &&
+      /Not saved/.test(String(EN["tree.store.notSaved"])) &&
+      /NOT saved/.test(String(EN["toast.storageError"])),
+    `${storeCopyKeys.length} Keys`
+  );
+  const treeScript = fs.readFileSync(path.join(ROOT, "tree.js"), "utf8");
+  i18nOk(
+    "tree.html: <noscript> erklärt JavaScript, statische Daten und Browser-Speicher",
+    /<noscript>[\s\S]*?JavaScript is required[\s\S]*?static[\s\S]*?browser[\s\S]*?<\/noscript>/.test(treePage),
+    "<noscript> vorhanden"
+  );
+  i18nOk(
+    "Speicherfehler: Badge verlässt 'Saved locally' bei Quota/Security und kehrt nach Erfolg zurück",
+    /QuotaExceededError/.test(treeScript) &&
+      /SecurityError/.test(treeScript) &&
+      /dataset\.mode = "error"/.test(treeScript) &&
+      /tree\.store\.notSaved/.test(treeScript) &&
+      /noteStorageResult\(true\)/.test(treeScript),
+    "Quota/Security + Rückkehr nach Erfolg"
+  );
+  i18nOk(
+    "tree.html: Speicher-Badge startet neutral, nicht als Erfolgsmeldung",
+    /id="storeBadge"[^>]*data-mode="checking"/.test(treePage) &&
+      /id="storeBadgeText">Checking storage…/.test(treePage) &&
+      !/id="storeBadgeText">Saved locally/.test(treePage),
+    "data-mode=checking"
+  );
+  i18nOk(
+    "Tastatur: Roving-Tabindex, Pfeile/Home/End, P und Escape in tree.js",
+    /tabindex="-1" role="button" aria-keyshortcuts="Enter Space P"/.test(treeScript) &&
+      /function applyRoving/.test(treeScript) &&
+      /ArrowRight/.test(treeScript) &&
+      /"Home"/.test(treeScript) &&
+      /"End"/.test(treeScript) &&
+      /e\.key === "Escape"/.test(treeScript) &&
+      /class="pinbtn[^"]*"[^>]*tabindex="-1"/.test(treeScript),
+    "eine Karte pro Gruppe tabbable"
   );
 
   /* Script keys: every t()/callMessage() literal and every dynamically built
@@ -2882,6 +3184,7 @@ const I18N_KEYS = {
   i18nEq("en-US: 2 gates", I18N.t("summary.partGates", { n: I18N.n(2), raw: 2 }), "2 gates");
   i18nEq("en-US: GE-Preis", priceEn({ priceType: "ge", price: 9270 }), "9,270 GE");
   i18nEq("en-US: Preis unbekannt", priceEn({ priceType: "unknown", price: 0 }), "Price unknown");
+  i18nEq("en-US: Preis unbekannt ohne price-Key", priceEn({ priceType: "unknown" }), "Price unknown");
   i18nEq("en-US: Plan-Badge Ziel", I18N.t("node.badgeTarget"), "TARGET");
   i18nEq("en-US: Plan-Badge Pfad", I18N.t("node.badgePath"), "PATH");
   i18nEq("en-US: Plan-Badge Gate", I18N.t("node.badgeGate"), "GATE");
@@ -2967,6 +3270,18 @@ let uiFailures = 0;
   const tailwindConfig = fs.readFileSync(path.join(ROOT, "tailwind.config.js"), "utf8");
   const dockerfile = fs.readFileSync(path.join(ROOT, "Dockerfile"), "utf8");
   const dockerignore = fs.readFileSync(path.join(ROOT, ".dockerignore"), "utf8");
+  const nginxConf = fs.readFileSync(path.join(ROOT, "nginx.conf"), "utf8");
+  const grindPage = fs.readFileSync(path.join(ROOT, "grind.html"), "utf8");
+  const allPages = [...pages, ["grind.html", grindPage]];
+  const summaryPath = path.join(ROOT, "site-summary.js");
+  const summaryText = fs.existsSync(summaryPath) ? fs.readFileSync(summaryPath, "utf8") : "";
+  const summaryMatch = summaryText.match(/window\.WT_SUMMARY = (\{.*\});/);
+  let summary = null;
+  try {
+    summary = summaryMatch ? JSON.parse(summaryMatch[1]) : null;
+  } catch (err) {
+    summary = null;
+  }
 
   uiOk(
     "package.json: Tailwind CSS und DaisyUI als devDependencies",
@@ -3015,6 +3330,130 @@ let uiFailures = 0;
     /node_modules\//.test(dockerignore) && /assets\//.test(dockerignore),
     "node_modules, assets"
   );
+
+  /* Small landing-page summary: index.html must not load the full data file. */
+  const indexPage = pages.find(([file]) => file === "index.html")[1];
+  uiOk(
+    "index.html lädt site-summary.js statt grind-data.js/tree-core.js",
+    /<script src="site-summary\.js/.test(indexPage) &&
+      !/grind-data\.js/.test(indexPage) &&
+      !/tree-core\.js/.test(indexPage),
+    "site-summary.js"
+  );
+  const indexJs = fs.readFileSync(path.join(ROOT, "index.js"), "utf8");
+  uiOk(
+    "index.js nutzt WT_SUMMARY und bleibt ohne Summary neutral",
+    /window\.WT_SUMMARY/.test(indexJs) &&
+      /if \(!counts\) return;/.test(indexJs) &&
+      !/grind-data\.js/.test(indexJs),
+    "WT_SUMMARY"
+  );
+  uiOk(
+    "site-summary.js: gültige Summary mit den Live-Zahlen",
+    !!summary &&
+      summary.trees === 44 &&
+      summary.nations === 10 &&
+      summary.researchable === 2328 &&
+      summary.extras === 1056 &&
+      summary.formatVersion === 13 &&
+      /^\d{4}-\d{2}-\d{2}$/.test(summary.dataDate || "") &&
+      !/\/home\/|\/Users\/|[A-Za-z]:\\/.test(summaryText),
+    summary ? `${summary.trees}/${summary.nations}/${summary.researchable}/${summary.extras}` : "fehlt"
+  );
+  uiOk(
+    "Dockerfile kopiert Summary und externen Redirect",
+    /site-summary\.js/.test(dockerfile) && /grind-redirect\.js/.test(dockerfile),
+    "site-summary.js, grind-redirect.js"
+  );
+
+  /* CSP: no inline script may be blocked by script-src 'self'. */
+  const inlineScripts = [];
+  const inlineHandlers = [];
+  for (const [file, html] of allPages) {
+    for (const match of html.matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>[\s\S]*?<\/script>/gi)) {
+      inlineScripts.push(`${file}:${match[0].slice(0, 40)}`);
+    }
+    for (const match of html.matchAll(/\s(on(?:click|load|error|change|submit|input|keydown))\s*=/gi)) {
+      inlineHandlers.push(`${file}:${match[1]}`);
+    }
+  }
+  uiOk(
+    "CSP: keine Inline-Scripts/Handler auf den Seiten",
+    inlineScripts.length === 0 && inlineHandlers.length === 0,
+    inlineScripts.concat(inlineHandlers).join(", ") || "0 inline"
+  );
+  uiOk(
+    "CSP: script-src 'self' ohne unsafe-inline",
+    (() => {
+      const match = nginxConf.match(/Content-Security-Policy "([^"]+)"/);
+      if (!match) return false;
+      const script = match[1]
+        .split(";")
+        .map((part) => part.trim())
+        .find((part) => part.startsWith("script-src"));
+      return script === "script-src 'self'";
+    })(),
+    "script-src 'self'"
+  );
+  uiOk(
+    "grind.html: externer Redirect, Meta-Refresh bleibt",
+    /<meta http-equiv="refresh" content="0; url=tree\.html">/.test(grindPage) &&
+      /<script src="grind-redirect\.js/.test(grindPage) &&
+      /location\.replace\("tree\.html"\)/.test(
+        fs.readFileSync(path.join(ROOT, "grind-redirect.js"), "utf8")
+      ),
+    "grind-redirect.js"
+  );
+  uiOk(
+    "nginx: Dotfile-Deny steht vor der Extension-Regex",
+    nginxConf.indexOf("location ~ /\\.") >= 0 &&
+      nginxConf.indexOf("location ~ /\\.") < nginxConf.indexOf("location ~* \\.(?:html?"),
+    "location ~ /\\. zuerst"
+  );
+  const compose = fs.readFileSync(path.join(ROOT, "docker-compose.yml"), "utf8");
+  uiOk(
+    "Container-Härtung: cap_drop ALL, no-new-privileges, kein read_only",
+    /cap_drop:\s*\n\s*-\s*ALL/.test(compose) &&
+      /cap_add:\s*\n(?:\s*-\s*\w+\n)+/.test(compose) &&
+      /no-new-privileges:true/.test(compose) &&
+      !/read_only:/.test(compose),
+    "compose caps"
+  );
+  uiOk(
+    "Dockerfile: Updater läuft über su-exec als nginx",
+    /apk add --no-cache python3 ca-certificates su-exec/.test(dockerfile) &&
+      /chown -R nginx:nginx/.test(dockerfile) &&
+      /su-exec nginx:nginx/.test(
+        fs.readFileSync(path.join(ROOT, "docker", "entrypoint.sh"), "utf8")
+      ),
+    "su-exec nginx"
+  );
+
+  const treeCss = fs.readFileSync(path.join(ROOT, "tree.css"), "utf8");
+  const styleCss = fs.readFileSync(path.join(ROOT, "style.css"), "utf8");
+  const treePage = pages.find(([file]) => file === "tree.html")[1];
+  const cssRule = (css, selector) =>
+    (css.match(new RegExp(selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*\\{([^}]*)\\}")) || [])[1] || "";
+  const metaRule = cssRule(treeCss, ".node-meta");
+  const costRule = cssRule(treeCss, ".node-cost");
+  const rankRule = cssRule(treeCss, ".tree-rank small");
+  const planCostsRule = cssRule(styleCss, ".plan-costs");
+  uiOk(
+    "Kontrast/Größe: Karten-Meta, Kosten, Rang und Plan-Kosten >= 12px und 4,5:1",
+    [metaRule, costRule, rankRule].every(
+      (rule) => /font-size:\s*0\.75rem/.test(rule) && /oklch\(var\(--bc\) \/ 0\.8\)/.test(rule)
+    ) && /oklch\(var\(--bc\) \/ 0\.8\)/.test(planCostsRule),
+    "node-meta/node-cost/tree-rank small/plan-costs"
+  );
+  uiOk(
+    "Mobil: Board vor der Sidebar, kompakte Typwahl und eingeklappte Zusatzfelder",
+    /@media \(max-width: 1180px\)[\s\S]*?\.tree-board\s*\{\s*order:\s*1;/.test(treeCss) &&
+      /@media \(max-width: 1180px\)[\s\S]*?\.tree-sidebar\s*\{[\s\S]*?order:\s*2;/.test(treeCss) &&
+      /id="typeSelectMobile"/.test(treePage) &&
+      /id="moreToggle"/.test(treePage) &&
+      /\.tree-toolbar-row\.more-open \.tree-more-body/.test(treeCss),
+    "order 1/2/3 + typeSelectMobile + moreToggle"
+  );
   console.log(`\n${uiChecks} UI-Checks · ${uiFailures} Fehler`);
 }
 
@@ -3033,15 +3472,16 @@ console.log(`${multiChecks} Multi-Ziel-/Share-Checks · ${multiFailures} Fehler`
 console.log(`${extraChecks} Extras-Checks · ${extraFailures} Fehler`);
 console.log(`${gateChecks} Rank-Gate-/Extras-Rank-Checks · ${gateFailures} Fehler`);
 console.log(`${startChecks} Startrang-Checks · ${startFailures} Fehler`);
+console.log(`${stressChecks} Solver-/Kern-Checks · ${stressFailures} Fehler`);
 console.log(`${i18nChecks} i18n-Checks · ${i18nFailures} Fehler`);
 console.log(`${uiChecks} UI-Checks · ${uiFailures} Fehler`);
 {
-  const total = checks + liveChecks + allChecks + spentChecks + planChecks + multiChecks + extraChecks + gateChecks + startChecks + i18nChecks + uiChecks;
+  const total = checks + liveChecks + allChecks + spentChecks + planChecks + multiChecks + extraChecks + gateChecks + startChecks + stressChecks + i18nChecks + uiChecks;
   const failed =
-    failures + liveFailures + allFailures + spentFailures + planFailures + multiFailures + extraFailures + gateFailures + startFailures + i18nFailures + uiFailures;
+    failures + liveFailures + allFailures + spentFailures + planFailures + multiFailures + extraFailures + gateFailures + startFailures + stressFailures + i18nFailures + uiFailures;
   console.log(`${total} Checks gesamt · ${failed} Fehler`);
 }
-if (failures || liveFailures || allFailures || spentFailures || planFailures || multiFailures || extraFailures || gateFailures || startFailures || i18nFailures || uiFailures) {
+if (failures || liveFailures || allFailures || spentFailures || planFailures || multiFailures || extraFailures || gateFailures || startFailures || stressFailures || i18nFailures || uiFailures) {
   process.exit(1);
 }
 console.log("Alle Tests bestanden.");

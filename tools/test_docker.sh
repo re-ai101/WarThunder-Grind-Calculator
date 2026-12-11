@@ -315,6 +315,20 @@ fi
 
 # The name/BR volume is a fresh named volume: the first start must fill it.
 "$ENGINE" volume rm -f "$NAME_VOLUME" >/dev/null 2>&1 || true
+# Same hardening as docker-compose.yml: no default capabilities, only what
+# the root nginx master needs for port 80, worker setuid and the one-time
+# volume handover. The updater itself runs as nginx.
+HARDENING_ARGS=(
+  --cap-drop ALL
+  --cap-add CHOWN
+  --cap-add DAC_OVERRIDE
+  --cap-add FOWNER
+  --cap-add KILL
+  --cap-add NET_BIND_SERVICE
+  --cap-add SETGID
+  --cap-add SETUID
+  --security-opt no-new-privileges
+)
 RUN_ARGS=(
   -d --name "$CONTAINER"
   -p "127.0.0.1:${PORT}:80"
@@ -323,6 +337,7 @@ RUN_ARGS=(
   -e "UPDATE_FIXTURE_FILE=/opt/warthunder/test-fixture/grind-data.js"
   -v "$FIXTURE_DIR:/opt/warthunder/test-fixture:ro"
   -v "$NAME_VOLUME:/opt/warthunder/data/cache"
+  "${HARDENING_ARGS[@]}"
 )
 if [[ "$DATAMINE_SOURCE" == "1" ]]; then
   RUN_ARGS+=(-e "UPDATE_FIXTURE_DIR=/opt/warthunder/test-fixture/source")
@@ -369,6 +384,26 @@ wait_reachable
 pass "Container is reachable"
 wait_healthy
 pass "Docker healthcheck: healthy"
+
+log "Container users and capabilities"
+"$ENGINE" exec "$CONTAINER" ps -o user,args > "$TMP/ps.txt" 2>/dev/null || true
+grep -Eq '^root[[:space:]]+.*nginx: master process' "$TMP/ps.txt" \
+  || { cat "$TMP/ps.txt" >&2; fail "nginx master is not the root PID 1"; }
+grep -Eq '^nginx[[:space:]]+.*nginx: worker process' "$TMP/ps.txt" \
+  || { cat "$TMP/ps.txt" >&2; fail "nginx workers do not run as nginx"; }
+grep -Eq '^nginx[[:space:]]+.*update_loop\.sh' "$TMP/ps.txt" \
+  || { cat "$TMP/ps.txt" >&2; fail "the updater loop does not run as nginx"; }
+pass "nginx master root, workers nginx, updater loop nginx"
+# Docker and Podman represent HostConfig.CapDrop differently (Podman lists
+# the default caps that are no longer added), so the effective bounding set
+# is the portable proof: CHOWN(0) DAC_OVERRIDE(1) FOWNER(3) KILL(5)
+# SETGID(6) SETUID(7) NET_BIND_SERVICE(10) = 0x4eb. Nothing else is available.
+CAP_BND="$("$ENGINE" exec "$CONTAINER" sh -c 'awk "/^CapBnd:/{print \$2}" /proc/1/status')"
+[[ "$CAP_BND" == "00000000000004eb" ]] \
+  || fail "container bounding set is $CAP_BND, expected 00000000000004eb (drop ALL + 7 caps)"
+grep -q 'cap_drop' docker-compose.yml && grep -q 'no-new-privileges' docker-compose.yml \
+  || fail "docker-compose.yml does not carry the capability hardening"
+pass "Capabilities: bounding set 0x4eb (drop ALL + 7 required caps), no-new-privileges (compose matches)"
 
 # ---------------------------------------------------------------------------
 # Update status helpers and first update
@@ -547,7 +582,8 @@ for path in \
   / /index.html /tree.html /grind.html \
   /assets/app.css /style.css /tree.css \
   /tree.js /tree-core.js /i18n.js /index.js \
-  /grind-data.js /README.md /healthz /update-status.json; do
+  /grind-data.js /site-summary.js /grind-redirect.js \
+  /README.md /healthz /update-status.json; do
   assert_status "$path" 200
 done
 
@@ -555,6 +591,21 @@ log "No API"
 for path in /api /api/ /api/units /does-not-exist; do
   assert_status "$path" 404
 done
+
+log "Dotfiles are denied before the extension regex"
+"$ENGINE" exec "$CONTAINER" sh -c '
+  cd /usr/share/nginx/html &&
+  printf "SECRET=1\n" > .env &&
+  mkdir -p .git && printf "[core]\n" > .git/config &&
+  printf "alert(1)\n" > .secret.js
+'
+for path in /.env /.git/config /.secret.js; do
+  assert_status "$path" 403
+done
+"$ENGINE" exec "$CONTAINER" sh -c '
+  cd /usr/share/nginx/html && rm -f .env .secret.js && rm -rf .git
+'
+pass "Dotfiles (.env, .git/config, .secret.js) are denied; normal assets still 200"
 
 [[ "$(curl -fsS --max-time 10 "http://127.0.0.1:$PORT/healthz")" == "ok" ]] \
   || fail "/healthz body is not 'ok'"
@@ -571,6 +622,39 @@ grep -q 'assets/app.css' "$TMP/index.html" \
   || fail "index.html does not load the built Tailwind/DaisyUI stylesheet"
 grep -q '<meta name="description"[^>]*content="All research trees' "$TMP/index.html" \
   || fail "index.html meta description is not the English default"
+grep -q '<script src="site-summary.js' "$TMP/index.html" \
+  || fail "index.html does not load site-summary.js"
+if grep -qE '<script src="(grind-data|tree-core)\.js' "$TMP/index.html"; then
+  fail "index.html still loads the full grind-data.js/tree-core.js"
+fi
+curl -fsS --max-time 10 "http://127.0.0.1:$PORT/site-summary.js" -o "$TMP/site-summary.js"
+grep -q 'window.WT_SUMMARY' "$TMP/site-summary.js" \
+  || fail "site-summary.js has no window.WT_SUMMARY"
+if ! python3 - "$TMP/served-grind-data.js" "$TMP/site-summary.js" <<'PY'
+import json
+import re
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as fh:
+    data = fh.read()
+with open(sys.argv[2], encoding="utf-8") as fh:
+    summary_text = fh.read()
+meta = json.loads(re.search(r"window\.WT_META = (\{.*?\});\n", data, re.S).group(1))
+summary = json.loads(re.search(r"window\.WT_SUMMARY = (\{.*\});", summary_text, re.S).group(1))
+assert summary["trees"] == meta["trees"] == 44, summary
+assert summary["nations"] == meta["nations"] == 10, summary
+assert summary["researchable"] == meta["researchable"] == 2328, summary
+assert summary["extras"] == meta["extras"] == 1056, summary
+assert summary["dataDate"] == meta["dataDate"], (summary, meta)
+assert summary["sourceCommit"] == meta["sourceCommit"], (summary, meta)
+assert summary["formatVersion"] == meta["formatVersion"] == 13, summary
+assert "/home/" not in data and "/Users/" not in data, "local path in the data file"
+print("summary matches WT_META: 44/10/2328/1056, dataDate", summary["dataDate"])
+PY
+then
+  fail "site-summary.js does not match the served data metadata"
+fi
+pass "Landing summary matches the served data (44 trees / 2,328 researchable / 1,056 extras)"
 curl -fsS --max-time 10 "http://127.0.0.1:$PORT/tree.html" -o "$TMP/tree.html"
 grep -q 'Research Tree' "$TMP/tree.html" \
   || fail "tree.html content check failed"
@@ -588,8 +672,14 @@ grep -q '<title>Research Tree — All Nations | War Thunder</title>' "$TMP/tree.
 curl -fsS --max-time 10 "http://127.0.0.1:$PORT/grind.html" -o "$TMP/grind.html"
 grep -q '<meta http-equiv="refresh" content="0; url=tree.html">' "$TMP/grind.html" \
   || fail "grind.html does not redirect to tree.html (meta refresh)"
-grep -q 'location.replace("tree.html")' "$TMP/grind.html" \
-  || fail "grind.html does not redirect to tree.html (script)"
+grep -q '<script src="grind-redirect.js' "$TMP/grind.html" \
+  || fail "grind.html does not load the external redirect script"
+if grep -q '<script>location.replace' "$TMP/grind.html"; then
+  fail "grind.html still has an inline redirect script (CSP violation)"
+fi
+curl -fsS --max-time 10 "http://127.0.0.1:$PORT/grind-redirect.js" -o "$TMP/grind-redirect.js"
+grep -q 'location.replace("tree.html")' "$TMP/grind-redirect.js" \
+  || fail "grind-redirect.js does not redirect to tree.html"
 grep -q 'href="tree.html"' "$TMP/grind.html" \
   || fail "grind.html has no tree.html link"
 grep -q 'lang="en"' "$TMP/grind.html" \
@@ -634,7 +724,7 @@ header_has() {
   pass "$path  $pattern"
 }
 
-for path in /index.html /tree.html /grind.html /tree.js /grind-data.js /style.css /README.md /update-status.json; do
+for path in /index.html /tree.html /grind.html /tree.js /grind-data.js /site-summary.js /grind-redirect.js /style.css /README.md /update-status.json; do
   header_has "$path" '^cache-control:.*no-cache'
 done
 header_has /README.md '^content-type: *text/plain'
@@ -650,6 +740,12 @@ for header in \
   header_has /index.html "$header"
 done
 header_has /index.html "content-security-policy:.*default-src 'self'"
+header_has /index.html "content-security-policy:.*script-src 'self'"
+CSP_HEADER="$(curl -sSI --max-time 10 "http://127.0.0.1:$PORT/index.html" | tr -d '\r')"
+if grep -Eiq "content-security-policy:.*script-src[^;]*'unsafe-inline'" <<<"$CSP_HEADER"; then
+  fail "script-src still allows 'unsafe-inline'"
+fi
+pass "CSP: script-src 'self' (no inline scripts, no unsafe-inline)"
 SERVER_HEADER="$(curl -sSI --max-time 10 "http://127.0.0.1:$PORT/index.html")"
 if grep -Eiq '^server:.*nginx/[0-9]' <<<"$SERVER_HEADER"; then
   fail "nginx version is exposed in the Server header"
@@ -674,6 +770,8 @@ if "$ENGINE" exec "$CONTAINER" sh -c '
   test ! -e /usr/share/nginx/html/grind.css &&
   test -f /usr/share/nginx/html/assets/app.css &&
   test -f /usr/share/nginx/html/grind-data.js &&
+  test -f /usr/share/nginx/html/site-summary.js &&
+  test -f /usr/share/nginx/html/grind-redirect.js &&
   test -f /usr/share/nginx/html/i18n.js &&
   test ! -e /usr/share/nginx/html/boot-i18n.js &&
   test -f /usr/share/nginx/html/index.js &&
@@ -713,8 +811,11 @@ for page in index.html tree.html grind.html; do
   if "$ENGINE" exec "$CONTAINER" grep -Eq 'data-i18n|data-lang-set|boot-i18n' "/usr/share/nginx/html/$page"; then
     fail "$page in the image still carries i18n annotations or a language switch"
   fi
+  if "$ENGINE" exec "$CONTAINER" grep -Eq '<script>[[:space:]]*[^<]' "/usr/share/nginx/html/$page"; then
+    fail "$page in the image still has an inline script (CSP violation)"
+  fi
 done
-pass "English only in the image (i18n.js without switching, pages without data-i18n)"
+pass "English only in the image (i18n.js without switching, pages without data-i18n or inline scripts)"
   # No name/BR catalogue is baked into the image at all: every name comes from
   # units.csv, every BR/rank from wpcost.blkx on the first start. A catalogue
   # file in the image would be a second, unverified source.
@@ -881,9 +982,11 @@ grep -qE '\[update\].*(ok: published|ok: first start)' <<<"$CONTAINER_LOGS" \
   || fail "update success log line is missing"
 pass "docker logs contain entrypoint/update start/publish lines"
 
-log "Failed update keeps the previous data online"
+log "Failed update keeps the previous data and summary online"
 curl -fsS --max-time 10 "http://127.0.0.1:$PORT/grind-data.js" -o "$TMP/before-failure.js"
 BEFORE_SUM="$(sha256sum "$TMP/before-failure.js" | cut -d' ' -f1)"
+curl -fsS --max-time 10 "http://127.0.0.1:$PORT/site-summary.js" -o "$TMP/before-failure-summary.js"
+BEFORE_SUMMARY_SUM="$(sha256sum "$TMP/before-failure-summary.js" | cut -d' ' -f1)"
 if [[ "$DATAMINE_SOURCE" == "1" ]]; then
   # make the source unusable: the updater must fail and publish nothing
   mv "$FIXTURE_DIR/source/shop.blkx" "$FIXTURE_DIR/source/shop.blkx.off"
@@ -898,7 +1001,10 @@ wait_for_status error 25
 curl -fsS --max-time 10 "http://127.0.0.1:$PORT/grind-data.js" -o "$TMP/after-failure.js"
 [[ "$(sha256sum "$TMP/after-failure.js" | cut -d' ' -f1)" == "$BEFORE_SUM" ]] \
   || fail "old/previous grind-data.js is no longer served after a failed update"
-pass "Failed update: status error, lastError set, previous grind-data.js still served"
+curl -fsS --max-time 10 "http://127.0.0.1:$PORT/site-summary.js" -o "$TMP/after-failure-summary.js"
+[[ "$(sha256sum "$TMP/after-failure-summary.js" | cut -d' ' -f1)" == "$BEFORE_SUMMARY_SUM" ]] \
+  || fail "old/previous site-summary.js is no longer served after a failed update"
+pass "Failed update: status error, lastError set, previous grind-data.js and summary still served"
 
 if [[ "$DATAMINE_SOURCE" == "1" ]]; then
   mv "$FIXTURE_DIR/source/shop.blkx.off" "$FIXTURE_DIR/source/shop.blkx"
@@ -938,7 +1044,8 @@ log "UPDATE_INTERVAL=0 disables the auto-updater"
 "$ENGINE" rm -f "$CONTAINER" >/dev/null 2>&1 || true
 "$ENGINE" volume rm -f "$NAME_VOLUME" >/dev/null 2>&1 || true
 CONTAINER_STARTED=0
-"$ENGINE" run -d --name "$CONTAINER" -p "127.0.0.1:${PORT}:80" -e UPDATE_INTERVAL=0 "$IMAGE" >/dev/null
+"$ENGINE" run -d --name "$CONTAINER" -p "127.0.0.1:${PORT}:80" -e UPDATE_INTERVAL=0 \
+  "${HARDENING_ARGS[@]}" "$IMAGE" >/dev/null
 CONTAINER_STARTED=1
 wait_reachable
 wait_healthy

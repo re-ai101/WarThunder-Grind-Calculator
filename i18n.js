@@ -81,6 +81,14 @@
   "tree.update.stale": "Data date {date}; the automatic refresh failed last time.",
   "tree.store.title": "Progress stays in this browser; export regularly.",
   "tree.store.text": "Saved locally",
+  "tree.store.checking": "Checking storage…",
+  "tree.store.notSaved": "Not saved",
+  "tree.store.errorTitle":
+    "Progress is not being saved: {reason}. Export your profile via Profiles… and free browser storage or allow local storage for this page.",
+  "tree.store.reason.quota": "browser storage is full",
+  "tree.store.reason.security": "browser storage is blocked",
+  "tree.store.reason.unavailable": "browser storage is unavailable",
+  "tree.store.reason.unknown": "the browser refused the write",
   "tree.hint": "Progress stays in this browser; export it via Profiles… regularly.",
 
   /* ---- tree: toolbar ---- */
@@ -541,6 +549,9 @@
   "toast.reset": "Active tree reset: nothing owned, no targets, min. RP.",
   "toast.shareCopied": "Share link copied.",
   "toast.shareManual": "The share link is in the address bar – please copy it manually.",
+  "toast.storageError":
+    "Progress is NOT saved: {reason}. Export your profile via Profiles…, free browser storage or allow local storage, then change a vehicle again.",
+  "toast.storageRecovered": "Progress is saved in this browser again.",
   "toast.alreadyTarget": "{name} is already a target.",
   "toast.start": "Start: nothing owned, {targets}, min. RP.",
   "toast.preset": "Quick start: {name} from rank {start} · {objective}.",

@@ -215,8 +215,15 @@
     profileBusy: false,
   };
   const FILTERS = ["all", "researchable", "premium", "event", "squadron"];
-  /* Log/toast entries keep keys + params and resolve them through t(). */
-  let toastState = null;
+  /* Progress storage can fail (quota, blocked storage, private mode). The
+     badge must not keep claiming "Saved locally" after such a write. */
+  let storeState = { ok: true, reason: null, checked: false };
+  const STORE_REASON_KEYS = {
+    quota: "tree.store.reason.quota",
+    security: "tree.store.reason.security",
+    unavailable: "tree.store.reason.unavailable",
+    unknown: "tree.store.reason.unknown",
+  };
 
   const KIND_LABELS = { premium: "Premium", event: "Event", squadron: "Squadron" };
   function kindLabel(kind) {
@@ -296,11 +303,6 @@
     const key = activeKey();
     ensureTarget(key);
     return ui.targets[key] ? ui.targets[key].ids.slice() : [];
-  }
-
-  function activeTargetId() {
-    const ids = activeTargetIds();
-    return ids.length ? ids[0] : "";
   }
 
   function totalTargetCount() {
@@ -496,13 +498,59 @@
     return true;
   }
 
+  function storageReason(err) {
+    if (!err) return "unavailable";
+    const name = String(err.name || "");
+    const code = Number(err.code);
+    if (name === "QuotaExceededError" || code === 22 || code === 1014) return "quota";
+    if (name === "SecurityError" || name === "InvalidAccessError") return "security";
+    if (typeof localStorage === "undefined" || localStorage === null) return "unavailable";
+    return "unknown";
+  }
+
+  function storeReasonText(reason) {
+    return t(STORE_REASON_KEYS[reason] || STORE_REASON_KEYS.unknown);
+  }
+
   function setStoreBadge() {
     const el = $("#storeBadge");
     const text = $("#storeBadgeText");
     if (!el || !text) return;
-    el.dataset.mode = "local";
-    text.textContent = t("tree.store.text");
-    el.title = t("tree.store.title");
+    if (!storeState.checked) {
+      el.dataset.mode = "checking";
+      text.textContent = t("tree.store.checking");
+      el.title = t("tree.store.title");
+      return;
+    }
+    if (storeState.ok) {
+      el.dataset.mode = "local";
+      text.textContent = t("tree.store.text");
+      el.title = t("tree.store.title");
+      return;
+    }
+    const reason = storeReasonText(storeState.reason);
+    el.dataset.mode = "error";
+    text.textContent = t("tree.store.notSaved");
+    el.title = t("tree.store.errorTitle", { reason });
+  }
+
+  /* A write either failed or succeeded. Only a successful write returns the
+     badge to "Saved locally"; the toast fires on the transition so repeated
+     saves do not spam the activity log. */
+  function noteStorageResult(ok, err) {
+    const wasOk = storeState.ok;
+    if (ok) {
+      storeState = { ok: true, reason: null, checked: true };
+      setStoreBadge();
+      if (!wasOk) toast(callMessage("toast.storageRecovered"), "info");
+      return true;
+    }
+    storeState = { ok: false, reason: storageReason(err), checked: true };
+    setStoreBadge();
+    if (wasOk) {
+      toast(callMessage("toast.storageError", { reason: storeReasonText(storeState.reason) }), "warn");
+    }
+    return false;
   }
 
   function profileSlug(name) {
@@ -613,8 +661,13 @@
       this.memoryStore = store;
       try {
         localStorage.setItem(STORE_KEY, JSON.stringify(store));
+        noteStorageResult(true);
+        return true;
       } catch (err) {
-        /* localStorage may be unavailable on file://; the in-memory store works. */
+        /* The in-memory store keeps the current session usable, but the
+           visitor must see that the progress is not being persisted. */
+        noteStorageResult(false, err);
+        return false;
       }
     },
 
@@ -637,7 +690,7 @@
       try {
         localStorage.setItem(PROFILE_KEY, id);
       } catch (err) {
-        /* ignore */
+        noteStorageResult(false, err);
       }
     },
 
@@ -705,7 +758,7 @@
           localStorage.setItem(PROFILE_KEY, DEFAULT_PROFILE_ID);
         }
       } catch (err) {
-        /* ignore */
+        noteStorageResult(false, err);
       }
     },
 
@@ -805,7 +858,6 @@
 
   function toast(message, tone) {
     pushLog(message, tone);
-    toastState = { message, tone: tone || "info" };
     const box = $("#toastBox");
     if (!box) return;
     const toneClass = tone === "buy" ? "alert-success" : tone === "warn" ? "alert-warning" : "alert-info";
@@ -845,7 +897,7 @@
     for (const group of TYPE_GROUPS) {
       if (group.label) {
         const head = document.createElement("div");
-        head.className = "sidebar-title mt-2 text-[0.68rem] font-semibold uppercase tracking-wider text-base-content/60";
+        head.className = "sidebar-title mt-2 text-xs font-semibold uppercase tracking-wider text-base-content/60";
         head.textContent = t(group.label);
         wrap.appendChild(head);
       }
@@ -863,6 +915,23 @@
         wrap.appendChild(btn);
       }
     }
+    buildMobileTypeSelect();
+  }
+
+  /* Narrow screens move the board above the sidebar; the compact type select
+     in the toolbar keeps the type choice next to the nation tabs. */
+  function buildMobileTypeSelect() {
+    const sel = $("#typeSelectMobile");
+    if (!sel) return;
+    sel.innerHTML = "";
+    for (const [key] of TYPES) {
+      if (!dataFor(treeKey(ui.nation, key))) continue;
+      const opt = document.createElement("option");
+      opt.value = key;
+      opt.textContent = typeLabel(key);
+      sel.appendChild(opt);
+    }
+    sel.value = ui.type;
   }
 
   /* The header badge only states the age of the data a visitor is looking at.
@@ -894,8 +963,8 @@
   }
 
   /* Dataset totals for the visitor footer: the number of existing trees is
-   * derived from WT_TREES, never hardcoded (34 today, fewer if a nation has
-   * no naval block). */
+   * derived from WT_TREES, never hardcoded (fewer if a nation has no naval
+   * block). */
   function datasetStats() {
     let trees = 0;
     let researchable = 0;
@@ -1306,7 +1375,7 @@
     return `<div class="node-wrap${isExtra ? " is-extra" : ""}${isTarget ? " is-target" : ""}${
       role ? ` plan-${role}` : ""
     }${offClass ? ` ${offClass}` : ""}" data-id="${esc(n.id)}">
-      <article class="${cls.join(" ")}" data-id="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(title)}">
+      <article class="${cls.join(" ")}" data-id="${esc(n.id)}" tabindex="-1" role="button" aria-keyshortcuts="Enter Space P" aria-label="${esc(title)}">
         <div class="node-head">
           <span class="node-name">${esc(n.name)}</span>
           ${reserve ? `<span class="badge badge-xs badge-outline badge-info reserve-tag">${t("node.reserveTag")}</span>` : ""}
@@ -1327,7 +1396,7 @@
         <div class="node-foot"><span class="node-status">${statusText(lvl)}</span><span class="node-cost">${cost}</span></div>
         ${planLine}
       </article>
-      <button class="pinbtn btn btn-ghost btn-xs btn-square${isTarget ? " active" : ""}" type="button" data-pin="${esc(n.id)}" title="${
+      <button class="pinbtn btn btn-ghost btn-xs btn-square${isTarget ? " active" : ""}" type="button" data-pin="${esc(n.id)}" tabindex="-1" title="${
         isTarget ? t("node.pinRemove") : t("node.pinAdd")
       }" aria-label="${esc(
         isTarget ? t("node.pinRemoveAria", { name: n.name }) : t("node.pinAddAria", { name: n.name })
@@ -1362,11 +1431,136 @@
     return list.map((n) => cardHTML(n, core, planInfo)).join("");
   }
 
+  /* Roving tabindex: each card container has exactly one tab stop. Arrow keys
+     move spatially, Home/End jump to the first/last card, Escape leaves the
+     group. Pin buttons stay clickable but out of the tab order; P on the
+     focused card toggles the target. */
+  const roving = { grid: { id: null }, extras: { id: null } };
+
+  function cardGroupFor(host) {
+    return host && host.id === "extrasColumn" ? "extras" : "grid";
+  }
+
+  function groupCards(group) {
+    const scope = group === "extras" ? $("#extrasColumn") : $("#treeGrid");
+    return scope ? [...scope.querySelectorAll(".node")] : [];
+  }
+
+  function applyRoving(group, preferredId) {
+    const cards = groupCards(group);
+    if (!cards.length) {
+      roving[group].id = null;
+      return;
+    }
+    let id = preferredId || roving[group].id;
+    if (!id || !cards.some((card) => card.dataset.id === id)) id = cards[0].dataset.id;
+    roving[group].id = id;
+    for (const card of cards) card.tabIndex = card.dataset.id === id ? 0 : -1;
+  }
+
+  function focusCard(group, id) {
+    const card = groupCards(group).find((entry) => entry.dataset.id === id);
+    if (!card) return;
+    roving[group].id = id;
+    for (const entry of groupCards(group)) entry.tabIndex = entry === card ? 0 : -1;
+    card.focus();
+  }
+
+  function captureCardFocus() {
+    const el = document.activeElement;
+    if (!el || !el.closest) return null;
+    const host = el.closest("#treeGrid, #extrasColumn");
+    if (!host) return null;
+    const group = cardGroupFor(host);
+    const pin = el.closest(".pinbtn");
+    if (pin) return { group, id: pin.dataset.pin, target: "pin" };
+    const card = el.closest(".node");
+    if (card) return { group, id: card.dataset.id, target: "node" };
+    return null;
+  }
+
+  function restoreCardFocus(saved) {
+    if (!saved) return;
+    const scope = saved.group === "extras" ? $("#extrasColumn") : $("#treeGrid");
+    if (!scope) return;
+    const id = saved.id;
+    if (saved.target === "pin") {
+      const pin = [...scope.querySelectorAll(".pinbtn")].find((entry) => entry.dataset.pin === id);
+      if (pin) {
+        applyRoving(saved.group, id);
+        pin.focus({ preventScroll: true });
+        return;
+      }
+    }
+    const card = [...scope.querySelectorAll(".node")].find((entry) => entry.dataset.id === id);
+    if (!card) {
+      const fallback = groupCards(saved.group)[0];
+      if (fallback) {
+        applyRoving(saved.group, fallback.dataset.id);
+        fallback.focus({ preventScroll: true });
+      }
+      return;
+    }
+    applyRoving(saved.group, id);
+    card.focus({ preventScroll: true });
+  }
+
+  function moveCardFocus(group, card, key) {
+    const allCards = groupCards(group).filter((entry) => entry.offsetParent !== null);
+    if (!allCards.length) return;
+    if (key === "Home" || key === "End") {
+      focusCard(group, allCards[key === "Home" ? 0 : allCards.length - 1].dataset.id);
+      return;
+    }
+    const cards = allCards.filter((entry) => entry !== card);
+    if (!cards.length) return;
+    const from = card.getBoundingClientRect();
+    const fx = from.left + from.width / 2;
+    const fy = from.top + from.height / 2;
+    let best = null;
+    let bestScore = Infinity;
+    for (const entry of cards) {
+      const rect = entry.getBoundingClientRect();
+      const dx = rect.left + rect.width / 2 - fx;
+      const dy = rect.top + rect.height / 2 - fy;
+      let primary;
+      let cross;
+      if (key === "ArrowRight") {
+        if (dx <= 1) continue;
+        primary = dx;
+        cross = Math.abs(dy);
+      } else if (key === "ArrowLeft") {
+        if (dx >= -1) continue;
+        primary = -dx;
+        cross = Math.abs(dy);
+      } else if (key === "ArrowDown") {
+        if (dy <= 1) continue;
+        primary = dy;
+        cross = Math.abs(dx);
+      } else {
+        if (dy >= -1) continue;
+        primary = -dy;
+        cross = Math.abs(dx);
+      }
+      const score = primary + cross * 1.5;
+      if (score < bestScore) {
+        bestScore = score;
+        best = entry;
+      }
+    }
+    if (best) focusCard(group, best.dataset.id);
+  }
+
+  function leaveCardGroup() {
+    const title = $("#boardTitle");
+    if (title) title.focus();
+  }
+
   function renderTree(res, planInfo) {
     const grid = $("#treeGrid");
     const core = activeCore();
     if (!grid || !core) return;
-    const focusId = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.id;
+    const focusBefore = captureCardFocus();
     const lines = [...new Set(core.segments.map((s) => s.line))].sort((a, b) => a - b);
     const cellMap = new Map();
     for (const n of core.nodes) {
@@ -1378,7 +1572,7 @@
     for (const list of cellMap.values()) {
       list.sort((a, b) => nodeOrder(a) - nodeOrder(b));
     }
-    grid.style.gridTemplateColumns = `58px repeat(${lines.length}, minmax(200px, 1fr))`;
+    grid.style.gridTemplateColumns = `66px repeat(${lines.length}, minmax(200px, 1fr))`;
 
     const parts = [`<div class="tree-corner">${t("tree.rankCorner")}</div>`];
     for (const line of lines) {
@@ -1407,11 +1601,10 @@
     }
 
     grid.innerHTML = parts.join("");
-    if (focusId) {
-      const el = [...grid.querySelectorAll(".node")].find((node) => node.dataset.id === focusId);
-      if (el) el.focus({ preventScroll: true });
-    }
+    applyRoving("grid", focusBefore && focusBefore.group === "grid" ? focusBefore.id : null);
     renderExtrasColumn(core, planInfo);
+    applyRoving("extras", focusBefore && focusBefore.group === "extras" ? focusBefore.id : null);
+    restoreCardFocus(focusBefore);
     renderExtrasPanel(core, planInfo);
   }
 
@@ -1878,7 +2071,8 @@
     try {
       localStorage.setItem(ESTIMATE_KEY, JSON.stringify({ rp: ui.avgRp, sl: ui.avgSl }));
     } catch (err) {
-      /* localStorage may be unavailable on file://; the inputs still work. */
+      /* The estimate is optional and separate from the progress store: a
+         failed write must not claim the progress itself was not saved. */
     }
   }
 
@@ -2445,17 +2639,6 @@
     return out;
   }
 
-  function allResearchableCount() {
-    let total = 0;
-    for (const [nation] of NATIONS) {
-      for (const [type] of TYPES) {
-        const core = coreFor(nation, type);
-        if (core) total += core.nodes.filter((n) => !n._extra).length;
-      }
-    }
-    return total;
-  }
-
   function renderAll() {
     const core = activeCore();
     if (!core) return;
@@ -2521,6 +2704,8 @@
     if (!nextType) return;
     const nextKey = treeKey(nation, nextType);
     if (nextKey === activeKey()) return;
+    roving.grid.id = null;
+    roving.extras.id = null;
     ui.nation = nation;
     ui.type = nextType;
     ui.search = "";
@@ -3395,6 +3580,63 @@
     }
   }
 
+  function bindCardContainer(host) {
+    host.addEventListener("click", (e) => {
+      const pin = e.target.closest("[data-pin]");
+      if (pin) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleTarget(pin.dataset.pin);
+        return;
+      }
+      const card = e.target.closest(".node");
+      if (card) cycleNode(card.dataset.id);
+    });
+
+    host.addEventListener("contextmenu", (e) => {
+      const wrap = e.target.closest(".node-wrap");
+      if (!wrap) return;
+      e.preventDefault();
+      toggleTarget(wrap.dataset.id);
+    });
+
+    host.addEventListener("keydown", (e) => {
+      const card = e.target.closest(".node");
+      if (!card || e.ctrlKey || e.metaKey || e.altKey) return;
+      const group = cardGroupFor(host);
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        cycleNode(card.dataset.id);
+      } else if (e.key === "p" || e.key === "P") {
+        e.preventDefault();
+        toggleTarget(card.dataset.id);
+      } else if (
+        e.key === "ArrowLeft" ||
+        e.key === "ArrowRight" ||
+        e.key === "ArrowUp" ||
+        e.key === "ArrowDown" ||
+        e.key === "Home" ||
+        e.key === "End"
+      ) {
+        e.preventDefault();
+        moveCardFocus(group, card, e.key);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        leaveCardGroup();
+      }
+    });
+
+    /* A card or its pin takes the roving tab stop, so Tab returns to the
+       card the visitor used last. */
+    host.addEventListener("focusin", (e) => {
+      const card = e.target.closest(".node");
+      if (!card) return;
+      const group = cardGroupFor(host);
+      roving[group].id = card.dataset.id;
+      for (const entry of groupCards(group)) entry.tabIndex = entry === card ? 0 : -1;
+    });
+  }
+
   function bind() {
     const nationTabs = $("#nationTabs");
     if (nationTabs) {
@@ -3415,77 +3657,26 @@
     }
 
     const grid = $("#treeGrid");
-    if (grid) {
-      grid.addEventListener("click", (e) => {
-        const pin = e.target.closest("[data-pin]");
-        if (pin) {
-          e.preventDefault();
-          e.stopPropagation();
-          toggleTarget(pin.dataset.pin);
-          return;
-        }
-        const card = e.target.closest(".node");
-        if (card) cycleNode(card.dataset.id);
-      });
-
-      grid.addEventListener("contextmenu", (e) => {
-        const wrap = e.target.closest(".node-wrap");
-        if (!wrap) return;
-        e.preventDefault();
-        toggleTarget(wrap.dataset.id);
-      });
-
-      grid.addEventListener("keydown", (e) => {
-        const card = e.target.closest(".node");
-        if (!card) return;
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          cycleNode(card.dataset.id);
-        } else if (e.key === "p" || e.key === "P") {
-          e.preventDefault();
-          toggleTarget(card.dataset.id);
-        }
-      });
-    }
+    if (grid) bindCardContainer(grid);
 
     /* The extras live in their own right-hand column; they behave exactly
        like the cards in the tree (click cycles, right-click/pin toggles the
-       target). The variable name differs from `$` (the query helper), so
-       nothing shadows it. */
+       target, arrows move inside the column, P pins). */
     const extrasColumnEl = $("#extrasColumn");
-    if (extrasColumnEl) {
-      extrasColumnEl.addEventListener("click", (e) => {
-        const pin = e.target.closest("[data-pin]");
-        if (pin) {
-          e.preventDefault();
-          e.stopPropagation();
-          toggleTarget(pin.dataset.pin);
-          return;
-        }
-        const card = e.target.closest(".node");
-        if (card) cycleNode(card.dataset.id);
-      });
+    if (extrasColumnEl) bindCardContainer(extrasColumnEl);
 
-      extrasColumnEl.addEventListener("contextmenu", (e) => {
-        const wrap = e.target.closest(".node-wrap");
-        if (!wrap) return;
-        e.preventDefault();
-        toggleTarget(wrap.dataset.id);
+    const moreToggle = $("#moreToggle");
+    if (moreToggle) {
+      moreToggle.addEventListener("click", () => {
+        const row = moreToggle.closest(".tree-toolbar-row");
+        const open = row ? row.classList.toggle("more-open") : false;
+        moreToggle.setAttribute("aria-expanded", open ? "true" : "false");
       });
+    }
 
-      extrasColumnEl.addEventListener("keydown", (e) => {
-        const card = e.target.closest(".node");
-        if (!card) return;
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          cycleNode(card.dataset.id);
-        } else if (e.key === "p" || e.key === "P") {
-          e.preventDefault();
-          toggleTarget(card.dataset.id);
-        }
-      });
-    } else {
-      console.error("extrasColumn: extras cards would not react to clicks");
+    const typeSelectMobile = $("#typeSelectMobile");
+    if (typeSelectMobile) {
+      typeSelectMobile.addEventListener("change", () => switchTree(ui.nation, typeSelectMobile.value));
     }
 
     const kindFilter = $("#kindFilter");

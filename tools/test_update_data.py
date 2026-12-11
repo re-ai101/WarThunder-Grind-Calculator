@@ -222,10 +222,6 @@ def build_fixture(
         costs,
         rank,
         catalog,
-        source_commit="deadbeef",
-        source_hashes={name: "0" * 64 for name in gb.REQUIRED_FILES},
-        data_date="2026-12-09",
-        source_label="test",
     )
     return payload, warnings
 
@@ -376,7 +372,7 @@ class ExtrasClassificationTest(unittest.TestCase):
         self.assertEqual((premium["priceType"], premium["price"]), ("ge", 250))
         self.assertNotIn("rp", premium)
         self.assertNotIn("parent", premium)
-        self.assertEqual(premium["sl"], 0)
+        self.assertNotIn("sl", premium)
         self.assertEqual(extras["squad"]["kind"], gb.KIND_SQUADRON)
         self.assertEqual(extras["squad"]["priceType"], "unknown")
         self.assertEqual(extras["event"]["kind"], gb.KIND_EVENT)
@@ -385,13 +381,11 @@ class ExtrasClassificationTest(unittest.TestCase):
         self.assertEqual(payload["fullTree"]["count"], 4)
         self.assertEqual(payload["fullTree"]["rp"], 100 + 200 + 300 + 400)
 
-    def test_extra_rank_comes_from_shop_and_is_marked(self):
+    def test_extra_rank_comes_from_shop(self):
         payload, _ = build_fixture()
         extras = self._extras(payload)
         self.assertEqual(extras["prem"]["rank"], 1)
-        self.assertEqual(extras["prem"]["rankSource"], "datamine")
         self.assertEqual(extras["squad"]["rank"], 2)
-        self.assertEqual(extras["event"]["rankSource"], "datamine")
 
     def test_extra_rank_falls_back_to_name_cache(self):
         shop = base_shop()
@@ -399,7 +393,7 @@ class ExtrasClassificationTest(unittest.TestCase):
         shop["country_sweden"]["aviation"]["range"][1]["prem"] = {"reqAir": ""}
         payload, _ = build_fixture(shop=shop)
         premium = self._extras(payload)["prem"]
-        self.assertEqual((premium["rank"], premium["rankSource"]), (1, "cache"))
+        self.assertEqual(premium["rank"], 1)
 
     def test_extra_rank_falls_back_to_wpcost(self):
         shop = base_shop()
@@ -409,7 +403,7 @@ class ExtrasClassificationTest(unittest.TestCase):
         costs["prem"] = dict(costs["prem"], rank=2)
         payload, _ = build_fixture(shop=shop, costs=costs, units=units)
         premium = self._extras(payload)["prem"]
-        self.assertEqual((premium["rank"], premium["rankSource"]), (2, "datamine"))
+        self.assertEqual(premium["rank"], 2)
 
     def test_unranked_extra_is_kept_without_rank(self):
         shop = base_shop()
@@ -418,25 +412,24 @@ class ExtrasClassificationTest(unittest.TestCase):
         payload, warnings = build_fixture(shop=shop, units=units)
         premium = self._extras(payload)["prem"]
         self.assertIsNone(premium["rank"])
-        self.assertEqual(premium["rankSource"], "unknown")
         self.assertTrue(any("'prem'" in w and "ohne Rank" in w for w in warnings))
         # the researchable tree and the extras count are untouched
         self.assertEqual(payload["fullTree"]["count"], 4)
         self.assertEqual(payload["extraCounts"], {"premium": 1, "event": 1, "squadron": 1})
         gb.validate_payload(payload, expected_target=None)
 
-    def test_rank_source_is_validated(self):
+    def test_extras_do_not_carry_rank_source_or_zero_costs(self):
+        """The removed build detail must not come back into the payload."""
         payload, _ = build_fixture()
-        for mutate, message in (
-            (lambda extra: extra.__setitem__("rankSource", "wiki"), "rankSource"),
-            (lambda extra: extra.__setitem__("rankSource", "unknown"), "rankSource unknown"),
-            (lambda extra: (extra.__setitem__("rank", None), extra.__setitem__("rankSource", "datamine")), "rankSource unknown"),
-        ):
-            broken = json.loads(json.dumps(payload))
-            mutate(broken["extras"][0])
-            with self.assertRaises(gb.ValidationError) as ctx:
-                gb.validate_payload(broken, expected_target=None)
-            self.assertIn(message, str(ctx.exception))
+        for extra in payload["extras"]:
+            self.assertNotIn("rankSource", extra)
+            self.assertNotIn("sl", extra)
+            self.assertNotIn("rp", extra)
+            self.assertNotIn("train", extra)
+            if extra["priceType"] == "unknown":
+                self.assertNotIn("price", extra)
+            else:
+                self.assertGreater(extra["price"], 0)
 
     def test_extra_rank_position_and_tags_are_kept(self):
         shop = base_shop()
@@ -688,6 +681,56 @@ class SerializationAndDiffTest(unittest.TestCase):
         with self.assertRaises(gb.ValidationError):
             gb.parse_grind_text("window.NOT_GRIND = {};\n")
 
+    def test_metadata_and_summary_are_derived_from_the_trees(self):
+        payload, _ = build_fixture()
+        trees = {"sweden": {"aviation": payload}}
+        meta = gb.build_metadata(
+            trees,
+            source=gb.SOURCE_PREFIX,
+            source_label="Local datamine",
+            source_commit="local-test",
+            source_hashes={name: "0" * 64 for name in gb.REQUIRED_FILES},
+            data_date="2026-12-09",
+            format_version=13,
+        )
+        gb.validate_metadata(meta, trees)
+        self.assertEqual(
+            (meta["trees"], meta["nations"], meta["researchable"], meta["extras"]),
+            (1, 1, 4, 3),
+        )
+        self.assertNotIn("/home/", meta["source"])
+        summary = gb.summary_from_meta(meta)
+        gb.validate_summary(summary, meta)
+        text = gb.serialize_summary(summary)
+        self.assertIn("window.WT_SUMMARY = ", text)
+        parsed = gb.validate_summary_text(text, meta)
+        self.assertEqual(parsed, summary)
+        data_text = gb.serialize_trees(trees, meta)
+        self.assertIn("window.WT_META = ", data_text)
+        self.assertEqual(gb.parse_meta_text(data_text), meta)
+        self.assertEqual(gb.parse_trees_text(data_text), trees)
+
+    def test_metadata_rejects_a_local_source_path(self):
+        payload, _ = build_fixture()
+        trees = {"sweden": {"aviation": payload}}
+        meta = gb.build_metadata(
+            trees,
+            source="/home/cachy/Projects/WarThunder Wiki/data/datamine",
+            source_label="Local datamine",
+            source_commit="local-test",
+            source_hashes={name: "0" * 64 for name in gb.REQUIRED_FILES},
+            data_date="2026-12-09",
+            format_version=13,
+        )
+        with self.assertRaises(gb.ValidationError) as ctx:
+            gb.validate_metadata(meta, trees)
+        self.assertIn("lokaler Pfad", str(ctx.exception))
+        meta["source"] = gb.SOURCE_PREFIX
+        meta["trees"] = 99
+        with self.assertRaises(gb.ValidationError) as ctx:
+            gb.validate_metadata(meta, trees)
+        self.assertIn("WT_META.trees", str(ctx.exception))
+
 
 class AllTreesTest(unittest.TestCase):
     def _build(self):
@@ -697,10 +740,6 @@ class AllTreesTest(unittest.TestCase):
             multi_costs(),
             multi_rank(),
             {u["slug"]: u for u in units},
-            source_commit="deadbeef",
-            source_hashes={name: "0" * 64 for name in gb.REQUIRED_FILES},
-            data_date="2026-12-09",
-            source_label="test",
         )
         return trees, warnings
 
@@ -761,10 +800,6 @@ class AllTreesTest(unittest.TestCase):
             costs,
             rank,
             {u["slug"]: u for u in units},
-            source_commit="deadbeef",
-            source_hashes={name: "0" * 64 for name in gb.REQUIRED_FILES},
-            data_date="2026-12-09",
-            source_label="test",
         )
         gb.validate_trees(trees)
         self.assertEqual(len(trees), 10)
@@ -820,10 +855,6 @@ class AllTreesTest(unittest.TestCase):
             costs,
             rank,
             {u["slug"]: u for u in units},
-            source_commit="deadbeef",
-            source_hashes={name: "0" * 64 for name in gb.REQUIRED_FILES},
-            data_date="2026-12-09",
-            source_label="test",
         )
         gb.validate_trees(trees)
         # max rank III -> the first two Ship gates stay, 3..7 are dropped.
@@ -844,10 +875,6 @@ class AllTreesTest(unittest.TestCase):
                 multi_costs(),
                 multi_rank(),
                 {u["slug"]: u for u in multi_units()},
-                source_commit="deadbeef",
-                source_hashes={name: "0" * 64 for name in gb.REQUIRED_FILES},
-                data_date="2026-12-09",
-                source_label="test",
             )
 
 
@@ -883,10 +910,6 @@ class AllTreesTest(unittest.TestCase):
             base_costs(),
             base_rank(),
             units,
-            source_commit="deadbeef",
-            source_hashes={name: "0" * 64 for name in gb.REQUIRED_FILES},
-            data_date="2026-12-09",
-            source_label="test",
             loc_names={"b_start": "B Start Loc"},
         )
         node = [
@@ -910,10 +933,6 @@ class AllTreesTest(unittest.TestCase):
             base_costs(),
             base_rank(),
             {},
-            source_commit="deadbeef",
-            source_hashes={name: "0" * 64 for name in gb.REQUIRED_FILES},
-            data_date="2026-12-09",
-            source_label="test",
             loc_names={"a_main": "A Main Loc"},
         )
         # a_group resolves to its first vehicle (a_main) for the name
@@ -951,10 +970,6 @@ class AllTreesTest(unittest.TestCase):
             costs,
             rank,
             {},
-            source_commit="deadbeef",
-            source_hashes={name: "0" * 64 for name in gb.REQUIRED_FILES},
-            data_date="2026-12-09",
-            source_label="test",
             nation_key="country_usa",
             type_key="army",
             nation_label="USA",
@@ -1022,14 +1037,19 @@ class LiveExtrasRankTest(unittest.TestCase):
         extras = sweden["extras"]
         self.assertEqual(len(extras), 21)
         self.assertTrue(all(isinstance(n["rank"], int) and n["rank"] >= 1 for n in extras))
-        self.assertTrue(all(n["rankSource"] == "datamine" for n in extras))
+        self.assertTrue(all("rankSource" not in n for n in extras))
+        self.assertTrue(all("sl" not in n for n in extras))
         self.assertTrue(all(1 <= n["rank"] <= 8 for n in extras))
         # the researchable tree stays untouched by the rank field
         self.assertEqual(sweden["fullTree"], {"count": 56, "rp": 6142000, "sl": 18507700})
         self.assertEqual(sweden["rankRequirements"], [6, 6, 6, 3, 5, 4, 5, 3])
         all_extras = [n for types in trees.values() for tree in types.values() for n in tree["extras"]]
         self.assertEqual(len(all_extras), 1056)
-        self.assertTrue(all(n.get("rankSource") in gb.RANK_SOURCES for n in all_extras))
+        self.assertTrue(all("rankSource" not in n for n in all_extras))
+        self.assertTrue(all("sl" not in n for n in all_extras))
+        unknown_prices = [n for n in all_extras if n.get("priceType") == "unknown"]
+        self.assertEqual(len(unknown_prices), 247)
+        self.assertTrue(all("price" not in n for n in unknown_prices))
 
     def test_naval_trees_br_formula_and_submarines(self):
         trees = gb.parse_trees_text((ROOT / "grind-data.js").read_text(encoding="utf-8"))
@@ -1114,7 +1134,7 @@ class LiveHelicopterTest(unittest.TestCase):
             self.assertTrue(all(node["rank"] >= 5 for node in nodes), key)
             self.assertTrue(all(node["name"] != node["id"] for node in nodes), key)
             self.assertTrue(all(node["br"] != "—" for node in nodes), key)
-            self.assertTrue(all(node["rankSource"] == "datamine" for node in nodes), key)
+            self.assertTrue(all("rankSource" not in node for node in nodes), key)
             for extra in tree["extras"]:
                 extras[extra["kind"]] += 1
                 self.assertTrue(5 <= extra["rank"] <= 7, key)
@@ -1412,6 +1432,132 @@ class CliTest(unittest.TestCase):
             self.assertTrue(all(path.stat().st_size > 0 for path in backups))
             # the catalogue copies share one retention limit
             self.assertLessEqual(len(list((tmp / "backups").glob("name-cache-*.json"))), 3)
+
+
+class SummaryPublicationTest(unittest.TestCase):
+    """The small landing-page summary is published with the data file."""
+
+    def test_apply_writes_a_matching_summary_and_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source = multi_source(tmp)
+            output = tmp / "grind-data.js"
+            summary_path = tmp / "site-summary.js"
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                code = run_cli(
+                    tmp,
+                    source,
+                    "--apply",
+                    extra=["--summary-output", str(summary_path)],
+                )
+            self.assertEqual(code, 0)
+            text = output.read_text(encoding="utf-8")
+            meta = gb.parse_meta_text(text)
+            self.assertIsNotNone(meta)
+            trees = gb.validate_trees_text(text)
+            self.assertEqual(meta["formatVersion"], 13)
+            self.assertEqual(meta["source"], gb.SOURCE_PREFIX)
+            self.assertNotIn("/home/", text)
+            self.assertEqual(trees["sweden"]["aviation"]["dataDate"], meta["dataDate"])
+            self.assertNotIn("sourceCommit", trees["sweden"]["aviation"])
+            self.assertNotIn("source", trees["sweden"]["aviation"])
+            self.assertNotIn("sourceHashes", trees["sweden"]["aviation"])
+            summary = gb.validate_summary_text(summary_path.read_text(encoding="utf-8"), meta)
+            self.assertEqual(summary["trees"], 30)
+            self.assertEqual(summary["researchable"], 90)
+            self.assertEqual(summary["extras"], 0)
+            self.assertEqual(summary["dataDate"], meta["dataDate"])
+            self.assertEqual(summary["sourceCommit"], meta["sourceCommit"])
+
+    def test_second_apply_does_not_rewrite_an_identical_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source = multi_source(tmp)
+            summary_path = tmp / "site-summary.js"
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    run_cli(tmp, source, "--apply", extra=["--summary-output", str(summary_path)]),
+                    0,
+                )
+            before = summary_path.read_bytes()
+            stat_before = summary_path.stat().st_mtime_ns
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    run_cli(tmp, source, "--apply", extra=["--summary-output", str(summary_path)]),
+                    0,
+                )
+            self.assertEqual(summary_path.read_bytes(), before)
+            self.assertEqual(summary_path.stat().st_mtime_ns, stat_before)
+
+    def test_failed_apply_keeps_the_old_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            shop = multi_shop()
+            del shop["country_sweden"]["aviation"]["range"][2]
+            source = write_source_dir(tmp, shop, multi_costs(), multi_rank(), multi_units())
+            summary_path = tmp / "site-summary.js"
+            summary_path.write_text("/* old summary */\n", encoding="utf-8")
+            before = summary_path.read_bytes()
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                code = run_cli(
+                    tmp,
+                    source,
+                    "--apply",
+                    extra=["--summary-output", str(summary_path)],
+                )
+            self.assertEqual(code, 4)
+            self.assertEqual(summary_path.read_bytes(), before)
+            self.assertFalse(list(tmp.glob(".grind-data-*.tmp")))
+
+    def test_summary_replace_failure_keeps_the_old_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source = multi_source(tmp)
+            summary_path = tmp / "site-summary.js"
+            summary_path.write_text("/* old summary */\n", encoding="utf-8")
+            before = summary_path.read_bytes()
+            real_replace = updater.os.replace
+
+            def replace(source_path, target_path):
+                if os.path.abspath(target_path) == os.path.abspath(summary_path):
+                    raise OSError("summary boom")
+                return real_replace(source_path, target_path)
+
+            with mock.patch.object(updater.os, "replace", side_effect=replace):
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    code = run_cli(
+                        tmp,
+                        source,
+                        "--apply",
+                        extra=["--summary-output", str(summary_path)],
+                    )
+            self.assertEqual(code, 5)
+            self.assertEqual(summary_path.read_bytes(), before)
+            self.assertFalse(list(tmp.glob(".grind-data-*.tmp")))
+
+    def test_summary_preparation_failure_removes_the_data_temp_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source = multi_source(tmp)
+            output = tmp / "grind-data.js"
+            output.write_text("/* old data */\n", encoding="utf-8")
+            before = output.read_bytes()
+            summary_path = tmp / "site-summary.js"
+            with mock.patch.object(
+                updater,
+                "_prepare_summary_file",
+                side_effect=updater.WriteError("summary preparation boom"),
+            ):
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    code = run_cli(
+                        tmp,
+                        source,
+                        "--apply",
+                        extra=["--summary-output", str(summary_path)],
+                    )
+            self.assertEqual(code, 5)
+            self.assertEqual(output.read_bytes(), before)
+            self.assertFalse(list(tmp.glob(".grind-data-*.tmp")))
 
 
 class NetworkTest(unittest.TestCase):

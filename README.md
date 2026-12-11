@@ -14,6 +14,9 @@ scrapers are removed. Only the tree planner remains. The only data source is
 the [War Thunder Datamine](https://github.com/gszabi99/War-Thunder-Datamine);
 names, RB battle ratings and ranks are read from the datamine and refreshed
 automatically on the first container start and on every new datamine commit.
+The landing page loads only `i18n.js`, the generated `site-summary.js` and
+`index.js`; the full payload (`grind-data.js`, `tree-core.js`, `tree.js`) is
+loaded by `tree.html` only.
 
 The interface is **English only** — one language, no language switch and no
 language parameter (see [Language](#language)).
@@ -25,8 +28,9 @@ needed. The landing page only links to:
 
 - `tree.html` — the research trees of all nations, including the calculator
 
-`grind.html` stays as a minimal redirect (meta refresh + link, no
-calculator) so old bookmarks do not hit a 404.
+`grind.html` stays as a minimal redirect (meta refresh + link plus the external
+`grind-redirect.js` fallback, no calculator and no inline script) so old
+bookmarks do not hit a 404.
 
 Progress, profiles and targets stay exclusively in the browser
 (`localStorage`); there is no server and no database. Backup and moving to
@@ -89,8 +93,12 @@ switch:
 - **Share links and profiles stay language-neutral:** a link contains only
   IDs, status and targets, an export only canonical IDs — no text, no
   language.
-- **Numbers and dates** always use `en-US`: `3,641,000`, `9,270 GE`,
-  `12/09/2026, 03:49 PM`.
+- **Numbers and timestamps** use `en-US`: `3,641,000`, `9,270 GE`,
+  `12/09/2026, 03:49 PM`. The **data date** is different by design: it is the
+  ISO date of the datamine stand (`2026-12-09` in the repository pin,
+  `2026-12-11` in the current live container) and is shown as-is in the badge
+  and footer. `dateTime()` is used for status timestamps such as the
+  stale-data tooltip, not for the data date.
 - **Proper names stay:** vehicle, nation and line names come from the data
   and are not translated (`JAS39E`, `B17B`, `AKT`, `ATTACK`); every UI string
   is English.
@@ -98,7 +106,7 @@ switch:
 ### Implementation
 
 - `i18n.js` is the central module (`window.WT_I18N`): the English `DICT`
-  (462 keys), `t(key, params)` with `{placeholders}`, `n()` for numbers,
+  (477 keys), `t(key, params)` with `{placeholders}`, `n()` for numbers,
   `roman()` for ranks, `formatPrice()`, `dateTime()`, `kindLabel()` and the
   diagnostics `missingKeys()`/`resetMissing()`. There is no `getLang`,
   `setLang`, `onChange` or `browserLang`.
@@ -107,12 +115,13 @@ switch:
 - **Fallback rule:** a missing key makes `t()` return the key and records it in
   `WT_I18N.missingKeys()`. The browser proof fails when anything is listed
   there.
-- **The keys are tested:** `node tools/test-tree.js` checks that the
-  dictionary has no German values, that no page carries `data-i18n*`
-  attributes or a language switch, that `boot-i18n.js` is gone, that every
-  `t()`/`callMessage()` key exists and none is orphaned, and that the
-  formatting (numbers, GE prices, plurals, dates) is en-US. All pages declare
-  `<html lang="en">` with an English `<title>`/`description`.
+- **The keys are tested:** `node tools/test-tree.js` runs 60 English-only i18n
+  checks: the 477-key dictionary has no German values, no page carries
+  `data-i18n*` attributes or a language switch, `boot-i18n.js` is gone, every
+  `t()`/`callMessage()` key exists and none is orphaned, the storage-failure
+  badge and `<noscript>` text are covered, and the formatting (numbers, GE
+  prices, plurals, timestamps) is en-US. All pages declare `<html lang="en">`
+  with an English `<title>`/`description`.
 
 Changing text: edit the English text in the HTML, or the key in `i18n.js`, or
 call `t("…")` in a script, then run `node tools/test-tree.js`.
@@ -187,9 +196,12 @@ researchable chains, gates and costs are untouched by the layout.
   `needBuyToOpenNextInEraBoat1..N`. The gate list is trimmed from the trailing
   end to `maxRank - 1`: the ship block carries seven gates although the highest
   ship is rank VII, so only the first six are valid; leading gate indices never
-  shift. The solver is optimised for the large
-  trees (dense state arrays instead of string maps); the largest tree (USA
-  Aviation, 134 nodes) stays usable. With several targets, one optimal single
+  shift. The solver uses a **sparse layered DP** that stores only reachable
+  rank-count states (the former dense version reserved 2,074,464 states and
+  about 126 MiB for USA Aviation); the largest tree (USA Aviation, 134
+  researchable nodes) stays fast and exact. `stats().researchable` counts
+  RP-tree nodes only, not extras (USA 134, Sweden 56, total 2,328). With
+  several targets, one optimal single
   plan is solved per target and the plans are merged into the **union**: every
   vehicle node counts once, gates are met once, the combined plan is valid
   and prefix-closed. This union is not necessarily the global optimum of a
@@ -281,8 +293,9 @@ documented here for operations and development:
   sentence, the README link and the server note. The datamine source now lives
   in the tree footer.
 - **`tree.html`:** `section.tree-notes` has three lines: data date + source
-  link (`Data: 2026-12-09 · 44 researchable trees · War Thunder Datamine`), the
-  export hint and the disclaimer. Removed: the `notes-grid` with “Status”,
+  link (`Data: <ISO date> · 44 researchable trees · War Thunder Datamine`; the
+  repository pin shows `2026-12-09`, the live stand `2026-12-11`), the export
+  hint and the disclaimer. Removed: the `notes-grid` with “Status”,
   “Costs & gates”, “Persistence & sharing” and “Scope & validation” (click
   cycles, prerequisite normalisation, undo, extra ranking, localStorage keys,
   `file://`, test commands, 55-node snapshot) together with the dynamic
@@ -293,12 +306,14 @@ documented here for operations and development:
   (“Progress stays in this browser; export it via Profiles… regularly”), no
   menu paths or JSON details.
 - **Update badge (`#updateBadge`):** shows only the data date (`Data
-  2026-12-09`, the date rendered with `I18N.dateTime()`), no commit, no
-  interval and no error text. With `status: error` the `Data …` text stays
-  and the tooltip names the last successful date (`tree.update.stale`); the
-  old stand keeps being served. All updater details (done/first start/error,
-  commit, `UPDATE_INTERVAL`, `lastAttempt`) stay in `/update-status.json` and
-  in the container logs (`docker logs …`, see
+  2026-12-09` for the repository pin, `Data 2026-12-11` live; the ISO date
+  comes from `WT_META.dataDate`/`update-status.json` and is shown as-is), no
+  commit, no interval and no error text. With `status: error` the `Data …`
+  text stays and the tooltip names the last successful timestamp
+  (`tree.update.stale`, formatted with `I18N.dateTime()`); the old stand keeps
+  being served. All updater details (done/first start/error, commit,
+  `UPDATE_INTERVAL`, `lastAttempt`) stay in `/update-status.json` and in the
+  container logs (`docker logs …`, see
   [Automatic data update](#automatic-data-update)).
 - **First start without a data stand:** `boot.loadingData*` stays (“Data is
   still loading”, reload every 30 s) but names neither datamine nor update
@@ -328,26 +343,35 @@ documented here for operations and development:
 | Sweden | 56 | 76 | 5 | — | — |
 | Israel | 39 | 50 | 7 | — | — |
 
-Stand: datamine commit `cf2ddfb1`, 2026-12-09. 44 trees with 2,328
-researchable nodes; premium, event and squadron vehicles additionally
-appear as extras in the data (see below).
+Repository/test pin: the local `data/datamine` stand of **2026-12-09**. 44
+trees with 2,328 researchable nodes; premium, event and squadron vehicles
+additionally appear as extras in the data (see below). The commit, commit
+date and file hashes of that stand are recorded in
+`data/datamine/state.json` (and in `/update-status.json` when the container
+serves it); a commit hash is not documentation truth and is not repeated
+here.
 
 > **Live volume caveat:** the repository and the tests are pinned to
 > `data/datamine` (2026-12-09: 44 trees / 2,328 researchable / 1,056 extras /
 > 3,384 catalogue entries). A running container rebuilds from its volume and
-> can be one datamine commit ahead (2026-12-10 live: 44 / 2,330 / 1,057 /
-> 3,387). The two extra researchable vehicles are outside the helicopter
-> trees; all 10 helicopter trees, the AH-6M/AH-64E examples, Sweden Aviation
-> and the 34 existing tree pins are unchanged.
+> is currently on the **2026-12-11** stand: 44 trees / 2,330 researchable /
+> 1,057 extras / 3,387 catalogue entries. The two extra researchable vehicles
+> are outside the helicopter trees; all 10 helicopter trees, the AH-6M/AH-64E
+> examples, Sweden Aviation and the 44 tree pins are unchanged. Do not
+> re-pin the live drift; the counts and source commit are in
+> `/update-status.json` and the volume's `state.json`.
 
 ### Premium, event, squadron
 
 Next to `segments` (researchable) every tree has a list `extras` with `kind`
 (`premium` | `event` | `squadron`), `priceType` (`ge` | `sl` | `unknown`) and
-`price`. Extras have no `rp`, no prerequisite (`parent`), no `train` and no
-gate; `extraCounts` counts them per tree. The researchable invariants (2,328
-nodes; Sweden Aviation 56 / 3,641,000 RP / 10,836,200 SL as a regression pin)
-hold unchanged.
+a `price` only when it is known. Extras have no `rp`, no prerequisite
+(`parent`) and no `train`; they have **no gate of their own**, but they count
+as one vehicle for the gate of their rank (rule below). `extraCounts` counts them
+per tree. The generated payload no longer carries `rankSource`; the rank is
+resolved from shop rank, then `wpcost`, then the catalogue. The researchable
+invariants (2,328 nodes; Sweden Aviation 56 / 3,641,000 RP / 10,836,200 SL as a
+regression pin) hold unchanged.
 
 | Nation | Aviation (P/E/S) | Ground (P/E/S) | Helicopters (P/E/S) | Bluewater (P/E/S) | Coastal (P/E/S) |
 | --- | --- | --- | --- | --- | --- |
@@ -413,12 +437,12 @@ extras have no RP/SL themselves but lower the researchable remaining plan
 through the gate (fewer gate purchases).
 
 **Rank source:** the rank comes from the datamine: first from the vehicle's
-shop entry, else from `wpcost` (`rank`), else from the name cache — recorded
-as `rankSource` (`datamine` | `cache` | `unknown`). If the rank is missing
-everywhere, `rank: null` with `rankSource: "unknown"` stays (the vehicle is
-not dropped) and it appears separately under “No rank”. `rankPos` (from
-`rankPosXY`, else the position in the shop line) only orders the cards inside
-a rank block.
+shop entry, else from `wpcost` (`rank`), else from the name cache. The
+resolved value is emitted as `rank`; the former per-node `rankSource` field is
+gone (FORMAT 13). If the rank is missing everywhere, `rank: null` stays (the
+vehicle is not dropped) and it appears separately under “No rank”. `rankPos`
+(from `rankPosXY`, else the position in the shop line) only orders the cards
+inside a rank block.
 
 ## Naval trees (Bluewater and Coastal)
 
@@ -538,7 +562,8 @@ Premium, event and squadron vehicles are not part of the researchable plan
 modifications are not included. Crew training can optionally be added.
 
 Regression example (solver pin, not UI content): Sweden Aviation, JAS39E,
-datamine commit `cf2ddfb1`, data date 2026-12-09, no ownership:
+repository data stand 2026-12-09 (commit/hashes in
+`data/datamine/state.json`), no ownership:
 
 | Scenario | RP | SL | Vehicles | Gates |
 | --- | ---: | ---: | ---: | ---: |
@@ -552,10 +577,30 @@ BR 15.0 (`economicRankHistorical` 42 from `wpcost.blkx`). Its name and BR
 come from the datamine. The JAS39E figures do not depend on names/BRs because
 RP/SL and gates come only from `shop.blkx`, `wpcost.blkx` and `rank.blkx`.
 
+### Solver and rendering performance
+
+The Phase-1 solver rewrite replaced the dense state buffers with a sparse
+layered DP. On the largest tree (USA Aviation, 134 researchable nodes, target
+F-15EX) the 2026-12-11 review measured:
+
+| Metric | Before (dense) | After (sparse) |
+| --- | ---: | ---: |
+| Solver buffer, USA Aviation | 126.6 MB | ~0 MB |
+| Process maxRSS | 149.7 MB | 30.8 MB |
+| `renderAll`, three samples | 361.8 / 1,157 / 1,765.8 ms | 223 / 611 / 990 ms |
+| Heap after render | 271.3 MB | 18.3 MB |
+
+The result hash over 396 solver cases was identical before and after the
+rewrite, so the faster path does not change plans or costs. The test suite
+keeps the guarantee with an isolated child process: the solver buffer for USA
+Aviation must stay below 50 MiB (it reports `0.0 MiB`), plus 14 solver/core
+checks for exact costs, determinism and `stats().researchable`.
+
 Data source: War Thunder Datamine (`shop.blkx`, `wpcost.blkx`, `rank.blkx`,
 `units.csv`). The data is updated with
-`python3 tools/update_grind_data.py --apply`. The container does that
-automatically (see [Docker / Podman](#docker--podman-container)).
+`python3 tools/update_grind_data.py --apply --summary-output site-summary.js`.
+The container does that automatically (see
+[Docker / Podman](#docker--podman-container)).
 
 ## Progress in the browser
 
@@ -569,9 +614,13 @@ same over `file://` and over static hosting.
   active profile additionally under `wt-tree-profile-v1`. An old single state
   (`wt-tree-v1`) is migrated to `default` on the first load. The match
   estimate uses `wt-tree-estimate-v1`.
-- **Badge/hint:** the header shows **Saved locally** and the data date
-  (`Data 2026-12-09`); the hint below the header reminds you in one sentence
-  to export regularly via **Profiles…**.
+- **Badge/hint:** the header starts with **Checking storage…**, then shows
+  **Saved locally** only after a successful write, plus the data date (`Data
+  2026-12-09` for the repository pin, `2026-12-11` live). A quota or
+  security/private-mode failure switches the badge to a storage error and
+  shows a toast saying the progress is **not saved**; a later successful write
+  restores **Saved locally** and a recovery toast. The hint below the header
+  reminds you in one sentence to export regularly via **Profiles…**.
 - **Profiles:** the selector in the header and the **Profiles…** modal create,
   rename, delete and switch profiles. Every profile isolates ownership,
   research, target lists and optimisation. `default` always survives and
@@ -632,9 +681,11 @@ same over `file://` and over static hosting.
   carried over.
 - **Validation before publishing:** BR only as `^[0-9]{1,2}\.[0-9]$` and
   between 1.0 and 18.0, rank only I–IX, names not empty, without control or
-  private-use characters, at most 48 characters and never the raw vehicle ID.
-  Implausible datamine values are rejected and logged; the old stand stays
-  online when the tree validation fails.
+  private-use characters and at most 48 characters. A name equal to the raw
+  vehicle ID is **accepted as the documented last-resort fallback** when
+  `units.csv` has no row for the vehicle (three pinned cases); other unusable
+  names are rejected and logged. Implausible datamine values are rejected;
+  the old stand stays online when the tree validation fails.
 - **Carry-over rules:** the datamine stand is the truth (new names/BRs win),
   but a value the datamine does not give for a vehicle (e.g. a missing
   `economicRankHistorical`, a vehicle temporarily not in the datamine) is
@@ -646,13 +697,44 @@ same over `file://` and over static hosting.
   `*_shop` row, the first vehicle for folder keys), `wpcost.blkx`
   `economicRankHistorical` the RB BR and `rank` the rank. A fresh container
   volume is therefore built from the download alone; there is no shipped
-  seed. For a vehicle without any `units.csv` row the name stays the ID
-  (currently 3 of 3,384: `f_16bm_indonesia`, `us_m551_football`,
-  `ussr_m551_football`).
+  seed. On a first start from the datamine alone, a vehicle without any
+  `units.csv` row keeps the ID (currently 3 of 3,384: `f_16bm_indonesia`,
+  `us_m551_football`, `ussr_m551_football`); a volume catalogue can supply a
+  name that was known before.
 - **No network on the first start:** without a download the catalogue cannot
   be built. The page then shows “Data is still loading” and reloads every
   30 s instead of showing raw IDs or half a tree; `update-status.json`
   reports `starting` or the error.
+
+### Generated payload and landing-page summary (FORMAT 13)
+
+`grind-data.js` is generated in **FORMAT_VERSION 13**: one comment line plus
+three assignments:
+
+1. `window.WT_META` once: `formatVersion`, neutral `source`/`sourceLabel`,
+   `sourceCommit`, `sourceHashes` for `shop.blkx`, `wpcost.blkx`, `rank.blkx`
+   and `units.csv`, `dataDate`, and the derived counts `trees`, `nations`,
+   `researchable`, `extras`.
+2. `window.WT_TREES`: the 44 tree payloads only. Per-tree `source`,
+   `sourceCommit` and `sourceHashes` are no longer repeated; `dataDate` stays
+   on each tree for the footer and status reader. `rankSource` is removed;
+   extras omit `sl` and, when the price is unknown, the `price` key (`0` is
+   not repeated).
+3. `window.WT_GRIND = window.WT_TREES.sweden.aviation`: compatibility alias
+   only; no page reads it.
+
+The updater also writes `site-summary.js` (253 bytes for the repository
+stand; the size follows the commit id), a single
+`window.WT_SUMMARY` object with `formatVersion`, `source`, `sourceCommit`,
+`dataDate`, `trees`, `nations`, `researchable` and `extras`. `index.html`
+loads only `i18n.js`, `site-summary.js` and `index.js`; it does not load
+`grind-data.js` or `tree-core.js`. `tree.html` loads the full payload plus
+`tree-core.js` and `tree.js`.
+
+The compact format reduced `grind-data.js` from 495,010 to **383,822 bytes
+(-22.46 %)**. The landing page's initial JavaScript is the raw sum of
+`i18n.js` + `site-summary.js` + `index.js`: **34,826 bytes** instead of
+605,063 bytes (-94.25 %).
 
 ## Updating the grind data
 
@@ -668,12 +750,17 @@ python3 tools/update_grind_data.py --check
 # build, show the diff, replace nothing
 python3 tools/update_grind_data.py --dry-run
 
-# validate, back up, replace atomically (grind-data.js and the name/BR catalogue)
+# validate, back up, replace atomically (grind-data.js, summary and catalogue)
 python3 tools/update_grind_data.py --apply
 
-# first start on an empty volume (container): complete stand and
+# first start on an empty volume (container): complete stand, summary and
 # complete catalogue, names/BR/rank only from the datamine
 python3 tools/update_grind_data.py --first-seed --apply
+
+# write the small landing-page summary next to the data file
+# (the container uses this; it is derived from WT_META)
+python3 tools/update_grind_data.py --apply \
+  --summary-output site-summary.js
 
 # keep only the newest 10 backups (0 = all; the container uses 10)
 python3 tools/update_grind_data.py --apply --backup-retention 10
@@ -700,8 +787,8 @@ outside the publication path; it is not part of the repository.
 ### Source and flow
 
 - A run first asks only for the head commit of the default branch (two API
-  requests). If it is unchanged and the output and catalogue hashes match, the
-  run ends without downloading or writing anything.
+  requests). If it is unchanged and the data, summary and catalogue bytes
+  match, the run ends without downloading or writing anything.
 - On a new commit the paths of `shop.blkx`, `wpcost.blkx`, `rank.blkx` and the
   optional localisation `units.csv` are determined via the GitHub API: first
   through a compare of the new with the previous commit (one request, same
@@ -723,19 +810,24 @@ outside the publication path; it is not part of the repository.
   available researchable vehicles aborts.
 - Premium, event, marketplace and squadron vehicles are recognised by the
   shop flags and the GE price (`costGold > 0`): they go **not** into
-  `segments` and into no rank gate but into `extras` (with `kind`,
-  `priceType`, `price`). Pure premium lines have no researchable segment;
-  their vehicles end up in `extras` too. Folder/group objects (also without
-  `image`) are recognised: the first researchable child is the main node,
-  further children become optional nodes with `parent`; a `slaveUnit` system
-  (e.g. CLAWS/NASAMS) becomes an FCS main node plus an optional launcher.
-  Metadata such as `rank` or `slaveUnit` never becomes a vehicle ID.
+  `segments` and into no own rank gate but into `extras` (with `kind`,
+  `priceType`, and `price` only when known). Pure premium lines have no
+  researchable segment; their vehicles end up in `extras` too. Folder/group
+  objects (also without `image`) are recognised: the first researchable child
+  is the main node, further children become optional nodes with `parent`; a
+  `slaveUnit` system (e.g. CLAWS/NASAMS) becomes an FCS main node plus an
+  optional launcher. Metadata such as `rank` or `slaveUnit` never becomes a
+  vehicle ID.
 - Names come from the datamine localisation (`units.csv`, `*_shop`), RB BRs
   and ranks from `wpcost.blkx` (see
   [Data: datamine, names, BRs and ranks](#data-datamine-names-brs-and-ranks)).
   What is missing there is only completed from the existing catalogue; a
   vehicle without any source keeps the ID and BR `—` and raises a warning.
   Missing `wpcost` entries are taken as 0 and warned about too.
+- `WT_META` is built after the trees; `summary_from_meta()` derives
+  `site-summary.js` from it, so the landing-page counts and the data file can
+  never disagree. The summary is written in the same publication as the data
+  file and the catalogue.
 - Before writing, the complete `window.WT_TREES` object is validated: 10
   nations × 2 types, no globally duplicate IDs, every node with
   `id/name/rank/br/rp/sl/train`, valid `parent` indexes, consistent main
@@ -755,20 +847,25 @@ outside the publication path; it is not part of the repository.
 - Cache: `data/datamine/` (gitignored) with the three datamine files, the
   optional `units.csv` and `state.json` (commit, commit date, paths, blob
   SHAs, SHA-256, sizes, format version, catalogue hash and commit, last written
-  output). If the commit is unchanged and the output and catalogue hashes
+  output). If the commit is unchanged and the data, summary and catalogue bytes
   match, `--apply` ends without download and without writing.
 - Backup: before every real replacement
   `data/backups/grind-data-<timestamp>.js` is created (gitignored). For
   unchanged data neither backup nor output is written; `--force` forces both.
   `--backup-retention N` keeps only the newest `N` backups (`0` = all); the
   container sets `10` (`UPDATE_BACKUP_RETENTION`).
-- Writing: both files are first written as temp files in the target
-  directory, `fsync`ed and parsed/validated again; only then replaced with
-  `os.replace` (file first, catalogue second). If anything fails, the old
-  `grind-data.js` **and** the old catalogue stay unchanged. Before every
-  replacement a copy is placed in `data/backups/`
-  (`grind-data-<timestamp>.js`, `name-cache-<timestamp>.json`, same
-  retention).
+- Writing: the data file, the summary and the catalogue are first written as
+  temp files, `fsync`ed and parsed/validated again; only then are they
+  replaced with `os.replace`. In the container the publication order is
+  **catalogue and `state.json` first, then the served `grind-data.js`, then
+  `site-summary.js`** (see [Automatic data update](#automatic-data-update)).
+  A failure before the served-file rename leaves the old `grind-data.js`
+  online; a later summary failure keeps the previous summary and does not
+  roll back the data file. The next run detects a catalogue/state that does
+  not match the served file and rebuilds. Before every replacement a copy is
+  placed in `data/backups/` under the updater's common
+  `grind-data-<timestamp>.js` backup name; the retention setting applies to
+  those files.
 - Rollback: copy a backup from `data/backups/` to `grind-data.js`, e.g.
   `cp data/backups/grind-data-20261209T114340528848Z.js grind-data.js`. Then
   run `--check`; an older commit is recognised as a change but not written
@@ -802,11 +899,21 @@ outside the publication path; it is not part of the repository.
 ### Tests
 
 ```bash
-python3 tools/test_update_data.py   # 68 tests: parser, premium/event/squadron classification + extras, gates (incl. trailing trim), required/optional tree types, all 44 trees, catalogue from the datamine, serialisation/diff, backup/atomic/retention, network mocks
+python3 tools/test_update_data.py   # 75 tests: parser, premium/event/squadron classification + extras, gates (incl. trailing trim), required/optional tree types, all 44 trees, catalogue from the datamine, FORMAT 13/WT_META/WT_SUMMARY, serialisation/diff, backup/atomic/retention, network mocks
 python3 tools/test_name_cache.py    # 34 tests: BR/rank/name validation, economy-rank formula, carry/reject rules, first start, unchanged commit (no download/write), new commit, empty/broken volume, optional seed/error paths, update_sync.py, status file (no network)
-node tools/test-tree.js             # 1849 checks: snapshot, live invariants, all 44 trees (14 naval + 10 helicopter pins, cross-line prereq, minRank V), solver/plans, spending, plan cards, multi-target/share, extras/direct target, start rank (from rank I/II/V, ignore cases, trees without rank I, neutral quick-start wiring, one default-plan pin per tree for all 44 trees), 54 English-only i18n checks (one dictionary, no German, no data-i18n/switch, en-US formatting, no orphaned keys, short footer, redirect, state invariance), Tailwind/DaisyUI build
-tools/test_docker.sh                # container: build, HTTP, /api 404, headers, gzip, healthcheck, first start (datamine fixture -> volume), no-op run, error path, browser smoke
+node tools/test-tree.js             # 1887 checks: 131 snapshot, 13 live, 1258 tree, 61 spending, 84 plan-card, 77 multi-target/share, 34 extras, 115 rank-gate/extras-rank, 18 start-rank, 14 solver/core, 60 English-only i18n and 22 UI/Tailwind checks
+tools/test_docker.sh                # container: build, HTTP, /api 404, headers, gzip, healthcheck, first start (datamine fixture -> webroot + volume), no-op run, error path, summary/CSP/dotfile checks, browser smoke
 ```
+
+The 1,887 tree checks include the frozen snapshot, live `grind-data.js`
+invariants, all 44 trees (14 naval and 10 helicopter pins, cross-line
+prerequisites, minimum rank V), solver/plans, re-solve after deviations,
+off-plan markers, spent overview, share links, extras/direct targets, 18
+start-rank checks, the 477-key English dictionary, the short footer and the
+redirect. The 22 UI checks cover the built `assets/app.css`, DaisyUI
+components, dark theme, the Node builder, `site-summary.js`, CSP/no inline
+script, the nginx dotfile order, Compose hardening, contrast/size and the
+mobile layout.
 
 For a local browser check without a container (static preview) there is a
 standalone mode with a status stub for `update-status.json`:
@@ -823,7 +930,13 @@ Node/updater tests. The browser check covers the landing page (no grind link,
 no data-source card/README link, no Sweden-only example), the tree as the only
 calculator (quick start, start rank, tiles 3,628,300 RP / 10,832,000 SL /
 33 vehicles / 7/7), the `grind.html` redirect, persistence, the data badge
-and the short footer.
+and the short footer. Its accessibility phases check the roving tabindex
+(USA Aviation: 436 cards, 2 tab stops), Arrow/Home/End/Enter/P/Escape and
+focus restoration, a simulated storage quota/security failure (**Not saved**
+toast, then recovery to **Saved locally**), contrast/size (>= 4.5:1 and
+>= 12 px for node meta/cost, rank labels and plan costs) and the 390x844
+mobile layout (board before sidebar, first card at 792 px instead of
+1,887 px, type select and collapsed options).
 
 The exact solver regression figures (3,641,000 RP / 10,836,200 SL / 39
 vehicles) live in the frozen snapshot
@@ -893,16 +1006,20 @@ publish); `index.html` is the entry, `tree.html` is the only calculator page;
 
 - **GitHub Pages:** publish the repository, choose the branch/folder under
   Pages in the settings (e.g. `main` / `/ (root)`). `index.html`,
-  `tree.html`, `grind.html`, `grind-data.js`, `tree-core.js`, `tree.js`,
-  `i18n.js`, `index.js` and the CSS files must be in the published folder.
-  Do not publish `data/proof/`, caches and backups.
+  `tree.html`, `grind.html`, `grind-redirect.js`, `grind-data.js`,
+  `site-summary.js`, `tree-core.js`, `tree.js`, `i18n.js`, `index.js` and
+  the CSS files must be in the published folder. Do not publish
+  `data/proof/`, caches and backups. `README.md` is optional for the site
+  itself (the container serves it as text/plain); `AGENTS.md` is not a
+  runtime file and is not copied into the image.
 - **Netlify:** connect the folder by drag-and-drop or Git integration; no
   build command, publish directory is the project folder.
 - **Cloudflare Pages:** Git integration or direct upload; framework “None”,
   empty build command, output directory the project folder.
 
-After a data update (`python3 tools/update_grind_data.py --apply`) commit the
-updated `grind-data.js` and deploy again. A browser reload loads the new file;
+After a data update (`python3 tools/update_grind_data.py --apply
+--summary-output site-summary.js`) commit the updated `grind-data.js` and
+`site-summary.js` and deploy again. A browser reload loads the new files;
 local progress stays as long as origin and browser stay the same.
 
 **Attribution/disclaimer:** vehicle data, costs, rank gates, names and BRs
@@ -923,34 +1040,38 @@ named above.
 
 For static hosting there is a lean nginx image with a built-in data updater.
 It contains the runtime files (`index.html`, `tree.html`, `grind.html` as a
-redirect, the built `assets/app.css`, the layout CSS, the JS including
-`i18n.js`/`index.js`, `grind-data.js`, `README.md`) and the updater modules
-(`update_grind_data.py`, `grind_build.py`, `name_cache.py`). The image
-deliberately contains no name/BR catalogue: on the first start it is built
-from `units.csv` and `wpcost.blkx`. The CSS is rebuilt in the Node builder;
-`node_modules` and the package files stay outside the final image. There is
-**no backend, no database, no SQLite** and no server-side user data. Progress,
-profiles and targets stay in the browser's `localStorage` exactly as with
-`file://`.
+redirect with `grind-redirect.js`, the built `assets/app.css`, the layout CSS,
+the JS including `i18n.js`/`index.js`, `grind-data.js`, `site-summary.js`,
+`README.md`) and the updater modules (`update_grind_data.py`,
+`grind_build.py`, `name_cache.py`). `AGENTS.md` is not copied into the image.
+The image deliberately contains no name/BR catalogue: on the first start it is
+built from `units.csv` and `wpcost.blkx`. The CSS is rebuilt in the Node
+builder; `node_modules` and the package files stay outside the final image.
+There is **no backend, no database, no SQLite** and no server-side user data.
+Progress, profiles and targets stay in the browser's `localStorage` exactly as
+with `file://`.
 
 **Start once, then do nothing:**
 
 1. **First start** (empty volume): the container downloads `shop.blkx`,
    `wpcost.blkx`, `rank.blkx` and `units.csv` and builds **once, completely**
-   `grind-data.js` **and** the name/BR/rank catalogue (3,384 vehicles, name
-   from `units.csv`, RB BR from `wpcost.blkx`, rank from `wpcost.blkx`). Both
-   land in the volume, atomically per replacement.
+   `grind-data.js`, `site-summary.js` **and** the name/BR/rank catalogue
+   (3,384 vehicles for the repository pin, 3,387 live; name from `units.csv`,
+   RB BR from `wpcost.blkx`, rank from `wpcost.blkx`). The data file and
+   summary go to the webroot, the catalogue to its volume; each replacement is
+   atomic.
 2. **Every 24 hours:** only the datamine commit is checked (two GitHub API
    requests). Unchanged → nothing is downloaded or written. New commit →
-   rebuild completely, carry over existing names/BRs, publish atomically,
-   keep a backup.
-3. **Validation** (2,328 researchable, 44 trees, RB BR format, rank I–IX, no
-   empty names) runs before every publication. If anything fails, the old
-   stand stays online (old `grind-data.js` **and** old catalogue), the exit
-   code is non-zero and log/`update-status.json` name the reason. If the
-   volume is empty or broken it is rebuilt on the next run; in an emergency
-   (the first download fails) the image file stays online and the page says
-   “Data is still loading” instead of showing half a tree or raw IDs.
+   rebuild completely, carry over existing names/BRs, publish with atomic
+   per-file renames (order below), keep a backup.
+3. **Validation** (2,328 researchable for the repo pin, 2,330 live; 44 trees;
+   RB BR format; rank I–IX; usable names) runs before every publication. If a
+   step fails before the served-file rename, the old `grind-data.js` stays
+   online; a later summary failure keeps the previous summary. The exit code
+   is non-zero and log/`update-status.json` name the reason. If the volume is
+   empty or broken it is rebuilt on the next run; in an emergency (the first
+   download fails) the image file stays online and the page says “Data is
+   still loading” instead of showing half a tree or raw IDs.
 
 Meanwhile nginx keeps serving the last valid file. The webroot must be
 writable for that (no `read_only`). `tools/`, proofs and the remaining raw
@@ -1012,7 +1133,11 @@ Compose maps **8080:80**, sets `restart: unless-stopped`, passes
 backups and the name/BR catalogue (`warthunder-name-cache` →
 `/opt/warthunder/data/cache`) in named volumes and probes `/healthz`. The
 service does **not** run with `read_only`, because the updater must write the
-webroot. Stop/remove:
+webroot. It drops all capabilities and adds back only `CHOWN`,
+`DAC_OVERRIDE`, `FOWNER`, `KILL`, `NET_BIND_SERVICE`, `SETGID` and `SETUID`,
+and sets `no-new-privileges:true`. The nginx **master** stays root (port 80,
+worker setuid, one-time volume handover); the **workers** and the **updater**
+run as the unprivileged `nginx` user (`uid 101`) through `su-exec`. Stop/remove:
 
 ```bash
 docker compose down
@@ -1028,13 +1153,16 @@ docker compose down
   every `UPDATE_INTERVAL` seconds (default `86400` = 24 h). `0` disables it;
   then only the compiled-in stand is served.
 - **Flow on a new commit:** download the datamine via HTTPS (check blob/
-  SHA-256 hashes), rebuild `grind-data.js` and the catalogue completely,
-  validate both, write the staging file + `state.json`/catalogue and publish
-  atomically with `rename` (file first, catalogue second, backups before).
-  If a step fails, both old files stay online.
-- **Unchanged:** with the same commit and matching hashes nothing is
-  downloaded and nothing is written (`[update] ok: datamine commit
-  unchanged`).
+  SHA-256 hashes), rebuild `grind-data.js`, `site-summary.js` and the
+  catalogue completely, validate all of them, stage the data/summary and
+  publish in this order: **catalogue and `state.json` first, then the served
+  `grind-data.js`, then `site-summary.js`**. The state therefore already
+  describes the exact bytes that go live; a summary copy failure leaves the
+  previous summary online without undoing the data publication. Backups are
+  taken before the replacements.
+- **Unchanged:** with the same commit and matching data, summary and catalogue
+  bytes nothing is downloaded and nothing is written (`[update] ok: datamine
+  commit unchanged`).
 - **Status:** `/update-status.json` contains `status`, `mode`
   (`first-seed`|`check`), `reason` (`first-seed`|`new-commit`|`unchanged`),
   `unchanged`, `lastAttempt`, `lastSuccess`, `lastChanged`, `lastError`,
@@ -1043,7 +1171,8 @@ docker compose down
   `vehiclesBefore/After`, `withBrBefore/After` and the line `namesUpdated`
   (“names updated: X added, Y changed, Z vehicles, N with RB (before …)”).
   The tree page shows only the data date at the top and in the footer; with
-  an error a red notice appears while the old stand keeps being served.
+  an error the badge switches to its error state while the old stand keeps
+  being served.
 - **Logs:** `docker logs -f warthunder-wiki` or `podman logs -f
   warthunder-wiki`. Every run logs `[update] start`, whether it builds the
   first stand or checks the commit, the updater diff (incl. “Namen/RB/Rank: …
@@ -1056,23 +1185,26 @@ docker compose down
   `ca-certificates`.
 - **Backups and cache:** `/opt/warthunder/data/datamine/` holds the download
   cache and `state.json` (commit, hashes, catalogue hash).
-  `/opt/warthunder/data/backups/` keeps the last **10** `grind-data-*.js`
-  **and** `name-cache-*.json` by default (`UPDATE_BACKUP_RETENTION`).
-  `/opt/warthunder/data/cache/name_cache.json` is the name/BR/rank catalogue
-  and the truth for names/BRs/ranks.
-- **What is updated:** `grind-data.js` (all 44 trees, RP/SL/gates) and the
-  catalogue (name, RB BR, rank). An image rebuild is not needed for new
-  vehicles, names or BRs.
+  `/opt/warthunder/data/backups/` keeps the last **10** backups by default
+  (`UPDATE_BACKUP_RETENTION`). The updater uses one common backup helper, so
+  all snapshots carry a `grind-data-<timestamp>.js` name; a catalogue
+  snapshot is JSON content under that name. `/opt/warthunder/data/cache/
+  name_cache.json` is the name/BR/rank catalogue and the truth for
+  names/BRs/ranks.
+- **What is updated:** `grind-data.js` (all 44 trees, RP/SL/gates),
+  `site-summary.js` (the derived landing-page counts) and the catalogue
+  (name, RB BR, rank). An image rebuild is not needed for new vehicles, names
+  or BRs.
 - **Disable / image rebuild:** `-e UPDATE_INTERVAL=0` (or the compose
   variable) disables the scheduler. For code changes rebuild the image under
   the same tag and recreate the container:
   `docker build -t warthunder-wiki:latest .` and
   `docker compose up -d --build`. There is **no registry publication** and no
   push step; the image stays local.
-- **Image size:** the tested Podman stand is around 106 MiB (nginx Alpine
-  base, `python3`, `ca-certificates`, updater modules and the static pages).
-  The exact size is in the final output of the container test
-  (`tools/test_docker.sh`).
+- **Image size:** the 2026-12-11 Podman build is **106.8 MiB** (112,006,430
+  bytes: nginx Alpine base, `python3`, `ca-certificates`, `su-exec`, updater
+  modules and the static pages). The exact size is in the final output of the
+  container test (`tools/test_docker.sh`).
 
 ### Healthcheck and limits
 
@@ -1088,8 +1220,20 @@ docker compose down
   rebuild. Text assets are gzip-compressed.
 - Security headers: `X-Content-Type-Options`, `X-Frame-Options`,
   `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`,
-  `Cross-Origin-Resource-Policy` and a restrictive CSP. nginx reveals no
+  `Cross-Origin-Resource-Policy` and a restrictive CSP
+  (`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
+  img-src 'self' data:; …`). There are no inline scripts or event handlers;
+  `grind.html` uses the external `grind-redirect.js`. nginx reveals no
   version.
+- **Dotfiles are denied before the extension regex:** `location ~ /\.`
+  returns 403 for `/.env`, `/.git/config`, `/.secret.js` and similar paths,
+  even though `.secret.js` would also match the `.js` extension rule. Normal
+  assets and `/README.md` still return 200; `AGENTS.md` is not in the image
+  and returns 404.
+- The nginx **master** runs as root (port 80, worker setuid, one-time volume
+  handover); workers and the updater run as `nginx` (uid 101). The container
+  has `no-new-privileges`, drops all capabilities and adds back only the
+  seven listed above.
 - The image is meant for HTTP. TLS/HTTPS terminates in an upstream reverse
   proxy; HSTS belongs there, not in this container.
 - There is **no registry publication** and no push step. The image stays
@@ -1112,10 +1256,11 @@ change without an export means an empty stand.
 
 ### Data update and rebuild
 
-In the container the scheduler updates `grind-data.js` **and** the name/BR
-catalogue itself; **no rebuild** is needed for that. The browser loads the new
-file after a reload (no-cache/ETag), local progress stays. The old stand stays
-online when the run fails.
+In the container the scheduler updates `grind-data.js`, `site-summary.js`
+**and** the name/BR catalogue itself; **no rebuild** is needed for that. The
+browser loads the new files after a reload (no-cache/ETag), local progress
+stays. The old stand stays online when the run fails before the served-file
+rename; a summary-only failure keeps the previous summary.
 
 An image rebuild is only needed when code or runtime files change. Names/BRs/
 ranks are built from the datamine on the first start, no shipped seed is
@@ -1142,21 +1287,28 @@ the image. If `data/datamine/` exists the fixture **is** that datamine stand
 (`UPDATE_FIXTURE_FILE` points at a datamine directory, `UPDATE_INTERVAL=2`) —
 the real updater runs in the container, **without network**. Checked are:
 
-- the **first start** in a fresh volume (`warthunder-name-cache-test-*`):
-  status `mode: first-seed`, `stateCommit`, a catalogue with ≥ 3,384 vehicles
-  and ≥ 3,200 BRs, `state.catalogue.sha256` = the catalogue file;
+- the **first start** with a fresh catalogue volume
+  (`warthunder-name-cache-test-*`): status `mode: first-seed`, `stateCommit`,
+  a catalogue with ≥ 3,384 vehicles
+  and ≥ 3,200 BRs, `state.catalogue.sha256` = the catalogue file, and a
+  `site-summary.js` whose counts match `WT_META`;
 - the **second scheduled run** with the same commit is a no-op
   (`reason: unchanged`, `[update] … datamine commit unchanged`, identical
   hashes of `grind-data.js` and catalogue);
 - the **error path**: datamine file removed → status `error`, exit ≠ 0, the
-  old `grind-data.js` keeps being served; after restoring, `ok` again;
+  old `grind-data.js` and old `site-summary.js` keep being served; after
+  restoring, `ok` again;
 - an additional updater run with `--source-dir` in the container and the
   validation of its result (10 nations, 2,328 researchable, 1,056 extras,
-  14 naval trees, 56 Sweden nodes — a solver/count pin).
+  14 naval trees, 56 Sweden nodes — a solver/count pin);
+- CSP/no-inline scripts, `script-src 'self'`, the `grind.html` external
+  redirect, `site-summary.js` matching the served data, dotfiles
+  (`/.env`, `/.git/config`, `/.secret.js`) returning 403, Compose
+  `cap_drop`/`no-new-privileges` and `su-exec nginx`.
 
 `UPDATE_INTERVAL=0` is checked as disabled in a second container. The
-browser test's screenshots show the real datamine stand in this variant
-(commit `local-…`), not the old `2099` fixture.
+browser test's screenshots show the real datamine stand in this variant, not
+the old `2099` fixture.
 
 The existing Node/updater tests run as well and — when Chromium is available
 — a headless browser smoke test with screenshots in `data/proof/`
@@ -1168,11 +1320,13 @@ inspection unless `CLEAN_IMAGE=1` is set.
 ## Files
 
 ```
-index.html        landing page, links only to the research tree
-grind.html        redirect (meta refresh + link) to tree.html; no calculator
-tree.html         research trees of all nations (ownership/research/target plan/quick start)
-i18n.js           the English dictionary, t()/n(), en-US numbers/dates; no language switch
-index.js          landing-page counts (en-US formatting over all 44 trees)
+index.html        landing page; loads only i18n.js, site-summary.js and index.js
+grind.html        redirect (meta refresh + link + external grind-redirect.js); no calculator
+tree.html         research trees of all nations (loads grind-data.js, tree-core.js, tree.js)
+i18n.js           the English dictionary (477 keys), t()/n(), en-US numbers/timestamps; no language switch
+site-summary.js   generated window.WT_SUMMARY for the landing page (~253 B)
+grind-redirect.js external location.replace("tree.html") fallback for grind.html (CSP-safe)
+index.js          landing-page counts from WT_SUMMARY (en-US formatting)
 package.json      Tailwind/DaisyUI build (pnpm), build scripts
 pnpm-lock.yaml    pinned build toolchain
 tailwind.config.js  Tailwind content + DaisyUI plugin, dark theme only
@@ -1181,28 +1335,32 @@ assets/app.css    built Tailwind+DaisyUI stylesheet (checked in)
 style.css         dynamic states/status on top of the DaisyUI tokens
 tree.css          extra layout for the research tree
 tree.js           tree UI, status cycle, search, start rank/quick start, persistence, profiles, import/export, share link, plan overlay
-tree-core.js      solver (single and multi-target union, start rank), prefix normalisation, spending derivation, plan card roles, share codec (also usable in Node)
-grind-data.js     all 44 trees as window.WT_TREES (generated, unchanged)
+tree-core.js      sparse-DP solver (single and multi-target union, start rank), prefix normalisation, spending derivation, plan card roles, share codec (also usable in Node)
+grind-data.js     generated FORMAT 13 payload: window.WT_META + window.WT_TREES + window.WT_GRIND alias (383,822 bytes)
 data/datamine/    local datamine cache (gitignored): units.csv, shop/wpcost/rank.blkx, state.json. The only name/BR/rank source; no catalogue is versioned
-Dockerfile        Node builder (Tailwind/DaisyUI) + nginx:1.30.8-alpine with python3/ca-certificates, runtime files, updater, EXPOSE 80, HEALTHCHECK
-nginx.conf        gzip, no-cache for HTML/JS/JSON/CSS, security headers, /healthz, /update-status.json, /api -> 404
-docker-compose.yml  build, port 8080:80, restart, UPDATE_INTERVAL, datamine/backup/name-cache volumes, healthcheck
+Dockerfile        Node builder (Tailwind/DaisyUI) + nginx:1.30.8-alpine with python3/ca-certificates/su-exec, runtime files, updater, EXPOSE 80, HEALTHCHECK
+nginx.conf        gzip, no-cache for HTML/JS/JSON/CSS, security headers/CSP, dotfile deny, /healthz, /update-status.json, /api -> 404
+docker-compose.yml  build, port 8080:80, restart, UPDATE_INTERVAL, cap_drop ALL + 7 caps, no-new-privileges, volumes, healthcheck
 .dockerignore     keeps .git, node_modules, the build output, most tools, caches, raw data, backups and proofs out of the build context
-docker/entrypoint.sh  starts nginx (PID 1) and the update loop
+docker/entrypoint.sh  starts nginx (PID 1) and the update loop as nginx via su-exec
 docker/update_loop.sh  first run immediately, then every UPDATE_INTERVAL seconds
-docker/update_once.sh  updater/fixture -> staging -> atomic publish, status/logs
+docker/update_once.sh  updater/fixture -> staging -> catalogue/state -> data -> summary, status/logs
 docker/update_status.py  writes update-status.json atomically (mode, commit, name/BR counters)
 docker/update_sync.py  keeps data file, catalogue and state.json consistent (first start/repair/publish)
-tools/update_grind_data.py  GitHub download, commit check, first start, diff per tree, backup/retention, atomic write
-tools/grind_build.py        parser/filter/validation for all 44 trees (no network)
+tools/update_grind_data.py  GitHub download, commit check, first start, diff per tree, summary, backup/retention, atomic write
+tools/grind_build.py        parser/filter/validation for all 44 trees, WT_META/WT_SUMMARY (no network)
 tools/name_cache.py         name/BR/rank catalogue from datamine files (validation, carry-over, writing)
 tools/build_name_cache.py   optional catalogue build outside the publication path (inspection, --seed-cache)
 tools/test_name_cache.py    tests for the catalogue, first start/commit check, error paths, update_sync.py
 tools/fixtures/grind-data-snapshot.js  frozen 55-node regression
-tools/test_docker.sh        container build, HTTP/header/healthcheck/update/browser test
+tools/test_docker.sh        container build, HTTP/header/healthcheck/update/summary/CSP/dotfile/browser test
 tools/browser_smoke.mjs     headless Chromium smoke without npm dependencies
 tools/                      parser, build and test scripts
 ```
+
+`README.md` is copied into the image and served as `text/plain`; `AGENTS.md`
+is a development instruction and is not part of the image (the live container
+returns 404 for `/AGENTS.md`).
 
 ## Known limits
 
@@ -1214,21 +1372,25 @@ tools/                      parser, build and test scripts
 - BRs (RB) come from `economicRankHistorical` in `wpcost.blkx` (for aircraft
   additionally `economicRankTankHistorical` as a fallback); the same formula
   covers ground vehicles and ships. A vehicle without a datamine economic rank
-  shows `—`. Names are only missing when `units.csv` has no `_shop` entry
-  (then the ID stands with a warning).
+  shows `—`. A name falls back to the raw ID only when `units.csv` has no
+  `_shop` row and the catalogue has no name either; that fallback is accepted
+  with a warning (three pinned vehicles).
 - The name/BR catalogue in the volume is always the result of a complete
   datamine stand. If an old value survives (e.g. the BR of a vehicle that
   currently has no datamine source), it is marked `source: carry`.
-- `grind-data.js` and the catalogue are published together; a failure between
-  both `rename` steps is a very small window (file first, catalogue second).
-  The next run recognises an inconsistent stand via the hashes in `state.json`
-  and rebuilds it.
+- The publication is not one single atomic operation across webroot and
+  volumes: catalogue + `state.json` are written first, then the served
+  `grind-data.js`, then `site-summary.js`. A crash between those renames can
+  leave a newer catalogue/state with the old data file for one interval; the
+  next run detects the mismatch via `update_sync.py check`/the hashes in
+  `state.json` and rebuilds. A summary failure only keeps the previous
+  summary.
 - Some vehicles have several sensors/weapons; that is irrelevant for the tree
   planner because only name, rank, BR and costs are used.
 - The container updater depends on the network: GitHub API errors, rate
   limits or invalid datamine data set the status to `error` but leave the last
-  valid `grind-data.js` online. The next run tries again; `UPDATE_INTERVAL=0`
-  disables it.
+  valid `grind-data.js` and `site-summary.js` online. The next run tries
+  again; `UPDATE_INTERVAL=0` disables it.
 - The solver works on the shop line/segment model and normalises
   prerequisites prefix-closed. Cross-line `prereq` entries are planned as a
   forced prefix in the foreign line, so their costs are always included. The

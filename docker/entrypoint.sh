@@ -24,7 +24,9 @@ BASE_DIR="${BASE_DIR:-/opt/warthunder}"
 BASE_DIR="${TEST_ROOT:-$BASE_DIR}"
 STATUS_FILE="$WEBROOT/update-status.json"
 SERVED_FILE="$WEBROOT/grind-data.js"
+SUMMARY_FILE="$WEBROOT/site-summary.js"
 STAGING="$BASE_DIR/work/grind-data.js"
+STAGING_SUMMARY="$BASE_DIR/work/site-summary.js"
 NAME_CACHE="${NAME_CACHE_FILE:-$BASE_DIR/data/cache/name_cache.json}"
 UPDATE_INTERVAL="${UPDATE_INTERVAL:-86400}"
 UPDATE_BACKUP_RETENTION="${UPDATE_BACKUP_RETENTION:-10}"
@@ -50,6 +52,16 @@ fi
 mkdir -p "$BASE_DIR/work" "$BASE_DIR/data/datamine" "$BASE_DIR/data/backups" \
          "$(dirname "$NAME_CACHE")" || exit 1
 
+# The updater runs as the unprivileged nginx user (see the su-exec call
+# below); the volumes are created root-owned by the container engine, so the
+# root entrypoint hands the writable paths over once per start. The nginx
+# workers already run as nginx; the master stays root only for port 80 and the
+# worker setuid.
+if ! chown -R nginx:nginx "$WEBROOT" "$BASE_DIR/work" "$BASE_DIR/data"; then
+  echo "[entrypoint] ERROR: cannot hand $WEBROOT and $BASE_DIR/data to the nginx user" >&2
+  exit 1
+fi
+
 # Fail early with a clear message instead of starting a container that can
 # never publish an update (e.g. --read-only without a writable webroot).
 if ! ( : > "$WEBROOT/.write-test.$$" ) 2>/dev/null; then
@@ -74,6 +86,10 @@ if [ ! -s "$STAGING" ]; then
   fi
   cp "$SERVED_FILE" "$STAGING" || exit 1
   chmod 644 "$STAGING" || true
+fi
+if [ ! -s "$STAGING_SUMMARY" ] && [ -s "$SUMMARY_FILE" ]; then
+  cp "$SUMMARY_FILE" "$STAGING_SUMMARY" || true
+  chmod 644 "$STAGING_SUMMARY" 2>/dev/null || true
 fi
 
 if [ "$UPDATE_INTERVAL" -eq 0 ]; then
@@ -105,9 +121,11 @@ if ! python3 "$BASE_DIR/update_status.py" \
 fi
 
 log "auto-update enabled: interval ${UPDATE_INTERVAL}s, backup retention ${UPDATE_BACKUP_RETENTION}, first run now"
+# The updater (shell loop + python) runs as nginx, never as root: it parses
+# downloaded datamine files and writes only the webroot and its own volumes.
 UPDATE_INTERVAL="$UPDATE_INTERVAL" \
 UPDATE_BACKUP_RETENTION="$UPDATE_BACKUP_RETENTION" \
-  "$BASE_DIR/update_loop.sh" &
+  su-exec nginx:nginx "$BASE_DIR/update_loop.sh" &
 
 # nginx becomes PID 1 and owns the container lifecycle.  The updater is a
 # background child; its stdout/stderr still goes to docker logs.

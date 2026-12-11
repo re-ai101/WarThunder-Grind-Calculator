@@ -16,6 +16,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import vm from "node:vm";
 
 const baseUrl = (process.argv[2] || "http://127.0.0.1:8080").replace(/\/+$/, "");
 const outDir = path.resolve(process.argv[3] || "data/proof");
@@ -25,12 +26,74 @@ const expectedDataDate = process.env.EXPECTED_DATA_DATE || "";
 // proof free of console errors we serve a small in-page stub for that one
 // file; the container mode keeps the real status file.
 const standaloneStatus = /^(1|true|yes)$/i.test(process.env.SMOKE_STANDALONE_STATUS || "");
+// Live data may be one datamine commit ahead of the repository pins. The
+// live run then checks the landing summary against the served grind-data.js
+// (counts from WT_TREES, date/commit from WT_META), while the fixture run
+// keeps the exact 44/2,328/1,056 pins.
+const liveCounts = /^(1|true|yes)$/i.test(process.env.SMOKE_LIVE || "");
 const base = new URL(baseUrl);
 const baseOrigin = base.origin;
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function fail(message) {
   throw new Error(message);
+}
+
+/* SMOKE_LIVE=1: the summary must describe the payload the tree page loads,
+ * not itself. Fetch grind-data.js, evaluate its window assignments and derive
+ * the counts from WT_TREES; dataDate/sourceCommit come from WT_META. */
+async function readServedSummary() {
+  const response = await fetch(`${baseUrl}/grind-data.js`, { cache: "no-store" });
+  if (!response.ok) fail(`GET /grind-data.js failed with HTTP ${response.status}`);
+  const source = await response.text();
+  const sandbox = { window: {} };
+  try {
+    vm.runInNewContext(source, sandbox, { filename: "grind-data.js" });
+  } catch (err) {
+    fail(`/grind-data.js does not evaluate: ${err.message}`);
+  }
+  const meta = sandbox.window.WT_META;
+  const trees = sandbox.window.WT_TREES;
+  if (!meta || typeof meta !== "object" || !trees || typeof trees !== "object") {
+    fail("/grind-data.js has no WT_META/WT_TREES");
+  }
+  let treeCount = 0;
+  let researchable = 0;
+  let extras = 0;
+  for (const nation of Object.values(trees)) {
+    for (const tree of Object.values(nation || {})) {
+      treeCount += 1;
+      researchable += (tree.segments || []).reduce(
+        (sum, segment) => sum + (segment.main || []).length + (segment.optional || []).length,
+        0
+      );
+      extras += (tree.extras || []).length;
+    }
+  }
+  const served = {
+    trees: treeCount,
+    nations: Object.keys(trees).length,
+    researchable,
+    extras,
+    dataDate: meta.dataDate,
+    sourceCommit: meta.sourceCommit,
+  };
+  if (
+    meta.trees !== served.trees ||
+    meta.nations !== served.nations ||
+    meta.researchable !== served.researchable ||
+    meta.extras !== served.extras
+  ) {
+    fail(
+      `WT_META counts ${JSON.stringify({
+        trees: meta.trees,
+        nations: meta.nations,
+        researchable: meta.researchable,
+        extras: meta.extras,
+      })} do not match WT_TREES ${JSON.stringify(served)}`
+    );
+  }
+  return served;
 }
 
 /* German words that must not appear in the visitor-facing text any more
@@ -503,7 +566,10 @@ async function main() {
       hasFilter: !!document.querySelector('#rows, #features, #stats'),
       readmeLinks: document.querySelectorAll('a[href="README.md"]').length,
       bodyText: document.body.textContent,
-      footer: document.querySelector('footer') ? document.querySelector('footer').textContent.replace(/\s+/g, ' ').trim() : ''
+      footer: document.querySelector('footer') ? document.querySelector('footer').textContent.replace(/\s+/g, ' ').trim() : '',
+      summary: window.WT_SUMMARY || null,
+      fullData: typeof window.WT_TREES !== "undefined",
+      resources: performance.getEntriesByType("resource").map((entry) => entry.name)
     }))()`);
     check(/War Thunder Planner/i.test(landing.title), `unexpected landing title: ${landing.title}`);
     check(/War Thunder Planner/i.test(landing.heading), `unexpected landing heading: ${landing.heading}`);
@@ -516,6 +582,22 @@ async function main() {
     check(!/Data date & source/i.test(landing.bodyText), "landing page still has the data date & source card");
     check(!landing.readmeLinks, "landing page still links to README.md");
     check(/Gaijin/.test(landing.footer), "landing footer has no disclaimer");
+    const expectedSummary = liveCounts
+      ? await readServedSummary()
+      : { trees: 44, nations: 10, researchable: 2328, extras: 1056 };
+    check(
+      landing.summary &&
+        Object.keys(expectedSummary).every(
+          (field) => landing.summary[field] === expectedSummary[field]
+        ),
+      `landing summary is ${JSON.stringify(landing.summary)}, expected ${JSON.stringify(expectedSummary)}`
+    );
+    check(!landing.fullData, "landing page still loads the full WT_TREES payload");
+    check(
+      landing.resources.some((url) => /\/site-summary\.js/.test(url)) &&
+        !landing.resources.some((url) => /\/(grind-data|tree-core)\.js/.test(url)),
+      `landing resources: ${landing.resources.map((url) => url.split('/').pop()).join(', ')}`
+    );
     assertClean("index.html");
     shots.push(await screenshot("index"));
     console.log(
@@ -608,6 +690,64 @@ async function main() {
     check(
       tree.daisy.card && tree.daisy.btn && tree.daisy.table && tree.daisy.modal && tree.daisy.alert && tree.daisy.badge,
       `DaisyUI components missing: ${JSON.stringify(tree.daisy)}`
+    );
+    /* Contrast and type size of the central meta text (BR, rank, remaining
+       cost) in the dark theme. WCAG 2.x relative luminance, colors converted
+       through a 1x1 canvas so oklch()/alpha values are resolved by Chromium. */
+    const contrast = await evaluate(`(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const ctx = canvas.getContext('2d');
+      const rgba = (css) => {
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.fillStyle = '#000';
+        ctx.fillStyle = css;
+        ctx.fillRect(0, 0, 1, 1);
+        const d = ctx.getImageData(0, 0, 1, 1).data;
+        return [d[0], d[1], d[2], d[3] / 255];
+      };
+      const over = (fg, bg) => {
+        const a = fg[3];
+        return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a), 1];
+      };
+      const lum = (rgb) => {
+        const f = (v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+        return 0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2]);
+      };
+      const ratio = (a, b) => {
+        const la = lum(a), lb = lum(b);
+        return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+      };
+      const background = (el) => {
+        const layers = [];
+        for (let n = el; n; n = n.parentElement) {
+          const c = rgba(getComputedStyle(n).backgroundColor);
+          if (c[3] > 0) layers.push(c);
+          if (c[3] >= 1) break;
+        }
+        let base = rgba(getComputedStyle(document.body).backgroundColor);
+        if (base[3] === 0) base = [0, 0, 0, 1];
+        for (let i = layers.length - 1; i >= 0; i--) base = over(layers[i], base);
+        return base;
+      };
+      return ['.node-meta', '.node-cost', '.tree-rank small', '.plan-row .plan-costs'].map((selector) => {
+        const el = document.querySelector(selector);
+        if (!el) return { selector, missing: true };
+        const cs = getComputedStyle(el);
+        const bg = background(el);
+        const fg = over(rgba(cs.color), bg);
+        return {
+          selector,
+          fontSizePx: parseFloat(cs.fontSize),
+          contrast: Math.round(ratio(fg, bg) * 100) / 100,
+          text: (el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 40),
+        };
+      });
+    })()`);
+    const contrastBad = contrast.filter((entry) => entry.missing || entry.fontSizePx < 12 || entry.contrast < 4.5);
+    check(contrastBad.length === 0, `contrast/size below target: ${JSON.stringify(contrastBad)}`);
+    console.log(
+      `PASS  contrast    ${contrast.map((entry) => `${entry.selector} ${entry.fontSizePx}px ${entry.contrast}:1`).join(' · ')}`
     );
     if (expectedDataDate) {
       check(
@@ -1375,6 +1515,186 @@ async function main() {
     shots.push(await screenshot("tree"));
     console.log("PASS  localStorage survives reload (no server state)");
 
+    // 2c) Keyboard: the largest tree has one tab stop per card container;
+    //     arrows move, Enter/Space toggles ownership, P pins, Escape leaves,
+    //     and a re-render returns the focus to the same card or pin.
+    resetPhase("tree.html keyboard");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "tree before keyboard");
+    await evaluate(`document.querySelector('[data-nation="usa"]').click()`);
+    await waitFor(`document.querySelector('#boardTitle').textContent.includes('USA')`, "USA tree for keyboard");
+    await evaluate(`document.querySelector('#typeButtons [data-type="aviation"]').click()`);
+    await waitFor(`document.querySelector('#boardTitle').textContent.includes('Aviation')`, "USA Aviation for keyboard");
+    const tabStops = await evaluate(`(() => {
+      const focusable = (root) => [...root.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')]
+        .filter((el) => !(el.getAttribute('tabindex') != null && Number(el.getAttribute('tabindex')) < 0) && !el.disabled);
+      const grid = document.querySelector('#treeGrid');
+      const extras = document.querySelector('#extrasColumn');
+      return {
+        gridCards: grid.querySelectorAll('.node').length,
+        extrasCards: extras.querySelectorAll('.node').length,
+        grid: focusable(grid).length,
+        extras: focusable(extras).length,
+        pins: document.querySelectorAll('#treeGrid .pinbtn[tabindex="0"], #extrasColumn .pinbtn[tabindex="0"]').length,
+      };
+    })()`);
+    check(
+      tabStops.gridCards === 134 && tabStops.extrasCards === 84,
+      `largest tree has ${tabStops.gridCards}+${tabStops.extrasCards} cards, expected 134+84`
+    );
+    check(tabStops.grid === 1 && tabStops.extras === 1, `tab stops are grid ${tabStops.grid} / extras ${tabStops.extras}, expected 1/1`);
+    check(tabStops.pins === 0, `${tabStops.pins} pin buttons are in the tab order`);
+    const keyboard = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const card = document.querySelector('#treeGrid .node[tabindex="0"]');
+      card.focus();
+      const start = card.dataset.id;
+      const press = (key) => {
+        const active = document.activeElement.closest('.node');
+        active.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      };
+      press('ArrowRight');
+      await wait(150);
+      const right = document.activeElement.closest('.node');
+      press('ArrowDown');
+      await wait(150);
+      const down = document.activeElement.closest('.node');
+      const firstId = document.querySelector('#treeGrid .node').dataset.id;
+      const lastId = [...document.querySelectorAll('#treeGrid .node')].at(-1).dataset.id;
+      press('Home');
+      await wait(150);
+      const home = document.activeElement.closest('.node');
+      press('End');
+      await wait(150);
+      const end = document.activeElement.closest('.node');
+      document.querySelector('#treeGrid .node[data-id="' + down.dataset.id + '"]').focus();
+      await wait(80);
+      const targetId = down.dataset.id;
+      const before = window.WT_TREE_APP.status()[targetId] || 0;
+      press('Enter');
+      await wait(300);
+      const afterEnter = document.activeElement.closest('.node');
+      const status = window.WT_TREE_APP.status()[targetId] || 0;
+      const focusedAfterRender = afterEnter ? afterEnter.dataset.id : '';
+      press('p');
+      await wait(300);
+      const targets = window.WT_TREE_APP.targetIds();
+      const afterPinKey = document.activeElement.closest('.node');
+      press('Escape');
+      await wait(150);
+      const escaped = document.activeElement;
+      return {
+        start,
+        right: right ? right.dataset.id : '',
+        down: down ? down.dataset.id : '',
+        firstId,
+        lastId,
+        home: home ? home.dataset.id : '',
+        end: end ? end.dataset.id : '',
+        targetId,
+        before,
+        status,
+        focusedAfterRender,
+        pinned: targets.includes(targetId),
+        afterPinKey: afterPinKey ? afterPinKey.dataset.id : '',
+        escapeTag: escaped ? escaped.tagName : '',
+        escapeId: escaped ? escaped.id : '',
+      };
+    })()`);
+    check(keyboard.right && keyboard.right !== keyboard.start, "ArrowRight did not move the card focus");
+    check(keyboard.down && keyboard.down !== keyboard.right, "ArrowDown did not move the card focus");
+    check(keyboard.home === keyboard.firstId, `Home focused '${keyboard.home}', expected '${keyboard.firstId}'`);
+    check(keyboard.end === keyboard.lastId, `End focused '${keyboard.end}', expected '${keyboard.lastId}'`);
+    check(
+      keyboard.status === 1 && keyboard.before === 0,
+      `Enter did not toggle ownership (${keyboard.before} -> ${keyboard.status})`
+    );
+    check(
+      keyboard.focusedAfterRender === keyboard.targetId,
+      `focus after Enter is '${keyboard.focusedAfterRender}', expected '${keyboard.targetId}'`
+    );
+    check(keyboard.pinned, "P did not add the focused card as target");
+    check(
+      keyboard.afterPinKey === keyboard.targetId,
+      `focus after P is '${keyboard.afterPinKey}', expected '${keyboard.targetId}'`
+    );
+    check(
+      keyboard.escapeTag === "H2" && keyboard.escapeId === "boardTitle",
+      `Escape left focus on ${keyboard.escapeTag}#${keyboard.escapeId}`
+    );
+    const pinFocus = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const card = document.querySelector('#treeGrid .node[tabindex="0"]');
+      const pin = card.parentElement.querySelector('.pinbtn');
+      pin.focus();
+      pin.click();
+      await wait(300);
+      const el = document.activeElement;
+      return {
+        expected: pin.dataset.pin,
+        actual: el && el.dataset ? el.dataset.pin || '' : '',
+        isPin: !!(el && el.classList && el.classList.contains('pinbtn')),
+      };
+    })()`);
+    check(pinFocus.isPin && pinFocus.actual === pinFocus.expected, `focus after pin click is ${JSON.stringify(pinFocus)}`);
+    shots.push(await screenshot("tree-keyboard"));
+    assertClean("tree.html keyboard");
+    console.log(
+      `PASS  keyboard    ${tabStops.gridCards + tabStops.extrasCards} cards · ${tabStops.grid}+${tabStops.extras} tab stops · arrows/Home/End/Enter/P/Escape · focus restored`
+    );
+
+    // 2d) A failing localStorage write must not keep claiming "Saved locally".
+    resetPhase("tree.html storage error");
+    const quota = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      window.__wtOrigSetItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function () { throw new DOMException('quota', 'QuotaExceededError'); };
+      document.querySelector('#treeGrid .node').click();
+      await wait(350);
+      const badge = document.querySelector('#storeBadge');
+      const toast = document.querySelector('#toastBox');
+      return {
+        mode: badge.dataset.mode,
+        text: document.querySelector('#storeBadgeText').textContent.trim(),
+        title: badge.title,
+        toastText: toast ? toast.textContent.replace(/\\s+/g, ' ').trim() : '',
+        visible: !!(toast && !toast.hidden && toast.classList.contains('show')),
+      };
+    })()`);
+    check(quota.mode === "error", `store badge mode is '${quota.mode}', expected 'error'`);
+    check(quota.text === "Not saved", `store badge text is '${quota.text}', expected 'Not saved'`);
+    check(
+      /storage is full/i.test(quota.title) && /storage is full/i.test(quota.toastText),
+      `storage reason missing: '${quota.title}' / '${quota.toastText}'`
+    );
+    check(quota.visible && /NOT saved/i.test(quota.toastText), `storage error toast is not visible: '${quota.toastText}'`);
+    shots.push(await screenshot("tree-storage-error"));
+    const recovered = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      Storage.prototype.setItem = window.__wtOrigSetItem;
+      delete window.__wtOrigSetItem;
+      document.querySelector('#treeGrid .node').click();
+      await wait(350);
+      const badge = document.querySelector('#storeBadge');
+      const toast = document.querySelector('#toastBox');
+      return {
+        mode: badge.dataset.mode,
+        text: document.querySelector('#storeBadgeText').textContent.trim(),
+        toastText: toast ? toast.textContent.replace(/\\s+/g, ' ').trim() : '',
+        visible: !!(toast && !toast.hidden && toast.classList.contains('show')),
+      };
+    })()`);
+    check(
+      recovered.mode === "local" && recovered.text === "Saved locally",
+      `store badge did not recover: ${recovered.mode}/${recovered.text}`
+    );
+    check(
+      recovered.visible && /saved in this browser again/i.test(recovered.toastText),
+      `recovery toast missing: '${recovered.toastText}'`
+    );
+    assertClean("tree.html storage error");
+    console.log(`PASS  storage     quota -> "Not saved" + toast · successful write -> "Saved locally"`);
+
     // 2b) Footer proof: the bottom of the landing page and the tree, exactly
     //     as a visitor scrolls to the end (English only).
     resetPhase("footers");
@@ -1423,6 +1743,18 @@ async function main() {
     check(/tree\.html$/.test(redirect.path), `grind.html did not redirect, path is ${redirect.path}`);
     check(/Research Tree/i.test(redirect.title), `redirect target title is '${redirect.title}'`);
     check(!redirect.hasRedirectNote, "grind.html did not redirect (the redirect note is still shown)");
+    const redirectSource = await evaluate(
+      `Promise.all([fetch("grind.html").then((r) => r.text()), fetch("grind-redirect.js").then((r) => r.text())])`
+    );
+    check(
+      /<script src="grind-redirect\.js/.test(redirectSource[0]) &&
+        !/<script>location\.replace/.test(redirectSource[0]),
+      "grind.html still uses an inline redirect script"
+    );
+    check(
+      /location\.replace\("tree\.html"\)/.test(redirectSource[1]),
+      "grind-redirect.js does not redirect to tree.html"
+    );
     await waitFor(treeReadyI18n, "tree grid after the grind redirect");
     const quick = await evaluate(`(() => {
       const text = (sel) => {
@@ -1617,32 +1949,23 @@ async function main() {
     await navigate(`${baseUrl}/index.html`);
     await waitFor("document.querySelectorAll('a[href=\"tree.html\"]').length > 0", "landing page");
     const indexEn = await evaluate(`(() => {
-      const trees = window.WT_TREES || {};
-      let vehicles = 0;
-      let nationCount = 0;
-      let treeCount = 0;
-      for (const types of Object.values(trees)) {
-        const own = Object.values(types || {}).filter((tree) => tree && Array.isArray(tree.segments));
-        if (!own.length) continue;
-        nationCount += 1;
-        treeCount += own.length;
-        for (const tree of own) vehicles += tree.fullTree.count;
-      }
+      const summary = window.WT_SUMMARY || {};
       return {
         lang: document.documentElement.lang,
         title: document.title,
         h1: document.querySelector('h1').textContent.trim(),
         vehicles: document.querySelector('[data-plan-count]').textContent.trim(),
-        expectedVehicles: window.WT_I18N.n(vehicles),
+        expectedVehicles: window.WT_I18N.n(summary.researchable || 0),
         trees: document.querySelector('[data-plan-trees]').textContent.trim(),
-        expectedTrees: window.WT_I18N.n(treeCount),
+        expectedTrees: window.WT_I18N.n(summary.trees || 0),
         nations: document.querySelector('[data-plan-nations]').textContent.trim(),
-        expectedNations: window.WT_I18N.n(nationCount),
+        expectedNations: window.WT_I18N.n(summary.nations || 0),
         grindLinks: document.querySelectorAll('a[href="grind.html"]').length,
         switches: document.querySelectorAll("[data-lang-set], [data-i18n], [data-i18n-html], [data-i18n-title], [data-i18n-aria-label], [data-i18n-placeholder]").length,
         langKeys: document.querySelectorAll("[data-lang-set]").length,
         description: (document.querySelector('meta[name="description"]') || {}).content || '',
         text: document.body.innerText,
+        fullData: typeof window.WT_TREES !== "undefined",
         missing: window.WT_I18N.missingKeys(),
       };
     })()`);
@@ -1650,6 +1973,7 @@ async function main() {
     check(indexEn.title === "War Thunder Planner — Research Trees & Target Plans", `landing title is '${indexEn.title}'`);
     check(indexEn.switches === 0 && indexEn.langKeys === 0, `landing still has ${indexEn.switches} language switch / data-i18n attributes`);
     check(indexEn.grindLinks === 0, "landing page still links to the removed grind calculator");
+    check(!indexEn.fullData, "landing page still loads the full WT_TREES payload");
     check(indexEn.vehicles === `${indexEn.expectedVehicles} researchable vehicles`, `landing vehicle line is '${indexEn.vehicles}', expected '${indexEn.expectedVehicles} researchable vehicles'`);
     check(indexEn.nations === `${indexEn.expectedNations} nations, ${indexEn.expectedTrees} researchable trees`, `landing nations line is '${indexEn.nations}'`);
     check(indexEn.trees === `${indexEn.expectedTrees} researchable trees`, `landing tree count line is '${indexEn.trees}'`);
@@ -1680,14 +2004,27 @@ async function main() {
       const scroll = document.querySelector('.tree-scroll');
       const boardRect = board.getBoundingClientRect();
       const extrasRect = extras.getBoundingClientRect();
+      const firstCard = document.querySelector('#treeGrid .node');
+      const firstRect = firstCard.getBoundingClientRect();
+      const typeField = document.querySelector('#typeSelectMobile').closest('label');
+      const moreToggle = document.querySelector('#moreToggle');
+      const moreBody = document.querySelector('#moreFields');
       return {
         docScroll: document.documentElement.scrollWidth,
         viewport: innerWidth,
+        viewportHeight: innerHeight,
         boardScroll: scroll.scrollWidth,
         extrasBelow: extrasRect.top >= boardRect.bottom - 1 && extrasRect.width > innerWidth / 2,
         extrasWidth: Math.round(extrasRect.width),
         blocks: document.querySelectorAll('#extrasColumn .extra-rank-block').length,
         cards: document.querySelectorAll('#extrasColumn .node-wrap.is-extra').length,
+        firstCardTop: Math.round(firstRect.top + scrollY),
+        boardTop: Math.round(boardRect.top + scrollY),
+        sidebarTop: Math.round(document.querySelector('.tree-sidebar').getBoundingClientRect().top + scrollY),
+        typeDisplay: getComputedStyle(typeField).display,
+        typeOptions: document.querySelectorAll('#typeSelectMobile option').length,
+        moreDisplay: getComputedStyle(moreToggle).display,
+        moreBodyDisplay: getComputedStyle(moreBody).display,
       };
     })()`);
     check(mobile.cards === 21, `mobile: ${mobile.cards} extras instead of 21`);
@@ -1695,6 +2032,24 @@ async function main() {
     check(mobile.extrasBelow, `mobile: extras column is not below the tree (${mobile.extrasWidth}px, viewport ${mobile.viewport}px)`);
     check(mobile.boardScroll <= mobile.viewport + 1, `mobile: tree still scrolls horizontally (${mobile.boardScroll}px > ${mobile.viewport}px)`);
     check(mobile.docScroll <= mobile.viewport + 1, `mobile: page scrolls horizontally (${mobile.docScroll}px > ${mobile.viewport}px)`);
+    check(mobile.boardTop < mobile.sidebarTop, `mobile: board starts at ${mobile.boardTop}px, sidebar at ${mobile.sidebarTop}px`);
+    check(
+      mobile.firstCardTop <= mobile.viewportHeight,
+      `mobile: first card starts at ${mobile.firstCardTop}px, below the ${mobile.viewportHeight}px viewport`
+    );
+    check(mobile.typeDisplay !== "none" && mobile.typeOptions >= 1, `mobile: type select is ${mobile.typeDisplay} with ${mobile.typeOptions} options`);
+    check(mobile.moreDisplay !== "none" && mobile.moreBodyDisplay === "none", `mobile: options toggle is ${mobile.moreDisplay}, body ${mobile.moreBodyDisplay}`);
+    const moreOpen = await evaluate(`(() => {
+      document.querySelector('#moreToggle').click();
+      const body = document.querySelector('#moreFields');
+      return {
+        expanded: document.querySelector('#moreToggle').getAttribute('aria-expanded'),
+        display: getComputedStyle(body).display,
+      };
+    })()`);
+    check(moreOpen.expanded === "true" && moreOpen.display !== "none", `mobile: options did not open (${JSON.stringify(moreOpen)})`);
+    await evaluate(`document.querySelector('#moreToggle').click()`);
+    shots.push(await screenshot("tree-mobile", "window.scrollTo(0, 0)"));
     await evaluate(`document.querySelector('#extrasColumn').scrollIntoView({ block: 'start' })`);
     await delay(300);
     shots.push(
@@ -1715,7 +2070,9 @@ async function main() {
     await delay(250);
     shots.push(await screenshot("tree-extras-column"));
     assertClean("extras mobile");
-    console.log("PASS  extras column moves below the tree on a narrow screen (no horizontal page scroll)");
+    console.log(
+      `PASS  mobile       390px · board before sidebar · first card at ${mobile.firstCardTop}px · type select · options collapse · extras below`
+    );
 
     console.log("PASS  english only · 0 missing keys · no ?lang=/stored choice/switch · en-US numbers");
     console.log("Browser smoke passed.");
