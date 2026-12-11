@@ -53,6 +53,7 @@
   "nation.israel": "Israel",
   "brand.planer": "War Thunder Planner",
   "brand.tagline": "Research trees, targets and RP/SL costs",
+  "pwa.offline": "You are offline. The last loaded tree and search are available; progress stays in this browser.",
   "brand.groundTagline": "Ground (Army) · ownership, research & target plan",
   "brand.helicopterTagline": "Helicopters · ownership, research & target plan",
   "brand.navalTagline": "Naval · ownership, research & target plan",
@@ -81,6 +82,14 @@
   "tree.update.stale": "Data date {date}; the automatic refresh failed last time.",
   "tree.store.title": "Progress stays in this browser; export regularly.",
   "tree.store.text": "Saved locally",
+  "tree.store.checking": "Checking storage…",
+  "tree.store.notSaved": "Not saved",
+  "tree.store.errorTitle":
+    "Progress is not being saved: {reason}. Export your profile via Profiles… and free browser storage or allow local storage for this page.",
+  "tree.store.reason.quota": "browser storage is full",
+  "tree.store.reason.security": "browser storage is blocked",
+  "tree.store.reason.unavailable": "browser storage is unavailable",
+  "tree.store.reason.unknown": "the browser refused the write",
   "tree.hint": "Progress stays in this browser; export it via Profiles… regularly.",
 
   /* ---- tree: toolbar ---- */
@@ -88,6 +97,32 @@
   "tree.nation.aria": "Nation",
   "tree.search.placeholder": "Search: name, BR, rank …",
   "tree.search.aria": "Search the tree",
+
+  /* ---- global search (all 44 trees) ---- */
+  "search.button": "Search all trees",
+  "search.buttonTitle": "Search all {trees} trees (Ctrl+K)",
+  "search.title": "Search all trees",
+  "search.intro":
+    "Find researchable, premium, event and squadron vehicles across all nations and types.",
+  "search.placeholder": "Name, nation, type, rank or BR…",
+  "search.aria": "Search all trees",
+  "search.listAria": "Search results",
+  "search.close": "Close search",
+  "search.keys": "Arrow keys move · Enter open · Esc close",
+  "search.shortcut": "Ctrl K",
+  "search.scope": "{trees} trees · {vehicles} vehicles",
+  "search.hint":
+    "Type a name, nation, type, rank, BR or line. For example: Fletcher, rank 7 or BR 4.7.",
+  "search.empty": "No vehicles match {query}.",
+  "search.count": (p) => {
+    const total = Number(p.total) || 0;
+    const shown = Math.min(Number(p.shown) || total, total);
+    if (total === 1) return "1 match";
+    return shown < total ? `${shown} of ${total} matches` : `${total} matches`;
+  },
+  "search.refine": "Refine the search to see more.",
+  "search.br": "BR {br}",
+  "search.optionMeta": "{nation} · {type}",
   "tree.targetAdd": "Add target",
   "tree.targetAdd.placeholder": "+ Add target …",
   "tree.objective": "Optimise",
@@ -167,16 +202,16 @@
   "node.badgeTarget": "TARGET",
   "node.badgePath": "PATH",
   "node.badgeReady": "BUY",
-  "node.badgeGate": "GATE",
+  "node.badgeGate": "Gate",
   "node.badgeDoneTitle": "Target path already done",
-  "node.badgeGateTitle": "Rank gate",
+  "node.badgeGateTitle": "Needed to open the next rank gate",
   "node.badgeReadyTitle": "Direct target without prerequisite",
   "node.badgePathTitle": "Target path",
   "node.badgeGateOwnedTitle": "Already owned · counts toward rank gate {rank}",
   "node.badgeOffTitleResearched": "Researched · purchase not part of the current remaining plan",
   "node.badgeOffTitleOwned": "Owned · not needed for the current remaining plan",
   "node.badgeOff": "not in plan",
-  "node.badgeGateOwned": "Gate ✓",
+  "node.badgeGateOwned": "Gate",
   "node.restBuy": "Buy",
   "node.restRest": "Left",
   "node.planOwned": "<span class=\"plan-rest-label\">Buy</span><b>Owned</b><span class=\"plan-rest-zero\">0 RP · 0 SL</span>",
@@ -541,6 +576,9 @@
   "toast.reset": "Active tree reset: nothing owned, no targets, min. RP.",
   "toast.shareCopied": "Share link copied.",
   "toast.shareManual": "The share link is in the address bar – please copy it manually.",
+  "toast.storageError":
+    "Progress is NOT saved: {reason}. Export your profile via Profiles…, free browser storage or allow local storage, then change a vehicle again.",
+  "toast.storageRecovered": "Progress is saved in this browser again.",
   "toast.alreadyTarget": "{name} is already a target.",
   "toast.start": "Start: nothing owned, {targets}, min. RP.",
   "toast.preset": "Quick start: {name} from rank {start} · {objective}.",

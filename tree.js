@@ -113,6 +113,12 @@
   const STATUS_KEYS = ["status.open", "status.researched", "status.bought"];
   const PIN_SVG =
     '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M9 3h6l-1 6 4 3v2H6v-2l4-3-1-6Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 14v7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+  /* Gate hint icons: a lock for "needed to open the gate", a check for an
+     owned gate vehicle. Both inherit the badge colour. */
+  const GATE_LOCK_SVG =
+    '<svg class="gate-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3.2" y="7" width="9.6" height="6.8" rx="1.4"/><path d="M5.4 7V5.2a2.6 2.6 0 0 1 5.2 0V7"/></svg>';
+  const GATE_CHECK_SVG =
+    '<svg class="gate-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m3.2 8.4 3.1 3.1 6.5-6.5"/></svg>';
 
   const $ = (sel) => document.querySelector(sel);
   const brNum = (n) => parseFloat(n.br) || 0;
@@ -215,8 +221,26 @@
     profileBusy: false,
   };
   const FILTERS = ["all", "researchable", "premium", "event", "squadron"];
-  /* Log/toast entries keep keys + params and resolve them through t(). */
-  let toastState = null;
+  /* Global search: one flat index over WT_TREES, built at boot. The list is
+     capped; the UI reports the full match count so a visitor can refine. */
+  const GLOBAL_SEARCH_LIMIT = 24;
+  const globalSearch = {
+    index: null,
+    items: [],
+    active: -1,
+    opener: null,
+    pending: null,
+    query: "",
+  };
+  /* Progress storage can fail (quota, blocked storage, private mode). The
+     badge must not keep claiming "Saved locally" after such a write. */
+  let storeState = { ok: true, reason: null, checked: false };
+  const STORE_REASON_KEYS = {
+    quota: "tree.store.reason.quota",
+    security: "tree.store.reason.security",
+    unavailable: "tree.store.reason.unavailable",
+    unknown: "tree.store.reason.unknown",
+  };
 
   const KIND_LABELS = { premium: "Premium", event: "Event", squadron: "Squadron" };
   function kindLabel(kind) {
@@ -296,11 +320,6 @@
     const key = activeKey();
     ensureTarget(key);
     return ui.targets[key] ? ui.targets[key].ids.slice() : [];
-  }
-
-  function activeTargetId() {
-    const ids = activeTargetIds();
-    return ids.length ? ids[0] : "";
   }
 
   function totalTargetCount() {
@@ -408,13 +427,19 @@
     return window.WTTreeCore.decodeShare(str);
   }
 
-  /* The share link is language-neutral: only #s=/&state= payloads are read. */
+  /* The share link is language-neutral: only #s=/#state= payloads are read.
+     location.hash starts with "#", and other hash parameters may precede the
+     payload, so accept both the leading "#" and a later "&". */
+  function hashPayloadParam() {
+    const m = (location.hash || "").match(/(?:^|[#&])(?:s|state)=([^&]+)/);
+    return m ? m[1] : null;
+  }
+
   function readHashPayload() {
-    const hash = location.hash || "";
-    const m = hash.match(/(?:^|&)(?:s|state)=([^&]+)/);
-    if (!m) return null;
+    const value = hashPayloadParam();
+    if (!value) return null;
     try {
-      return decodePayload(m[1]);
+      return decodePayload(value);
     } catch (err) {
       return null;
     }
@@ -496,13 +521,59 @@
     return true;
   }
 
+  function storageReason(err) {
+    if (!err) return "unavailable";
+    const name = String(err.name || "");
+    const code = Number(err.code);
+    if (name === "QuotaExceededError" || code === 22 || code === 1014) return "quota";
+    if (name === "SecurityError" || name === "InvalidAccessError") return "security";
+    if (typeof localStorage === "undefined" || localStorage === null) return "unavailable";
+    return "unknown";
+  }
+
+  function storeReasonText(reason) {
+    return t(STORE_REASON_KEYS[reason] || STORE_REASON_KEYS.unknown);
+  }
+
   function setStoreBadge() {
     const el = $("#storeBadge");
     const text = $("#storeBadgeText");
     if (!el || !text) return;
-    el.dataset.mode = "local";
-    text.textContent = t("tree.store.text");
-    el.title = t("tree.store.title");
+    if (!storeState.checked) {
+      el.dataset.mode = "checking";
+      text.textContent = t("tree.store.checking");
+      el.title = t("tree.store.title");
+      return;
+    }
+    if (storeState.ok) {
+      el.dataset.mode = "local";
+      text.textContent = t("tree.store.text");
+      el.title = t("tree.store.title");
+      return;
+    }
+    const reason = storeReasonText(storeState.reason);
+    el.dataset.mode = "error";
+    text.textContent = t("tree.store.notSaved");
+    el.title = t("tree.store.errorTitle", { reason });
+  }
+
+  /* A write either failed or succeeded. Only a successful write returns the
+     badge to "Saved locally"; the toast fires on the transition so repeated
+     saves do not spam the activity log. */
+  function noteStorageResult(ok, err) {
+    const wasOk = storeState.ok;
+    if (ok) {
+      storeState = { ok: true, reason: null, checked: true };
+      setStoreBadge();
+      if (!wasOk) toast(callMessage("toast.storageRecovered"), "info");
+      return true;
+    }
+    storeState = { ok: false, reason: storageReason(err), checked: true };
+    setStoreBadge();
+    if (wasOk) {
+      toast(callMessage("toast.storageError", { reason: storeReasonText(storeState.reason) }), "warn");
+    }
+    return false;
   }
 
   function profileSlug(name) {
@@ -613,8 +684,13 @@
       this.memoryStore = store;
       try {
         localStorage.setItem(STORE_KEY, JSON.stringify(store));
+        noteStorageResult(true);
+        return true;
       } catch (err) {
-        /* localStorage may be unavailable on file://; the in-memory store works. */
+        /* The in-memory store keeps the current session usable, but the
+           visitor must see that the progress is not being persisted. */
+        noteStorageResult(false, err);
+        return false;
       }
     },
 
@@ -637,7 +713,7 @@
       try {
         localStorage.setItem(PROFILE_KEY, id);
       } catch (err) {
-        /* ignore */
+        noteStorageResult(false, err);
       }
     },
 
@@ -705,7 +781,7 @@
           localStorage.setItem(PROFILE_KEY, DEFAULT_PROFILE_ID);
         }
       } catch (err) {
-        /* ignore */
+        noteStorageResult(false, err);
       }
     },
 
@@ -761,7 +837,7 @@
   }
 
   function syncHash() {
-    if (!/(?:^|&)(?:s|state)=/.test(location.hash || "")) return;
+    if (!hashPayloadParam()) return;
     const enc = encodePayload();
     const base = location.pathname + location.search;
     try {
@@ -805,7 +881,6 @@
 
   function toast(message, tone) {
     pushLog(message, tone);
-    toastState = { message, tone: tone || "info" };
     const box = $("#toastBox");
     if (!box) return;
     const toneClass = tone === "buy" ? "alert-success" : tone === "warn" ? "alert-warning" : "alert-info";
@@ -845,7 +920,7 @@
     for (const group of TYPE_GROUPS) {
       if (group.label) {
         const head = document.createElement("div");
-        head.className = "sidebar-title mt-2 text-[0.68rem] font-semibold uppercase tracking-wider text-base-content/60";
+        head.className = "sidebar-title mt-2 text-xs font-semibold uppercase tracking-wider text-base-content/60";
         head.textContent = t(group.label);
         wrap.appendChild(head);
       }
@@ -863,6 +938,23 @@
         wrap.appendChild(btn);
       }
     }
+    buildMobileTypeSelect();
+  }
+
+  /* Narrow screens move the board above the sidebar; the compact type select
+     in the toolbar keeps the type choice next to the nation tabs. */
+  function buildMobileTypeSelect() {
+    const sel = $("#typeSelectMobile");
+    if (!sel) return;
+    sel.innerHTML = "";
+    for (const [key] of TYPES) {
+      if (!dataFor(treeKey(ui.nation, key))) continue;
+      const opt = document.createElement("option");
+      opt.value = key;
+      opt.textContent = typeLabel(key);
+      sel.appendChild(opt);
+    }
+    sel.value = ui.type;
   }
 
   /* The header badge only states the age of the data a visitor is looking at.
@@ -894,8 +986,8 @@
   }
 
   /* Dataset totals for the visitor footer: the number of existing trees is
-   * derived from WT_TREES, never hardcoded (34 today, fewer if a nation has
-   * no naval block). */
+   * derived from WT_TREES, never hardcoded (fewer if a nation has no naval
+   * block). */
   function datasetStats() {
     let trees = 0;
     let researchable = 0;
@@ -1243,34 +1335,37 @@
             : role === "gate"
               ? t("node.badgeGate")
               : "";
-    const badgeTone =
-      role === "path"
-        ? "badge-info"
-        : role === "gate"
-          ? "badge-warning"
-          : "badge-primary";
+    const badgeTone = role === "path" ? "badge-info" : "badge-primary";
+    const gateBadge = (done) =>
+      `<span class="plan-badge badge badge-sm badge-outline ${
+        done ? "gate-flag-done" : "gate-flag"
+      }" title="${esc(
+        done ? t("node.badgeGateOwnedTitle", { rank: roman(n.rank) }) : t("node.badgeGateTitle")
+      )}">${done ? GATE_CHECK_SVG : GATE_LOCK_SVG}${esc(roleLabel)}</span>`;
     const badge = role
-      ? `<span class="plan-badge badge badge-sm ${badgeTone}${plan.done ? " badge-outline" : ""} ${role}${
-          plan.done ? " done" : ""
-        }" title="${
-          plan.done
-            ? t("node.badgeDoneTitle")
-            : role === "gate"
-              ? t("node.badgeGateTitle")
+      ? role === "gate"
+        ? gateBadge(plan.done)
+        : `<span class="plan-badge badge badge-sm ${badgeTone}${plan.done ? " badge-outline" : ""} ${role}${
+            plan.done ? " done" : ""
+          }" title="${
+            plan.done
+              ? t("node.badgeDoneTitle")
               : role === "ready"
                 ? t("node.badgeReadyTitle")
                 : t("node.badgePathTitle")
-        }">${roleLabel}${plan.done ? " ✓" : ""}</span>`
+          }">${roleLabel}${plan.done ? " ✓" : ""}</span>`
       : offPlan
-        ? `<span class="plan-badge badge badge-sm ${
-            offPlan.gateUseful ? "badge-warning badge-outline gate-owned" : "badge-ghost badge-outline offplan"
+        ? `<span class="plan-badge badge badge-sm badge-outline ${
+            offPlan.gateUseful ? "gate-flag-done" : "badge-ghost offplan"
           }" title="${
             offPlan.gateUseful
               ? t("node.badgeGateOwnedTitle", { rank: roman(offPlan.rank) })
               : offPlan.state === 1
                 ? t("node.badgeOffTitleResearched")
                 : t("node.badgeOffTitleOwned")
-          }">${offPlan.gateUseful ? t("node.badgeGateOwned") : t("node.badgeOff")}</span>`
+          }">${
+            offPlan.gateUseful ? `${GATE_CHECK_SVG}${esc(t("node.badgeGateOwned"))}` : t("node.badgeOff")
+          }</span>`
         : "";
 
     let planLine = "";
@@ -1306,7 +1401,7 @@
     return `<div class="node-wrap${isExtra ? " is-extra" : ""}${isTarget ? " is-target" : ""}${
       role ? ` plan-${role}` : ""
     }${offClass ? ` ${offClass}` : ""}" data-id="${esc(n.id)}">
-      <article class="${cls.join(" ")}" data-id="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(title)}">
+      <article class="${cls.join(" ")}" data-id="${esc(n.id)}" tabindex="-1" role="button" aria-keyshortcuts="Enter Space P" aria-label="${esc(title)}">
         <div class="node-head">
           <span class="node-name">${esc(n.name)}</span>
           ${reserve ? `<span class="badge badge-xs badge-outline badge-info reserve-tag">${t("node.reserveTag")}</span>` : ""}
@@ -1327,7 +1422,7 @@
         <div class="node-foot"><span class="node-status">${statusText(lvl)}</span><span class="node-cost">${cost}</span></div>
         ${planLine}
       </article>
-      <button class="pinbtn btn btn-ghost btn-xs btn-square${isTarget ? " active" : ""}" type="button" data-pin="${esc(n.id)}" title="${
+      <button class="pinbtn btn btn-ghost btn-xs btn-square${isTarget ? " active" : ""}" type="button" data-pin="${esc(n.id)}" tabindex="-1" title="${
         isTarget ? t("node.pinRemove") : t("node.pinAdd")
       }" aria-label="${esc(
         isTarget ? t("node.pinRemoveAria", { name: n.name }) : t("node.pinAddAria", { name: n.name })
@@ -1362,11 +1457,136 @@
     return list.map((n) => cardHTML(n, core, planInfo)).join("");
   }
 
+  /* Roving tabindex: each card container has exactly one tab stop. Arrow keys
+     move spatially, Home/End jump to the first/last card, Escape leaves the
+     group. Pin buttons stay clickable but out of the tab order; P on the
+     focused card toggles the target. */
+  const roving = { grid: { id: null }, extras: { id: null } };
+
+  function cardGroupFor(host) {
+    return host && host.id === "extrasColumn" ? "extras" : "grid";
+  }
+
+  function groupCards(group) {
+    const scope = group === "extras" ? $("#extrasColumn") : $("#treeGrid");
+    return scope ? [...scope.querySelectorAll(".node")] : [];
+  }
+
+  function applyRoving(group, preferredId) {
+    const cards = groupCards(group);
+    if (!cards.length) {
+      roving[group].id = null;
+      return;
+    }
+    let id = preferredId || roving[group].id;
+    if (!id || !cards.some((card) => card.dataset.id === id)) id = cards[0].dataset.id;
+    roving[group].id = id;
+    for (const card of cards) card.tabIndex = card.dataset.id === id ? 0 : -1;
+  }
+
+  function focusCard(group, id) {
+    const card = groupCards(group).find((entry) => entry.dataset.id === id);
+    if (!card) return;
+    roving[group].id = id;
+    for (const entry of groupCards(group)) entry.tabIndex = entry === card ? 0 : -1;
+    card.focus();
+  }
+
+  function captureCardFocus() {
+    const el = document.activeElement;
+    if (!el || !el.closest) return null;
+    const host = el.closest("#treeGrid, #extrasColumn");
+    if (!host) return null;
+    const group = cardGroupFor(host);
+    const pin = el.closest(".pinbtn");
+    if (pin) return { group, id: pin.dataset.pin, target: "pin" };
+    const card = el.closest(".node");
+    if (card) return { group, id: card.dataset.id, target: "node" };
+    return null;
+  }
+
+  function restoreCardFocus(saved) {
+    if (!saved) return;
+    const scope = saved.group === "extras" ? $("#extrasColumn") : $("#treeGrid");
+    if (!scope) return;
+    const id = saved.id;
+    if (saved.target === "pin") {
+      const pin = [...scope.querySelectorAll(".pinbtn")].find((entry) => entry.dataset.pin === id);
+      if (pin) {
+        applyRoving(saved.group, id);
+        pin.focus({ preventScroll: true });
+        return;
+      }
+    }
+    const card = [...scope.querySelectorAll(".node")].find((entry) => entry.dataset.id === id);
+    if (!card) {
+      const fallback = groupCards(saved.group)[0];
+      if (fallback) {
+        applyRoving(saved.group, fallback.dataset.id);
+        fallback.focus({ preventScroll: true });
+      }
+      return;
+    }
+    applyRoving(saved.group, id);
+    card.focus({ preventScroll: true });
+  }
+
+  function moveCardFocus(group, card, key) {
+    const allCards = groupCards(group).filter((entry) => entry.offsetParent !== null);
+    if (!allCards.length) return;
+    if (key === "Home" || key === "End") {
+      focusCard(group, allCards[key === "Home" ? 0 : allCards.length - 1].dataset.id);
+      return;
+    }
+    const cards = allCards.filter((entry) => entry !== card);
+    if (!cards.length) return;
+    const from = card.getBoundingClientRect();
+    const fx = from.left + from.width / 2;
+    const fy = from.top + from.height / 2;
+    let best = null;
+    let bestScore = Infinity;
+    for (const entry of cards) {
+      const rect = entry.getBoundingClientRect();
+      const dx = rect.left + rect.width / 2 - fx;
+      const dy = rect.top + rect.height / 2 - fy;
+      let primary;
+      let cross;
+      if (key === "ArrowRight") {
+        if (dx <= 1) continue;
+        primary = dx;
+        cross = Math.abs(dy);
+      } else if (key === "ArrowLeft") {
+        if (dx >= -1) continue;
+        primary = -dx;
+        cross = Math.abs(dy);
+      } else if (key === "ArrowDown") {
+        if (dy <= 1) continue;
+        primary = dy;
+        cross = Math.abs(dx);
+      } else {
+        if (dy >= -1) continue;
+        primary = -dy;
+        cross = Math.abs(dx);
+      }
+      const score = primary + cross * 1.5;
+      if (score < bestScore) {
+        bestScore = score;
+        best = entry;
+      }
+    }
+    if (best) focusCard(group, best.dataset.id);
+  }
+
+  function leaveCardGroup() {
+    const title = $("#boardTitle");
+    if (title) title.focus();
+  }
+
   function renderTree(res, planInfo) {
     const grid = $("#treeGrid");
     const core = activeCore();
     if (!grid || !core) return;
-    const focusId = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.id;
+    const focusBefore = captureCardFocus();
     const lines = [...new Set(core.segments.map((s) => s.line))].sort((a, b) => a - b);
     const cellMap = new Map();
     for (const n of core.nodes) {
@@ -1378,7 +1598,7 @@
     for (const list of cellMap.values()) {
       list.sort((a, b) => nodeOrder(a) - nodeOrder(b));
     }
-    grid.style.gridTemplateColumns = `58px repeat(${lines.length}, minmax(200px, 1fr))`;
+    grid.style.gridTemplateColumns = `66px repeat(${lines.length}, minmax(200px, 1fr))`;
 
     const parts = [`<div class="tree-corner">${t("tree.rankCorner")}</div>`];
     for (const line of lines) {
@@ -1407,11 +1627,10 @@
     }
 
     grid.innerHTML = parts.join("");
-    if (focusId) {
-      const el = [...grid.querySelectorAll(".node")].find((node) => node.dataset.id === focusId);
-      if (el) el.focus({ preventScroll: true });
-    }
+    applyRoving("grid", focusBefore && focusBefore.group === "grid" ? focusBefore.id : null);
     renderExtrasColumn(core, planInfo);
+    applyRoving("extras", focusBefore && focusBefore.group === "extras" ? focusBefore.id : null);
+    restoreCardFocus(focusBefore);
     renderExtrasPanel(core, planInfo);
   }
 
@@ -1566,6 +1785,353 @@
     const total = core.nodes.length;
     const count = $("#searchCount");
     if (count) count.textContent = q ? t("tree.searchCount", { hits: fmt(hits), total: fmt(total) }) : "";
+  }
+
+  /* ---- global search UI -------------------------------------------------
+   * The local #search above only dims cards of the active tree. This dialog
+   * searches all 44 trees, keeps the tree-core ranking and opens the matching
+   * tree/card without touching progress, targets or the share format. */
+  function ensureSearchIndex() {
+    if (!globalSearch.index) {
+      const build = window.WTTreeCore && window.WTTreeCore.buildSearchIndex;
+      globalSearch.index = typeof build === "function" ? build(TREES) : [];
+    }
+    return globalSearch.index;
+  }
+
+  function buildGlobalSearchChrome() {
+    const index = ensureSearchIndex();
+    const setText = (selector, value) => {
+      const el = $(selector);
+      if (el) el.textContent = value;
+    };
+    setText("#globalSearchOpenLabel", t("search.button"));
+    setText("#globalSearchKbd", t("search.shortcut"));
+    setText("#globalSearchTitle", t("search.title"));
+    setText("#globalSearchIntro", t("search.intro"));
+    setText("#globalSearchKeys", t("search.keys"));
+    setText("#globalSearchScope", t("search.scope", {
+      trees: fmt(treeData.size),
+      vehicles: fmt(index.length),
+    }));
+    setText("#globalSearchMeta", t("search.hint"));
+    const open = $("#globalSearchOpen");
+    if (open) open.title = t("search.buttonTitle", { trees: fmt(treeData.size) });
+    const input = $("#globalSearchInput");
+    if (input) {
+      input.placeholder = t("search.placeholder");
+      input.setAttribute("aria-label", t("search.aria"));
+    }
+    const list = $("#globalSearchList");
+    if (list) list.setAttribute("aria-label", t("search.listAria"));
+    const close = $("#globalSearchClose");
+    if (close) close.setAttribute("aria-label", t("search.close"));
+  }
+
+  function globalSearchOptionId(index) {
+    return `globalSearchOption-${index}`;
+  }
+
+  function globalSearchResultHTML(item, index) {
+    const nation = nationLabel(item.nationKey);
+    const type = typeLabel(item.typeKey);
+    const rank =
+      item.rank == null ? t("extras.noRankNote") : t("node.rank", { rank: roman(item.rank) });
+    const br = item.br ? t("search.br", { br: item.br }) : "";
+    const kind = kindLabel(item.kind);
+    const badge =
+      item.kind === "premium"
+        ? "badge-warning"
+        : item.kind === "event"
+          ? "badge-secondary"
+          : item.kind === "squadron"
+            ? "badge-info"
+            : "badge-ghost";
+    return `<li id="${globalSearchOptionId(index)}" class="global-search-result" role="option" aria-selected="${
+      index === 0 ? "true" : "false"
+    }" data-index="${index}" data-key="${esc(treeKey(item.nationKey, item.typeKey))}" data-id="${esc(item.id)}">
+      <span class="gsr-main">
+        <span class="gsr-name">${esc(item.name)}</span>
+        <span class="gsr-meta">${esc(t("search.optionMeta", { nation, type }))}</span>
+        <span class="gsr-stats">${esc(rank)}${br ? ` · ${esc(br)}` : ""}</span>
+      </span>
+      <span class="gsr-side">
+        <span class="badge badge-xs ${badge}">${esc(kind)}</span>
+        ${item.lineName ? `<span class="gsr-line">${esc(item.lineName)}</span>` : ""}
+      </span>
+    </li>`;
+  }
+
+  function renderGlobalSearchResults(query) {
+    const input = $("#globalSearchInput");
+    const list = $("#globalSearchList");
+    const meta = $("#globalSearchMeta");
+    if (!input || !list || !meta) return;
+    globalSearch.query = String(query == null ? "" : query);
+    const index = ensureSearchIndex();
+    const result = window.WTTreeCore.searchVehicles(index, globalSearch.query, {
+      limit: GLOBAL_SEARCH_LIMIT,
+    });
+    globalSearch.items = result.items;
+    globalSearch.active = result.items.length ? 0 : -1;
+    const text = globalSearch.query.trim();
+    if (!text) {
+      list.innerHTML = "";
+      meta.textContent = t("search.hint");
+      input.removeAttribute("aria-activedescendant");
+      return;
+    }
+    if (!result.items.length) {
+      list.innerHTML = "";
+      meta.textContent = t("search.empty", { query: text });
+      input.removeAttribute("aria-activedescendant");
+      return;
+    }
+    list.innerHTML = result.items.map((item, indexValue) => globalSearchResultHTML(item, indexValue)).join("");
+    const count = t("search.count", {
+      shown: result.items.length,
+      total: result.total,
+    });
+    meta.textContent =
+      result.total > result.items.length ? `${count} · ${t("search.refine")}` : count;
+    setGlobalSearchActive(0, false);
+    list.scrollTop = 0;
+  }
+
+  function setGlobalSearchActive(index, scroll) {
+    const list = $("#globalSearchList");
+    const input = $("#globalSearchInput");
+    if (!list || !input || !globalSearch.items.length) return;
+    const count = globalSearch.items.length;
+    const wanted = Number(index);
+    const next = Number.isFinite(wanted)
+      ? Math.max(0, Math.min(count - 1, Math.trunc(wanted)))
+      : 0;
+    globalSearch.active = next;
+    const options = [...list.querySelectorAll('[role="option"]')];
+    for (let i = 0; i < options.length; i++) {
+      options[i].setAttribute("aria-selected", i === next ? "true" : "false");
+    }
+    input.setAttribute("aria-activedescendant", globalSearchOptionId(next));
+    if (!scroll || !options[next]) return;
+    const option = options[next];
+    const box = list.getBoundingClientRect();
+    const rect = option.getBoundingClientRect();
+    if (rect.top < box.top) list.scrollTop -= box.top - rect.top;
+    else if (rect.bottom > box.bottom) list.scrollTop += rect.bottom - box.bottom;
+  }
+
+  function openGlobalSearch(opener) {
+    const dialog = $("#globalSearchModal");
+    const input = $("#globalSearchInput");
+    if (!dialog || !input) return;
+    if (dialog.open) {
+      input.focus();
+      input.select();
+      return;
+    }
+    ensureSearchIndex();
+    globalSearch.opener = opener || document.activeElement;
+    globalSearch.pending = null;
+    input.value = "";
+    input.setAttribute("aria-expanded", "true");
+    renderGlobalSearchResults("");
+    dialog.showModal();
+    document.documentElement.classList.add("global-search-open");
+    input.focus();
+  }
+
+  function closeGlobalSearch() {
+    const dialog = $("#globalSearchModal");
+    if (dialog && dialog.open) dialog.close();
+  }
+
+  function handleGlobalSearchClose() {
+    const input = $("#globalSearchInput");
+    const opener = globalSearch.opener;
+    const pending = globalSearch.pending;
+    globalSearch.opener = null;
+    globalSearch.pending = null;
+    globalSearch.items = [];
+    globalSearch.active = -1;
+    globalSearch.query = "";
+    document.documentElement.classList.remove("global-search-open");
+    if (input) {
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-activedescendant");
+    }
+    if (pending) {
+      revealVehicle(pending);
+      return;
+    }
+    if (opener && typeof opener.focus === "function" && document.contains(opener)) {
+      opener.focus();
+      return;
+    }
+    const open = $("#globalSearchOpen");
+    if (open) open.focus();
+  }
+
+  function chooseGlobalSearchResult(index) {
+    const item = globalSearch.items[index];
+    if (!item) return;
+    globalSearch.pending = item;
+    closeGlobalSearch();
+  }
+
+  /* Switch to the result's tree, clear anything that would hide the card,
+     scroll it into view and focus/highlight it. Progress and target lists are
+     only read; switchTree keeps its existing per-tree target behaviour. */
+  function revealVehicle(item) {
+    if (!item) return;
+    const key = treeKey(item.nationKey, item.typeKey);
+    if (!dataFor(key)) return;
+    const isExtra = !!item.extra;
+    const filterHides = isExtra && !extraVisible({ kind: item.kind });
+    if (filterHides) {
+      ui.filter = "all";
+      buildFilterButtons();
+    }
+    if (key === activeKey()) {
+      let rerender = filterHides;
+      if (ui.search) {
+        ui.search = "";
+        const search = $("#search");
+        if (search) search.value = "";
+        rerender = true;
+      }
+      if (rerender) renderAll();
+    } else {
+      switchTree(item.nationKey, item.typeKey);
+    }
+    const group = isExtra ? "extras" : "grid";
+    const scope = isExtra ? $("#extrasColumn") : $("#treeGrid");
+    const find = () =>
+      scope ? [...scope.querySelectorAll(".node")].find((card) => card.dataset.id === item.id) : null;
+    let card = find();
+    if (!card) {
+      if (isExtra && ui.filter !== "all") {
+        ui.filter = "all";
+        buildFilterButtons();
+      }
+      renderAll();
+      card = find();
+    }
+    if (!card) {
+      const open = $("#globalSearchOpen");
+      if (open) open.focus();
+      return;
+    }
+    focusCard(group, item.id);
+    const wrap = card.closest(".node-wrap") || card;
+    if (wrap._searchRevealTimer) window.clearTimeout(wrap._searchRevealTimer);
+    wrap.classList.remove("search-reveal");
+    void wrap.offsetWidth;
+    wrap.classList.add("search-reveal");
+    wrap._searchRevealTimer = window.setTimeout(() => {
+      wrap.classList.remove("search-reveal");
+      wrap._searchRevealTimer = null;
+    }, 3200);
+    const reduce =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    wrap.scrollIntoView({
+      behavior: reduce ? "auto" : "smooth",
+      block: "center",
+      inline: "center",
+    });
+  }
+
+  function isTypingTarget(target) {
+    if (!target || !target.tagName) return false;
+    const tag = target.tagName;
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+  }
+
+  function bindGlobalSearch() {
+    const dialog = $("#globalSearchModal");
+    const input = $("#globalSearchInput");
+    const list = $("#globalSearchList");
+    const open = $("#globalSearchOpen");
+    const close = $("#globalSearchClose");
+    if (open) {
+      open.addEventListener("click", () => openGlobalSearch(open));
+    }
+    if (close) {
+      close.addEventListener("click", closeGlobalSearch);
+    }
+    if (input) {
+      input.addEventListener("input", () => renderGlobalSearchResults(input.value));
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          if (globalSearch.items.length) {
+            setGlobalSearchActive(
+              globalSearch.active < 0 ? 0 : (globalSearch.active + 1) % globalSearch.items.length,
+              true
+            );
+          }
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          if (globalSearch.items.length) {
+            setGlobalSearchActive(
+              globalSearch.active <= 0
+                ? globalSearch.items.length - 1
+                : globalSearch.active - 1,
+              true
+            );
+          }
+        } else if (e.key === "Enter") {
+          if (globalSearch.items.length) {
+            e.preventDefault();
+            chooseGlobalSearchResult(globalSearch.active < 0 ? 0 : globalSearch.active);
+          }
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          closeGlobalSearch();
+        }
+      });
+    }
+    if (list) {
+      list.addEventListener("click", (e) => {
+        const option = e.target.closest('[role="option"]');
+        if (option) chooseGlobalSearchResult(Number(option.dataset.index));
+      });
+      list.addEventListener("mousemove", (e) => {
+        const option = e.target.closest('[role="option"]');
+        if (option) setGlobalSearchActive(Number(option.dataset.index), false);
+      });
+    }
+    if (dialog) {
+      dialog.addEventListener("cancel", (e) => {
+        e.preventDefault();
+        closeGlobalSearch();
+      });
+      dialog.addEventListener("close", handleGlobalSearchClose);
+      dialog.addEventListener("click", (e) => {
+        if (e.target === dialog) closeGlobalSearch();
+      });
+    }
+    document.addEventListener("keydown", (e) => {
+      const key = String(e.key || "").toLowerCase();
+      const modifier = e.ctrlKey || e.metaKey;
+      if (modifier && !e.altKey && key === "k") {
+        e.preventDefault();
+        if (dialog && dialog.open) {
+          if (input) {
+            input.focus();
+            input.select();
+          }
+        } else {
+          openGlobalSearch(document.activeElement);
+        }
+        return;
+      }
+      if (!modifier && !e.altKey && key === "/" && !isTypingTarget(e.target)) {
+        e.preventDefault();
+        openGlobalSearch(document.activeElement);
+      }
+    });
   }
 
   function renderSummary(res, planInfo) {
@@ -1878,7 +2444,8 @@
     try {
       localStorage.setItem(ESTIMATE_KEY, JSON.stringify({ rp: ui.avgRp, sl: ui.avgSl }));
     } catch (err) {
-      /* localStorage may be unavailable on file://; the inputs still work. */
+      /* The estimate is optional and separate from the progress store: a
+         failed write must not claim the progress itself was not saved. */
     }
   }
 
@@ -2136,6 +2703,7 @@
       else if (boughtOnlyMet) cls.push("owned");
       else cls.push("pending");
       if (extra > 0 && needed) cls.push("has-extra");
+      if (extraOwnedAtRank) cls.push("has-owned");
       const count = g.required > 0 ? `${g.current}/${g.required}` : `${g.current}/${t("misc.dash")}`;
       const extraText = extra
         ? t("gates.extraPart", {
@@ -2213,7 +2781,10 @@
     if (e.extra) tags.push(`<span class="tag2 kind badge badge-sm badge-outline">${esc(kindLabel(e.kind))}</span>`);
     if (e.isTarget) tags.push(`<span class="tag2 target badge badge-sm badge-primary">${t("plan.tagTarget")}</span>`);
     if (e.onPath && !e.isTarget && !e.extra) tags.push(`<span class="tag2 path badge badge-sm badge-info">${t("plan.tagPath")}</span>`);
-    if (e.isGate) tags.push(`<span class="tag2 gate badge badge-sm badge-warning">${t("plan.tagGate")}</span>`);
+    if (e.isGate)
+      tags.push(
+        `<span class="tag2 plan-gate-flag badge badge-sm badge-outline">${GATE_LOCK_SVG}${t("plan.tagGate")}</span>`
+      );
     if (e.extra) tags.push(`<span class="tag2 direct badge badge-sm badge-outline badge-primary">${t("plan.tagDirect")}</span>`);
     if (e.was === 1) tags.push(`<span class="tag2 researched badge badge-sm badge-info badge-outline">${t("plan.tagResearched")}</span>`);
     if (!e.extra && e.node._kind === "optional")
@@ -2445,17 +3016,6 @@
     return out;
   }
 
-  function allResearchableCount() {
-    let total = 0;
-    for (const [nation] of NATIONS) {
-      for (const [type] of TYPES) {
-        const core = coreFor(nation, type);
-        if (core) total += core.nodes.filter((n) => !n._extra).length;
-      }
-    }
-    return total;
-  }
-
   function renderAll() {
     const core = activeCore();
     if (!core) return;
@@ -2521,6 +3081,8 @@
     if (!nextType) return;
     const nextKey = treeKey(nation, nextType);
     if (nextKey === activeKey()) return;
+    roving.grid.id = null;
+    roving.extras.id = null;
     ui.nation = nation;
     ui.type = nextType;
     ui.search = "";
@@ -3395,6 +3957,63 @@
     }
   }
 
+  function bindCardContainer(host) {
+    host.addEventListener("click", (e) => {
+      const pin = e.target.closest("[data-pin]");
+      if (pin) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleTarget(pin.dataset.pin);
+        return;
+      }
+      const card = e.target.closest(".node");
+      if (card) cycleNode(card.dataset.id);
+    });
+
+    host.addEventListener("contextmenu", (e) => {
+      const wrap = e.target.closest(".node-wrap");
+      if (!wrap) return;
+      e.preventDefault();
+      toggleTarget(wrap.dataset.id);
+    });
+
+    host.addEventListener("keydown", (e) => {
+      const card = e.target.closest(".node");
+      if (!card || e.ctrlKey || e.metaKey || e.altKey) return;
+      const group = cardGroupFor(host);
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        cycleNode(card.dataset.id);
+      } else if (e.key === "p" || e.key === "P") {
+        e.preventDefault();
+        toggleTarget(card.dataset.id);
+      } else if (
+        e.key === "ArrowLeft" ||
+        e.key === "ArrowRight" ||
+        e.key === "ArrowUp" ||
+        e.key === "ArrowDown" ||
+        e.key === "Home" ||
+        e.key === "End"
+      ) {
+        e.preventDefault();
+        moveCardFocus(group, card, e.key);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        leaveCardGroup();
+      }
+    });
+
+    /* A card or its pin takes the roving tab stop, so Tab returns to the
+       card the visitor used last. */
+    host.addEventListener("focusin", (e) => {
+      const card = e.target.closest(".node");
+      if (!card) return;
+      const group = cardGroupFor(host);
+      roving[group].id = card.dataset.id;
+      for (const entry of groupCards(group)) entry.tabIndex = entry === card ? 0 : -1;
+    });
+  }
+
   function bind() {
     const nationTabs = $("#nationTabs");
     if (nationTabs) {
@@ -3415,77 +4034,26 @@
     }
 
     const grid = $("#treeGrid");
-    if (grid) {
-      grid.addEventListener("click", (e) => {
-        const pin = e.target.closest("[data-pin]");
-        if (pin) {
-          e.preventDefault();
-          e.stopPropagation();
-          toggleTarget(pin.dataset.pin);
-          return;
-        }
-        const card = e.target.closest(".node");
-        if (card) cycleNode(card.dataset.id);
-      });
-
-      grid.addEventListener("contextmenu", (e) => {
-        const wrap = e.target.closest(".node-wrap");
-        if (!wrap) return;
-        e.preventDefault();
-        toggleTarget(wrap.dataset.id);
-      });
-
-      grid.addEventListener("keydown", (e) => {
-        const card = e.target.closest(".node");
-        if (!card) return;
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          cycleNode(card.dataset.id);
-        } else if (e.key === "p" || e.key === "P") {
-          e.preventDefault();
-          toggleTarget(card.dataset.id);
-        }
-      });
-    }
+    if (grid) bindCardContainer(grid);
 
     /* The extras live in their own right-hand column; they behave exactly
        like the cards in the tree (click cycles, right-click/pin toggles the
-       target). The variable name differs from `$` (the query helper), so
-       nothing shadows it. */
+       target, arrows move inside the column, P pins). */
     const extrasColumnEl = $("#extrasColumn");
-    if (extrasColumnEl) {
-      extrasColumnEl.addEventListener("click", (e) => {
-        const pin = e.target.closest("[data-pin]");
-        if (pin) {
-          e.preventDefault();
-          e.stopPropagation();
-          toggleTarget(pin.dataset.pin);
-          return;
-        }
-        const card = e.target.closest(".node");
-        if (card) cycleNode(card.dataset.id);
-      });
+    if (extrasColumnEl) bindCardContainer(extrasColumnEl);
 
-      extrasColumnEl.addEventListener("contextmenu", (e) => {
-        const wrap = e.target.closest(".node-wrap");
-        if (!wrap) return;
-        e.preventDefault();
-        toggleTarget(wrap.dataset.id);
+    const moreToggle = $("#moreToggle");
+    if (moreToggle) {
+      moreToggle.addEventListener("click", () => {
+        const row = moreToggle.closest(".tree-toolbar-row");
+        const open = row ? row.classList.toggle("more-open") : false;
+        moreToggle.setAttribute("aria-expanded", open ? "true" : "false");
       });
+    }
 
-      extrasColumnEl.addEventListener("keydown", (e) => {
-        const card = e.target.closest(".node");
-        if (!card) return;
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          cycleNode(card.dataset.id);
-        } else if (e.key === "p" || e.key === "P") {
-          e.preventDefault();
-          toggleTarget(card.dataset.id);
-        }
-      });
-    } else {
-      console.error("extrasColumn: extras cards would not react to clicks");
+    const typeSelectMobile = $("#typeSelectMobile");
+    if (typeSelectMobile) {
+      typeSelectMobile.addEventListener("change", () => switchTree(ui.nation, typeSelectMobile.value));
     }
 
     const kindFilter = $("#kindFilter");
@@ -3583,6 +4151,7 @@
       });
     }
 
+    bindGlobalSearch();
     bindProfileUI();
   }
 
@@ -3590,6 +4159,7 @@
     buildNationTabs();
     buildTypeButtons();
     buildFilterButtons();
+    buildGlobalSearchChrome();
     bind();
     loadEstimate();
     applyEstimateInputs();
@@ -3674,6 +4244,11 @@
     missingKeys: () => I18N.missingKeys(),
     targetIds: () => activeTargetIds(),
     status: () => ({ ...ui.status }),
+    searchVehicles: (query) =>
+      window.WTTreeCore.searchVehicles(ensureSearchIndex(), query, {
+        limit: GLOBAL_SEARCH_LIMIT,
+      }),
+    searchIndexSize: () => ensureSearchIndex().length,
     payload,
     renderAll,
     ui,

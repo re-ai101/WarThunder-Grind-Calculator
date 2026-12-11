@@ -567,12 +567,14 @@ function checkTree(key, tree) {
         ["premium", "event", "squadron"].includes(n.kind) &&
         !("parent" in n) &&
         !("rp" in n && n.rp !== 0) &&
-        !("sl" in n && n.sl !== 0) &&
+        !("sl" in n) &&
+        !("rankSource" in n) &&
         Number.isInteger(n.rank) &&
         n.rank >= 1 &&
         ["ge", "sl", "unknown"].includes(n.priceType) &&
-        Number.isInteger(n.price) &&
-        (n.priceType === "unknown" ? n.price === 0 : n.price > 0) &&
+        (n.priceType === "unknown"
+          ? !("price" in n) || n.price === 0
+          : Number.isInteger(n.price) && n.price > 0) &&
         (n.kind !== "squadron" || n.priceType !== "ge")
     ) &&
       !extras.some((n) => nodes.some((m) => m.id === n.id)) &&
@@ -1623,6 +1625,69 @@ multiEq("Share v2: altes Einzelziel", shareTargetsV2["sweden:aviation"].ids.join
 const shareV1 = coreLib.payloadTargets({ v: 1, t: "j6b", o: "sl" });
 multiEq("Share v1: Schweden-Ziel", shareV1["sweden:aviation"].ids.join(","), "j6b");
 multiEq("Share v1: Optimierung", shareV1["sweden:aviation"].objective, "sl");
+
+/* Length and validation budget: a link must stay well below common URL limits
+   (8 KiB) even for every tree, and corrupt payloads must be rejected. */
+{
+  const allTreesShare = { v: 3, tree: "sweden:aviation", trees: {}, c: 1, s: {} };
+  for (const [nation, types] of Object.entries(TREES)) {
+    for (const [typeKey, tree] of Object.entries(types)) {
+      const key = `${nation}:${typeKey}`;
+      allTreesShare.trees[key] = { ids: [tree.targetDefault], o: "rp" };
+      allTreesShare.s[tree.targetDefault] = 2;
+      const first = tree.segments[0] && tree.segments[0].main[0];
+      if (first && first.id) allTreesShare.s[first.id] = 1;
+    }
+  }
+  const encoded = coreLib.encodeShare(allTreesShare);
+  multiOk(
+    "Share-Link: alle 44 Bäume bleiben unter 8 KiB",
+    encoded.length < 8192,
+    `${encoded.length} Zeichen`
+  );
+  multiOk(
+    "Share-Link: base64url ohne Sonderzeichen",
+    /^[A-Za-z0-9_-]+$/.test(encoded),
+    `${encoded.slice(0, 24)}…`
+  );
+  const decodedAll = coreLib.decodeShare(encoded);
+  multiOk(
+    "Share-Link: kein Preis/Rang-Herkunft/Sprache im Payload",
+    !/price|rankSource|sourceCommit|"sl"|lang/i.test(JSON.stringify(decodedAll)),
+    `${Object.keys(decodedAll).join(",")}`
+  );
+  const rejects = (value) => {
+    try {
+      coreLib.decodeShare(value);
+      return false;
+    } catch (err) {
+      return true;
+    }
+  };
+  multiOk(
+    "Share-Link: kaputte Base64 wird abgelehnt",
+    rejects("!!!not-base64!!!"),
+    "decodeShare wirft"
+  );
+  multiOk(
+    "Share-Link: Nicht-JSON wird abgelehnt",
+    rejects(Buffer.from("not json", "utf8").toString("base64url")),
+    "decodeShare wirft"
+  );
+  const dirty = coreLib.payloadTargets({
+    trees: {
+      "sweden:aviation": { ids: ["saab_jas39e", 1, null, "", {}], o: "sl" },
+      "usa:aviation": "not an object",
+    },
+  });
+  multiOk(
+    "Share-Link: ungültige IDs/Tree-Werte werden verworfen",
+    dirty["sweden:aviation"].ids.join(",") === "saab_jas39e" &&
+      dirty["sweden:aviation"].objective === "sl" &&
+      !("usa:aviation" in dirty),
+    JSON.stringify(dirty)
+  );
+}
 const apiTargets = coreLib.payloadTargets({
   targets: {
     "sweden:aviation": { targetId: "saab_jas39e", targetIds: ["saab_jas39e", "saab_105g"], objective: "rp" },
@@ -1684,14 +1749,17 @@ extraOk(
     j35xs ? `${j35xs.kind}/${j35xs.priceType}/${j35xs.price}` : "fehlt"
   );
   extraOk(
-    "Premium ohne Vorstufe, ohne RP",
-    j35xs && !("parent" in j35xs) && !("rp" in j35xs) && j35xs.sl === 0,
-    JSON.stringify({ parent: j35xs && j35xs.parent, rp: j35xs && j35xs.rp })
+    "Premium ohne Vorstufe, ohne RP/SL",
+    j35xs && !("parent" in j35xs) && !("rp" in j35xs) && !("sl" in j35xs) && !("rankSource" in j35xs),
+    JSON.stringify({ parent: j35xs && j35xs.parent, rp: j35xs && j35xs.rp, sl: j35xs && j35xs.sl })
   );
   const squadron = swedenExtras.find((n) => n.id === SQUADRON);
   extraOk(
-    "Staffel: Preis unbekannt, nie GE",
-    squadron && squadron.kind === "squadron" && squadron.priceType === "unknown" && squadron.price === 0,
+    "Staffel: Preis unbekannt (ohne price-Key), nie GE",
+    squadron &&
+      squadron.kind === "squadron" &&
+      squadron.priceType === "unknown" &&
+      !("price" in squadron),
     squadron ? JSON.stringify(squadron) : "fehlt"
   );
   const event = swedenExtras.find((n) => n.id === EVENT);
@@ -1929,9 +1997,9 @@ const RANK1_EXTRAS = swedenExtras.filter((n) => n.rank === 1).map((n) => n.id);
 {
   gateEq("Schweden: alle 21 Extras haben einen Rank", swedenExtras.filter((n) => n.rank != null).length, 21);
   gateOk(
-    "Schweden: Rank stammt aus dem Datamine (rankSource datamine)",
-    swedenExtras.every((n) => n.rankSource === "datamine"),
-    [...new Set(swedenExtras.map((n) => n.rankSource))].join(",")
+    "Schweden: Rank ohne internes rankSource-Feld",
+    swedenExtras.every((n) => !("rankSource" in n)),
+    `${swedenExtras.filter((n) => "rankSource" in n).length} mit rankSource`
   );
   gateOk(
     "Schweden: Rank 1..8, keine Lücke im Extra-Rank",
@@ -2574,6 +2642,182 @@ let startFailures = 0;
   );
 }
 
+/* ---------- solver stress / core invariants ---------- */
+let stressChecks = 0;
+let stressFailures = 0;
+{
+  console.log("\nSolver-Stresstest / Kern-Invarianten");
+  const stressOk = (name, condition, detail) => {
+    stressChecks += 1;
+    if (condition) {
+      console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
+    } else {
+      stressFailures += 1;
+      console.error(`FAIL  ${name}${detail ? ` — ${detail}` : ""}`);
+    }
+  };
+
+  /* stats().researchable counts the RP tree only; extras are separate. */
+  const usaAviation = coreLib.create(TREES.usa.aviation);
+  const usaStats = usaAviation.stats({});
+  stressOk(
+    "stats().researchable: USA Aviation 134 (nicht 218 inkl. Extras)",
+    usaStats.researchable === 134 && usaStats.extraTotal === 84 && usaAviation.nodes.length === 218,
+    `${usaStats.researchable} researchable / ${usaStats.extraTotal} extras / ${usaAviation.nodes.length} nodes`
+  );
+  stressOk(
+    "stats().researchable: Schweden 56 (nicht 77 inkl. Extras)",
+    liveCore.stats({}).researchable === 56 && liveCore.stats({}).extraTotal === 21 && liveCore.nodes.length === 77,
+    `${liveCore.stats({}).researchable} researchable / ${liveCore.stats({}).extraTotal} extras / ${liveCore.nodes.length} nodes`
+  );
+  let researchableSum = 0;
+  let extraSum = 0;
+  for (const group of Object.values(TREES)) {
+    for (const tree of Object.values(group)) {
+      const treeStats = coreLib.create(tree).stats({});
+      researchableSum += treeStats.researchable;
+      extraSum += treeStats.extraTotal;
+    }
+  }
+  stressOk(
+    "stats().researchable summiert 2.328 (Extras separat 1.056)",
+    researchableSum === 2328 && extraSum === 1056,
+    `${researchableSum} researchable / ${extraSum} extras`
+  );
+
+  /* The largest state space (USA Aviation, 2,074,464 dense states) must
+   * solve exactly with a small solver buffer.  The old dense DP allocated
+   * two Float64/Int32 buffers (~126 MiB arrayBuffers); the sparse DP keeps
+   * only reachable states. */
+  const t0 = process.hrtime.bigint();
+  const stress = usaAviation.solve({}, "f_15ex", "rp");
+  const t1 = process.hrtime.bigint();
+  stressOk(
+    "USA Aviation (größter Baum): 4.193.200 RP / 12.380.800 SL / 48 / 8/8",
+    !stress.error &&
+      stress.total.rp === 4193200 &&
+      stress.total.sl === 12380800 &&
+      stress.plan.length === 48 &&
+      stress.gatesMet === 8 &&
+      stress.gatesRequired === 8,
+    stress.error || `${num(stress.total.rp)} RP / ${num(stress.total.sl)} SL / ${stress.plan.length} / ${stress.gatesMet}/${stress.gatesRequired}`
+  );
+  /* Isolated child process: a clean arrayBuffers baseline makes the memory
+   * assertion independent of GC state in the test runner.  The former dense
+   * DP allocated ~126 MiB here. */
+  const probeScript = [
+    'const fs=require("fs"),vm=require("vm");',
+    `const core=require(${JSON.stringify(path.join(ROOT, "tree-core.js"))});`,
+    `const sb={window:{}};vm.runInNewContext(fs.readFileSync(${JSON.stringify(path.join(ROOT, "grind-data.js"))},"utf8"),sb);`,
+    'const c=core.create(sb.window.WT_TREES.usa.aviation);',
+    'if(global.gc)global.gc();',
+    'const before=process.memoryUsage().arrayBuffers;',
+    'const r=c.solve({},"f_15ex","rp");',
+    'const after=process.memoryUsage().arrayBuffers;',
+    'process.stdout.write(JSON.stringify({delta:after-before,rp:r.total.rp,sl:r.total.sl,plan:r.plan.length,gates:r.gatesMet+"/"+r.gatesRequired}));',
+  ].join("\n");
+  const probeOut = JSON.parse(
+    require("child_process").execFileSync(process.execPath, ["--expose-gc", "-e", probeScript], {
+      encoding: "utf8",
+      timeout: 60000,
+    })
+  );
+  const probeMiB = Math.max(0, probeOut.delta) / 1048576;
+  stressOk(
+    "Solver-Puffer unter 50 MiB (isolierter Prozess)",
+    probeMiB < 50 &&
+      probeOut.rp === 4193200 &&
+      probeOut.sl === 12380800 &&
+      probeOut.plan === 48 &&
+      probeOut.gates === "8/8",
+    `${probeMiB.toFixed(1)} MiB arrayBuffers · ${Math.round(Number(t1 - t0) / 1e6)} ms`
+  );
+
+  /* Determinism: two identical solves must produce byte-identical results. */
+  const runA = JSON.stringify(usaAviation.solve({}, "f_15ex", "rp"));
+  const runB = JSON.stringify(usaAviation.solve({}, "f_15ex", "rp"));
+  stressOk("Determinismus: zweimal lösen = gleiches Ergebnis", runA === runB, `${runA.length} Zeichen`);
+  const manyA = JSON.stringify(usaAviation.solveMany({}, ["f_15ex", "f_35a"], "sl", { startRank: 2 }));
+  const manyB = JSON.stringify(usaAviation.solveMany({}, ["f_15ex", "f_35a"], "sl", { startRank: 2 }));
+  stressOk("Determinismus: solveMany zweimal = gleiches Ergebnis", manyA === manyB, `${manyA.length} Zeichen`);
+
+  /* Start rank above the target is ignored, never an empty plan. */
+  const aboveBase = usaAviation.solveMany({}, ["f_15ex"], "rp");
+  const above = usaAviation.solveMany({}, ["f_15ex"], "rp", { startRank: 9 });
+  stressOk(
+    "Startrang über dem Ziel wird ignoriert (USA Aviation)",
+    above.startRank === 1 && above.total.rp === aboveBase.total.rp && above.plan.length === aboveBase.plan.length,
+    `startRank ${above.startRank} · ${num(above.total.rp)} RP · ${above.plan.length} Fahrzeuge`
+  );
+
+  /* Extras beyond needBuy are capped for the gate but stay owned. */
+  const capCore = coreLib.create({
+    segments: [
+      {
+        line: 0,
+        main: [
+          { id: "cap_r1", name: "Cap R1", rank: 1, br: "1.0", rp: 0, sl: 0, train: 0 },
+          { id: "cap_r2", name: "Cap R2", rank: 2, br: "2.0", rp: 1000, sl: 1000, train: 0 },
+        ],
+        optional: [],
+      },
+    ],
+    rankRequirements: [1],
+    extras: [1, 2, 3, 4, 5].map((n) => ({
+      id: `cap_e${n}`,
+      name: `Cap E${n}`,
+      kind: "premium",
+      rank: 1,
+      rankSource: "datamine",
+      priceType: "ge",
+      price: 100,
+    })),
+  });
+  let capStatus = {};
+  for (let n = 1; n <= 5; n++) capStatus = capCore.applyStatus(capStatus, `cap_e${n}`, 2).status;
+  const capStats = capCore.stats(capStatus);
+  stressOk(
+    "Extras > needBuy: Gate bleibt auf 1 gekappt, 5 bleiben Besitz",
+    capStats.gateCountByRank[0] === 1 && capStats.extraGateByRank[0] === 1 && capStats.extraOwned === 5,
+    `gate ${capStats.gateCountByRank[0]}/1 · extraGate ${capStats.extraGateByRank[0]} · owned ${capStats.extraOwned}`
+  );
+
+  /* Empty/missing type: no crash, no phantom researchable nodes. */
+  let missingType = null;
+  try {
+    coreLib.create(null);
+  } catch (error) {
+    missingType = error.message;
+  }
+  stressOk("Fehlender Typ wirft einen klaren Fehler", /segments/i.test(missingType || ""), missingType || "kein Fehler");
+  stressOk("China hat keinen Marine-Typ", !TREES.china.ships && !TREES.china.boats, "ships/boats fehlen");
+  const emptyTree = coreLib.create({ segments: [] });
+  const emptyStats = emptyTree.stats({});
+  stressOk(
+    "Leerer Typ: 0 researchable / 0 Extras, kein Absturz",
+    emptyStats.researchable === 0 && emptyStats.extraTotal === 0 && emptyTree.nodes.length === 0,
+    `${emptyStats.researchable}/${emptyStats.extraTotal}`
+  );
+  stressOk(
+    "Leerer Typ: unbekanntes Ziel bleibt unknown-target",
+    emptyTree.solve({}, "missing", "rp").error === "unknown-target",
+    emptyTree.solve({}, "missing", "rp").error
+  );
+
+  /* Cross-line plans stay closed: AH-6M must plan the foreign UH-1B line. */
+  const heliCore = coreLib.create(TREES.usa.helicopters);
+  const ah6 = heliCore.solve({}, "ah_6m", "rp");
+  const ah6Ids = new Set((ah6.plan || []).map((entry) => entry.id));
+  const ah6Closed = (ah6.plan || []).every((entry) =>
+    entry.node.prereq.every((parentId) => ah6Ids.has(parentId) || (ah6.status[parentId] || 0) === 2)
+  );
+  stressOk(
+    "Cross-Line-Plan geschlossen: AH-6M plant UH-1B mit",
+    !ah6.error && ah6Closed && ah6Ids.has("uh_1b") && ah6.total.rp === 469000 && ah6.plan.length === 3,
+    ah6.error || `${ah6.total.rp} RP · ${ah6.plan.length} Fahrzeuge`
+  );
+}
+
 /* summary of extras per tree */
 console.log("\nExtras pro Nation/Typ (Premium/Event/Staffel)");
 for (const nation of EXPECTED_NATIONS) {
@@ -2586,6 +2830,288 @@ for (const nation of EXPECTED_NATIONS) {
       ).padStart(3)} Event · ${String(counts.squadron).padStart(2)} Staffel`
     );
   }
+}
+
+/* ---------- global vehicle search ---------- */
+let searchChecks = 0;
+let searchFailures = 0;
+
+function searchOk(name, condition, detail) {
+  searchChecks += 1;
+  if (condition) {
+    console.log(`PASS  search ${name}${detail ? ` — ${detail}` : ""}`);
+  } else {
+    searchFailures += 1;
+    console.error(`FAIL  search ${name}${detail ? ` — ${detail}` : ""}`);
+  }
+}
+
+{
+  console.log("\nGlobale Fahrzeugsuche");
+  const searchLib = coreLib;
+  const index = searchLib.buildSearchIndex(TREES);
+  const treeCount = new Set(index.map((entry) => `${entry.nationKey}:${entry.typeKey}`)).size;
+  const researchable = index.filter((entry) => !entry.extra).length;
+  const extras = index.filter((entry) => entry.extra).length;
+  searchOk("Index: 3.384 Fahrzeuge", index.length === 3384, `${index.length}`);
+  searchOk("Index: alle 44 Bäume", treeCount === 44, `${treeCount}`);
+  searchOk(
+    "Index: 2.328 researchable + 1.056 Extras",
+    researchable === 2328 && extras === 1056,
+    `${researchable} + ${extras}`
+  );
+
+  const fletcher = searchLib.searchVehicles(index, "Fletcher");
+  searchOk(
+    "Fletcher: erster Treffer ist USS Fletcher (USA Bluewater)",
+    fletcher.items[0] &&
+      fletcher.items[0].id === "us_destroyer_fletcher" &&
+      fletcher.items[0].nationKey === "usa" &&
+      fletcher.items[0].typeKey === "ships" &&
+      fletcher.items[0].kind === "researchable",
+    fletcher.items[0] ? `${fletcher.items[0].name} ${fletcher.items[0].nationKey}:${fletcher.items[0].typeKey}` : "kein Treffer"
+  );
+  searchOk("Fletcher: genau ein Name-Treffer", fletcher.total === 1, `${fletcher.total}`);
+
+  const jas = searchLib.searchVehicles(index, "JAS39E");
+  searchOk(
+    "JAS39E: erster Treffer ist Sweden Aviation",
+    jas.items[0] &&
+      jas.items[0].id === "saab_jas39e" &&
+      jas.items[0].nationKey === "sweden" &&
+      jas.items[0].typeKey === "aviation",
+    jas.items[0] ? `${jas.items[0].name} ${jas.items[0].nationKey}:${jas.items[0].typeKey}` : "kein Treffer"
+  );
+  searchOk(
+    "JAS39E: exakt vor Prefix (JAS39EBS)",
+    jas.total === 2 && jas.items[1] && jas.items[1].id === "saab_jas39c_hungary",
+    `${jas.total} Treffer`
+  );
+
+  const iacobi = searchLib.searchVehicles(index, "Iacobi");
+  searchOk(
+    "Extras: Iacobi's J8A ist Premium",
+    iacobi.items[0] &&
+      iacobi.items[0].id === "gladiator_j8a_iacobi" &&
+      iacobi.items[0].kind === "premium" &&
+      iacobi.items[0].extra === true,
+    iacobi.items[0] ? `${iacobi.items[0].name} ${iacobi.items[0].kind}` : "kein Treffer"
+  );
+
+  const byNationType = searchLib.searchVehicles(index, "USA Bluewater", { limit: 100 });
+  searchOk(
+    "Nation + Typ: USA Bluewater filtert auf USA-Schiffe",
+    byNationType.total === 61 &&
+      byNationType.items.every((entry) => entry.nationKey === "usa" && entry.typeKey === "ships"),
+    `${byNationType.total} Treffer`
+  );
+  const byNation = searchLib.searchVehicles(index, "Germany", { limit: 100 });
+  searchOk(
+    "Nation: Germany filtert auf deutsche Fahrzeuge",
+    byNation.total > 0 && byNation.items.every((entry) => entry.nationKey === "germany"),
+    `${byNation.total} Treffer`
+  );
+  const byType = searchLib.searchVehicles(index, "helicopters", { limit: 100 });
+  searchOk(
+    "Typ: helicopters filtert auf Hubschrauber",
+    byType.total > 0 && byType.items.every((entry) => entry.typeKey === "helicopters"),
+    `${byType.total} Treffer`
+  );
+
+  const rank7 = searchLib.searchVehicles(index, "rank 7", { limit: 100 });
+  searchOk(
+    "Rang: rank 7 filtert auf Rang VII",
+    rank7.total > 0 && rank7.items.every((entry) => entry.rank === 7),
+    `${rank7.total} Treffer`
+  );
+  const rankRoman = searchLib.searchVehicles(index, "rank vii", { limit: 100 });
+  searchOk(
+    "Rang: rank vii ist derselbe Filter",
+    rankRoman.total === rank7.total,
+    `${rankRoman.total} === ${rank7.total}`
+  );
+  const br47 = searchLib.searchVehicles(index, "BR 4.7", { limit: 100 });
+  searchOk(
+    "BR: BR 4.7 filtert auf 4.7",
+    br47.total > 0 && br47.items.every((entry) => entry.br === "4.7"),
+    `${br47.total} Treffer`
+  );
+  const lineName = searchLib.searchVehicles(index, "Finnland", { limit: 100 });
+  searchOk(
+    "Linie: Finnland findet die schwedische Linie",
+    lineName.total === 13 &&
+      lineName.items.every(
+        (entry) =>
+          entry.nationKey === "sweden" &&
+          entry.typeKey === "aviation" &&
+          entry.lineName === "Finnland"
+      ),
+    `${lineName.total} Treffer`
+  );
+  const lineNumber = searchLib.searchVehicles(index, "line 4", { limit: 100 });
+  searchOk(
+    "Linie: line 4 filtert auf die vierte Linie (0-basiert 3)",
+    lineNumber.total > 0 && lineNumber.items.every((entry) => entry.line === 3),
+    `${lineNumber.total} Treffer`
+  );
+
+  const duplicates = searchLib.searchVehicles(index, "F-16A", { limit: 50 });
+  searchOk(
+    "Duplikate: F-16A kommt in mehreren Nationen/Typen vor",
+    new Set(duplicates.items.map((entry) => `${entry.nationKey}:${entry.typeKey}`)).size > 1,
+    `${duplicates.total} Treffer`
+  );
+  const b239 = searchLib.searchVehicles(index, "B-239");
+  searchOk(
+    "B-239: eindeutiger Treffer in Sweden Aviation",
+    b239.total === 1 &&
+      b239.items[0].id === "b_239_finland" &&
+      b239.items[0].nationKey === "sweden" &&
+      b239.items[0].typeKey === "aviation",
+    `${b239.total} Treffer`
+  );
+  const idSearch = searchLib.searchVehicles(index, "saab_jas39e");
+  searchOk(
+    "ID-Suche mit Unterstrich: saab_jas39e",
+    idSearch.total === 1 && idSearch.items[0].id === "saab_jas39e",
+    `${idSearch.total} Treffer`
+  );
+  const noIdLeak = searchLib.searchVehicles(index, "Fletcher");
+  searchOk(
+    "Kein ID-Leak ohne Unterstrich: Fletcher findet keine Geniere",
+    noIdLeak.total === 1,
+    `${noIdLeak.total} Treffer`
+  );
+
+  const premium = searchLib.searchVehicles(index, "premium");
+  searchOk(
+    "Limit: Standard 24 Treffer, Gesamtzahl 809",
+    premium.items.length === 24 && premium.total === 809,
+    `${premium.items.length}/${premium.total}`
+  );
+  searchOk(
+    "Limit: Hinweisgrund total > items",
+    premium.total > premium.items.length,
+    `${premium.total} > ${premium.items.length}`
+  );
+  const limited = searchLib.searchVehicles(index, "premium", { limit: 3 });
+  searchOk(
+    "Limit: limit 3 wird eingehalten",
+    limited.items.length === 3 && limited.total === 809,
+    `${limited.items.length}/${limited.total}`
+  );
+  const clamped = searchLib.searchVehicles(index, "premium", { limit: 500 });
+  searchOk("Limit: Obergrenze 100", clamped.items.length === 100, `${clamped.items.length}`);
+  const zeroLimit = searchLib.searchVehicles(index, "premium", { limit: 0 });
+  searchOk("Limit: 0 fällt auf 24 zurück", zeroLimit.items.length === 24, `${zeroLimit.items.length}`);
+
+  const none = searchLib.searchVehicles(index, "zzzz-not-a-vehicle");
+  searchOk("Keine Treffer: leer und total 0", none.items.length === 0 && none.total === 0, `${none.total}`);
+  const empty = searchLib.searchVehicles(index, "   ");
+  searchOk("Leere Suche: keine Treffer", empty.items.length === 0 && empty.total === 0, `${empty.total}`);
+  const emptyIndex = searchLib.searchVehicles([], "Fletcher");
+  searchOk("Leerer Index: kein Absturz", emptyIndex.items.length === 0 && emptyIndex.total === 0, "0");
+
+  /* Ranking on a tiny synthetic tree: exact > prefix > substring, extras
+     share the exact tier with researchable entries (no kind penalty). */
+  const synthetic = {
+    testland: {
+      aviation: {
+        nationKey: "testland",
+        typeKey: "aviation",
+        lineNames: ["Alpha"],
+        segments: [
+          {
+            line: 0,
+            main: [
+              { id: "exact", name: "Falcon", rank: 1, br: "1.0", rp: 0, sl: 0 },
+              { id: "prefix", name: "Falcon Mk II", rank: 2, br: "2.0", rp: 0, sl: 0 },
+              { id: "substring", name: "Super Falcon", rank: 3, br: "3.0", rp: 0, sl: 0 },
+              { id: "named", name: "Testbed", rank: 4, br: "4.0", rp: 0, sl: 0 },
+            ],
+            optional: [],
+          },
+        ],
+        extras: [
+          { id: "extra", name: "Falcon", rank: 1, br: "1.0", kind: "premium", priceType: "ge", price: 100 },
+        ],
+      },
+    },
+  };
+  const syntheticIndex = searchLib.buildSearchIndex(synthetic);
+  const ranking = searchLib.searchVehicles(syntheticIndex, "Falcon");
+  searchOk(
+    "Ranking: exakt vor Prefix vor Substring",
+    ranking.items.map((entry) => entry.id).join(",") === "exact,extra,prefix,substring",
+    ranking.items.map((entry) => entry.id).join(",")
+  );
+  searchOk(
+    "Ranking: Extras ohne Abzug (exakt gleichauf)",
+    ranking.items[0].extra === false && ranking.items[1].extra === true,
+    `${ranking.items[0].id}/${ranking.items[1].id}`
+  );
+  const nameBeforeNation = searchLib.searchVehicles(syntheticIndex, "test");
+  searchOk(
+    "Ranking: Name vor Nation",
+    nameBeforeNation.items[0] && nameBeforeNation.items[0].id === "named",
+    nameBeforeNation.items[0] ? nameBeforeNation.items[0].id : "kein Treffer"
+  );
+  const syntheticRank = searchLib.searchVehicles(syntheticIndex, "rank 2");
+  searchOk(
+    "Synthetisch: rank 2 filtert",
+    syntheticRank.total === 1 && syntheticRank.items[0].id === "prefix",
+    `${syntheticRank.total}`
+  );
+  const syntheticBr = searchLib.searchVehicles(syntheticIndex, "BR 1.0");
+  searchOk(
+    "Synthetisch: BR 1.0 filtert (researchable + Extra)",
+    syntheticBr.total === 2 && syntheticBr.items.every((entry) => entry.br === "1.0"),
+    `${syntheticBr.total}`
+  );
+  const syntheticLine = searchLib.searchVehicles(syntheticIndex, "line 1");
+  searchOk(
+    "Synthetisch: line 1 filtert researchable, Extras ohne Linie fallen raus",
+    syntheticLine.total === 4 && syntheticLine.items.every((entry) => !entry.extra),
+    `${syntheticLine.total}`
+  );
+  const syntheticKind = searchLib.searchVehicles(syntheticIndex, "premium");
+  searchOk(
+    "Synthetisch: premium filtert Extras",
+    syntheticKind.total === 1 && syntheticKind.items[0].kind === "premium",
+    `${syntheticKind.total}`
+  );
+  const syntheticCase = searchLib.searchVehicles(syntheticIndex, "fAlCoN");
+  searchOk(
+    "Synthetisch: Groß-/Kleinschreibung egal",
+    syntheticCase.total === ranking.total,
+    `${syntheticCase.total} === ${ranking.total}`
+  );
+  const syntheticDiacritic = searchLib.buildSearchIndex({
+    testland: {
+      aviation: {
+        nationKey: "testland",
+        typeKey: "aviation",
+        segments: [{ line: 0, main: [{ id: "umlaut", name: "Zerstörer", rank: 1, br: "1.0" }], optional: [] }],
+        extras: [],
+      },
+    },
+  });
+  const diacritic = searchLib.searchVehicles(syntheticDiacritic, "zerstorer");
+  searchOk(
+    "Synthetisch: Diakritika werden normalisiert",
+    diacritic.total === 1 && diacritic.items[0].id === "umlaut",
+    `${diacritic.total}`
+  );
+  const parsed = searchLib.parseSearchQuery("USA Bluewater rank 7 BR 4.7 Finnland");
+  searchOk(
+    "Parser: Nation/Typ/Rang/BR als Filter, Finnland als Freitext",
+    parsed.nations.join(",") === "usa" &&
+      parsed.types.join(",") === "ships" &&
+      parsed.ranks.join(",") === "7" &&
+      parsed.brs.join(",") === "4.7" &&
+      parsed.terms.join(",") === "finnland",
+    JSON.stringify(parsed)
+  );
 }
 
 /* ---------- i18n: English only ---------- */
@@ -2684,11 +3210,13 @@ const I18N_KEYS = {
     kind: "Premium", status: "purchased", price: "9,270 GE", prices: "9,270 GE", date: "12/09/2026", dataDate: "2026-12-09",
     commit: "abc", interval: "every 24 h", error: "x", success: "12/08/2026", ge: "9,270", unknown: "", extras: "",
     key: "sweden:aviation", field: "ids", summary: "x", names: "JAS39E", rest: "", targets: "1 target", update: "Update –",
+    reason: "browser storage is full",
     crew: "1,000", path: "13", gates: "6", nodes: "1,826", rp: "3,641,000", sl: "10,836,200", owned: "1", researched: "0",
     required: "6", current: "6", added: "3", met: "8", needed: "8", trees: "20", premium: "18", event: "1", squadron: "2",
     hits: "3", total: "56", last: "IX", first: "I", lines: "4", researchable: "56", plan: "met", state: "owned",
     reserve: "", target: "", source: "2026-12-09", shown: "21", extra: "3", bought: "4", list: "rank VII: 1",
-    saved: " · 400,000 RP saved", need: "3", ranks: "rank VII: 1", start: "II", objective: "min. RP", nations: "10" };
+    saved: " · 400,000 RP saved", need: "3", ranks: "rank VII: 1", start: "II", objective: "min. RP", nations: "10",
+    query: "Fletcher", vehicles: "3,384" };
   const germanValues = enKeys.filter((key) => GERMAN_WORD.test(String(render(EN[key], SAMPLE))));
   i18nOk("keine deutschen Werte im Wörterbuch", germanValues.length === 0, germanValues.join(", ") || `${enKeys.length} Keys geprüft`);
 
@@ -2756,6 +3284,8 @@ const I18N_KEYS = {
     i18nOk(
       "grind.html leitet auf tree.html um (Meta-Refresh + Link, kein Rechner)",
       /<meta http-equiv="refresh" content="0; url=tree\.html">/.test(redirect) &&
+        /<script src="grind-redirect\.js/.test(redirect) &&
+        !/<script>location\.replace/.test(redirect) &&
         /href="tree\.html"/.test(redirect) &&
         !/lang="de"/.test(redirect) &&
         !/<script src="grind\.js/.test(redirect) &&
@@ -2780,9 +3310,79 @@ const I18N_KEYS = {
     `${indexPage.length} Bytes`
   );
 
+  /* Storage failures and keyboard use need visible English copy; the static
+     page must not claim "Saved locally" before a write succeeded. */
+  const storeCopyKeys = [
+    "tree.store.text",
+    "tree.store.checking",
+    "tree.store.notSaved",
+    "tree.store.errorTitle",
+    "tree.store.reason.quota",
+    "tree.store.reason.security",
+    "tree.store.reason.unavailable",
+    "tree.store.reason.unknown",
+    "toast.storageError",
+    "toast.storageRecovered",
+  ];
+  i18nOk(
+    "Speicherzustand: englische Badge-/Toast-Texte",
+    storeCopyKeys.every((key) => key in EN) &&
+      /Not saved/.test(String(EN["tree.store.notSaved"])) &&
+      /NOT saved/.test(String(EN["toast.storageError"])),
+    `${storeCopyKeys.length} Keys`
+  );
+  const treeScript = fs.readFileSync(path.join(ROOT, "tree.js"), "utf8");
+  i18nOk(
+    "tree.html: <noscript> erklärt JavaScript, statische Daten und Browser-Speicher",
+    /<noscript>[\s\S]*?JavaScript is required[\s\S]*?static[\s\S]*?browser[\s\S]*?<\/noscript>/.test(treePage),
+    "<noscript> vorhanden"
+  );
+  i18nOk(
+    "Speicherfehler: Badge verlässt 'Saved locally' bei Quota/Security und kehrt nach Erfolg zurück",
+    /QuotaExceededError/.test(treeScript) &&
+      /SecurityError/.test(treeScript) &&
+      /dataset\.mode = "error"/.test(treeScript) &&
+      /tree\.store\.notSaved/.test(treeScript) &&
+      /noteStorageResult\(true\)/.test(treeScript),
+    "Quota/Security + Rückkehr nach Erfolg"
+  );
+  i18nOk(
+    "tree.html: Speicher-Badge startet neutral, nicht als Erfolgsmeldung",
+    /id="storeBadge"[^>]*data-mode="checking"/.test(treePage) &&
+      /id="storeBadgeText">Checking storage…/.test(treePage) &&
+      !/id="storeBadgeText">Saved locally/.test(treePage),
+    "data-mode=checking"
+  );
+  i18nOk(
+    "Tastatur: Roving-Tabindex, Pfeile/Home/End, P und Escape in tree.js",
+    /tabindex="-1" role="button" aria-keyshortcuts="Enter Space P"/.test(treeScript) &&
+      /function applyRoving/.test(treeScript) &&
+      /ArrowRight/.test(treeScript) &&
+      /"Home"/.test(treeScript) &&
+      /"End"/.test(treeScript) &&
+      /e\.key === "Escape"/.test(treeScript) &&
+      /class="pinbtn[^"]*"[^>]*tabindex="-1"/.test(treeScript),
+    "eine Karte pro Gruppe tabbable"
+  );
+  i18nOk(
+    "Globale Suche: Button, Combobox/Listbox, Index, Limit und Reveal in tree.html/tree.js",
+    /id="globalSearchOpen"/.test(treePage) &&
+      /id="globalSearchModal"/.test(treePage) &&
+      /role="combobox"/.test(treePage) &&
+      /role="listbox"/.test(treePage) &&
+      /aria-controls="globalSearchList"/.test(treePage) &&
+      /aria-activedescendant/.test(treeScript) &&
+      /buildSearchIndex/.test(treeScript) &&
+      /searchVehicles/.test(treeScript) &&
+      /GLOBAL_SEARCH_LIMIT = 24/.test(treeScript) &&
+      /search-reveal/.test(treeScript) &&
+      /e\.key === "Escape"/.test(treeScript),
+    "Ctrl/Cmd+K, ARIA-Combobox, 24 Treffer, Reveal"
+  );
+
   /* Script keys: every t()/callMessage() literal and every dynamically built
      key exists in the one dictionary, and nothing is orphaned. */
-  const jsFiles = ["tree.js", "index.js"];
+  const jsFiles = ["tree.js", "index.js", "pwa.js"];
   const jsKeys = new Set();
   for (const file of jsFiles) {
     const source = fs.readFileSync(path.join(ROOT, file), "utf8");
@@ -2882,10 +3482,11 @@ const I18N_KEYS = {
   i18nEq("en-US: 2 gates", I18N.t("summary.partGates", { n: I18N.n(2), raw: 2 }), "2 gates");
   i18nEq("en-US: GE-Preis", priceEn({ priceType: "ge", price: 9270 }), "9,270 GE");
   i18nEq("en-US: Preis unbekannt", priceEn({ priceType: "unknown", price: 0 }), "Price unknown");
+  i18nEq("en-US: Preis unbekannt ohne price-Key", priceEn({ priceType: "unknown" }), "Price unknown");
   i18nEq("en-US: Plan-Badge Ziel", I18N.t("node.badgeTarget"), "TARGET");
   i18nEq("en-US: Plan-Badge Pfad", I18N.t("node.badgePath"), "PATH");
-  i18nEq("en-US: Plan-Badge Gate", I18N.t("node.badgeGate"), "GATE");
-  i18nEq("en-US: Plan-Badge Gate ✓", I18N.t("node.badgeGateOwned"), "Gate ✓");
+  i18nEq("en-US: Plan-Badge Gate", I18N.t("node.badgeGate"), "Gate");
+  i18nEq("en-US: Plan-Badge Gate owned", I18N.t("node.badgeGateOwned"), "Gate");
   i18nEq("en-US: nicht im Plan", I18N.t("node.badgeOff"), "not in plan");
   i18nEq("en-US: Status purchased", I18N.t("status.bought"), "purchased");
   i18nEq("en-US: Kind Squadron", I18N.t("kind.squadron"), "Squadron");
@@ -2943,6 +3544,273 @@ const I18N_KEYS = {
   console.log(`\n${i18nChecks} i18n-Checks · ${i18nFailures} Fehler`);
 }
 
+/* ---------- PWA: manifest, icons, service worker, registration ---------- */
+let pwaChecks = 0;
+let pwaFailures = 0;
+
+function pwaOk(name, condition, detail) {
+  pwaChecks += 1;
+  if (condition) {
+    console.log(`PASS  pwa ${name}${detail ? ` — ${detail}` : ""}`);
+  } else {
+    pwaFailures += 1;
+    console.error(`FAIL  pwa ${name}${detail ? ` — ${detail}` : ""}`);
+  }
+}
+
+function pngSize(file) {
+  const buffer = fs.readFileSync(file);
+  if (buffer.length < 24 || buffer.toString("ascii", 1, 4) !== "PNG") return null;
+  return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
+}
+
+{
+  console.log("\nPWA / Manifest + Service Worker");
+  const manifestPath = path.join(ROOT, "manifest.webmanifest");
+  const swPath = path.join(ROOT, "sw.js");
+  const pwaPath = path.join(ROOT, "pwa.js");
+  const manifestSource = fs.existsSync(manifestPath) ? fs.readFileSync(manifestPath, "utf8") : "";
+  const swSource = fs.existsSync(swPath) ? fs.readFileSync(swPath, "utf8") : "";
+  const pwaSource = fs.existsSync(pwaPath) ? fs.readFileSync(pwaPath, "utf8") : "";
+  let manifest = null;
+  try {
+    manifest = JSON.parse(manifestSource);
+  } catch (error) {
+    manifest = null;
+  }
+
+  pwaOk(
+    "Manifest, Worker, Bootstrap und Icons liegen im Repository",
+    ["manifest.webmanifest", "sw.js", "pwa.js", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", "icons/apple-touch-icon.png"].every(
+      (file) => fs.existsSync(path.join(ROOT, file))
+    ),
+    "manifest + sw + pwa + 4 PNGs"
+  );
+  pwaOk("Manifest ist gültiges JSON", !!manifest && typeof manifest === "object", manifest ? "JSON" : "Parse-Fehler");
+  pwaOk(
+    "Manifest: name/short_name/description/start_url/scope",
+    !!manifest &&
+      typeof manifest.name === "string" &&
+      manifest.name.length > 0 &&
+      typeof manifest.short_name === "string" &&
+      manifest.short_name.length > 0 &&
+      typeof manifest.description === "string" &&
+      manifest.description.length > 0 &&
+      manifest.start_url === "./tree.html" &&
+      manifest.scope === "./",
+    manifest ? `${manifest.name} · ${manifest.start_url}` : "fehlt"
+  );
+  pwaOk(
+    "Manifest: standalone display, dark theme/background",
+    !!manifest &&
+      manifest.display === "standalone" &&
+      /^#[0-9a-f]{6}$/i.test(manifest.theme_color || "") &&
+      /^#[0-9a-f]{6}$/i.test(manifest.background_color || "") &&
+      manifest.theme_color.toLowerCase() === "#1d232a" &&
+      manifest.background_color.toLowerCase() === "#1d232a",
+    manifest ? `${manifest.display} · ${manifest.theme_color}` : "fehlt"
+  );
+  const startUrl = manifest ? new URL(manifest.start_url, "https://example.test/") : null;
+  const scopeUrl = manifest ? new URL(manifest.scope, "https://example.test/") : null;
+  pwaOk(
+    "Manifest: start_url liegt im scope",
+    !!startUrl && !!scopeUrl && startUrl.href.startsWith(scopeUrl.href),
+    startUrl && scopeUrl ? `${startUrl.pathname} in ${scopeUrl.pathname}` : "fehlt"
+  );
+
+  const icons = (manifest && Array.isArray(manifest.icons) ? manifest.icons : []).map((icon) => {
+    const size = icon.sizes || "";
+    const file = path.join(ROOT, String(icon.src || "").replace(/^\.\//, ""));
+    return { ...icon, size, file, png: fs.existsSync(file) ? pngSize(file) : null };
+  });
+  const icon192 = icons.find((icon) => icon.size === "192x192");
+  const icon512 = icons.find((icon) => icon.size === "512x512" && /(^|\s)any(\s|$)/.test(icon.purpose || "any"));
+  const maskable = icons.find((icon) => icon.size === "512x512" && /maskable/.test(icon.purpose || ""));
+  pwaOk(
+    "Icons: 192x192 und 512x512 vorhanden und echte PNGs",
+    !!icon192 && !!icon512 && !!icon192.png && !!icon512.png &&
+      icon192.png.width === 192 && icon192.png.height === 192 &&
+      icon512.png.width === 512 && icon512.png.height === 512,
+    icon192 && icon512 ? `${icon192.png.width} / ${icon512.png.width}` : "fehlt"
+  );
+  pwaOk(
+    "Icons: maskable 512x512 und Apple-Touch-Icon 180x180",
+    !!maskable && !!maskable.png && maskable.png.width === 512 && maskable.png.height === 512 &&
+      (() => {
+        const apple = pngSize(path.join(ROOT, "icons", "apple-touch-icon.png"));
+        return !!apple && apple.width === 180 && apple.height === 180;
+      })(),
+    maskable ? `maskable ${maskable.png ? maskable.png.width : "?"} · apple 180` : "fehlt"
+  );
+  pwaOk(
+    "Manifest: alle Icon-Pfade relativ und vorhanden",
+    icons.length >= 3 && icons.every((icon) => icon.src && !/^[a-z]+:/i.test(icon.src) && fs.existsSync(icon.file)),
+    icons.map((icon) => icon.src).join(", ")
+  );
+
+  pwaOk(
+    "Worker: versionierter Cache und Precaching der App-Shell",
+    /const CACHE_PREFIX = "wt-pwa-"/.test(swSource) &&
+      /const CACHE_VERSION = "/.test(swSource) &&
+      /const CACHE_NAME = `\$\{CACHE_PREFIX\}\$\{CACHE_VERSION\}`/.test(swSource) &&
+      /cache\.addAll\(/.test(swSource),
+    "wt-pwa-<version> + addAll"
+  );
+  const shellRequired = [
+    "./index.html", "./tree.html", "./grind.html", "./style.css", "./tree.css", "./assets/app.css",
+    "./i18n.js", "./index.js", "./tree-core.js", "./tree.js", "./pwa.js", "./grind-redirect.js",
+    "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png",
+    "./icons/icon-maskable-512.png", "./icons/apple-touch-icon.png",
+  ];
+  pwaOk(
+    "Worker: App-Shell vollständig im Precache",
+    shellRequired.every((entry) => swSource.includes(`"${entry}"`)),
+    `${shellRequired.length} Shell-Dateien`
+  );
+  pwaOk(
+    "Worker: Datenstand (grind-data.js, site-summary.js) im Precache",
+    /const DATA_FILES = \["grind-data\.js", "site-summary\.js", "update-status\.json"\]/.test(swSource) &&
+      swSource.includes('"./grind-data.js"') &&
+      swSource.includes('"./site-summary.js"'),
+    "Daten + Status"
+  );
+  pwaOk(
+    "Worker: Daten network-first mit Cache-Fallback",
+    /function networkFirstData/.test(swSource) &&
+      /cache: "no-store"/.test(swSource) &&
+      /cache\.match\(key\)/.test(swSource) &&
+      /isDataRequest\(url\)/.test(swSource),
+    "network-first + Fallback"
+  );
+  pwaOk(
+    "Worker: Navigation network-first mit Cache-Fallback",
+    /function networkFirstNavigation/.test(swSource) &&
+      /request\.mode === "navigate"/.test(swSource) &&
+      /cache\.match\(request, \{ ignoreSearch: true \}\)/.test(swSource),
+    "Navigation"
+  );
+  pwaOk(
+    "Worker: statische Assets stale-while-revalidate",
+    /function staleWhileRevalidate/.test(swSource) &&
+      /event\.waitUntil\(network\)/.test(swSource) &&
+      /isStaticAsset\(url\)/.test(swSource),
+    "SWR"
+  );
+  pwaOk(
+    "Worker: alte Caches werden gelöscht",
+    /caches\.keys\(\)/.test(swSource) &&
+      /key\.startsWith\(CACHE_PREFIX\) && key !== CACHE_NAME/.test(swSource) &&
+      /caches\.delete\(key\)/.test(swSource),
+    "Cleanup"
+  );
+  pwaOk(
+    "Worker: skipWaiting/clients.claim ohne erzwungenen Reload",
+    /self\.skipWaiting\(\)/.test(swSource) &&
+      /self\.clients\.claim\(\)/.test(swSource) &&
+      !/location\.reload|clients\.matchAll/.test(swSource),
+    "kein Reload-Loop"
+  );
+  pwaOk(
+    "Worker: nur same-origin GET, keine externen Ziele",
+    /request\.method !== "GET"/.test(swSource) &&
+      /url\.origin !== self\.location\.origin/.test(swSource) &&
+      !/fetch\(["']https?:/i.test(swSource),
+    "same-origin"
+  );
+
+  pwaOk(
+    "pwa.js: Registrierung nur auf http(s), mit Fehlerfang",
+    /location\.protocol !== "http:" && window\.location\.protocol !== "https:"/.test(pwaSource) &&
+      /navigator\.serviceWorker\.register\("sw\.js", \{ scope: "\.\/" \}\)/.test(pwaSource) &&
+      /\.catch\(function \(\)/.test(pwaSource) &&
+      !/location\.reload/.test(pwaSource),
+    "Protokoll-Guard + catch"
+  );
+  pwaOk(
+    "pwa.js: Offline-Hinweis über online/offline-Events",
+    /navigator\.onLine === false/.test(pwaSource) &&
+      /addEventListener\("online"/.test(pwaSource) &&
+      /addEventListener\("offline"/.test(pwaSource) &&
+      /data-connection/.test(pwaSource),
+    "online/offline"
+  );
+
+  const pwaPages = ["index.html", "tree.html"].map((file) => [file, fs.readFileSync(path.join(ROOT, file), "utf8")]);
+  pwaOk(
+    "index.html und tree.html tragen Manifest, Theme und Apple-Icon",
+    pwaPages.every(([, html]) =>
+      /<template id="pwaManifest"><link rel="manifest" href="manifest\.webmanifest"><\/template>/.test(html) &&
+      /<meta name="theme-color" content="#1d232a">/.test(html) &&
+      /<link rel="apple-touch-icon" href="icons\/apple-touch-icon\.png">/.test(html)
+    ) &&
+      /function activateManifest/.test(pwaSource) &&
+      /document\.head\.appendChild\(template\.content\.cloneNode\(true\)\)/.test(pwaSource),
+    "Template + theme-color + apple-touch-icon + Aktivierung"
+  );
+  pwaOk(
+    "index.html und tree.html laden pwa.js und enthalten den Offline-Hinweis",
+    pwaPages.every(([, html]) =>
+      /<script src="pwa\.js\?v=/.test(html) &&
+      /id="offlineHintText"/.test(html) &&
+      /class="[^"]*offline-hint/.test(html)
+    ),
+    "pwa.js + #offlineHintText"
+  );
+  const styleCss = fs.readFileSync(path.join(ROOT, "style.css"), "utf8");
+  pwaOk(
+    "style.css: Offline-Hinweis standardmäßig verborgen, nur offline sichtbar",
+    /\.offline-hint\s*\{\s*display:\s*none;/.test(styleCss) &&
+      /html\[data-connection="offline"\]\s+\.offline-hint\s*\{\s*display:\s*block;/.test(styleCss),
+    "display none/block"
+  );
+  pwaOk(
+    "i18n: Offline-Text im einen Wörterbuch und in pwa.js referenziert",
+    typeof EN["pwa.offline"] === "string" &&
+      /offline/i.test(EN["pwa.offline"]) &&
+      /t\("pwa\.offline"\)/.test(pwaSource),
+    EN["pwa.offline"] ? "pwa.offline" : "fehlt"
+  );
+
+  const nginxSource = fs.readFileSync(path.join(ROOT, "nginx.conf"), "utf8");
+  pwaOk(
+    "nginx: Manifest-MIME application/manifest+json",
+    /location = \/manifest\.webmanifest\s*\{[^}]*default_type application\/manifest\+json;/.test(nginxSource),
+    "manifest.webmanifest"
+  );
+  pwaOk(
+    "nginx: sw.js ohne langlebigen Cache",
+    /location = \/sw\.js\s*\{[^}]*expires -1;/.test(nginxSource),
+    "sw.js no-cache"
+  );
+  pwaOk(
+    "nginx: Icons mit Cache-Regel",
+    /location \^~ \/icons\/\s*\{[^}]*expires 30d;/.test(nginxSource),
+    "icons 30d"
+  );
+  pwaOk(
+    "CSP: worker-src 'self' und manifest-src 'self'",
+    /worker-src 'self'/.test(nginxSource) && /manifest-src 'self'/.test(nginxSource),
+    "CSP"
+  );
+  const dockerSource = fs.readFileSync(path.join(ROOT, "Dockerfile"), "utf8");
+  const ignoreSource = fs.readFileSync(path.join(ROOT, ".dockerignore"), "utf8");
+  pwaOk(
+    "Dockerfile: Manifest, Worker, pwa.js und Icons im Runtime-Image",
+    /manifest\.webmanifest/.test(dockerSource) &&
+      /sw\.js/.test(dockerSource) &&
+      /pwa\.js/.test(dockerSource) &&
+      /COPY icons\//.test(dockerSource),
+    "COPY"
+  );
+  pwaOk(
+    ".dockerignore schließt die PWA-Dateien nicht aus",
+    !/^\s*(manifest\.webmanifest|sw\.js|pwa\.js|icons\/?)\s*$/m.test(ignoreSource),
+    "nicht ignoriert"
+  );
+
+  console.log(`\n${pwaChecks} PWA-Checks · ${pwaFailures} Fehler`);
+}
+
 /* ---------- UI build: Tailwind CSS + DaisyUI ---------- */
 let uiChecks = 0;
 let uiFailures = 0;
@@ -2967,6 +3835,18 @@ let uiFailures = 0;
   const tailwindConfig = fs.readFileSync(path.join(ROOT, "tailwind.config.js"), "utf8");
   const dockerfile = fs.readFileSync(path.join(ROOT, "Dockerfile"), "utf8");
   const dockerignore = fs.readFileSync(path.join(ROOT, ".dockerignore"), "utf8");
+  const nginxConf = fs.readFileSync(path.join(ROOT, "nginx.conf"), "utf8");
+  const grindPage = fs.readFileSync(path.join(ROOT, "grind.html"), "utf8");
+  const allPages = [...pages, ["grind.html", grindPage]];
+  const summaryPath = path.join(ROOT, "site-summary.js");
+  const summaryText = fs.existsSync(summaryPath) ? fs.readFileSync(summaryPath, "utf8") : "";
+  const summaryMatch = summaryText.match(/window\.WT_SUMMARY = (\{.*\});/);
+  let summary = null;
+  try {
+    summary = summaryMatch ? JSON.parse(summaryMatch[1]) : null;
+  } catch (err) {
+    summary = null;
+  }
 
   uiOk(
     "package.json: Tailwind CSS und DaisyUI als devDependencies",
@@ -3015,6 +3895,138 @@ let uiFailures = 0;
     /node_modules\//.test(dockerignore) && /assets\//.test(dockerignore),
     "node_modules, assets"
   );
+
+  /* Small landing-page summary: index.html must not load the full data file. */
+  const indexPage = pages.find(([file]) => file === "index.html")[1];
+  uiOk(
+    "index.html lädt site-summary.js statt grind-data.js/tree-core.js",
+    /<script src="site-summary\.js/.test(indexPage) &&
+      !/grind-data\.js/.test(indexPage) &&
+      !/tree-core\.js/.test(indexPage),
+    "site-summary.js"
+  );
+  const indexJs = fs.readFileSync(path.join(ROOT, "index.js"), "utf8");
+  uiOk(
+    "index.js nutzt WT_SUMMARY und bleibt ohne Summary neutral",
+    /window\.WT_SUMMARY/.test(indexJs) &&
+      /if \(!counts\) return;/.test(indexJs) &&
+      !/grind-data\.js/.test(indexJs),
+    "WT_SUMMARY"
+  );
+  uiOk(
+    "site-summary.js: gültige Summary mit den Live-Zahlen",
+    !!summary &&
+      summary.trees === 44 &&
+      summary.nations === 10 &&
+      summary.researchable === 2328 &&
+      summary.extras === 1056 &&
+      summary.formatVersion === 13 &&
+      /^\d{4}-\d{2}-\d{2}$/.test(summary.dataDate || "") &&
+      !/\/home\/|\/Users\/|[A-Za-z]:\\/.test(summaryText),
+    summary ? `${summary.trees}/${summary.nations}/${summary.researchable}/${summary.extras}` : "fehlt"
+  );
+  uiOk(
+    "Dockerfile kopiert Summary und externen Redirect",
+    /site-summary\.js/.test(dockerfile) && /grind-redirect\.js/.test(dockerfile),
+    "site-summary.js, grind-redirect.js"
+  );
+
+  /* CSP: no inline script may be blocked by script-src 'self'. */
+  const inlineScripts = [];
+  const inlineHandlers = [];
+  for (const [file, html] of allPages) {
+    for (const match of html.matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>[\s\S]*?<\/script>/gi)) {
+      inlineScripts.push(`${file}:${match[0].slice(0, 40)}`);
+    }
+    for (const match of html.matchAll(/\s(on(?:click|load|error|change|submit|input|keydown))\s*=/gi)) {
+      inlineHandlers.push(`${file}:${match[1]}`);
+    }
+  }
+  uiOk(
+    "CSP: keine Inline-Scripts/Handler auf den Seiten",
+    inlineScripts.length === 0 && inlineHandlers.length === 0,
+    inlineScripts.concat(inlineHandlers).join(", ") || "0 inline"
+  );
+  uiOk(
+    "CSP: script-src 'self' ohne unsafe-inline",
+    (() => {
+      const match = nginxConf.match(/Content-Security-Policy "([^"]+)"/);
+      if (!match) return false;
+      const script = match[1]
+        .split(";")
+        .map((part) => part.trim())
+        .find((part) => part.startsWith("script-src"));
+      return script === "script-src 'self'";
+    })(),
+    "script-src 'self'"
+  );
+  uiOk(
+    "grind.html: externer Redirect, Meta-Refresh bleibt",
+    /<meta http-equiv="refresh" content="0; url=tree\.html">/.test(grindPage) &&
+      /<script src="grind-redirect\.js/.test(grindPage) &&
+      /location\.replace\("tree\.html"\)/.test(
+        fs.readFileSync(path.join(ROOT, "grind-redirect.js"), "utf8")
+      ),
+    "grind-redirect.js"
+  );
+  uiOk(
+    "nginx: Dotfile-Deny steht vor der Extension-Regex",
+    nginxConf.indexOf("location ~ /\\.") >= 0 &&
+      nginxConf.indexOf("location ~ /\\.") < nginxConf.indexOf("location ~* \\.(?:html?"),
+    "location ~ /\\. zuerst"
+  );
+  const compose = fs.readFileSync(path.join(ROOT, "docker-compose.yml"), "utf8");
+  uiOk(
+    "Container-Härtung: cap_drop ALL, no-new-privileges, kein read_only",
+    /cap_drop:\s*\n\s*-\s*ALL/.test(compose) &&
+      /cap_add:\s*\n(?:\s*-\s*\w+\n)+/.test(compose) &&
+      /no-new-privileges:true/.test(compose) &&
+      !/read_only:/.test(compose),
+    "compose caps"
+  );
+  uiOk(
+    "Dockerfile: Updater läuft über su-exec als nginx",
+    /apk add --no-cache python3 ca-certificates su-exec/.test(dockerfile) &&
+      /chown -R nginx:nginx/.test(dockerfile) &&
+      /su-exec nginx:nginx/.test(
+        fs.readFileSync(path.join(ROOT, "docker", "entrypoint.sh"), "utf8")
+      ),
+    "su-exec nginx"
+  );
+
+  const treeCss = fs.readFileSync(path.join(ROOT, "tree.css"), "utf8");
+  const styleCss = fs.readFileSync(path.join(ROOT, "style.css"), "utf8");
+  const treePage = pages.find(([file]) => file === "tree.html")[1];
+  const cssRule = (css, selector) =>
+    (css.match(new RegExp(selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*\\{([^}]*)\\}")) || [])[1] || "";
+  const metaRule = cssRule(treeCss, ".node-meta");
+  const costRule = cssRule(treeCss, ".node-cost");
+  const rankRule = cssRule(treeCss, ".tree-rank small");
+  const planCostsRule = cssRule(styleCss, ".plan-costs");
+  uiOk(
+    "Kontrast/Größe: Karten-Meta, Kosten, Rang und Plan-Kosten >= 12px und 4,5:1",
+    [metaRule, costRule, rankRule].every(
+      (rule) => /font-size:\s*0\.75rem/.test(rule) && /oklch\(var\(--bc\) \/ 0\.8\)/.test(rule)
+    ) && /oklch\(var\(--bc\) \/ 0\.8\)/.test(planCostsRule),
+    "node-meta/node-cost/tree-rank small/plan-costs"
+  );
+  uiOk(
+    "Mobil: Board vor der Sidebar, kompakte Typwahl und eingeklappte Zusatzfelder",
+    /@media \(max-width: 1180px\)[\s\S]*?\.tree-board\s*\{\s*order:\s*1;/.test(treeCss) &&
+      /@media \(max-width: 1180px\)[\s\S]*?\.tree-sidebar\s*\{[\s\S]*?order:\s*2;/.test(treeCss) &&
+      /id="typeSelectMobile"/.test(treePage) &&
+      /id="moreToggle"/.test(treePage) &&
+      /\.tree-toolbar-row\.more-open \.tree-more-body/.test(treeCss),
+    "order 1/2/3 + typeSelectMobile + moreToggle"
+  );
+  uiOk(
+    "Globale Suche: mobiler Vollbreiten-Dialog, scrollbare Liste und Reveal-Highlight",
+    /\.global-search-box\s*\{[\s\S]*?max-width:\s*42rem/.test(treeCss) &&
+      /\.global-search-list\s*\{[\s\S]*?overflow-y:\s*auto/.test(treeCss) &&
+      /@media \(max-width: 520px\)[\s\S]*?\.global-search-box\s*\{[\s\S]*?width:\s*100%/.test(treeCss) &&
+      /\.node-wrap\.search-reveal > \.node/.test(treeCss),
+    "42rem Desktop / 100% Mobile / scrollbare Liste / Highlight"
+  );
   console.log(`\n${uiChecks} UI-Checks · ${uiFailures} Fehler`);
 }
 
@@ -3033,15 +4045,18 @@ console.log(`${multiChecks} Multi-Ziel-/Share-Checks · ${multiFailures} Fehler`
 console.log(`${extraChecks} Extras-Checks · ${extraFailures} Fehler`);
 console.log(`${gateChecks} Rank-Gate-/Extras-Rank-Checks · ${gateFailures} Fehler`);
 console.log(`${startChecks} Startrang-Checks · ${startFailures} Fehler`);
+console.log(`${stressChecks} Solver-/Kern-Checks · ${stressFailures} Fehler`);
+console.log(`${searchChecks} Globale-Suche-Checks · ${searchFailures} Fehler`);
 console.log(`${i18nChecks} i18n-Checks · ${i18nFailures} Fehler`);
+console.log(`${pwaChecks} PWA-Checks · ${pwaFailures} Fehler`);
 console.log(`${uiChecks} UI-Checks · ${uiFailures} Fehler`);
 {
-  const total = checks + liveChecks + allChecks + spentChecks + planChecks + multiChecks + extraChecks + gateChecks + startChecks + i18nChecks + uiChecks;
+  const total = checks + liveChecks + allChecks + spentChecks + planChecks + multiChecks + extraChecks + gateChecks + startChecks + stressChecks + searchChecks + i18nChecks + pwaChecks + uiChecks;
   const failed =
-    failures + liveFailures + allFailures + spentFailures + planFailures + multiFailures + extraFailures + gateFailures + startFailures + i18nFailures + uiFailures;
+    failures + liveFailures + allFailures + spentFailures + planFailures + multiFailures + extraFailures + gateFailures + startFailures + stressFailures + searchFailures + i18nFailures + pwaFailures + uiFailures;
   console.log(`${total} Checks gesamt · ${failed} Fehler`);
 }
-if (failures || liveFailures || allFailures || spentFailures || planFailures || multiFailures || extraFailures || gateFailures || startFailures || i18nFailures || uiFailures) {
+if (failures || liveFailures || allFailures || spentFailures || planFailures || multiFailures || extraFailures || gateFailures || startFailures || stressFailures || searchFailures || i18nFailures || pwaFailures || uiFailures) {
   process.exit(1);
 }
 console.log("Alle Tests bestanden.");

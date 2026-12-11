@@ -28,7 +28,15 @@ a {
 }
 
 .muted {
-  color: oklch(var(--bc) / 0.65);
+  color: oklch(var(--bc) / 0.8);
+}
+
+/* PWA offline banner: hidden unless pwa.js reports navigator.onLine false. */
+.offline-hint {
+  display: none;
+}
+html[data-connection="offline"] .offline-hint {
+  display: block;
 }
 
 /* Legend swatches (state colours come from the DaisyUI theme tokens). */
@@ -51,25 +59,36 @@ a {
 .sw.kind-event { background: oklch(var(--s)); }
 .sw.kind-squadron { background: oklch(var(--in)); }
 
-/* Update/store badges: data-status is set by tree.js. */
-#updateBadge[data-status="ok"] { color: oklch(var(--su)); border-color: oklch(var(--su) / 0.45); background: oklch(var(--su) / 0.08); }
-#updateBadge[data-status="starting"] { color: oklch(var(--in)); border-color: oklch(var(--in) / 0.45); background: oklch(var(--in) / 0.08); }
-#updateBadge[data-status="error"] { color: oklch(var(--er)); border-color: oklch(var(--er) / 0.5); background: oklch(var(--er) / 0.1); }
-#updateBadge[data-status="disabled"] { color: oklch(var(--bc) / 0.65); }
-#storeBadge[data-mode="local"] { color: oklch(var(--p)); border-color: oklch(var(--p) / 0.4); background: oklch(var(--p) / 0.08); }
+/* Update/store badges: data-status is set by tree.js. The text stays
+   base-content (>= 4.5:1); the status colour lives in the dot, border and
+   background. */
+#updateBadge { color: oklch(var(--bc) / 0.8); }
+#storeBadge { color: oklch(var(--bc) / 0.8); }
+#updateBadge[data-status="ok"] { color: oklch(var(--bc)); border-color: oklch(var(--su) / 0.45); background: oklch(var(--su) / 0.08); }
+#updateBadge[data-status="ok"] i { background-color: oklch(var(--su)); }
+#updateBadge[data-status="starting"] { color: oklch(var(--bc)); border-color: oklch(var(--in) / 0.45); background: oklch(var(--in) / 0.08); }
+#updateBadge[data-status="starting"] i { background-color: oklch(var(--in)); }
+#updateBadge[data-status="error"] { color: oklch(var(--bc)); border-color: oklch(var(--er) / 0.5); background: oklch(var(--er) / 0.1); }
+#updateBadge[data-status="error"] i { background-color: oklch(var(--er)); }
+#updateBadge[data-status="disabled"] { color: oklch(var(--bc) / 0.8); }
+#storeBadge[data-mode="local"] { color: oklch(var(--bc)); border-color: oklch(var(--p) / 0.4); background: oklch(var(--p) / 0.08); }
+#storeBadge[data-mode="local"] i { background-color: oklch(var(--p)); }
+#storeBadge[data-mode="checking"] { color: oklch(var(--bc) / 0.8); border-color: oklch(var(--bc) / 0.3); background: oklch(var(--b1) / 0.6); }
+#storeBadge[data-mode="error"] { color: oklch(var(--bc)); border-color: oklch(var(--er) / 0.55); background: oklch(var(--er) / 0.12); }
+#storeBadge[data-mode="error"] i { background-color: oklch(var(--er)); }
 
 /* Activity log. */
 .log-item {
   border-left: 2px solid oklch(var(--bc) / 0.2);
   padding-left: 0.45rem;
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   line-height: 1.35;
-  color: oklch(var(--bc) / 0.65);
+  color: oklch(var(--bc) / 0.8);
 }
 .log-item span {
   display: block;
-  color: oklch(var(--bc) / 0.45);
-  font-size: 0.6rem;
+  color: oklch(var(--bc) / 0.8);
+  font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
 }
 .log-item.buy { border-color: oklch(var(--su)); }
@@ -106,8 +125,8 @@ a {
 }
 .profile-switch small {
   display: block;
-  color: oklch(var(--bc) / 0.45);
-  font-size: 0.6rem;
+  color: oklch(var(--bc) / 0.8);
+  font-size: 0.75rem;
 }
 .profile-active-tag {
   flex: 0 0 auto;
@@ -115,7 +134,7 @@ a {
   border-radius: 3px;
   background: oklch(var(--p));
   color: oklch(var(--pc));
-  font-size: 0.52rem;
+  font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -146,7 +165,7 @@ a {
 .target-chip .chip-name {
   color: oklch(var(--p));
   font-weight: 700;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   max-width: 170px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -160,7 +179,7 @@ a {
   border: 0;
   border-radius: 999px;
   background: transparent;
-  color: oklch(var(--bc) / 0.45);
+  color: oklch(var(--bc) / 0.8);
   font: inherit;
   font-size: 0.9rem;
   line-height: 1;
@@ -168,11 +187,11 @@ a {
   padding: 0;
 }
 .chip-remove:hover { color: oklch(var(--er)); background: oklch(var(--er) / 0.18); }
-.queue-label { color: oklch(var(--bc) / 0.45); font-size: 0.62rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.queue-label { color: oklch(var(--bc) / 0.8); font-size: 0.75rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
 .tb-pin { color: oklch(var(--p)); display: inline-flex; }
-.tb-rest { color: oklch(var(--bc) / 0.7); font-size: 0.7rem; white-space: nowrap; }
+.tb-rest { color: oklch(var(--bc) / 0.8); font-size: 0.75rem; white-space: nowrap; }
 .tb-rest b { color: oklch(var(--p)); font-variant-numeric: tabular-nums; }
-.tb-empty { color: oklch(var(--bc) / 0.65); font-size: 0.72rem; }
+.tb-empty { color: oklch(var(--bc) / 0.8); font-size: 0.75rem; }
 
 /* Toast box is a DaisyUI alert inside a DaisyUI toast; hidden until shown. */
 #toastBox.show { display: flex; }
@@ -190,12 +209,12 @@ a {
 .plan-row:hover { background: oklch(var(--p) / 0.04); }
 .plan-name { min-width: 0; }
 .plan-name b { font-weight: 600; }
-.plan-name span { display: block; color: oklch(var(--bc) / 0.45); font-size: 0.62rem; }
-.plan-costs { color: oklch(var(--bc) / 0.7); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.plan-costs small { color: oklch(var(--bc) / 0.45); font-size: 0.6rem; }
-.plan-crew { display: block; color: oklch(var(--bc) / 0.45); font-size: 0.58rem; }
+.plan-name span { display: block; color: oklch(var(--bc) / 0.8); font-size: 0.75rem; }
+.plan-costs { color: oklch(var(--bc) / 0.8); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.plan-costs small { color: oklch(var(--bc) / 0.8); font-size: 0.75rem; }
+.plan-crew { display: block; color: oklch(var(--bc) / 0.8); font-size: 0.75rem; }
 .plan-tags { display: flex; gap: 0.25rem; flex-wrap: wrap; justify-content: flex-end; }
-.plan-empty { color: oklch(var(--bc) / 0.65); font-size: 0.8rem; padding: 0.25rem 0; margin: 0; }
+.plan-empty { color: oklch(var(--bc) / 0.8); font-size: 0.8rem; padding: 0.25rem 0; margin: 0; }
 .plan-success {
   border: 1px solid oklch(var(--su) / 0.45);
   background: oklch(var(--su) / 0.07);
@@ -206,16 +225,16 @@ a {
   gap: 0.2rem;
 }
 .plan-success b { color: oklch(var(--su)); }
-.plan-success span { color: oklch(var(--bc) / 0.65); font-size: 0.76rem; }
+.plan-success span { color: oklch(var(--bc) / 0.8); font-size: 0.76rem; }
 .plan-offplan-note {
   margin: 0.6rem 0 0;
   padding-top: 0.5rem;
   border-top: 1px dashed oklch(var(--bc) / 0.15);
-  color: oklch(var(--bc) / 0.45);
-  font-size: 0.66rem;
+  color: oklch(var(--bc) / 0.8);
+  font-size: 0.75rem;
   line-height: 1.5;
 }
-.plan-price { color: oklch(var(--p)); font-size: 0.62rem; white-space: nowrap; }
+.plan-price { color: oklch(var(--p)); font-size: 0.75rem; white-space: nowrap; }
 
 /* Node plan remainder lines. */
 .node-plan-rest {
@@ -224,28 +243,28 @@ a {
   gap: 0.05rem 0.35rem;
   flex-wrap: wrap;
   margin-top: 0.15rem;
-  color: oklch(var(--bc) / 0.65);
-  font-size: 0.58rem;
+  color: oklch(var(--bc) / 0.8);
+  font-size: 0.75rem;
   line-height: 1.3;
   font-variant-numeric: tabular-nums;
 }
 .node-plan-rest b { color: oklch(var(--p)); font-weight: 700; }
 .node-plan-rest.is-owned b { color: oklch(var(--su)); }
 .plan-rest-label {
-  color: oklch(var(--bc) / 0.45);
-  font-size: 0.5rem;
+  color: oklch(var(--bc) / 0.8);
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 .plan-rest-rp, .plan-rest-sl, .plan-rest-zero { white-space: nowrap; }
-.plan-rest-zero { color: oklch(var(--bc) / 0.45); font-size: 0.54rem; }
+.plan-rest-zero { color: oklch(var(--bc) / 0.8); font-size: 0.75rem; }
 .node-plan-total {
   margin-top: 0.15rem;
   padding-top: 0.15rem;
   border-top: 1px dashed oklch(var(--bc) / 0.15);
-  color: oklch(var(--bc) / 0.45);
-  font-size: 0.56rem;
+  color: oklch(var(--bc) / 0.8);
+  font-size: 0.75rem;
   line-height: 1.3;
   font-variant-numeric: tabular-nums;
 }

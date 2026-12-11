@@ -1,0 +1,206 @@
+/* Service worker for the static War Thunder Planner.
+ *
+ * Strategy:
+ *   - install: precache the app shell, the last published data files and the
+ *     PWA icons into one versioned cache.
+ *   - navigation and data files (grind-data.js, site-summary.js,
+ *     update-status.json): network first, cache only as the offline fallback.
+ *     An online visit therefore always sees the current daily data stand.
+ *   - other same-origin assets: stale-while-revalidate, so a deployment is
+ *     picked up in the background and the next reload uses the new files.
+ *   - activate: delete old planner caches; skipWaiting/clients.claim are used
+ *     without a forced page reload, so there is no reload loop.
+ *
+ * Bump CACHE_VERSION when the shell list or the cache layout changes. Data
+ * freshness does not depend on it because data requests are network first.
+ */
+"use strict";
+
+const CACHE_PREFIX = "wt-pwa-";
+const CACHE_VERSION = "2026-12-11.1";
+const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
+
+const APP_SHELL = [
+  "./index.html",
+  "./tree.html",
+  "./grind.html",
+  "./style.css",
+  "./tree.css",
+  "./assets/app.css",
+  "./i18n.js",
+  "./index.js",
+  "./tree-core.js",
+  "./tree.js",
+  "./pwa.js",
+  "./grind-redirect.js",
+  "./site-summary.js",
+  "./grind-data.js",
+  "./manifest.webmanifest",
+  "./icons/icon-192.png",
+  "./icons/icon-512.png",
+  "./icons/icon-maskable-512.png",
+  "./icons/apple-touch-icon.png"
+];
+
+const DATA_FILES = ["grind-data.js", "site-summary.js", "update-status.json"];
+
+const SCOPE_URL = new URL(self.registration.scope);
+const DATA_PATHS = new Set(DATA_FILES.map((file) => new URL(file, SCOPE_URL).pathname));
+const SW_PATH = new URL("sw.js", SCOPE_URL).pathname;
+
+function cacheKey(url) {
+  const key = new URL(url.href);
+  key.search = "";
+  key.hash = "";
+  return key.href;
+}
+
+function isDataRequest(url) {
+  return DATA_PATHS.has(url.pathname);
+}
+
+function isStaticAsset(url) {
+  return /\.(?:css|js|mjs|png|svg|webmanifest|ico|woff2?)$/i.test(url.pathname);
+}
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(CACHE_NAME);
+      await cache.addAll(
+        APP_SHELL.map((path) => new Request(new URL(path, SCOPE_URL), { cache: "reload" }))
+      );
+
+      /* update-status.json is optional (static hosts have no updater). It is
+       * not part of addAll: a missing file must not block the install. */
+      try {
+        const statusUrl = new URL("update-status.json", SCOPE_URL);
+        const response = await fetch(new Request(statusUrl, { cache: "no-store" }));
+        if (response.ok) await cache.put(cacheKey(statusUrl), response);
+      } catch (error) {
+        /* offline or static host: the page falls back to the data date */
+      }
+
+      await self.skipWaiting();
+    })()
+  );
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    (async () => {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys
+          .filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
+          .map((key) => caches.delete(key))
+      );
+      await self.clients.claim();
+    })()
+  );
+});
+
+async function networkFirstNavigation(request) {
+  const cache = await caches.open(CACHE_NAME);
+  try {
+    const response = await fetch(request, { cache: "no-cache" });
+    if (response && response.ok) await cache.put(request, response.clone());
+    return response;
+  } catch (error) {
+    const cached = await cache.match(request, { ignoreSearch: true });
+    if (cached) return cached;
+
+    /* "/" and unknown deep links fall back to the landing page; the tree and
+     * the redirect are precached under their own paths. */
+    const fallback = await cache.match(new URL("./index.html", SCOPE_URL).href);
+    if (fallback) return fallback;
+
+    return new Response("Offline\n", {
+      status: 503,
+      headers: { "Content-Type": "text/plain; charset=utf-8" }
+    });
+  }
+}
+
+async function networkFirstData(request, url) {
+  const cache = await caches.open(CACHE_NAME);
+  const key = cacheKey(url);
+  try {
+    const response = await fetch(request, { cache: "no-store" });
+    if (response && response.ok) await cache.put(key, response.clone());
+    return response;
+  } catch (error) {
+    const cached =
+      (await cache.match(key)) || (await cache.match(request, { ignoreSearch: true }));
+    if (cached) return cached;
+    throw error;
+  }
+}
+
+async function staleWhileRevalidate(event) {
+  const request = event.request;
+  const cache = await caches.open(CACHE_NAME);
+  const key = cacheKey(new URL(request.url));
+
+  const network = fetch(request, { cache: "no-cache" })
+    .then(async (response) => {
+      if (response && response.ok && response.status !== 206) {
+        await cache.put(key, response.clone());
+      }
+      return response;
+    })
+    .catch(() => null);
+
+  const cached = await cache.match(key);
+  if (cached) {
+    event.waitUntil(network);
+    return cached;
+  }
+
+  const response = await network;
+  if (response) return response;
+  return new Response("Offline\n", {
+    status: 503,
+    headers: { "Content-Type": "text/plain; charset=utf-8" }
+  });
+}
+
+async function networkFirstOther(request) {
+  const cache = await caches.open(CACHE_NAME);
+  const key = cacheKey(new URL(request.url));
+  try {
+    const response = await fetch(request, { cache: "no-cache" });
+    if (response && response.ok) await cache.put(key, response.clone());
+    return response;
+  } catch (error) {
+    const cached = await cache.match(key);
+    if (cached) return cached;
+    throw error;
+  }
+}
+
+self.addEventListener("fetch", (event) => {
+  const request = event.request;
+  if (request.method !== "GET") return;
+
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname === SW_PATH) return;
+  if (url.pathname === "/healthz" || url.pathname === "/api" || url.pathname.startsWith("/api/")) {
+    return;
+  }
+
+  if (request.mode === "navigate") {
+    event.respondWith(networkFirstNavigation(request));
+    return;
+  }
+  if (isDataRequest(url)) {
+    event.respondWith(networkFirstData(request, url));
+    return;
+  }
+  if (isStaticAsset(url)) {
+    event.respondWith(staleWhileRevalidate(event));
+    return;
+  }
+  event.respondWith(networkFirstOther(request));
+});

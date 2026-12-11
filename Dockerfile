@@ -28,13 +28,15 @@ RUN pnpm build
 FROM docker.io/nginx:1.30.8-alpine
 
 LABEL org.opencontainers.image.title="War Thunder Planer" \
-      org.opencontainers.image.description="Static War Thunder research-tree and target planner (Aviation, Ground, Naval) with a 24h datamine auto-updater (localStorage only)" \
-      org.opencontainers.image.version="2026-12-10-naval" \
+      org.opencontainers.image.description="Static War Thunder research-tree and target planner (Aviation, Ground, Naval) with offline PWA support and a 24h datamine auto-updater (localStorage only)" \
+      org.opencontainers.image.version="2026-12-11-pwa" \
       org.opencontainers.image.licenses="NOASSERTION"
 
 # python3 runs the updater; ca-certificates is required for GitHub HTTPS.
+# su-exec drops the updater to the unprivileged nginx user while the nginx
+# master keeps the privileges it needs for port 80 and worker setuid.
 # The base image's demo page is removed so the image contains only this site.
-RUN apk add --no-cache python3 ca-certificates \
+RUN apk add --no-cache python3 ca-certificates su-exec \
     && rm -rf /usr/share/nginx/html/*
 
 COPY nginx.conf /etc/nginx/conf.d/default.conf
@@ -42,9 +44,11 @@ COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY index.html tree.html grind.html \
      style.css tree.css \
      tree.js tree-core.js \
-     i18n.js index.js \
-     grind-data.js README.md \
+     i18n.js index.js grind-redirect.js pwa.js \
+     grind-data.js site-summary.js README.md \
+     manifest.webmanifest sw.js \
      /usr/share/nginx/html/
+COPY icons/ /usr/share/nginx/html/icons/
 
 # Built by the Node stage above; no node_modules or package files reach the
 # runtime image.
@@ -70,7 +74,8 @@ RUN chmod 755 /opt/warthunder/entrypoint.sh \
                 /opt/warthunder/data/backups \
                 /opt/warthunder/data/cache \
     && cp /usr/share/nginx/html/grind-data.js /opt/warthunder/work/grind-data.js \
-    && chmod 644 /opt/warthunder/work/grind-data.js
+    && chmod 644 /opt/warthunder/work/grind-data.js \
+    && chown -R nginx:nginx /usr/share/nginx/html /opt/warthunder/work /opt/warthunder/data
 
 ENV UPDATE_INTERVAL=86400 \
     UPDATE_BACKUP_RETENTION=10 \

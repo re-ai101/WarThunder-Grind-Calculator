@@ -29,7 +29,9 @@ BASE_DIR="${TEST_ROOT:-$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)}"
 WEBROOT="${WEBROOT:-/usr/share/nginx/html}"
 STATUS_FILE="$WEBROOT/update-status.json"
 SERVED_FILE="$WEBROOT/grind-data.js"
+SUMMARY_FILE="$WEBROOT/site-summary.js"
 STAGING="${STAGING:-$BASE_DIR/work/grind-data.js}"
+STAGING_SUMMARY="${STAGING_SUMMARY:-$BASE_DIR/work/site-summary.js}"
 INTERVAL="${UPDATE_INTERVAL:-86400}"
 RETENTION="${UPDATE_BACKUP_RETENTION:-10}"
 CACHE_DIR="$BASE_DIR/data/datamine"
@@ -50,6 +52,7 @@ LOG_FILE="${TMPDIR:-/tmp}/warthunder-update-$$.log"
 RC_FILE="${TMPDIR:-/tmp}/warthunder-update-$$.rc"
 ATTEMPT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 PUBLISH_TMP=""
+SUMMARY_TMP=""
 MODE=""
 RC=0
 FIXTURE_DIR=""
@@ -57,9 +60,12 @@ FIXTURE_DIR=""
 log() { echo "[update] $(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
 
 cleanup() {
-  rm -f "$LOG_FILE" "$RC_FILE" "$STAGING.tmp" "$PUBLISH_STATUS"
+  rm -f "$LOG_FILE" "$RC_FILE" "$STAGING.tmp" "$STAGING_SUMMARY.tmp" "$PUBLISH_STATUS"
   if [ -n "$PUBLISH_TMP" ]; then
     rm -f "$PUBLISH_TMP"
+  fi
+  if [ -n "$SUMMARY_TMP" ]; then
+    rm -f "$SUMMARY_TMP"
   fi
 }
 trap cleanup 0
@@ -131,6 +137,7 @@ run_updater() {
       --backup-dir "$BACKUP_DIR" \
       --backup-retention "$RETENTION" \
       --output "$STAGING" \
+      --summary-output "$STAGING_SUMMARY" \
       --name-cache "$NAME_CACHE" \
       $([ -n "$SEED_CACHE" ] && printf -- '--seed-cache %s' "$SEED_CACHE") \
       --publish-status "$PUBLISH_STATUS" \
@@ -152,6 +159,30 @@ publish_data() {
   PUBLISH_TMP=""
   chmod 644 "$SERVED_FILE" 2>/dev/null || true
   cp "$SERVED_FILE" "$STAGING" 2>/dev/null || true
+  publish_summary
+}
+
+publish_summary() {
+  # The summary is derived from the data file; an old one stays in place if
+  # this copy fails, so the landing page never breaks a data publication.
+  [ -s "$STAGING_SUMMARY" ] || return 0
+  if cmp -s "$STAGING_SUMMARY" "$SUMMARY_FILE" 2>/dev/null; then
+    return 0
+  fi
+  SUMMARY_TMP="$WEBROOT/.site-summary.js.$$.tmp"
+  if cp "$STAGING_SUMMARY" "$SUMMARY_TMP"; then
+    chmod 644 "$SUMMARY_TMP" 2>/dev/null || true
+    if mv -f "$SUMMARY_TMP" "$SUMMARY_FILE"; then
+      SUMMARY_TMP=""
+      chmod 644 "$SUMMARY_FILE" 2>/dev/null || true
+      log "published $SUMMARY_FILE ($(wc -c < "$SUMMARY_FILE" 2>/dev/null || echo '?') bytes)"
+      return 0
+    fi
+  fi
+  rm -f "$SUMMARY_TMP"
+  SUMMARY_TMP=""
+  log "WARN: could not publish $SUMMARY_FILE; the previous summary stays online"
+  return 0
 }
 
 keep_complete_state() {
@@ -192,12 +223,14 @@ if volume_usable; then
     fail_update "$RC" "updater exit $RC: $(tail -n 1 "$LOG_FILE" 2>/dev/null || echo 'no output')"
   fi
   if check_log_has 'Keine Änderungen (Commit unverändert'; then
+    publish_summary
     write_status ok 0 "Datamine-Commit unverändert; nichts zu tun."
     log "ok: datamine commit unchanged (nothing downloaded or written)"
   elif check_log_has 'Unverändert: ' && ! check_log_has 'Geschrieben: '; then
     # the updater rebuilt nothing (identical bytes); only make sure the served
     # file has that exact content
     if cmp -s "$STAGING" "$SERVED_FILE"; then
+      publish_summary
       write_status ok 0 "Datamine-Commit unverändert; nichts zu tun."
       log "ok: datamine commit unchanged (nothing downloaded or written)"
     else

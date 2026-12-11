@@ -12,35 +12,7 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
 
-  const ROMAN = [
-    "",
-    "I",
-    "II",
-    "III",
-    "IV",
-    "V",
-    "VI",
-    "VII",
-    "VIII",
-    "IX",
-    "X",
-    "XI",
-    "XII",
-    "XIII",
-    "XIV",
-    "XV",
-    "XVI",
-    "XVII",
-    "XVIII",
-    "XIX",
-    "XX",
-  ];
   const MAX_RANK = 9;
-  const GATE_RANKS = 8;
-  const LEVEL = { open: 0, researched: 1, bought: 2 };
-  /* Kept for old share/API payloads that used rank+100 as an extras marker;
-     the current UI puts the extras in their own right-hand column. */
-  const EXTRA_RANK_OFFSET = 100;
   const KIND = {
     researchable: "researchable",
     premium: "premium",
@@ -48,19 +20,7 @@
     squadron: "squadron",
   };
   const EXTRA_KINDS = [KIND.premium, KIND.event, KIND.squadron];
-  const KIND_LABELS = {
-    researchable: "Researchable",
-    premium: "Premium",
-    event: "Event",
-    squadron: "Staffel",
-  };
-  const PRICE_TYPE_LABELS = { ge: "GE", sl: "SL", unknown: "Preis unbekannt" };
-  /* Rank origin of an extra, as stored in the data (``rankSource``). */
-  const RANK_SOURCES = { datamine: "Datamine (Shop)", cache: "Name-Cache", unknown: "ohne Rank" };
-  const TAG_LABELS = {
-    marketplace: "Marktplatz",
-    promo: "Aktion",
-  };
+  const PRICE_TYPE_LABELS = { ge: "GE", sl: "SL", unknown: "Price unknown" };
 
   /* Estimate how many games the remaining costs take. Both resources are
    * earned in the same game, so the limiting resource sets the total.
@@ -176,10 +136,6 @@
   }
 
   /* Label helpers shared by the UI and the tests. */
-  function kindLabel(kind) {
-    return KIND_LABELS[kind] || KIND_LABELS.researchable;
-  }
-
   function priceText(node, options) {
     if (!node || typeof node !== "object") return "";
     const opts = options || {};
@@ -196,9 +152,8 @@
    * Accepts raw ``extras`` entries and keeps every entry with a known kind and
    * a string id.  A missing/implausible rank is not dropped silently: the node
    * is returned with ``rank: null`` so the UI can list it under "no rank"
-   * instead of guessing a wrong tier row.  ``rankSource`` is passed through
-   * ("datamine" when the shop/purchase rank was known at build time,
-   * "cache" when only the name cache had a rank, "unknown" otherwise).
+   * instead of guessing a wrong tier row.  A missing price is 0; an unknown
+   * price is expressed by ``priceType`` alone (the payload omits ``price``).
    *
    * The returned nodes never have prerequisites and are always kind
    * premium/event/squadron. */
@@ -216,27 +171,11 @@
         ...raw,
         kind,
         rank: known ? Math.min(MAX_RANK, Math.trunc(rank)) : null,
-        rankSource: typeof raw.rankSource === "string" && raw.rankSource ? raw.rankSource : "unknown",
         rankPos: Number.isFinite(rankPos) ? Math.trunc(rankPos) : 0,
         price: cost(raw.price),
       });
     }
     return out;
-  }
-
-  /* Researchable ids of a tree (segments only). Extras are not researchable. */
-  function researchableIds(data) {
-    const ids = [];
-    if (!data || !Array.isArray(data.segments)) return ids;
-    for (const segment of data.segments) {
-      for (const node of [
-        ...(Array.isArray(segment.main) ? segment.main : []),
-        ...(Array.isArray(segment.optional) ? segment.optional : []),
-      ]) {
-        if (node && typeof node.id === "string") ids.push(node.id);
-      }
-    }
-    return ids;
   }
 
   function extraCounts(data) {
@@ -249,6 +188,363 @@
    * counted for a rank gate. */
   function extrasWithoutRank(data) {
     return normalizeExtras(data).filter((node) => node.rank == null);
+  }
+
+  /* ---- global vehicle search --------------------------------------------
+   *
+   * tree.html builds one flat index from WT_TREES at boot and calls
+   * searchVehicles() on every keystroke. The search is DOM-free and only
+   * reads the loaded payload: there is no search data file, no network and
+   * no duplicate of the tree data.
+   *
+   * Matched fields: name, nation, type, line, kind and id. "rank N"/"tier N",
+   * "BR 4.7" and "line N" are field filters; a bare number 1-9 is a rank and
+   * a number with a decimal point is a BR. Ranking is name exact > name
+   * prefix > name word prefix > name substring > nation/type/line/kind.
+   * Premium/event/squadron entries get no penalty, so they can appear at the
+   * same rank as a researchable vehicle. The result list is capped by the
+   * caller; the total is returned so the UI can say how many matches remain.
+   */
+  const SEARCH_NATION_ALIASES = {
+    usa: ["usa", "us", "america", "american", "united states"],
+    germany: ["germany", "german", "deutschland"],
+    ussr: ["ussr", "soviet", "soviet union", "russia", "russian"],
+    britain: ["britain", "british", "great britain", "uk", "united kingdom", "england", "english"],
+    japan: ["japan", "japanese"],
+    china: ["china", "chinese"],
+    italy: ["italy", "italian"],
+    france: ["france", "french"],
+    sweden: ["sweden", "swedish", "sverige"],
+    israel: ["israel", "israeli"],
+  };
+  const SEARCH_TYPE_ALIASES = {
+    aviation: ["aviation", "air", "aircraft", "plane", "planes", "air force"],
+    army: ["army", "ground", "tank", "tanks", "ground forces"],
+    helicopters: ["helicopters", "helicopter", "heli", "helis", "rotary"],
+    ships: ["ships", "ship", "bluewater", "blue water", "naval", "navy", "destroyer", "cruiser", "battleship"],
+    boats: ["boats", "boat", "coastal", "naval", "navy", "patrol"],
+  };
+  const SEARCH_KIND_ALIASES = {
+    researchable: ["researchable", "regular", "tech tree", "techtree"],
+    premium: ["premium", "premiums"],
+    event: ["event", "events"],
+    squadron: ["squadron", "squadrons", "clan"],
+  };
+  const SEARCH_ROMAN = { i: 1, ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9 };
+  const SEARCH_COLLATOR = new Intl.Collator("en", { sensitivity: "base" });
+
+  function normalizeSearchText(value) {
+    return String(value == null ? "" : value)
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[’']/g, "")
+      .replace(/[^a-z0-9._\-+/ ]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function searchAliasText(key, aliases) {
+    const list = (aliases && aliases[key]) || [];
+    return normalizeSearchText([key || "", ...list].join(" "));
+  }
+
+  /* A token/phrase that names a nation, type or kind is a filter, not a free
+   * text term. That keeps "USA Bluewater" a clean nation+type query instead
+   * of also matching "USA" inside an unrelated name. Longest phrase first so
+   * "great britain"/"blue water" win over their single words. */
+  const SEARCH_META = (() => {
+    const map = new Map();
+    const add = (field, groups) => {
+      for (const [key, aliases] of Object.entries(groups)) {
+        for (const alias of [key, ...aliases]) {
+          const phrase = normalizeSearchText(alias);
+          if (!phrase) continue;
+          const existing = map.get(phrase);
+          if (existing) {
+            if (!existing.values.includes(key)) existing.values.push(key);
+          } else {
+            map.set(phrase, { field, values: [key] });
+          }
+        }
+      }
+    };
+    add("nation", SEARCH_NATION_ALIASES);
+    add("type", SEARCH_TYPE_ALIASES);
+    add("kind", SEARCH_KIND_ALIASES);
+    return map;
+  })();
+  const SEARCH_META_PHRASES = [...SEARCH_META.keys()].sort(
+    (a, b) => b.split(" ").length - a.split(" ").length || b.length - a.length
+  );
+  const SEARCH_META_PATTERN = new Map(
+    SEARCH_META_PHRASES.map((phrase) => [
+      phrase,
+      new RegExp(`(^|\\s)${phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=\\s|$)`, "g"),
+    ])
+  );
+
+  function searchRankValue(value) {
+    const numeric = Number(value);
+    if (Number.isFinite(numeric) && numeric >= 1 && numeric <= MAX_RANK) {
+      return Math.trunc(numeric);
+    }
+    return SEARCH_ROMAN[String(value || "").toLowerCase()] || null;
+  }
+
+  function searchEntry(node, meta) {
+    const name = typeof node.name === "string" && node.name ? node.name : node.id;
+    const rankValue = Number(node.rank);
+    const rank = Number.isFinite(rankValue) && rankValue >= 1 ? Math.min(MAX_RANK, Math.trunc(rankValue)) : null;
+    const br = node.br == null ? "" : String(node.br);
+    return {
+      id: node.id,
+      name,
+      nameNorm: normalizeSearchText(name),
+      nationKey: meta.nationKey,
+      typeKey: meta.typeKey,
+      nationNorm: meta.nationNorm,
+      typeNorm: meta.typeNorm,
+      rank,
+      br,
+      brNum: Number(br) || 0,
+      kind: meta.kind,
+      extra: !!meta.extra,
+      line: meta.line,
+      lineName: meta.lineName || "",
+      lineNorm: meta.lineNorm || "",
+      kindNorm: normalizeSearchText(`${meta.kind} ${SEARCH_KIND_ALIASES[meta.kind] || ""}`),
+      idNorm: normalizeSearchText(node.id),
+    };
+  }
+
+  /* Flat search index over all trees. Researchable nodes keep their line;
+   * extras have no line in the payload and therefore match no line filter. */
+  function buildSearchIndex(trees) {
+    const index = [];
+    for (const { data, nationKey, typeKey } of treeEntries(trees)) {
+      const nationNorm = searchAliasText(nationKey, SEARCH_NATION_ALIASES);
+      const typeNorm = searchAliasText(typeKey, SEARCH_TYPE_ALIASES);
+      const lineNames = Array.isArray(data.lineNames) ? data.lineNames : [];
+      for (const segment of data.segments) {
+        const rawLine = Number(segment.line);
+        const line = Number.isFinite(rawLine) ? Math.trunc(rawLine) : null;
+        const lineName =
+          line != null && typeof lineNames[line] === "string" ? lineNames[line] : "";
+        const lineNorm = normalizeSearchText(lineName);
+        for (const node of [
+          ...(Array.isArray(segment.main) ? segment.main : []),
+          ...(Array.isArray(segment.optional) ? segment.optional : []),
+        ]) {
+          if (!node || typeof node.id !== "string" || !node.id) continue;
+          index.push(
+            searchEntry(node, {
+              nationKey,
+              typeKey,
+              nationNorm,
+              typeNorm,
+              kind: KIND.researchable,
+              extra: false,
+              line,
+              lineName,
+              lineNorm,
+            })
+          );
+        }
+      }
+      for (const node of normalizeExtras(data)) {
+        index.push(
+          searchEntry(node, {
+            nationKey,
+            typeKey,
+            nationNorm,
+            typeNorm,
+            kind: node.kind,
+            extra: true,
+            line: null,
+            lineName: "",
+            lineNorm: "",
+          })
+        );
+      }
+    }
+    return index;
+  }
+
+  /* Split the query into free terms and field filters. The returned object is
+   * stable and cheap to inspect in tests and the UI. */
+  function parseSearchQuery(query) {
+    const raw = String(query == null ? "" : query).trim();
+    let text = normalizeSearchText(raw);
+    const ranks = [];
+    const brs = [];
+    const lines = [];
+    const nations = [];
+    const types = [];
+    const kinds = [];
+    text = text.replace(
+      /\b(?:rank|tier)\s+(ix|viii|vii|vi|v|iv|iii|ii|i|[1-9])\b/g,
+      (match, value) => {
+        const rank = searchRankValue(value);
+        if (rank) ranks.push(rank);
+        return " ";
+      }
+    );
+    text = text.replace(/\bbr\s+(\d+(?:\.\d+)?)\b/g, (match, value) => {
+      const br = Number(value);
+      if (Number.isFinite(br)) brs.push(br);
+      return " ";
+    });
+    text = text.replace(/\bline\s+(\d+)\b/g, (match, value) => {
+      const line = Number(value);
+      if (Number.isFinite(line)) lines.push(line);
+      return " ";
+    });
+    for (const phrase of SEARCH_META_PHRASES) {
+      const pattern = SEARCH_META_PATTERN.get(phrase);
+      const before = text;
+      text = text.replace(pattern, " ");
+      if (text === before) continue;
+      const meta = SEARCH_META.get(phrase);
+      const target =
+        meta.field === "nation" ? nations : meta.field === "type" ? types : kinds;
+      for (const value of meta.values) {
+        if (!target.includes(value)) target.push(value);
+      }
+    }
+    const terms = [];
+    for (const token of text.split(" ").filter(Boolean)) {
+      if (/^\d+\.\d+$/.test(token)) {
+        const br = Number(token);
+        if (Number.isFinite(br)) brs.push(br);
+        continue;
+      }
+      if (/^[1-9]$/.test(token)) {
+        ranks.push(Number(token));
+        continue;
+      }
+      if (!terms.includes(token)) terms.push(token);
+    }
+    const unique = (values) => [...new Set(values)];
+    return {
+      raw,
+      terms,
+      ranks: unique(ranks),
+      brs: unique(brs),
+      lines: unique(lines),
+      nations: unique(nations),
+      types: unique(types),
+      kinds: unique(kinds),
+    };
+  }
+
+  function fieldMatchScore(haystack, term) {
+    if (!haystack || !term) return 0;
+    if (haystack === term) return 60;
+    if (haystack.startsWith(term)) return 55;
+    if (haystack.split(" ").some((word) => word.startsWith(term))) return 50;
+    if (haystack.includes(term)) return 40;
+    return 0;
+  }
+
+  function nameMatchScore(name, term) {
+    if (!name || !term) return 0;
+    if (name === term) return 100;
+    if (name.startsWith(term)) return 90;
+    if (name.split(/[\s\-/]+/).some((word) => word.startsWith(term))) return 80;
+    if (name.includes(term)) return 70;
+    return 0;
+  }
+
+  /* Search the flat index. Returns { items, total, limit, query, terms,
+   * ranks, brs, lines }; total counts every match, items is the capped list. */
+  function searchVehicles(index, query, options) {
+    const parsed = parseSearchQuery(query);
+    const requested = Number(options && options.limit);
+    const limit =
+      Number.isFinite(requested) && requested > 0
+        ? Math.min(100, Math.max(1, Math.trunc(requested)))
+        : 24;
+    const result = { items: [], total: 0, limit, ...parsed };
+    if (!Array.isArray(index) || !index.length) return result;
+    if (
+      !parsed.terms.length &&
+      !parsed.ranks.length &&
+      !parsed.brs.length &&
+      !parsed.lines.length &&
+      !parsed.nations.length &&
+      !parsed.types.length &&
+      !parsed.kinds.length
+    ) {
+      return result;
+    }
+    const phrase = parsed.terms.join(" ");
+    const matches = [];
+    for (const entry of index) {
+      if (parsed.nations.length && !parsed.nations.includes(entry.nationKey)) continue;
+      if (parsed.types.length && !parsed.types.includes(entry.typeKey)) continue;
+      if (parsed.kinds.length && !parsed.kinds.includes(entry.kind)) continue;
+      if (parsed.ranks.length && !parsed.ranks.includes(entry.rank)) continue;
+      if (
+        parsed.brs.length &&
+        !parsed.brs.some((br) => Math.abs(br - entry.brNum) < 1e-9)
+      ) {
+        continue;
+      }
+      if (
+        parsed.lines.length &&
+        !(entry.line != null && parsed.lines.includes(entry.line + 1))
+      ) {
+        continue;
+      }
+      let score = 0;
+      let matched = true;
+      for (const term of parsed.terms) {
+        /* Canonical ids are searchable only with an underscore, so a plain
+         * word like "Fletcher" does not surface a vehicle whose display name
+         * is "Geniere" just because its id is it_destroyer_fletcher_geniere. */
+        const idScore = term.includes("_")
+          ? entry.idNorm === term
+            ? 50
+            : entry.idNorm.includes(term)
+              ? 20
+              : 0
+          : 0;
+        const best = Math.max(
+          nameMatchScore(entry.nameNorm, term),
+          fieldMatchScore(entry.nationNorm, term),
+          fieldMatchScore(entry.typeNorm, term),
+          fieldMatchScore(entry.lineNorm, term),
+          fieldMatchScore(entry.kindNorm, term),
+          idScore
+        );
+        if (!best) {
+          matched = false;
+          break;
+        }
+        score += best;
+      }
+      if (!matched) continue;
+      if (phrase) {
+        if (entry.nameNorm === phrase) score += 300;
+        else if (entry.nameNorm.startsWith(phrase)) score += 150;
+        else if (entry.nameNorm.includes(phrase)) score += 80;
+      }
+      matches.push({ entry, score });
+    }
+    matches.sort(
+      (a, b) =>
+        b.score - a.score ||
+        SEARCH_COLLATOR.compare(a.entry.name, b.entry.name) ||
+        (a.entry.rank == null ? MAX_RANK + 1 : a.entry.rank) -
+          (b.entry.rank == null ? MAX_RANK + 1 : b.entry.rank) ||
+        SEARCH_COLLATOR.compare(a.entry.nationKey, b.entry.nationKey) ||
+        SEARCH_COLLATOR.compare(a.entry.typeKey, b.entry.typeKey) ||
+        SEARCH_COLLATOR.compare(a.entry.id, b.entry.id)
+    );
+    result.total = matches.length;
+    result.items = matches.slice(0, limit).map((match) => match.entry);
+    return result;
   }
 
   /* Derive the resources already spent from the current progress state.
@@ -682,6 +978,7 @@
         _line: raw.line,
         _kind: "main",
         _mainIndex: i,
+        _order: i * 100,
         _parentIndex: null,
       }));
       const optional = raw.optional.map((n, i) => ({
@@ -690,6 +987,7 @@
         _line: raw.line,
         _kind: "optional",
         _optIndex: i,
+        _order: n.parent * 100 + 50 + i,
         _parentIndex: n.parent,
       }));
       const seg = { index: si, line: raw.line, main, optional, nodes: [...main, ...optional] };
@@ -795,6 +1093,7 @@
 
     /* Same id map, now including the extras so UI lookups and target
      * resolution find every vehicle of the tree group. */
+    const researchableCount = nodes.length;
     for (const n of extras) {
       nodes.push(n);
       byId.set(n.id, n);
@@ -805,10 +1104,6 @@
     }
 
     const rankRequirements = (data.rankRequirements || []).slice(0, gateRanks);
-
-    function roman(rank) {
-      return ROMAN[rank] || String(rank);
-    }
 
     /* Gate requirement for a solve that starts from a later rank.
      *
@@ -838,10 +1133,6 @@
     function applyStartRank(req, startRank) {
       if (startRankApplies(startRank, req.maxOpenRank)) req[startRank - 2] = 0;
       return req;
-    }
-
-    function level(status, id) {
-      return (status && status[id]) || 0;
     }
 
     function cloneStatus(status) {
@@ -965,9 +1256,9 @@
     /* Rank-gate counters.
      *
      * ``bought``/``researched`` count researchable vehicles only: the RP tree
-     * gates stay exactly as before and are solved from these arrays. A
-     * premium/event/squadron vehicle never fills a rank gate, because a gate
-     * measures the RP vehicles bought at that rank.
+     * gates stay exactly as before and are solved from these arrays. An owned
+     * premium/event/squadron vehicle fills exactly one slot of its own rank's
+     * gate; the combined count is ``gateCountByRank`` below.
      *
      * ``ownedByRank`` counts every purchased vehicle of the tree group,
      * researchable plus premium/event/squadron. The UI's gate overview uses
@@ -1051,7 +1342,8 @@
         gateThreshold,
         extraOwned,
         extraWithoutRank,
-        researchable: nodes.length,
+        /* RP-tree nodes only (extras are reported by extraTotal). */
+        researchable: researchableCount,
         extraTotal: extras.length,
       };
     }
@@ -1178,11 +1470,6 @@
       }
       return gates;
     }
-    function nodeOrder(n) {
-      if (n._kind === "main") return n._mainIndex * 100;
-      return n._parentIndex * 100 + 50 + n._optIndex;
-    }
-
     /* Cross-line prerequisites: the positional chain plus the payload
      * ``prereq`` entries.  requirementFor() returns the minimal main prefix
      * length per segment and the optional nodes that must be planned to
@@ -1425,7 +1712,18 @@
         const prev = byCounts.get(key);
         if (!prev || better(opt, prev, objective)) byCounts.set(key, opt);
       }
-      return [...byCounts.values()];
+      const kept = [...byCounts.values()];
+      /* Ranks this option actually advances inside the gate state.  The DP
+       * only touches these digits instead of re-encoding all eight ranks per
+       * transition; ranks outside gateRanks never enter the state. */
+      for (const opt of kept) {
+        const active = [];
+        for (let i = 0; i < gateRanks; i++) {
+          if (opt.counts[i]) active.push(i, opt.counts[i]);
+        }
+        opt.active = active;
+      }
+      return kept;
     }
 
     function planWithConstraints(
@@ -1456,6 +1754,13 @@
         .map((options, index) => ({ index, size: options.length }))
         .sort((a, b) => a.size - b.size || a.index - b.index)
         .map((item) => item.index);
+      /* Sparse layered DP: only reachable rank-count states are stored.  The
+       * previous dense version allocated two buffers of req[0..7]+1 states
+       * (2,074,464 for USA Aviation, ~111 MiB) although a solve only ever
+       * visits a few thousand.  Each layer keeps the back-pointer of the
+       * winning transition; only the current layer's values are held, so the
+       * result and the tie-breaking order stay identical (same state order,
+       * same strict betterValues comparison). */
       const mult = new Array(gateRanks);
       let maxStates = 1;
       for (let i = 0; i < gateRanks; i++) {
@@ -1470,41 +1775,31 @@
       }
       const goal = maxStates - 1;
 
-      const makeBuf = () => ({
-        rp: new Float64Array(maxStates),
-        sl: new Float64Array(maxStates),
-        train: new Float64Array(maxStates),
-        count: new Int32Array(maxStates),
-      });
-      let cur = makeBuf();
-      let next = makeBuf();
-      cur.rp.fill(Infinity);
-      cur.sl.fill(Infinity);
-      cur.train.fill(Infinity);
-      cur.rp[startState] = 0;
-      cur.sl[startState] = 0;
-      cur.train[startState] = 0;
-      cur.count[startState] = 0;
       let curStates = [startState];
-      const parents = [];
+      let curRp = [0];
+      let curSl = [0];
+      let curTrain = [0];
+      let curCount = [0];
+      const layers = [];
       const counts = new Uint8Array(gateRanks);
-      const bestPrev = new Int32Array(maxStates);
-      const bestOpt = new Int32Array(maxStates);
 
       for (let step = 0; step < order.length; step++) {
         const si = order[step];
-        next.rp.fill(Infinity);
-        next.sl.fill(Infinity);
-        next.train.fill(Infinity);
-        next.count.fill(0);
-        const nextStates = [];
-        const parent = new Map();
         const options = optionsBySegment[si];
-        for (const state of curStates) {
-          const baseRp = cur.rp[state];
-          const baseSl = cur.sl[state];
-          const baseTrain = cur.train[state];
-          const baseCount = cur.count[state];
+        const nextStates = [];
+        const nextRp = [];
+        const nextSl = [];
+        const nextTrain = [];
+        const nextCount = [];
+        const nextIndex = new Map();
+        const parentIdx = [];
+        const parentOpt = [];
+        for (let ci = 0; ci < curStates.length; ci++) {
+          const state = curStates[ci];
+          const baseRp = curRp[ci];
+          const baseSl = curSl[ci];
+          const baseTrain = curTrain[ci];
+          const baseCount = curCount[ci];
           let rem = state;
           for (let i = 0; i < gateRanks; i++) {
             const radix = req[i] + 1;
@@ -1513,65 +1808,77 @@
           }
           for (let oi = 0; oi < options.length; oi++) {
             const opt = options[oi];
-            let ns = 0;
-            for (let i = 0; i < gateRanks; i++) {
-              let c = counts[i] + opt.counts[i];
+            let ns = state;
+            const active = opt.active;
+            for (let ai = 0; ai < active.length; ai += 2) {
+              const i = active[ai];
+              const before = counts[i];
+              let c = before + active[ai + 1];
               if (c > req[i]) c = req[i];
-              ns += c * mult[i];
+              ns += (c - before) * mult[i];
             }
             const nrp = baseRp + opt.rp;
             const nsl = baseSl + opt.sl;
             const ntrain = baseTrain + opt.train;
             const ncount = baseCount + opt.count;
-            if (
+            const existing = nextIndex.get(ns);
+            if (existing === undefined) {
+              nextIndex.set(ns, nextStates.length);
+              nextStates.push(ns);
+              nextRp.push(nrp);
+              nextSl.push(nsl);
+              nextTrain.push(ntrain);
+              nextCount.push(ncount);
+              parentIdx.push(ci);
+              parentOpt.push(oi);
+            } else if (
               betterValues(
                 nrp,
                 nsl,
                 ntrain,
                 ncount,
-                next.rp[ns],
-                next.sl[ns],
-                next.train[ns],
-                next.count[ns],
+                nextRp[existing],
+                nextSl[existing],
+                nextTrain[existing],
+                nextCount[existing],
                 objective
               )
             ) {
-              if (next.rp[ns] === Infinity) nextStates.push(ns);
-              next.rp[ns] = nrp;
-              next.sl[ns] = nsl;
-              next.train[ns] = ntrain;
-              next.count[ns] = ncount;
-              bestPrev[ns] = state;
-              bestOpt[ns] = oi;
+              nextRp[existing] = nrp;
+              nextSl[existing] = nsl;
+              nextTrain[existing] = ntrain;
+              nextCount[existing] = ncount;
+              parentIdx[existing] = ci;
+              parentOpt[existing] = oi;
             }
           }
         }
-        for (const ns of nextStates) {
-          parent.set(ns, bestPrev[ns] * 65536 + bestOpt[ns]);
-        }
-        const tmp = cur;
-        cur = next;
-        next = tmp;
+        layers.push({ parentIdx, parentOpt });
         curStates = nextStates;
-        parents.push(parent);
+        curRp = nextRp;
+        curSl = nextSl;
+        curTrain = nextTrain;
+        curCount = nextCount;
       }
 
-      if (cur.rp[goal] === Infinity) {
+      let key = 0;
+      if (layers.length) {
+        key = curStates.indexOf(goal);
+        if (key < 0) return { error: "no-plan" };
+      } else if (startState !== goal) {
         return { error: "no-plan" };
       }
 
-      let key = goal;
       const chosen = [];
       for (let step = order.length - 1; step >= 0; step--) {
-        const packed = parents[step].get(key);
-        if (packed === undefined) {
+        const layer = layers[step];
+        const oi = layer.parentOpt[key];
+        if (oi === undefined) {
           return { error: "no-plan" };
         }
-        const prev = Math.floor(packed / 65536);
-        const oi = packed % 65536;
         const opt = optionsBySegment[order[step]][oi];
         chosen.push({ segIndex: opt.segIndex, opt });
-        key = prev;
+        key = layer.parentIdx[key];
       }
       chosen.reverse();
 
@@ -1615,7 +1922,7 @@
           a.line - b.line ||
           a.rank - b.rank ||
           a.segIndex - b.segIndex ||
-          nodeOrder(a.node) - nodeOrder(b.node)
+          (a.node._order || 0) - (b.node._order || 0)
       );
       for (const e of plan) {
         e.onPath = targetPath.has(e.id);
@@ -1924,7 +2231,7 @@
           a.line - b.line ||
           a.rank - b.rank ||
           a.segIndex - b.segIndex ||
-          nodeOrder(a.node) - nodeOrder(b.node)
+          (a.node._order || 0) - (b.node._order || 0)
       );
 
       const selected = new Set();
@@ -1982,17 +2289,12 @@
     }
 
     return {
-      data,
       segments,
       nodes,
       extras,
-      extraById,
       byId,
-      nodeById,
       isExtra,
       rankRequirements,
-      roman,
-      level,
       normalizeStatus,
       applyStatus,
       stats,
@@ -2000,15 +2302,6 @@
       solve,
       solveMany,
       estimateGames,
-      ancestorsOf,
-      descendantsOf,
-      boughtPrefix,
-      LEVEL,
-      KIND,
-      EXTRA_KINDS,
-      PRICE_TYPE_LABELS,
-      MAX_RANK,
-      GATE_RANKS,
       maxRank,
       ranks,
       gateRanks,
@@ -2106,26 +2399,17 @@
     computeSpent,
     planCardInfo,
     estimateGames,
-    kindLabel,
     priceText,
     normalizeExtras,
-    researchableIds,
     extraCounts,
     extrasWithoutRank,
+    buildSearchIndex,
+    searchVehicles,
+    parseSearchQuery,
+    normalizeSearchText,
     targetIdsFromValue,
     payloadTargets,
     encodeShare,
     decodeShare,
-    ROMAN,
-    LEVEL,
-    KIND,
-    EXTRA_KINDS,
-    KIND_LABELS,
-    PRICE_TYPE_LABELS,
-    TAG_LABELS,
-    RANK_SOURCES,
-    EXTRA_RANK_OFFSET,
-    MAX_RANK,
-    GATE_RANKS,
   };
 });

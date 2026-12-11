@@ -67,9 +67,11 @@ try:
         GrindError,
         OPTIONAL_FILES,
         REQUIRED_FILES,
+        SOURCE_PREFIX,
         SourceError,
         ValidationError,
         WriteError,
+        build_metadata,
         build_trees,
         choose_target_default,
         diff_trees,
@@ -84,8 +86,13 @@ try:
         flatten_trees,
         parse_trees_text,
         semantic_hash_trees,
+        serialize_summary,
         serialize_trees,
         sha256_bytes,
+        summary_from_meta,
+        validate_metadata,
+        validate_summary,
+        validate_summary_text,
         validate_trees,
         validate_trees_text,
     )
@@ -98,9 +105,11 @@ except ImportError:  # imported via importlib from another working directory
         GrindError,
         OPTIONAL_FILES,
         REQUIRED_FILES,
+        SOURCE_PREFIX,
         SourceError,
         ValidationError,
         WriteError,
+        build_metadata,
         build_trees,
         choose_target_default,
         diff_trees,
@@ -115,8 +124,13 @@ except ImportError:  # imported via importlib from another working directory
         flatten_trees,
         parse_trees_text,
         semantic_hash_trees,
+        serialize_summary,
         serialize_trees,
         sha256_bytes,
+        summary_from_meta,
+        validate_metadata,
+        validate_summary,
+        validate_summary_text,
         validate_trees,
         validate_trees_text,
     )
@@ -154,7 +168,7 @@ EXIT_WRITE = 5
 #      wpcost economicRankHistorical), not from the previously served file.
 # 11 = Bluewater/Coastal trees (ships/boats), optional per nation.
 # 12 = Helicopter trees (all 10 nations), cross-line prereq field.
-FORMAT_VERSION = 12
+FORMAT_VERSION = 13
 CATALOGUE_FORMAT_VERSION = cache.FORMAT_VERSION
 ONE_LINE_LIMIT = 400
 
@@ -799,7 +813,9 @@ def load_local_source(source_dir: str) -> dict:
         "dataDate": data_date,
         "files": file_info,
         "optionalFiles": {name: file_info[name] for name in OPTIONAL_FILES if name in file_info},
-        "sourceLabel": root,
+        # Neutral label: the generated file is published and must never carry
+        # the absolute path of the machine that built it.
+        "sourceLabel": "Local datamine",
         "data": files,
         "hashes": hashes,
     }
@@ -1036,7 +1052,9 @@ def _prune_backups(backup_dir: str, keep: int) -> None:
             warn(f"Altes Backup nicht löschbar ({name}): {exc}")
 
 
-def _prepare_text_file(path: str, text: str) -> tuple[str, str]:
+def _prepare_text_file(
+    path: str, text: str, *, validator=validate_trees_text
+) -> tuple[str, str]:
     """Write and validate a temp file next to *path*; caller renames it.
 
     Returns ``(temp_path, path)`` for ``os.replace``.  The temp file is
@@ -1057,7 +1075,7 @@ def _prepare_text_file(path: str, text: str) -> tuple[str, str]:
                 fh.flush()
                 os.fsync(fh.fileno())
             with open(temp_path, encoding="utf-8") as fh:
-                validate_trees_text(fh.read())
+                validator(fh.read())
         except BaseException:
             if os.path.exists(temp_path):
                 os.unlink(temp_path)
@@ -1067,6 +1085,15 @@ def _prepare_text_file(path: str, text: str) -> tuple[str, str]:
         raise
     except OSError as exc:
         raise WriteError(f"Atomisches Schreiben fehlgeschlagen: {exc}") from exc
+
+
+def _prepare_summary_file(path: str, text: str, meta: dict) -> tuple[str, str]:
+    """Write and validate the landing-page summary as its own temp file."""
+    return _prepare_text_file(
+        path,
+        text,
+        validator=lambda value: validate_summary_text(value, meta),
+    )
 
 
 def _atomic_write_text(path: str, text: str) -> None:
@@ -1142,8 +1169,10 @@ def _fallback_catalogue(trees: dict, previous_units: dict[str, dict]) -> dict[st
 
     The served names are the values of the previous stand (never regenerated
     from nothing); an entry without a usable name keeps its previous name or,
-    as the very last resort, the readable fallback (never the bare id, the
-    catalogue validation rejects that).
+    as the very last resort, the readable fallback from ``fallback_name``. A
+    name equal to the raw id is the documented last-resort fallback and is
+    accepted by the catalogue validation (three pinned vehicles have no
+    ``units.csv`` row).
     """
     units: dict[str, dict] = {}
     for node in iter_tree_nodes(trees):
@@ -1267,14 +1296,7 @@ def _build(
         costs,
         rank,
         catalog,
-        source_commit=source["commit"],
-        source_hashes={
-            name: sha256_bytes(files[name])
-            for name in files
-            if name in REQUIRED_FILES or name in OPTIONAL_FILES
-        },
         data_date=source["dataDate"],
-        source_label=source["sourceLabel"],
         loc_names=loc_names,
     )
     validate_trees(trees)
@@ -1325,14 +1347,39 @@ def _build(
         warnings.append(f"{filled} Name/BR-Werte aus dem Namensstand ergänzt (Datamine hatte keine).")
     _apply_target_defaults(trees, costs, previous_trees)
     validate_trees(trees)
-    text = serialize_trees(trees)
+    meta = build_metadata(
+        trees,
+        source=SOURCE_PREFIX,
+        source_label=source["sourceLabel"],
+        source_commit=source["commit"],
+        source_hashes={
+            name: sha256_bytes(files[name])
+            for name in files
+            if name in REQUIRED_FILES or name in OPTIONAL_FILES
+        },
+        data_date=source["dataDate"],
+        format_version=FORMAT_VERSION,
+    )
+    validate_metadata(meta, trees)
+    summary = summary_from_meta(meta)
+    validate_summary(summary, meta)
+    summary_text = serialize_summary(summary)
+    validate_summary_text(summary_text, meta)
+    text = serialize_trees(trees, meta)
     validate_trees_text(text)
 
     catalogue_text = cache.serialize(units, commit=source["commit"])
     # Validate the exact serialized catalogue (BR format, rank, names).
     cache.load_text(catalogue_text)
     report["sha256"] = sha256_bytes(catalogue_text.encode("utf-8"))
-    return trees, text, warnings, units, {"units": units, "text": catalogue_text, "report": report}
+    return trees, text, warnings, units, {
+        "units": units,
+        "text": catalogue_text,
+        "report": report,
+        "meta": meta,
+        "summary": summary,
+        "summary_text": summary_text,
+    }
 
 
 def _print_header(source: dict, files: dict[str, bytes], mode: str) -> None:
@@ -1578,6 +1625,9 @@ def run(args: argparse.Namespace) -> int:
     cache_dir = os.path.abspath(args.cache_dir)
     backup_dir = os.path.abspath(args.backup_dir)
     output = os.path.abspath(args.output)
+    summary_output = (
+        os.path.abspath(args.summary_output) if getattr(args, "summary_output", None) else None
+    )
     name_cache_path = os.path.abspath(args.name_cache)
     seed_path = os.path.abspath(args.seed_cache) if getattr(args, "seed_cache", None) else ""
     state_path = os.path.join(cache_dir, "state.json")
@@ -1642,7 +1692,11 @@ def run(args: argparse.Namespace) -> int:
                 and os.path.isfile(name_cache_path)
                 and catalogue_info.get("sha256") == cache.file_sha256(name_cache_path)
             )
-            if data_ok and names_current:
+            # A missing landing-page summary is repaired by a real build, not
+            # by the unchanged fast path (the summary is derived from the
+            # trees, so the next full build writes it).
+            summary_current = not summary_output or os.path.isfile(summary_output)
+            if data_ok and names_current and summary_current:
                 print(f"Quelle: {probe['repo']} (Branch {probe['branch']})")
                 print(f"Commit: {probe['commit']}")
                 print(f"Datenstand: {probe['dataDate']}")
@@ -1665,6 +1719,8 @@ def run(args: argparse.Namespace) -> int:
                 print("Commit unverändert, aber der Namensstand im Volume fehlt; wird neu aufgebaut.")
             elif not names_current:
                 print("Commit unverändert, aber der Namensstand im Volume passt nicht; wird neu gebaut.")
+            elif not summary_current:
+                print("Commit unverändert, aber die Startseiten-Summary fehlt; wird neu aufgebaut.")
             else:
                 print("Commit unverändert, aber die veröffentlichte Datei weicht ab; wird neu gebaut.")
             state = {}  # force a real build below
@@ -1710,6 +1766,8 @@ def run(args: argparse.Namespace) -> int:
     for message in warnings:
         warn(message)
     report = catalogue["report"]
+    meta = catalogue["meta"]
+    summary_text = catalogue["summary_text"]
 
     diff = diff_trees(old_trees, trees)
     _print_header(source, files, mode)
@@ -1730,62 +1788,86 @@ def run(args: argparse.Namespace) -> int:
         "withBr": report["after"]["br"],
     }
     pending_catalogue = not _same_file(name_cache_path, catalogue["text"])
+    pending_summary = bool(summary_output) and not _same_file(summary_output, summary_text)
 
     if mode in ("check", "dry-run"):
-        pending = diff["has_changes"] or not os.path.isfile(output)
+        # The exact bytes decide, not only the semantic tree diff: a new data
+        # date or metadata object must still be published.
+        pending = not _same_file(output, text)
         catalogue_pending = not _same_file(name_cache_path, catalogue["text"])
         if mode == "check":
-            if pending or catalogue_pending:
+            if pending or catalogue_pending or pending_summary:
                 print("Änderungen stehen an (--check hat nichts geschrieben).")
                 return EXIT_CHANGES
             print("Keine Änderungen.")
             return EXIT_OK
-        if pending or catalogue_pending:
-            print("Dry-Run: grind-data.js und Name-Cache würden ersetzt (nichts geschrieben).")
+        if pending or catalogue_pending or pending_summary:
+            print(
+                "Dry-Run: grind-data.js, Startseiten-Summary und Name-Cache würden "
+                "ersetzt (nichts geschrieben)."
+            )
         else:
             print("Dry-Run: keine inhaltlichen Änderungen.")
         return EXIT_OK
 
-    # apply / first-seed: one publication for data file + catalogue
-    data_changed = diff["has_changes"] or not os.path.isfile(output)
+    # apply / first-seed: one publication for data file + summary + catalogue.
+    # The exact bytes decide, so a metadata/data-date-only change is written.
+    data_changed = not _same_file(output, text)
     previous_commit, previous_sha = _existing_data_info(output)
     reason = "first-seed" if first_seed else "new-commit" if previous_commit != source["commit"] else "unchanged"
     backed_up: list[str] = []
+    prepared_data: tuple[str, str] | None = None
+    prepared_summary: tuple[str, str] | None = None
+    prepared_catalogue: tuple[str, str] | None = None
     try:
-        # Both files are prepared and validated as temp files first; only then
+        # All files are prepared and validated as temp files first; only then
         # are they replaced. A failure while preparing therefore changes
-        # nothing (the old data file and catalogue stay live together).
+        # nothing (the old data file, summary and catalogue stay live).
         if data_changed or args.force:
             prepared_data = _prepare_text_file(output, text)
         else:
             prepared_data = None
+        if pending_summary:
+            prepared_summary = _prepare_summary_file(summary_output, summary_text, meta)
+        else:
+            prepared_summary = None
         if pending_catalogue:
             prepared_catalogue = cache.prepare_text_file(name_cache_path, catalogue["text"])
         else:
             prepared_catalogue = None
-        if prepared_data is not None or prepared_catalogue is not None:
-            for path in (output, name_cache_path):
+        if (
+            prepared_data is not None
+            or prepared_summary is not None
+            or prepared_catalogue is not None
+        ):
+            backup_paths = [output]
+            if summary_output:
+                backup_paths.append(summary_output)
+            backup_paths.append(name_cache_path)
+            for path in backup_paths:
                 if os.path.exists(path):
                     backup = _backup_file(path, backup_dir)
                     if backup:
                         backed_up.append(backup)
-            # data file first, catalogue second: the served file always has a
-            # catalogue that already knows it (see docker/update_sync.py)
+            # data file, then the derived summary, then the catalogue: the
+            # served file always has a catalogue that already knows it (see
+            # docker/update_sync.py), and an old summary survives every error
+            # before its own rename.
             try:
                 if prepared_data is not None:
                     os.replace(*prepared_data)
                     prepared_data = None
                     _fsync_dir(os.path.dirname(os.path.abspath(output)))
+                if prepared_summary is not None:
+                    os.replace(*prepared_summary)
+                    prepared_summary = None
+                    _fsync_dir(os.path.dirname(os.path.abspath(summary_output)))
                 if prepared_catalogue is not None:
                     os.replace(*prepared_catalogue)
                     prepared_catalogue = None
                     cache.fsync_dir(os.path.dirname(os.path.abspath(name_cache_path)))
             except OSError as exc:
                 raise WriteError(f"Atomisches Ersetzen fehlgeschlagen: {exc}") from exc
-            finally:
-                for prepared in (prepared_data, prepared_catalogue):
-                    if prepared and os.path.exists(prepared[0]):
-                        os.unlink(prepared[0])
             _prune_backups(backup_dir, args.backup_retention)
             cache.prune_backups(backup_dir, args.backup_retention)
         if remote is not None:
@@ -1810,7 +1892,7 @@ def run(args: argparse.Namespace) -> int:
             output_info = {
                 "sha256": sha256_bytes(served_bytes),
                 "semanticHash": semantic_hash_trees(trees),
-                "sourceCommit": _first_source_commit(trees),
+                "sourceCommit": meta["sourceCommit"],
                 "size": len(served_bytes),
             }
             _save_state(state_path, _state_for(remote, file_state, output_info, catalogue_info))
@@ -1835,6 +1917,14 @@ def run(args: argparse.Namespace) -> int:
         }
         _write_publish_json(publish_status_path, publish_status)
         return EXIT_WRITE
+    finally:
+        # A preparation error can leave an earlier temp file behind (the data
+        # file is prepared before the summary and catalogue); remove every
+        # file that was not renamed, also when the failure happened before the
+        # replace block.
+        for prepared in (prepared_data, prepared_summary, prepared_catalogue):
+            if prepared and os.path.exists(prepared[0]):
+                os.unlink(prepared[0])
 
     for path in backed_up:
         print(f"Backup: {path}" if path else "Backup: keins (Datei war noch nicht vorhanden)")
@@ -1850,6 +1940,16 @@ def run(args: argparse.Namespace) -> int:
             f"({len(units)} Fahrzeuge, {report['after']['br']} mit RB, "
             f"{report['after']['rank']} mit Rank)"
         )
+    if summary_output:
+        if pending_summary:
+            print(
+                f"Summary geschrieben: {summary_output} "
+                f"({format_size(len(summary_text.encode('utf-8')))}, "
+                f"{meta['trees']} Bäume / {meta['researchable']} researchable / "
+                f"{meta['extras']} Extras)"
+            )
+        else:
+            print(f"Summary unverändert: {summary_output}")
     print("Validierung: OK")
     write_publish_status(
         publish_status_path,
@@ -1895,15 +1995,6 @@ def _print_status(state: dict, name_cache_path: str) -> int:
     return EXIT_OK
 
 
-def _first_source_commit(trees: dict) -> str:
-    for types in trees.values():
-        for tree in types.values():
-            commit = tree.get("sourceCommit") if isinstance(tree, dict) else None
-            if isinstance(commit, str) and commit:
-                return commit
-    return ""
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Alle 20 Forschungsbäume und den Name/BR-Stand aus dem War-Thunder-Datamine aktualisieren",
@@ -1946,6 +2037,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="nur die neuesten N Backups behalten (0 = alle behalten; Container: 10)",
     )
     parser.add_argument("--output", default=DEFAULT_OUTPUT, help="Zieldatei (Standard: grind-data.js)")
+    parser.add_argument(
+        "--summary-output",
+        default=None,
+        help="kleine Startseiten-Summary (window.WT_SUMMARY) zusammen mit der Ausgabe schreiben",
+    )
     parser.add_argument(
         "--name-cache",
         default=DEFAULT_NAME_CACHE,

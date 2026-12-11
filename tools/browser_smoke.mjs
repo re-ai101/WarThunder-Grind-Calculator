@@ -16,6 +16,8 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import vm from "node:vm";
 
 const baseUrl = (process.argv[2] || "http://127.0.0.1:8080").replace(/\/+$/, "");
 const outDir = path.resolve(process.argv[3] || "data/proof");
@@ -25,12 +27,74 @@ const expectedDataDate = process.env.EXPECTED_DATA_DATE || "";
 // proof free of console errors we serve a small in-page stub for that one
 // file; the container mode keeps the real status file.
 const standaloneStatus = /^(1|true|yes)$/i.test(process.env.SMOKE_STANDALONE_STATUS || "");
+// Live data may be one datamine commit ahead of the repository pins. The
+// live run then checks the landing summary against the served grind-data.js
+// (counts from WT_TREES, date/commit from WT_META), while the fixture run
+// keeps the exact 44/2,328/1,056 pins.
+const liveCounts = /^(1|true|yes)$/i.test(process.env.SMOKE_LIVE || "");
 const base = new URL(baseUrl);
 const baseOrigin = base.origin;
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function fail(message) {
   throw new Error(message);
+}
+
+/* SMOKE_LIVE=1: the summary must describe the payload the tree page loads,
+ * not itself. Fetch grind-data.js, evaluate its window assignments and derive
+ * the counts from WT_TREES; dataDate/sourceCommit come from WT_META. */
+async function readServedSummary() {
+  const response = await fetch(`${baseUrl}/grind-data.js`, { cache: "no-store" });
+  if (!response.ok) fail(`GET /grind-data.js failed with HTTP ${response.status}`);
+  const source = await response.text();
+  const sandbox = { window: {} };
+  try {
+    vm.runInNewContext(source, sandbox, { filename: "grind-data.js" });
+  } catch (err) {
+    fail(`/grind-data.js does not evaluate: ${err.message}`);
+  }
+  const meta = sandbox.window.WT_META;
+  const trees = sandbox.window.WT_TREES;
+  if (!meta || typeof meta !== "object" || !trees || typeof trees !== "object") {
+    fail("/grind-data.js has no WT_META/WT_TREES");
+  }
+  let treeCount = 0;
+  let researchable = 0;
+  let extras = 0;
+  for (const nation of Object.values(trees)) {
+    for (const tree of Object.values(nation || {})) {
+      treeCount += 1;
+      researchable += (tree.segments || []).reduce(
+        (sum, segment) => sum + (segment.main || []).length + (segment.optional || []).length,
+        0
+      );
+      extras += (tree.extras || []).length;
+    }
+  }
+  const served = {
+    trees: treeCount,
+    nations: Object.keys(trees).length,
+    researchable,
+    extras,
+    dataDate: meta.dataDate,
+    sourceCommit: meta.sourceCommit,
+  };
+  if (
+    meta.trees !== served.trees ||
+    meta.nations !== served.nations ||
+    meta.researchable !== served.researchable ||
+    meta.extras !== served.extras
+  ) {
+    fail(
+      `WT_META counts ${JSON.stringify({
+        trees: meta.trees,
+        nations: meta.nations,
+        researchable: meta.researchable,
+        extras: meta.extras,
+      })} do not match WT_TREES ${JSON.stringify(served)}`
+    );
+  }
+  return served;
 }
 
 /* German words that must not appear in the visitor-facing text any more
@@ -349,14 +413,23 @@ async function main() {
       if (/ERR_ABORTED/.test(entry.text || "")) return;
       // Standalone preview: only that file is missing; the page handles it.
       if (suppressStatusMisses && /update-status\.json/.test(entry.text || "")) return;
+      // Offline phase: the status file has no cache entry on a static host.
+      if (offlineStatusMiss && /update-status\.json/.test(entry.text || "")) return;
       issues.push(`[${phase}] ${entry.source || "log"}: ${entry.text || ""}`);
+    });
+    const requestUrls = new Map();
+    cdp.on("Network.requestWillBeSent", (params) => {
+      if (params.request && params.request.url) requestUrls.set(params.requestId, params.request.url);
     });
     cdp.on("Network.loadingFailed", (params) => {
       if (params.canceled) return;
       if (/ERR_ABORTED/.test(params.errorText || "")) return;
+      const failedUrl = requestUrls.get(params.requestId) || "";
+      if (offlineStatusMiss && /update-status\.json/.test(failedUrl)) return;
       issues.push(`[${phase}] network failed: ${params.errorText} (${params.type || "?"})`);
     });
     let suppressStatusMisses = false;
+    let offlineStatusMiss = false;
 
     cdp.on("Network.responseReceived", (params) => {
       const response = params.response;
@@ -503,7 +576,10 @@ async function main() {
       hasFilter: !!document.querySelector('#rows, #features, #stats'),
       readmeLinks: document.querySelectorAll('a[href="README.md"]').length,
       bodyText: document.body.textContent,
-      footer: document.querySelector('footer') ? document.querySelector('footer').textContent.replace(/\s+/g, ' ').trim() : ''
+      footer: document.querySelector('footer') ? document.querySelector('footer').textContent.replace(/\s+/g, ' ').trim() : '',
+      summary: window.WT_SUMMARY || null,
+      fullData: typeof window.WT_TREES !== "undefined",
+      resources: performance.getEntriesByType("resource").map((entry) => entry.name)
     }))()`);
     check(/War Thunder Planner/i.test(landing.title), `unexpected landing title: ${landing.title}`);
     check(/War Thunder Planner/i.test(landing.heading), `unexpected landing heading: ${landing.heading}`);
@@ -516,6 +592,22 @@ async function main() {
     check(!/Data date & source/i.test(landing.bodyText), "landing page still has the data date & source card");
     check(!landing.readmeLinks, "landing page still links to README.md");
     check(/Gaijin/.test(landing.footer), "landing footer has no disclaimer");
+    const expectedSummary = liveCounts
+      ? await readServedSummary()
+      : { trees: 44, nations: 10, researchable: 2328, extras: 1056 };
+    check(
+      landing.summary &&
+        Object.keys(expectedSummary).every(
+          (field) => landing.summary[field] === expectedSummary[field]
+        ),
+      `landing summary is ${JSON.stringify(landing.summary)}, expected ${JSON.stringify(expectedSummary)}`
+    );
+    check(!landing.fullData, "landing page still loads the full WT_TREES payload");
+    check(
+      landing.resources.some((url) => /\/site-summary\.js/.test(url)) &&
+        !landing.resources.some((url) => /\/(grind-data|tree-core)\.js/.test(url)),
+      `landing resources: ${landing.resources.map((url) => url.split('/').pop()).join(', ')}`
+    );
     assertClean("index.html");
     shots.push(await screenshot("index"));
     console.log(
@@ -583,7 +675,10 @@ async function main() {
     check(tree.nations === 10, `WT_TREES has ${tree.nations} nations instead of 10`);
     check(tree.trees === 44, `WT_TREES has ${tree.trees} trees instead of 44`);
     check(tree.profileOptions >= 1, "profile selector is empty");
-    check(tree.updateTone === "ok", `update badge is '${tree.updateTone}', expected 'ok'`);
+    check(
+      tree.updateTone === "ok" || (standaloneStatus && tree.updateTone === "unknown"),
+      `update badge is '${tree.updateTone}', expected 'ok'${standaloneStatus ? " (or 'unknown' on a static host without a worker-intercepted status file)" : ""}`
+    );
     // The header badge shows the data date only; updater internals stay out
     // of the page (they live in /update-status.json).
     check(/^Data \d{4}-\d{2}-\d{2}$/.test(tree.badge), `data badge is '${tree.badge}', expected 'Data YYYY-MM-DD'`);
@@ -608,6 +703,187 @@ async function main() {
     check(
       tree.daisy.card && tree.daisy.btn && tree.daisy.table && tree.daisy.modal && tree.daisy.alert && tree.daisy.badge,
       `DaisyUI components missing: ${JSON.stringify(tree.daisy)}`
+    );
+    /* The gate hint on a planned card is a quiet lock label ("Gate"), not an
+       all-caps warning button; it must not collide with the pin button. */
+    const gateHint = await evaluate(`(() => {
+      const card = document.querySelector('#treeGrid .node.plan-gate');
+      if (!card) return { missing: true };
+      const badge = card.querySelector('.plan-badge');
+      const pin = card.parentElement.querySelector('.pinbtn');
+      if (!badge || !pin) return { missing: true, cls: card.className };
+      const b = badge.getBoundingClientRect();
+      const p = pin.getBoundingClientRect();
+      return {
+        text: badge.textContent.trim(),
+        title: badge.title,
+        cls: badge.className,
+        icon: !!badge.querySelector('svg.gate-icon'),
+        transform: getComputedStyle(badge).textTransform,
+        badge: { left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height },
+        pin: { left: p.left, right: p.right, top: p.top, bottom: p.bottom },
+        overlap: !(b.right <= p.left || b.left >= p.right || b.bottom <= p.top || b.top >= p.bottom),
+        clipped: badge.scrollWidth > badge.clientWidth + 1
+      };
+    })()`);
+    check(!gateHint.missing, `no planned gate card with a gate hint: ${JSON.stringify(gateHint)}`);
+    check(gateHint.text === "Gate", `gate hint is '${gateHint.text}', expected 'Gate'`);
+    check(
+      /^Needed to open the next rank gate$/.test(gateHint.title),
+      `gate hint title is '${gateHint.title}'`
+    );
+    check(/gate-flag/.test(gateHint.cls) && gateHint.icon, `gate hint is not a lock badge: '${gateHint.cls}'`);
+    check(gateHint.transform === "none", `gate hint is uppercased: '${gateHint.transform}'`);
+    check(!gateHint.overlap, `gate hint overlaps the pin button: ${JSON.stringify(gateHint)}`);
+    check(!gateHint.clipped, "gate hint text is clipped");
+    /* The plan row's "Rank gate" tag used to reuse the panel tile class
+       `.gate`, which painted the dark tile background behind the badge text.
+       It is a quiet warning outline now, checked on the J6B row. */
+    const planGate = await evaluate(`(() => {
+      const row = [...document.querySelectorAll('#plan .plan-row')].find((entry) => {
+        const name = entry.querySelector('.plan-name b');
+        return name && name.textContent.trim() === 'J6B';
+      });
+      if (!row) return { missing: true };
+      const tag = row.querySelector('.plan-tags .plan-gate-flag');
+      if (!tag) return { missing: true, row: row.textContent.replace(/\\s+/g, ' ').trim().slice(0, 100) };
+      const r = tag.getBoundingClientRect();
+      const sibling = tag.nextElementSibling;
+      const sr = sibling ? sibling.getBoundingClientRect() : null;
+      const nr = row.querySelector('.plan-name').getBoundingClientRect();
+      const cr = row.querySelector('.plan-costs').getBoundingClientRect();
+      const overlaps = (a, b) => !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
+      return {
+        name: row.querySelector('.plan-name b').textContent.trim(),
+        text: tag.textContent.trim(),
+        cls: tag.className,
+        hasGateClass: tag.classList.contains('gate'),
+        icon: !!tag.querySelector('svg.gate-icon'),
+        width: r.width,
+        height: r.height,
+        clipped: tag.scrollWidth > tag.clientWidth + 1,
+        overlapTag: sibling ? overlaps(r, sr) : false,
+        overlapName: overlaps(r, nr),
+        overlapCosts: overlaps(r, cr)
+      };
+    })()`);
+    check(!planGate.missing, `no J6B plan gate tag: ${JSON.stringify(planGate)}`);
+    check(planGate.name === "J6B", `plan gate tag is on '${planGate.name}', expected J6B`);
+    check(planGate.text === "Rank gate", `plan gate tag text is '${planGate.text}', expected 'Rank gate'`);
+    check(
+      !planGate.hasGateClass && /plan-gate-flag/.test(planGate.cls),
+      `plan gate tag still uses the rank-gate tile class: '${planGate.cls}'`
+    );
+    check(planGate.icon, "plan gate tag has no lock icon");
+    check(planGate.width > 0 && planGate.height > 0, `plan gate tag has no size: ${JSON.stringify(planGate)}`);
+    check(!planGate.clipped, "plan gate tag text is clipped");
+    check(
+      !planGate.overlapTag && !planGate.overlapName && !planGate.overlapCosts,
+      `plan gate tag overlaps another element: ${JSON.stringify(planGate)}`
+    );
+
+    /* Before/after proof of the collision: the legacy classes are applied to
+       the same J6B tag for one screenshot, then the fixed markup is restored. */
+    const planGateMarkup = await evaluate(`(() => {
+      const row = [...document.querySelectorAll('#plan .plan-row')].find((entry) => {
+        const name = entry.querySelector('.plan-name b');
+        return name && name.textContent.trim() === 'J6B';
+      });
+      const tag = row && row.querySelector('.plan-tags .plan-gate-flag');
+      return tag ? tag.outerHTML : '';
+    })()`);
+    const planGateScroll = `(() => {
+      const row = [...document.querySelectorAll('#plan .plan-row')].find((entry) => {
+        const name = entry.querySelector('.plan-name b');
+        return name && name.textContent.trim() === 'J6B';
+      });
+      if (row) row.scrollIntoView({ block: 'center' });
+    })()`;
+    await evaluate(`(() => {
+      const row = [...document.querySelectorAll('#plan .plan-row')].find((entry) => {
+        const name = entry.querySelector('.plan-name b');
+        return name && name.textContent.trim() === 'J6B';
+      });
+      const tag = row && row.querySelector('.plan-tags .plan-gate-flag');
+      if (!tag) return;
+      tag.className = 'tag2 gate badge badge-sm badge-warning';
+      tag.textContent = 'Rank gate';
+    })()`);
+    shots.push(await screenshot("plan-gate-tag-before", planGateScroll));
+    await evaluate(`(() => {
+      const row = [...document.querySelectorAll('#plan .plan-row')].find((entry) => {
+        const name = entry.querySelector('.plan-name b');
+        return name && name.textContent.trim() === 'J6B';
+      });
+      const tag = row && row.querySelector('.plan-tags .gate');
+      if (tag) tag.outerHTML = ${JSON.stringify(planGateMarkup)};
+    })()`);
+    shots.push(await screenshot("plan-gate-tag-after", planGateScroll));
+    /* Contrast and type size of the central meta text (BR, rank, remaining
+       cost) in the dark theme. WCAG 2.x relative luminance, colors converted
+       through a 1x1 canvas so oklch()/alpha values are resolved by Chromium. */
+    const contrast = await evaluate(`(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const ctx = canvas.getContext('2d');
+      const rgba = (css) => {
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.fillStyle = '#000';
+        ctx.fillStyle = css;
+        ctx.fillRect(0, 0, 1, 1);
+        const d = ctx.getImageData(0, 0, 1, 1).data;
+        return [d[0], d[1], d[2], d[3] / 255];
+      };
+      const over = (fg, bg) => {
+        const a = fg[3];
+        return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a), 1];
+      };
+      const lum = (rgb) => {
+        const f = (v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+        return 0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2]);
+      };
+      const ratio = (a, b) => {
+        const la = lum(a), lb = lum(b);
+        return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+      };
+      const background = (el) => {
+        const layers = [];
+        for (let n = el; n; n = n.parentElement) {
+          const c = rgba(getComputedStyle(n).backgroundColor);
+          if (c[3] > 0) layers.push(c);
+          if (c[3] >= 1) break;
+        }
+        let base = rgba(getComputedStyle(document.body).backgroundColor);
+        if (base[3] === 0) base = [0, 0, 0, 1];
+        for (let i = layers.length - 1; i >= 0; i--) base = over(layers[i], base);
+        return base;
+      };
+      const measure = (selector, el) => {
+        if (!el) return { selector, missing: true };
+        const cs = getComputedStyle(el);
+        const bg = background(el);
+        const fg = over(rgba(cs.color), bg);
+        return {
+          selector,
+          fontSizePx: parseFloat(cs.fontSize),
+          contrast: Math.round(ratio(fg, bg) * 100) / 100,
+          text: (el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 40),
+        };
+      };
+      const entries = ['.node-meta', '.node-cost', '.tree-rank small', '.plan-row .plan-costs', '.plan-badge.gate-flag', '.gate-plan', '.plan-gate-flag'].map((selector) =>
+        measure(selector, document.querySelector(selector))
+      );
+      const j6b = [...document.querySelectorAll('#plan .plan-row')].find((row) => {
+        const name = row.querySelector('.plan-name b');
+        return name && name.textContent.trim() === 'J6B';
+      });
+      entries.push(measure('J6B .plan-gate-flag', j6b ? j6b.querySelector('.plan-tags .plan-gate-flag') : null));
+      return entries;
+    })()`);
+    const contrastBad = contrast.filter((entry) => entry.missing || entry.fontSizePx < 12 || entry.contrast < 4.5);
+    check(contrastBad.length === 0, `contrast/size below target: ${JSON.stringify(contrastBad)}`);
+    console.log(
+      `PASS  contrast    ${contrast.map((entry) => `${entry.selector} ${entry.fontSizePx}px ${entry.contrast}:1`).join(' · ')}`
     );
     if (expectedDataDate) {
       check(
@@ -868,6 +1144,8 @@ async function main() {
             ? {
                 cls: el.className,
                 badge: el.querySelector(".plan-badge") ? el.querySelector(".plan-badge").textContent.trim() : "",
+                badgeCls: el.querySelector(".plan-badge") ? el.querySelector(".plan-badge").className : "",
+                badgeIcon: !!el.querySelector(".plan-badge svg.gate-icon"),
                 rest: el.querySelector(".node-plan-rest") ? el.querySelector(".node-plan-rest").textContent.trim().replace(/\\s+/g, " ") : ""
               }
             : null;
@@ -924,7 +1202,8 @@ async function main() {
     check(afterAltGate.planRows === 26, `after Fokker bought the plan has ${afterAltGate.planRows} rows instead of 26`);
     check(!afterAltGate.planNames.includes("B17B"), "B17B is still in the plan although Fokker covers the rank-I gate");
     check(
-      afterAltGate.fokker && /plan-offplan-gate/.test(afterAltGate.fokker.cls) && afterAltGate.fokker.badge === "Gate ✓",
+      afterAltGate.fokker && /plan-offplan-gate/.test(afterAltGate.fokker.cls) && afterAltGate.fokker.badge === "Gate" &&
+        /gate-flag-done/.test(afterAltGate.fokker.badgeCls) && afterAltGate.fokker.badgeIcon,
       `Fokker is not marked as a bought gate: ${JSON.stringify(afterAltGate.fokker)}`
     );
     check(
@@ -1319,6 +1598,84 @@ async function main() {
       `plan header is '${reduced.planInfo}'`
     );
 
+    /* A rank-VIII gate tile with an owned premium must keep the plan
+       horizontal: the ownership note spans the full tile width instead of
+       forcing the plan into a one-character column. */
+    for (const id of ["saab_ja37di_f21"]) {
+      await clickExtra(id);
+      await clickExtra(id);
+    }
+    await waitFor(
+      `document.querySelector('#gateGrid .gate[data-rank="8"] .gate-owned') !== null`,
+      "rank-VIII gate ownership note"
+    );
+    const gateVIII = await evaluate(`(() => {
+      const tile = document.querySelector('#gateGrid .gate[data-rank="8"]');
+      const plan = tile.querySelector('.gate-plan');
+      const owned = tile.querySelector('.gate-owned');
+      const count = tile.querySelector('.gate-count');
+      const rank = tile.querySelector('.gate-rank');
+      const rect = (el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
+      };
+      return {
+        tile: rect(tile),
+        plan: rect(plan),
+        owned: rect(owned),
+        count: rect(count),
+        rank: rect(rank),
+        planText: plan.textContent.trim().replace(/\\s+/g, ' '),
+        planScrollWidth: plan.scrollWidth,
+        planClientWidth: plan.clientWidth,
+        writingMode: getComputedStyle(plan).writingMode,
+        tileScrollWidth: tile.scrollWidth,
+        tileClientWidth: tile.clientWidth,
+        countText: count.textContent.trim(),
+        ownedText: owned.textContent.trim().replace(/\\s+/g, ' ')
+      };
+    })()`);
+    check(/^1\/3/.test(gateVIII.countText), `rank-VIII gate count is '${gateVIII.countText}'`);
+    check(
+      gateVIII.plan.width >= 100,
+      `rank-VIII gate plan is only ${gateVIII.plan.width}px wide: ${JSON.stringify(gateVIII)}`
+    );
+    check(
+      gateVIII.plan.height <= 40 && gateVIII.plan.width > gateVIII.plan.height,
+      `rank-VIII gate plan is vertical: ${JSON.stringify(gateVIII)}`
+    );
+    check(
+      gateVIII.writingMode === "horizontal-tb",
+      `rank-VIII gate plan writing mode is '${gateVIII.writingMode}'`
+    );
+    check(
+      gateVIII.planScrollWidth <= gateVIII.planClientWidth + 1,
+      `rank-VIII gate plan overflows: ${gateVIII.planScrollWidth}/${gateVIII.planClientWidth}`
+    );
+    check(
+      gateVIII.owned.width >= gateVIII.tile.width - 30,
+      `rank-VIII ownership note is only ${gateVIII.owned.width}px wide: ${JSON.stringify(gateVIII)}`
+    );
+    check(
+      gateVIII.owned.top >= gateVIII.plan.bottom - 1,
+      `rank-VIII ownership note is not below the plan: ${JSON.stringify(gateVIII)}`
+    );
+    check(
+      gateVIII.tileScrollWidth <= gateVIII.tileClientWidth + 1,
+      `rank-VIII gate tile overflows: ${gateVIII.tileScrollWidth}/${gateVIII.tileClientWidth}`
+    );
+    shots.push(
+      await screenshot(
+        "tree-gate-viii",
+        "document.querySelector('#gateGrid').scrollIntoView({ block: 'start' })"
+      )
+    );
+    check(await resetExtra("saab_ja37di_f21"), "rank-VIII extra is not open again");
+    await waitFor(
+      `document.querySelector('#gateGrid .gate[data-rank="8"] .gate-owned') === null`,
+      "rank-VIII gate ownership note cleared"
+    );
+
     // and back to a clean tree for the next phase
     for (const id of ["saab_j35xs", "saab_f35_wdns", "f-5ag_norway"]) {
       check(await resetExtra(id), `${id} is not open again`);
@@ -1340,7 +1697,7 @@ async function main() {
       )
     );
     console.log(
-      `PASS  tree.html extras  21 extras in the right column by rank · 3 rank-VII extras lower the gate · J35XS 9,270 GE · direct target · filter`
+      `PASS  tree.html extras  21 extras in the right column by rank · 3 rank-VII extras lower the gate · rank-VIII tile keeps a horizontal plan · J35XS 9,270 GE · direct target · filter`
     );
 
     // 2b) localStorage survives a reload (progress stays in the browser)
@@ -1374,6 +1731,186 @@ async function main() {
     assertClean("tree.html reload");
     shots.push(await screenshot("tree"));
     console.log("PASS  localStorage survives reload (no server state)");
+
+    // 2c) Keyboard: the largest tree has one tab stop per card container;
+    //     arrows move, Enter/Space toggles ownership, P pins, Escape leaves,
+    //     and a re-render returns the focus to the same card or pin.
+    resetPhase("tree.html keyboard");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "tree before keyboard");
+    await evaluate(`document.querySelector('[data-nation="usa"]').click()`);
+    await waitFor(`document.querySelector('#boardTitle').textContent.includes('USA')`, "USA tree for keyboard");
+    await evaluate(`document.querySelector('#typeButtons [data-type="aviation"]').click()`);
+    await waitFor(`document.querySelector('#boardTitle').textContent.includes('Aviation')`, "USA Aviation for keyboard");
+    const tabStops = await evaluate(`(() => {
+      const focusable = (root) => [...root.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')]
+        .filter((el) => !(el.getAttribute('tabindex') != null && Number(el.getAttribute('tabindex')) < 0) && !el.disabled);
+      const grid = document.querySelector('#treeGrid');
+      const extras = document.querySelector('#extrasColumn');
+      return {
+        gridCards: grid.querySelectorAll('.node').length,
+        extrasCards: extras.querySelectorAll('.node').length,
+        grid: focusable(grid).length,
+        extras: focusable(extras).length,
+        pins: document.querySelectorAll('#treeGrid .pinbtn[tabindex="0"], #extrasColumn .pinbtn[tabindex="0"]').length,
+      };
+    })()`);
+    check(
+      tabStops.gridCards === 134 && tabStops.extrasCards === 84,
+      `largest tree has ${tabStops.gridCards}+${tabStops.extrasCards} cards, expected 134+84`
+    );
+    check(tabStops.grid === 1 && tabStops.extras === 1, `tab stops are grid ${tabStops.grid} / extras ${tabStops.extras}, expected 1/1`);
+    check(tabStops.pins === 0, `${tabStops.pins} pin buttons are in the tab order`);
+    const keyboard = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const card = document.querySelector('#treeGrid .node[tabindex="0"]');
+      card.focus();
+      const start = card.dataset.id;
+      const press = (key) => {
+        const active = document.activeElement.closest('.node');
+        active.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      };
+      press('ArrowRight');
+      await wait(150);
+      const right = document.activeElement.closest('.node');
+      press('ArrowDown');
+      await wait(150);
+      const down = document.activeElement.closest('.node');
+      const firstId = document.querySelector('#treeGrid .node').dataset.id;
+      const lastId = [...document.querySelectorAll('#treeGrid .node')].at(-1).dataset.id;
+      press('Home');
+      await wait(150);
+      const home = document.activeElement.closest('.node');
+      press('End');
+      await wait(150);
+      const end = document.activeElement.closest('.node');
+      document.querySelector('#treeGrid .node[data-id="' + down.dataset.id + '"]').focus();
+      await wait(80);
+      const targetId = down.dataset.id;
+      const before = window.WT_TREE_APP.status()[targetId] || 0;
+      press('Enter');
+      await wait(300);
+      const afterEnter = document.activeElement.closest('.node');
+      const status = window.WT_TREE_APP.status()[targetId] || 0;
+      const focusedAfterRender = afterEnter ? afterEnter.dataset.id : '';
+      press('p');
+      await wait(300);
+      const targets = window.WT_TREE_APP.targetIds();
+      const afterPinKey = document.activeElement.closest('.node');
+      press('Escape');
+      await wait(150);
+      const escaped = document.activeElement;
+      return {
+        start,
+        right: right ? right.dataset.id : '',
+        down: down ? down.dataset.id : '',
+        firstId,
+        lastId,
+        home: home ? home.dataset.id : '',
+        end: end ? end.dataset.id : '',
+        targetId,
+        before,
+        status,
+        focusedAfterRender,
+        pinned: targets.includes(targetId),
+        afterPinKey: afterPinKey ? afterPinKey.dataset.id : '',
+        escapeTag: escaped ? escaped.tagName : '',
+        escapeId: escaped ? escaped.id : '',
+      };
+    })()`);
+    check(keyboard.right && keyboard.right !== keyboard.start, "ArrowRight did not move the card focus");
+    check(keyboard.down && keyboard.down !== keyboard.right, "ArrowDown did not move the card focus");
+    check(keyboard.home === keyboard.firstId, `Home focused '${keyboard.home}', expected '${keyboard.firstId}'`);
+    check(keyboard.end === keyboard.lastId, `End focused '${keyboard.end}', expected '${keyboard.lastId}'`);
+    check(
+      keyboard.status === 1 && keyboard.before === 0,
+      `Enter did not toggle ownership (${keyboard.before} -> ${keyboard.status})`
+    );
+    check(
+      keyboard.focusedAfterRender === keyboard.targetId,
+      `focus after Enter is '${keyboard.focusedAfterRender}', expected '${keyboard.targetId}'`
+    );
+    check(keyboard.pinned, "P did not add the focused card as target");
+    check(
+      keyboard.afterPinKey === keyboard.targetId,
+      `focus after P is '${keyboard.afterPinKey}', expected '${keyboard.targetId}'`
+    );
+    check(
+      keyboard.escapeTag === "H2" && keyboard.escapeId === "boardTitle",
+      `Escape left focus on ${keyboard.escapeTag}#${keyboard.escapeId}`
+    );
+    const pinFocus = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const card = document.querySelector('#treeGrid .node[tabindex="0"]');
+      const pin = card.parentElement.querySelector('.pinbtn');
+      pin.focus();
+      pin.click();
+      await wait(300);
+      const el = document.activeElement;
+      return {
+        expected: pin.dataset.pin,
+        actual: el && el.dataset ? el.dataset.pin || '' : '',
+        isPin: !!(el && el.classList && el.classList.contains('pinbtn')),
+      };
+    })()`);
+    check(pinFocus.isPin && pinFocus.actual === pinFocus.expected, `focus after pin click is ${JSON.stringify(pinFocus)}`);
+    shots.push(await screenshot("tree-keyboard"));
+    assertClean("tree.html keyboard");
+    console.log(
+      `PASS  keyboard    ${tabStops.gridCards + tabStops.extrasCards} cards · ${tabStops.grid}+${tabStops.extras} tab stops · arrows/Home/End/Enter/P/Escape · focus restored`
+    );
+
+    // 2d) A failing localStorage write must not keep claiming "Saved locally".
+    resetPhase("tree.html storage error");
+    const quota = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      window.__wtOrigSetItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function () { throw new DOMException('quota', 'QuotaExceededError'); };
+      document.querySelector('#treeGrid .node').click();
+      await wait(350);
+      const badge = document.querySelector('#storeBadge');
+      const toast = document.querySelector('#toastBox');
+      return {
+        mode: badge.dataset.mode,
+        text: document.querySelector('#storeBadgeText').textContent.trim(),
+        title: badge.title,
+        toastText: toast ? toast.textContent.replace(/\\s+/g, ' ').trim() : '',
+        visible: !!(toast && !toast.hidden && toast.classList.contains('show')),
+      };
+    })()`);
+    check(quota.mode === "error", `store badge mode is '${quota.mode}', expected 'error'`);
+    check(quota.text === "Not saved", `store badge text is '${quota.text}', expected 'Not saved'`);
+    check(
+      /storage is full/i.test(quota.title) && /storage is full/i.test(quota.toastText),
+      `storage reason missing: '${quota.title}' / '${quota.toastText}'`
+    );
+    check(quota.visible && /NOT saved/i.test(quota.toastText), `storage error toast is not visible: '${quota.toastText}'`);
+    shots.push(await screenshot("tree-storage-error"));
+    const recovered = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      Storage.prototype.setItem = window.__wtOrigSetItem;
+      delete window.__wtOrigSetItem;
+      document.querySelector('#treeGrid .node').click();
+      await wait(350);
+      const badge = document.querySelector('#storeBadge');
+      const toast = document.querySelector('#toastBox');
+      return {
+        mode: badge.dataset.mode,
+        text: document.querySelector('#storeBadgeText').textContent.trim(),
+        toastText: toast ? toast.textContent.replace(/\\s+/g, ' ').trim() : '',
+        visible: !!(toast && !toast.hidden && toast.classList.contains('show')),
+      };
+    })()`);
+    check(
+      recovered.mode === "local" && recovered.text === "Saved locally",
+      `store badge did not recover: ${recovered.mode}/${recovered.text}`
+    );
+    check(
+      recovered.visible && /saved in this browser again/i.test(recovered.toastText),
+      `recovery toast missing: '${recovered.toastText}'`
+    );
+    assertClean("tree.html storage error");
+    console.log(`PASS  storage     quota -> "Not saved" + toast · successful write -> "Saved locally"`);
 
     // 2b) Footer proof: the bottom of the landing page and the tree, exactly
     //     as a visitor scrolls to the end (English only).
@@ -1423,6 +1960,18 @@ async function main() {
     check(/tree\.html$/.test(redirect.path), `grind.html did not redirect, path is ${redirect.path}`);
     check(/Research Tree/i.test(redirect.title), `redirect target title is '${redirect.title}'`);
     check(!redirect.hasRedirectNote, "grind.html did not redirect (the redirect note is still shown)");
+    const redirectSource = await evaluate(
+      `Promise.all([fetch("grind.html").then((r) => r.text()), fetch("grind-redirect.js").then((r) => r.text())])`
+    );
+    check(
+      /<script src="grind-redirect\.js/.test(redirectSource[0]) &&
+        !/<script>location\.replace/.test(redirectSource[0]),
+      "grind.html still uses an inline redirect script"
+    );
+    check(
+      /location\.replace\("tree\.html"\)/.test(redirectSource[1]),
+      "grind-redirect.js does not redirect to tree.html"
+    );
     await waitFor(treeReadyI18n, "tree grid after the grind redirect");
     const quick = await evaluate(`(() => {
       const text = (sel) => {
@@ -1569,28 +2118,106 @@ async function main() {
 
     // the share link stays language-neutral and carries no ?lang=/#lang=
     resetPhase("share link");
+    /* Put a known status and a second target into the payload: J8A bought and
+     * targeted. After clearing localStorage only the hash can restore them. */
+    await evaluate(`document.querySelector('.node[data-id="gladiator_j8a"]').click()`);
+    await evaluate(`document.querySelector('.node[data-id="gladiator_j8a"]').click()`);
+    await waitFor(`window.WT_TREE_APP.status().gladiator_j8a === 2`, "J8A bought for share link");
+    await evaluate(`(() => {
+      const sel = document.querySelector('#targetSelect');
+      sel.value = 'gladiator_j8a';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitFor(`window.WT_TREE_APP.targetIds().includes('gladiator_j8a')`, "J8A target for share link");
+    const shareState = await evaluate(`(() => ({
+      targets: window.WT_TREE_APP.targetIds(),
+      status: window.WT_TREE_APP.status(),
+      rp: document.querySelector('#sumRp').textContent.trim(),
+      sl: document.querySelector('#sumSl').textContent.trim(),
+      count: document.querySelector('#sumCount').textContent.trim(),
+      gates: document.querySelector('#sumGates').textContent.trim(),
+    }))()`);
+    check(shareState.status.gladiator_j8a === 2, `share status is ${JSON.stringify(shareState.status)}`);
+    check(shareState.targets.includes('gladiator_j8a'), `share targets are ${JSON.stringify(shareState.targets)}`);
+
     /* The share button writes the current payload as #s=… (copied to the
      * clipboard when the browser allows it); read the hash the page itself
-     * produced before settling the same-document navigation. */
+     * produced. */
     await evaluate(`document.querySelector('#share').click()`);
     await delay(400);
     const hashAfterShare = await evaluate(`location.hash`);
     check(/^#s=/.test(hashAfterShare), `share link hash is '${hashAfterShare}'`);
     check(!/lang/.test(hashAfterShare), `share hash contains a language: '${hashAfterShare}'`);
     const sharedTree = await evaluate(`document.querySelector('#startRank').value`);
-    const sharedTargets = await evaluate(`window.WT_TREE_APP.targetIds()`);
-    /* Settle any queued same-document navigation so the next navigate does
-     * not consume its load event. */
-    await evaluate(`location.replace(location.pathname + location.search)`);
-    await delay(300);
-    await navigate(`${baseUrl}/tree.html${hashAfterShare}`);
-    await waitFor(treeReadyI18n, "tree grid from share link");
-    const shared = await langView();
-    check(shared.lang === "en" && shared.rp === "3,641,000", `share link renders '${shared.lang}' ${shared.rp}`);
-    check(JSON.stringify(shared.targets) === JSON.stringify(sharedTargets), `share link changed the targets: ${JSON.stringify(shared.targets)}`);
-    check(shared.missing.length === 0 && shared.i18nMissing.length === 0, `missing keys from share link: ${JSON.stringify(shared.missing.concat(shared.i18nMissing))}`);
-    assertClean("share link");
-    console.log(`PASS  share link #s=… opens in English (rank ${sharedTree}, ${shared.targets.length} targets)`);
+    const sharedEncoded = hashAfterShare.slice(3);
+    check(sharedEncoded.length > 0, `share hash has no payload: '${hashAfterShare}'`);
+
+    /* Every accepted hash form: the leading #s=/#state= and the same payload
+     * after another hash parameter. The page saves to localStorage, so clear
+     * it and load a fresh document before each variant; without the hash the
+     * default target (JAS39E, no J8A status) would come back. */
+    const shareVariants = [
+      [`#s=${sharedEncoded}`, "#s="],
+      [`#state=${sharedEncoded}`, "#state="],
+      [`#other=1&s=${sharedEncoded}`, "&s="],
+      [`#other=1&state=${sharedEncoded}`, "&state="],
+    ];
+    for (const [hash, label] of shareVariants) {
+      await evaluate(`(() => {
+        localStorage.removeItem("wt-tree-profiles-v1");
+        localStorage.removeItem("wt-tree-profile-v1");
+        localStorage.removeItem("wt-tree-v1");
+        localStorage.removeItem("wt-tree-estimate-v1");
+        localStorage.removeItem("wt-lang-v1");
+      })()`);
+      await navigate("about:blank");
+      await navigate(`${baseUrl}/tree.html${hash}`);
+      await waitFor(treeReadyI18n, `tree grid from share link (${label})`);
+      const shared = await evaluate(`(() => ({
+        lang: document.documentElement.lang,
+        targets: window.WT_TREE_APP.targetIds(),
+        status: window.WT_TREE_APP.status(),
+        rp: document.querySelector('#sumRp').textContent.trim(),
+        sl: document.querySelector('#sumSl').textContent.trim(),
+        count: document.querySelector('#sumCount').textContent.trim(),
+        gates: document.querySelector('#sumGates').textContent.trim(),
+        missing: window.WT_TREE_APP.missingKeys(),
+        i18nMissing: window.WT_I18N.missingKeys(),
+      }))()`);
+      check(shared.lang === "en", `${label}: share link renders '${shared.lang}'`);
+      check(
+        JSON.stringify(shared.targets) === JSON.stringify(shareState.targets),
+        `${label}: share link changed the targets: ${JSON.stringify(shared.targets)}`
+      );
+      check(
+        shared.status.gladiator_j8a === 2,
+        `${label}: share link lost the J8A status: ${JSON.stringify(shared.status)}`
+      );
+      check(
+        shared.rp === shareState.rp && shared.sl === shareState.sl &&
+          shared.count === shareState.count && shared.gates === shareState.gates,
+        `${label}: share link changed the summary: ${JSON.stringify(shared)} vs ${JSON.stringify(shareState)}`
+      );
+      check(
+        shared.missing.length === 0 && shared.i18nMissing.length === 0,
+        `${label}: missing keys from share link: ${JSON.stringify(shared.missing.concat(shared.i18nMissing))}`
+      );
+      assertClean(`share link ${label}`);
+    }
+    /* Leave the clean default tree for the following phases. */
+    await evaluate(`(() => {
+      localStorage.removeItem("wt-tree-profiles-v1");
+      localStorage.removeItem("wt-tree-profile-v1");
+      localStorage.removeItem("wt-tree-v1");
+      localStorage.removeItem("wt-tree-estimate-v1");
+      localStorage.removeItem("wt-lang-v1");
+    })()`);
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "clean tree after share link");
+    console.log(
+      `PASS  share link #s=/#state=/&s=/&state=… restores target + J8A status without localStorage (rank ${sharedTree}, ${shareState.targets.length} targets)`
+    );
 
     // the tree offers the start-rank control and the quick starts in English
     resetPhase("tree start");
@@ -1617,32 +2244,23 @@ async function main() {
     await navigate(`${baseUrl}/index.html`);
     await waitFor("document.querySelectorAll('a[href=\"tree.html\"]').length > 0", "landing page");
     const indexEn = await evaluate(`(() => {
-      const trees = window.WT_TREES || {};
-      let vehicles = 0;
-      let nationCount = 0;
-      let treeCount = 0;
-      for (const types of Object.values(trees)) {
-        const own = Object.values(types || {}).filter((tree) => tree && Array.isArray(tree.segments));
-        if (!own.length) continue;
-        nationCount += 1;
-        treeCount += own.length;
-        for (const tree of own) vehicles += tree.fullTree.count;
-      }
+      const summary = window.WT_SUMMARY || {};
       return {
         lang: document.documentElement.lang,
         title: document.title,
         h1: document.querySelector('h1').textContent.trim(),
         vehicles: document.querySelector('[data-plan-count]').textContent.trim(),
-        expectedVehicles: window.WT_I18N.n(vehicles),
+        expectedVehicles: window.WT_I18N.n(summary.researchable || 0),
         trees: document.querySelector('[data-plan-trees]').textContent.trim(),
-        expectedTrees: window.WT_I18N.n(treeCount),
+        expectedTrees: window.WT_I18N.n(summary.trees || 0),
         nations: document.querySelector('[data-plan-nations]').textContent.trim(),
-        expectedNations: window.WT_I18N.n(nationCount),
+        expectedNations: window.WT_I18N.n(summary.nations || 0),
         grindLinks: document.querySelectorAll('a[href="grind.html"]').length,
         switches: document.querySelectorAll("[data-lang-set], [data-i18n], [data-i18n-html], [data-i18n-title], [data-i18n-aria-label], [data-i18n-placeholder]").length,
         langKeys: document.querySelectorAll("[data-lang-set]").length,
         description: (document.querySelector('meta[name="description"]') || {}).content || '',
         text: document.body.innerText,
+        fullData: typeof window.WT_TREES !== "undefined",
         missing: window.WT_I18N.missingKeys(),
       };
     })()`);
@@ -1650,6 +2268,7 @@ async function main() {
     check(indexEn.title === "War Thunder Planner — Research Trees & Target Plans", `landing title is '${indexEn.title}'`);
     check(indexEn.switches === 0 && indexEn.langKeys === 0, `landing still has ${indexEn.switches} language switch / data-i18n attributes`);
     check(indexEn.grindLinks === 0, "landing page still links to the removed grind calculator");
+    check(!indexEn.fullData, "landing page still loads the full WT_TREES payload");
     check(indexEn.vehicles === `${indexEn.expectedVehicles} researchable vehicles`, `landing vehicle line is '${indexEn.vehicles}', expected '${indexEn.expectedVehicles} researchable vehicles'`);
     check(indexEn.nations === `${indexEn.expectedNations} nations, ${indexEn.expectedTrees} researchable trees`, `landing nations line is '${indexEn.nations}'`);
     check(indexEn.trees === `${indexEn.expectedTrees} researchable trees`, `landing tree count line is '${indexEn.trees}'`);
@@ -1680,14 +2299,43 @@ async function main() {
       const scroll = document.querySelector('.tree-scroll');
       const boardRect = board.getBoundingClientRect();
       const extrasRect = extras.getBoundingClientRect();
+      const firstCard = document.querySelector('#treeGrid .node');
+      const firstRect = firstCard.getBoundingClientRect();
+      const typeField = document.querySelector('#typeSelectMobile').closest('label');
+      const moreToggle = document.querySelector('#moreToggle');
+      const moreBody = document.querySelector('#moreFields');
+      const gateCard = document.querySelector('#treeGrid .node.plan-gate');
+      const gateBadge = gateCard ? gateCard.querySelector('.plan-badge') : null;
+      const gatePin = gateCard ? gateCard.parentElement.querySelector('.pinbtn') : null;
+      const gateBadgeRect = gateBadge ? gateBadge.getBoundingClientRect() : null;
+      const gatePinRect = gatePin ? gatePin.getBoundingClientRect() : null;
       return {
         docScroll: document.documentElement.scrollWidth,
         viewport: innerWidth,
+        viewportHeight: innerHeight,
         boardScroll: scroll.scrollWidth,
         extrasBelow: extrasRect.top >= boardRect.bottom - 1 && extrasRect.width > innerWidth / 2,
         extrasWidth: Math.round(extrasRect.width),
         blocks: document.querySelectorAll('#extrasColumn .extra-rank-block').length,
         cards: document.querySelectorAll('#extrasColumn .node-wrap.is-extra').length,
+        firstCardTop: Math.round(firstRect.top + scrollY),
+        boardTop: Math.round(boardRect.top + scrollY),
+        sidebarTop: Math.round(document.querySelector('.tree-sidebar').getBoundingClientRect().top + scrollY),
+        typeDisplay: getComputedStyle(typeField).display,
+        typeOptions: document.querySelectorAll('#typeSelectMobile option').length,
+        moreDisplay: getComputedStyle(moreToggle).display,
+        moreBodyDisplay: getComputedStyle(moreBody).display,
+        gateHint: gateBadge && gateBadgeRect && gatePinRect ? {
+          text: gateBadge.textContent.trim(),
+          title: gateBadge.title,
+          cls: gateBadge.className,
+          icon: !!gateBadge.querySelector('svg.gate-icon'),
+          whiteSpace: getComputedStyle(gateBadge).whiteSpace,
+          clipped: gateBadge.scrollWidth > gateBadge.clientWidth + 1,
+          overlap: !(gateBadgeRect.right <= gatePinRect.left || gateBadgeRect.left >= gatePinRect.right || gateBadgeRect.bottom <= gatePinRect.top || gateBadgeRect.top >= gatePinRect.bottom),
+          badge: { left: gateBadgeRect.left, right: gateBadgeRect.right, top: gateBadgeRect.top, bottom: gateBadgeRect.bottom, width: gateBadgeRect.width, height: gateBadgeRect.height },
+          pin: { left: gatePinRect.left, right: gatePinRect.right, top: gatePinRect.top, bottom: gatePinRect.bottom }
+        } : null
       };
     })()`);
     check(mobile.cards === 21, `mobile: ${mobile.cards} extras instead of 21`);
@@ -1695,6 +2343,42 @@ async function main() {
     check(mobile.extrasBelow, `mobile: extras column is not below the tree (${mobile.extrasWidth}px, viewport ${mobile.viewport}px)`);
     check(mobile.boardScroll <= mobile.viewport + 1, `mobile: tree still scrolls horizontally (${mobile.boardScroll}px > ${mobile.viewport}px)`);
     check(mobile.docScroll <= mobile.viewport + 1, `mobile: page scrolls horizontally (${mobile.docScroll}px > ${mobile.viewport}px)`);
+    check(mobile.boardTop < mobile.sidebarTop, `mobile: board starts at ${mobile.boardTop}px, sidebar at ${mobile.sidebarTop}px`);
+    check(
+      mobile.firstCardTop <= mobile.viewportHeight,
+      `mobile: first card starts at ${mobile.firstCardTop}px, below the ${mobile.viewportHeight}px viewport`
+    );
+    check(mobile.typeDisplay !== "none" && mobile.typeOptions >= 1, `mobile: type select is ${mobile.typeDisplay} with ${mobile.typeOptions} options`);
+    check(mobile.moreDisplay !== "none" && mobile.moreBodyDisplay === "none", `mobile: options toggle is ${mobile.moreDisplay}, body ${mobile.moreBodyDisplay}`);
+    check(mobile.gateHint, "mobile: no planned gate hint on the tree");
+    check(mobile.gateHint && mobile.gateHint.text === "Gate", `mobile: gate hint is '${mobile.gateHint && mobile.gateHint.text}'`);
+    check(
+      mobile.gateHint && /^Needed to open the next rank gate$/.test(mobile.gateHint.title),
+      `mobile: gate hint title is '${mobile.gateHint && mobile.gateHint.title}'`
+    );
+    check(
+      mobile.gateHint && /gate-flag/.test(mobile.gateHint.cls) && mobile.gateHint.icon,
+      `mobile: gate hint is not a lock badge: '${mobile.gateHint && mobile.gateHint.cls}'`
+    );
+    check(
+      mobile.gateHint && mobile.gateHint.whiteSpace === "nowrap" && !mobile.gateHint.clipped,
+      `mobile: gate hint wraps or clips: ${JSON.stringify(mobile.gateHint)}`
+    );
+    check(
+      mobile.gateHint && !mobile.gateHint.overlap,
+      `mobile: gate hint overlaps the pin: ${JSON.stringify(mobile.gateHint)}`
+    );
+    const moreOpen = await evaluate(`(() => {
+      document.querySelector('#moreToggle').click();
+      const body = document.querySelector('#moreFields');
+      return {
+        expanded: document.querySelector('#moreToggle').getAttribute('aria-expanded'),
+        display: getComputedStyle(body).display,
+      };
+    })()`);
+    check(moreOpen.expanded === "true" && moreOpen.display !== "none", `mobile: options did not open (${JSON.stringify(moreOpen)})`);
+    await evaluate(`document.querySelector('#moreToggle').click()`);
+    shots.push(await screenshot("tree-mobile", "window.scrollTo(0, 0)"));
     await evaluate(`document.querySelector('#extrasColumn').scrollIntoView({ block: 'start' })`);
     await delay(300);
     shots.push(
@@ -1715,7 +2399,743 @@ async function main() {
     await delay(250);
     shots.push(await screenshot("tree-extras-column"));
     assertClean("extras mobile");
-    console.log("PASS  extras column moves below the tree on a narrow screen (no horizontal page scroll)");
+    console.log(
+      `PASS  mobile       390px · board before sidebar · first card at ${mobile.firstCardTop}px · type select · options collapse · extras below`
+    );
+
+    // global vehicle search across all 44 trees
+    resetPhase("global search");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "tree before global search");
+    await evaluate(`(() => {
+      localStorage.removeItem("wt-tree-profiles-v1");
+      localStorage.removeItem("wt-tree-profile-v1");
+      localStorage.removeItem("wt-tree-v1");
+      localStorage.removeItem("wt-tree-estimate-v1");
+      localStorage.removeItem("wt-lang-v1");
+    })()`);
+    const reloadSearch = waitEvent("Page.loadEventFired");
+    await cdp.send("Page.reload", { ignoreCache: true });
+    await reloadSearch;
+    await waitFor(treeReadyI18n, "clean tree for global search");
+    await delay(250);
+
+    const searchBefore = await evaluate(`(() => {
+      const btn = document.querySelector('#globalSearchOpen');
+      const indexSize = window.WT_TREE_APP ? window.WT_TREE_APP.searchIndexSize() : -1;
+      return {
+        visible: !!btn && btn.offsetParent !== null,
+        label: btn ? btn.textContent.replace(/\\s+/g, ' ').trim() : '',
+        shortcut: btn ? btn.getAttribute('aria-keyshortcuts') : '',
+        title: btn ? btn.title : '',
+        scope: (document.querySelector('#globalSearchScope') || {}).textContent || '',
+        indexSize,
+        expectedVehicles: window.WT_I18N ? window.WT_I18N.n(indexSize) : String(indexSize),
+        targets: JSON.parse(JSON.stringify(window.WT_TREE_APP.ui.targets)),
+        status: window.WT_TREE_APP.status(),
+      };
+    })()`);
+    check(searchBefore.visible, "global search button is not visible");
+    check(/Search all trees/.test(searchBefore.label), `global search button label is '${searchBefore.label}'`);
+    check(/Control\+K/.test(searchBefore.shortcut), `global search shortcut attribute is '${searchBefore.shortcut}'`);
+    check(
+      /44 trees/.test(searchBefore.scope) &&
+        searchBefore.scope.includes(`${searchBefore.expectedVehicles} vehicles`),
+      `global search scope is '${searchBefore.scope}' (index ${searchBefore.indexSize})`
+    );
+    check(
+      searchBefore.indexSize >= 3384,
+      `global search index has ${searchBefore.indexSize} entries (expected at least 3,384)`
+    );
+    shots.push(await screenshot("global-search-before"));
+
+    // Ctrl/Cmd+K opens the dialog, focuses the combobox and exposes the ARIA state.
+    await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))`);
+    await waitFor(`document.querySelector('#globalSearchModal').open`, "global search dialog");
+    const searchOpen = await evaluate(`(() => {
+      const input = document.querySelector('#globalSearchInput');
+      return {
+        open: document.querySelector('#globalSearchModal').open,
+        focus: document.activeElement.id,
+        role: input.getAttribute('role'),
+        expanded: input.getAttribute('aria-expanded'),
+        controls: input.getAttribute('aria-controls'),
+        autocomplete: input.getAttribute('aria-autocomplete'),
+        listRole: document.querySelector('#globalSearchList').getAttribute('role'),
+        hint: document.querySelector('#globalSearchMeta').textContent.trim(),
+        locked: document.documentElement.classList.contains('global-search-open'),
+      };
+    })()`);
+    check(searchOpen.open && searchOpen.focus === "globalSearchInput", `global search focus is '${searchOpen.focus}'`);
+    check(
+      searchOpen.role === "combobox" && searchOpen.expanded === "true" &&
+        searchOpen.controls === "globalSearchList" && searchOpen.autocomplete === "list",
+      `global search combobox is ${JSON.stringify(searchOpen)}`
+    );
+    check(searchOpen.listRole === "listbox", `global search list role is '${searchOpen.listRole}'`);
+    check(searchOpen.locked, "global search did not lock the page scroll");
+    check(/Type a name/.test(searchOpen.hint), `global search hint is '${searchOpen.hint}'`);
+
+    await evaluate(`(() => {
+      const input = document.querySelector('#globalSearchInput');
+      input.value = 'Fletcher';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitFor(`document.querySelectorAll('#globalSearchList [role="option"]').length === 1`, "Fletcher result");
+    const fletcher = await evaluate(`(() => {
+      const input = document.querySelector('#globalSearchInput');
+      const option = document.querySelector('#globalSearchList [role="option"]');
+      return {
+        id: option.dataset.id,
+        key: option.dataset.key,
+        text: option.textContent.replace(/\\s+/g, ' ').trim(),
+        selected: option.getAttribute('aria-selected'),
+        active: input.getAttribute('aria-activedescendant'),
+        optionId: option.id,
+        meta: document.querySelector('#globalSearchMeta').textContent.trim(),
+        tabStops: document.querySelectorAll('#globalSearchList [tabindex]').length,
+      };
+    })()`);
+    check(
+      fletcher.id === "us_destroyer_fletcher" && fletcher.key === "usa:ships",
+      `Fletcher result is ${fletcher.id} (${fletcher.key})`
+    );
+    check(
+      /USS Fletcher/.test(fletcher.text) && /USA/.test(fletcher.text) && /Bluewater/.test(fletcher.text) &&
+        /Rank II/.test(fletcher.text) && /BR 4.7/.test(fletcher.text) && /Researchable/.test(fletcher.text),
+      `Fletcher result context is '${fletcher.text}'`
+    );
+    check(fletcher.selected === "true" && fletcher.active === fletcher.optionId, "Fletcher is not the active option");
+    check(fletcher.tabStops === 0, `global search results add ${fletcher.tabStops} tab stops`);
+    check(/^1 match$/.test(fletcher.meta), `Fletcher match count is '${fletcher.meta}'`);
+    shots.push(await screenshot("global-search-results"));
+
+    // ArrowDown moves aria-activedescendant; the result list is not a tab stop.
+    await evaluate(`(() => {
+      const input = document.querySelector('#globalSearchInput');
+      input.value = 'f-16a';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitFor(`document.querySelectorAll('#globalSearchList [role="option"]').length > 1`, "F-16A results");
+    const arrowSearch = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const input = document.querySelector('#globalSearchInput');
+      const before = input.getAttribute('aria-activedescendant');
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+      await wait(80);
+      const after = input.getAttribute('aria-activedescendant');
+      const options = [...document.querySelectorAll('#globalSearchList [role="option"]')];
+      const active = after ? document.getElementById(after) : null;
+      return {
+        before,
+        after,
+        activeText: active ? active.textContent.replace(/\\s+/g, ' ').trim() : '',
+        selected: options.filter((option) => option.getAttribute('aria-selected') === 'true').length,
+        metas: new Set(options.map((option) => (option.querySelector('.gsr-meta') || {}).textContent || '')).size,
+        count: options.length,
+        tabStops: document.querySelectorAll('#globalSearchList [tabindex]').length,
+      };
+    })()`);
+    check(arrowSearch.before !== arrowSearch.after, "ArrowDown did not move the active search result");
+    check(arrowSearch.selected === 1 && !!arrowSearch.activeText, `ArrowDown selected ${arrowSearch.selected} options`);
+    check(arrowSearch.metas > 1, "duplicate F-16A results do not show distinct nation/type lines");
+    check(arrowSearch.count > 1 && arrowSearch.tabStops === 0, `F-16A list is ${arrowSearch.count} options with ${arrowSearch.tabStops} tab stops`);
+
+    // Close the shortcut-opened dialog first, then open it from the button so
+    // Escape can be checked against that button as the focus origin.
+    await evaluate(`document.querySelector('#globalSearchInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    await waitFor(`!document.querySelector('#globalSearchModal').open`, "global search closed after arrows");
+    await evaluate(`(() => {
+      const btn = document.querySelector('#globalSearchOpen');
+      btn.focus();
+      btn.click();
+    })()`);
+    await waitFor(`document.querySelector('#globalSearchModal').open`, "global search reopened");
+    await evaluate(`document.querySelector('#globalSearchInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    await waitFor(
+      `!document.querySelector('#globalSearchModal').open && document.activeElement.id === 'globalSearchOpen'`,
+      "global search escape focus"
+    );
+    const searchClosed = await evaluate(`(() => ({
+      locked: document.documentElement.classList.contains('global-search-open'),
+      expanded: document.querySelector('#globalSearchInput').getAttribute('aria-expanded'),
+      active: document.querySelector('#globalSearchInput').getAttribute('aria-activedescendant'),
+    }))()`);
+    check(!searchClosed.locked, "global search left the page scroll locked");
+    check(searchClosed.expanded === "false" && searchClosed.active === null, `global search close state is ${JSON.stringify(searchClosed)}`);
+
+    // Enter opens the vehicle's tree, focuses/highlights the card and keeps progress.
+    await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))`);
+    await waitFor(`document.querySelector('#globalSearchModal').open`, "global search for Fletcher navigation");
+    await evaluate(`(() => {
+      const input = document.querySelector('#globalSearchInput');
+      input.value = 'Fletcher';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitFor(`document.querySelectorAll('#globalSearchList [role="option"]').length === 1`, "Fletcher result for Enter");
+    await evaluate(`document.querySelector('#globalSearchInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`);
+    await waitFor(
+      `!document.querySelector('#globalSearchModal').open && window.WT_TREE_APP.ui.nation === 'usa' &&
+        window.WT_TREE_APP.ui.type === 'ships' && document.activeElement &&
+        document.activeElement.dataset && document.activeElement.dataset.id === 'us_destroyer_fletcher'`,
+      "Fletcher navigation"
+    );
+    const fletcherReveal = await evaluate(`(() => {
+      const card = document.querySelector('#treeGrid .node[data-id="us_destroyer_fletcher"]');
+      const wrap = card ? card.closest('.node-wrap') : null;
+      return {
+        focused: document.activeElement === card,
+        highlight: !!wrap && wrap.classList.contains('search-reveal'),
+        tabindex: card ? card.getAttribute('tabindex') : '',
+        nation: window.WT_TREE_APP.ui.nation,
+        type: window.WT_TREE_APP.ui.type,
+        board: document.querySelector('#boardTitle').textContent.trim(),
+        filter: window.WT_TREE_APP.ui.filter,
+        targets: JSON.parse(JSON.stringify(window.WT_TREE_APP.ui.targets)),
+        status: window.WT_TREE_APP.status(),
+        top: wrap ? Math.round(wrap.getBoundingClientRect().top) : -1,
+      };
+    })()`);
+    check(fletcherReveal.focused && fletcherReveal.highlight, `Fletcher reveal is ${JSON.stringify(fletcherReveal)}`);
+    check(
+      fletcherReveal.nation === "usa" && fletcherReveal.type === "ships" && /USA · Bluewater/.test(fletcherReveal.board),
+      `Fletcher opened ${fletcherReveal.nation}:${fletcherReveal.type} (${fletcherReveal.board})`
+    );
+    check(fletcherReveal.tabindex === "0", `Fletcher card tabindex is '${fletcherReveal.tabindex}'`);
+    check(
+      JSON.stringify(fletcherReveal.status) === JSON.stringify(searchBefore.status),
+      "global search changed ownership status"
+    );
+    check(
+      JSON.stringify(fletcherReveal.targets["sweden:aviation"]) ===
+        JSON.stringify(searchBefore.targets["sweden:aviation"]),
+      "global search changed the Sweden target list"
+    );
+    shots.push(await screenshot("global-search-reveal", "0"));
+
+    // A second result goes back to Sweden Aviation.
+    await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))`);
+    await waitFor(`document.querySelector('#globalSearchModal').open`, "global search for JAS39E");
+    await evaluate(`(() => {
+      const input = document.querySelector('#globalSearchInput');
+      input.value = 'JAS39E';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitFor(
+      `document.querySelector('#globalSearchList [role="option"]') &&
+        document.querySelector('#globalSearchList [role="option"]').dataset.id === 'saab_jas39e'`,
+      "JAS39E result"
+    );
+    await evaluate(`document.querySelector('#globalSearchInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`);
+    await waitFor(
+      `!document.querySelector('#globalSearchModal').open && window.WT_TREE_APP.ui.nation === 'sweden' &&
+        window.WT_TREE_APP.ui.type === 'aviation' && document.activeElement &&
+        document.activeElement.dataset && document.activeElement.dataset.id === 'saab_jas39e'`,
+      "JAS39E navigation"
+    );
+    const jasReveal = await evaluate(`(() => {
+      const card = document.querySelector('#treeGrid .node[data-id="saab_jas39e"]');
+      const wrap = card ? card.closest('.node-wrap') : null;
+      return {
+        focused: document.activeElement === card,
+        highlight: !!wrap && wrap.classList.contains('search-reveal'),
+        board: document.querySelector('#boardTitle').textContent.trim(),
+        filter: window.WT_TREE_APP.ui.filter,
+      };
+    })()`);
+    check(jasReveal.focused && jasReveal.highlight, `JAS39E reveal is ${JSON.stringify(jasReveal)}`);
+    check(/Sweden · Aviation/.test(jasReveal.board), `JAS39E opened '${jasReveal.board}'`);
+
+    // An extras result is found even when the local filter hides extras; opening
+    // it resets the filter and focuses the card in the extras column.
+    await evaluate(`document.querySelector('#kindFilter [data-filter="researchable"]').click()`);
+    await waitFor(`window.WT_TREE_APP.ui.filter === 'researchable'`, "researchable-only filter");
+    await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))`);
+    await waitFor(`document.querySelector('#globalSearchModal').open`, "global search for Iacobi");
+    await evaluate(`(() => {
+      const input = document.querySelector('#globalSearchInput');
+      input.value = 'Iacobi';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitFor(`document.querySelectorAll('#globalSearchList [role="option"]').length === 1`, "Iacobi result");
+    const extraRow = await evaluate(`(() => {
+      const option = document.querySelector('#globalSearchList [role="option"]');
+      return { id: option.dataset.id, text: option.textContent.replace(/\\s+/g, ' ').trim() };
+    })()`);
+    check(
+      extraRow.id === "gladiator_j8a_iacobi" && /Premium/.test(extraRow.text),
+      `extras result is '${extraRow.text}'`
+    );
+    await evaluate(`document.querySelector('#globalSearchInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`);
+    await waitFor(
+      `!document.querySelector('#globalSearchModal').open && window.WT_TREE_APP.ui.filter === 'all' &&
+        document.activeElement && document.activeElement.dataset &&
+        document.activeElement.dataset.id === 'gladiator_j8a_iacobi'`,
+      "extras navigation"
+    );
+    const extraReveal = await evaluate(`(() => {
+      const card = document.querySelector('#extrasColumn .node[data-id="gladiator_j8a_iacobi"]');
+      const wrap = card ? card.closest('.node-wrap') : null;
+      return {
+        inExtras: !!card && !!card.closest('#extrasColumn'),
+        focused: document.activeElement === card,
+        highlight: !!wrap && wrap.classList.contains('search-reveal'),
+        filter: window.WT_TREE_APP.ui.filter,
+        text: card ? card.textContent.replace(/\\s+/g, ' ').trim() : '',
+      };
+    })()`);
+    check(extraReveal.inExtras && extraReveal.focused && extraReveal.highlight, `extras reveal is ${JSON.stringify(extraReveal)}`);
+    check(extraReveal.filter === "all" && /Premium/.test(extraReveal.text), `extras reveal text is '${extraReveal.text}'`);
+    shots.push(await screenshot("global-search-extras", "0"));
+
+    // No matches: the list is empty, the hint says so and no option is active.
+    await evaluate(`(() => {
+      const btn = document.querySelector('#globalSearchOpen');
+      btn.focus();
+      btn.click();
+    })()`);
+    await waitFor(`document.querySelector('#globalSearchModal').open`, "global search for no matches");
+    await evaluate(`(() => {
+      const input = document.querySelector('#globalSearchInput');
+      input.value = 'zzzz-not-a-vehicle';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitFor(`/No vehicles match/.test(document.querySelector('#globalSearchMeta').textContent)`, "no matches hint");
+    const noMatches = await evaluate(`(() => ({
+      options: document.querySelectorAll('#globalSearchList [role="option"]').length,
+      active: document.querySelector('#globalSearchInput').getAttribute('aria-activedescendant'),
+      meta: document.querySelector('#globalSearchMeta').textContent.trim(),
+      hidden: getComputedStyle(document.querySelector('#globalSearchList')).display === 'none',
+    }))()`);
+    check(
+      noMatches.options === 0 && noMatches.active === null && noMatches.hidden,
+      `no-match state is ${JSON.stringify(noMatches)}`
+    );
+    check(/No vehicles match zzzz-not-a-vehicle/.test(noMatches.meta), `no-match hint is '${noMatches.meta}'`);
+    shots.push(await screenshot("global-search-empty"));
+    await evaluate(`document.querySelector('#globalSearchInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    await waitFor(`!document.querySelector('#globalSearchModal').open`, "global search closed after no matches");
+
+    // 390 px: full-width dialog, scrollable list, no horizontal overflow.
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 1,
+      mobile: true,
+    });
+    await delay(350);
+    await evaluate(`(() => {
+      const btn = document.querySelector('#globalSearchOpen');
+      btn.focus();
+      btn.click();
+    })()`);
+    await waitFor(`document.querySelector('#globalSearchModal').open`, "global search mobile");
+    await evaluate(`(() => {
+      const input = document.querySelector('#globalSearchInput');
+      input.value = 'f-16';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitFor(`document.querySelectorAll('#globalSearchList [role="option"]').length > 1`, "global search mobile results");
+    await delay(400);
+    const mobileSearch = await evaluate(`(() => {
+      const box = document.querySelector('#globalSearchModal .global-search-box');
+      const list = document.querySelector('#globalSearchList');
+      const option = document.querySelector('#globalSearchList [role="option"]');
+      const input = document.querySelector('#globalSearchInput');
+      const boxRect = box.getBoundingClientRect();
+      const listRect = list.getBoundingClientRect();
+      const optionRect = option.getBoundingClientRect();
+      return {
+        viewport: innerWidth,
+        docScroll: document.documentElement.scrollWidth,
+        box: { left: boxRect.left, right: boxRect.right, width: boxRect.width, top: boxRect.top, height: boxRect.height },
+        list: { right: listRect.right, clientHeight: list.clientHeight, scrollHeight: list.scrollHeight, overflow: getComputedStyle(list).overflowY },
+        optionRight: optionRect.right,
+        inputWidth: input.getBoundingClientRect().width,
+        options: document.querySelectorAll('#globalSearchList [role="option"]').length,
+      };
+    })()`);
+    check(mobileSearch.docScroll <= 390, `global search mobile page scrolls horizontally (${mobileSearch.docScroll}px)`);
+    check(
+      mobileSearch.box.left >= -0.5 && mobileSearch.box.right <= 390.5 && mobileSearch.box.width >= 380,
+      `global search mobile box is ${JSON.stringify(mobileSearch.box)}`
+    );
+    check(
+      mobileSearch.list.overflow === "auto" && mobileSearch.list.scrollHeight > mobileSearch.list.clientHeight,
+      `global search mobile list is not scrollable: ${JSON.stringify(mobileSearch.list)}`
+    );
+    check(
+      mobileSearch.optionRight <= 390.5 && mobileSearch.inputWidth > 0 && mobileSearch.options > 1,
+      `global search mobile result overflows: ${JSON.stringify(mobileSearch)}`
+    );
+    shots.push(await screenshot("global-search-mobile"));
+    await evaluate(`document.querySelector('#globalSearchInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    await waitFor(`!document.querySelector('#globalSearchModal').open`, "global search mobile close");
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1440,
+      height: 1000,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await delay(250);
+    const searchMissing = await evaluate(`(() => ({
+      app: window.WT_TREE_APP ? window.WT_TREE_APP.missingKeys() : ["no-app"],
+      i18n: window.WT_I18N ? window.WT_I18N.missingKeys() : ["no-i18n"],
+      index: window.WT_TREE_APP ? window.WT_TREE_APP.searchIndexSize() : -1,
+      fletcher: window.WT_TREE_APP ? window.WT_TREE_APP.searchVehicles('Fletcher').total : -1,
+    }))()`);
+    check(
+      searchMissing.app.length === 0 && searchMissing.i18n.length === 0,
+      `global search missing keys: ${JSON.stringify(searchMissing.app.concat(searchMissing.i18n))}`
+    );
+    check(
+      searchMissing.index === searchBefore.indexSize && searchMissing.fletcher === 1,
+      `global search API is ${JSON.stringify(searchMissing)} (index ${searchBefore.indexSize})`
+    );
+    assertClean("global search");
+    console.log(
+      `PASS  global search  Ctrl/Cmd+K · Fletcher -> USA Bluewater · JAS39E -> Sweden Aviation · extras filter reset · 0 tab stops · 390px scrollable`
+    );
+
+    /* ------------------------------------------------------------------
+     * PWA: manifest, installability, service worker, cache, offline use,
+     * network-first data refresh and the file:// boundary.
+     * ------------------------------------------------------------------ */
+    resetPhase("pwa");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "tree before PWA checks");
+    await delay(250);
+
+    const manifestInfo = await evaluate(`(async () => {
+      const link = document.querySelector('link[rel="manifest"]');
+      if (!link) return { href: null };
+      const response = await fetch(link.href, { cache: 'no-store' });
+      const data = await response.json();
+      return { href: link.getAttribute('href'), type: response.headers.get('content-type'), data };
+    })()`);
+    check(manifestInfo.href === "manifest.webmanifest", `manifest link is '${manifestInfo.href}'`);
+    check(
+      /application\/manifest\+json/.test(manifestInfo.type || ""),
+      `manifest content type is '${manifestInfo.type}'`
+    );
+    check(
+      manifestInfo.data &&
+        manifestInfo.data.name === "War Thunder Planner" &&
+        manifestInfo.data.short_name === "WT Planner" &&
+        manifestInfo.data.start_url === "./tree.html" &&
+        manifestInfo.data.scope === "./" &&
+        manifestInfo.data.display === "standalone" &&
+        manifestInfo.data.theme_color === "#1d232a" &&
+        manifestInfo.data.background_color === "#1d232a",
+      `manifest fields: ${JSON.stringify(manifestInfo.data)}`
+    );
+    const iconInfo = await evaluate(`(async () => {
+      const manifest = await (await fetch('manifest.webmanifest', { cache: 'no-store' })).json();
+      const result = [];
+      for (const icon of manifest.icons) {
+        const image = new Image();
+        image.src = icon.src;
+        await image.decode();
+        result.push({
+          src: icon.src,
+          sizes: icon.sizes,
+          purpose: icon.purpose,
+          width: image.naturalWidth,
+          height: image.naturalHeight
+        });
+      }
+      return result;
+    })()`);
+    const icon192 = iconInfo.find((icon) => icon.sizes === "192x192");
+    const icon512 = iconInfo.find((icon) => icon.sizes === "512x512" && /(^|\s)any(\s|$)/.test(icon.purpose || "any"));
+    const maskable = iconInfo.find((icon) => /maskable/.test(icon.purpose || ""));
+    check(
+      icon192 && icon192.width === 192 && icon192.height === 192 &&
+        icon512 && icon512.width === 512 && icon512.height === 512 &&
+        maskable && maskable.width === 512 && maskable.height === 512,
+      `manifest icons: ${JSON.stringify(iconInfo)}`
+    );
+
+    const appManifest = await cdp.send("Page.getAppManifest");
+    check(
+      !!appManifest.url && /manifest\.webmanifest$/.test(appManifest.url) &&
+        Array.isArray(appManifest.errors) && appManifest.errors.length === 0,
+      `Page.getAppManifest: ${appManifest.url} errors ${JSON.stringify(appManifest.errors)}`
+    );
+    const installability = await cdp.send("Page.getInstallabilityErrors").catch((error) => ({ error: error.message }));
+    check(
+      installability && Array.isArray(installability.installabilityErrors) &&
+        installability.installabilityErrors.length === 0,
+      `installability errors: ${JSON.stringify(installability)}`
+    );
+
+    await waitFor(
+      `!!navigator.serviceWorker && !!navigator.serviceWorker.ready`,
+      "service worker ready",
+      30000
+    );
+    let swState = await evaluate(`(async () => {
+      const registration = await navigator.serviceWorker.ready;
+      return {
+        controller: !!navigator.serviceWorker.controller,
+        scope: registration.scope,
+        state: registration.active ? registration.active.state : null,
+        script: registration.active ? registration.active.scriptURL : null
+      };
+    })()`);
+    if (!swState.controller) {
+      const reload = waitEvent("Page.loadEventFired");
+      await cdp.send("Page.reload", { ignoreCache: true });
+      await reload;
+      await waitFor(treeReadyI18n, "tree after service worker claim");
+      swState = await evaluate(`(async () => {
+        const registration = await navigator.serviceWorker.ready;
+        return {
+          controller: !!navigator.serviceWorker.controller,
+          scope: registration.scope,
+          state: registration.active ? registration.active.state : null,
+          script: registration.active ? registration.active.scriptURL : null
+        };
+      })()`);
+    }
+    check(
+      swState.controller && swState.state === "activated" && /\/sw\.js$/.test(swState.script || ""),
+      `service worker state: ${JSON.stringify(swState)}`
+    );
+    check(
+      new URL(swState.scope).pathname === "/",
+      `service worker scope is '${swState.scope}'`
+    );
+
+    const cacheState = await evaluate(`(async () => {
+      const names = await caches.keys();
+      const name = names.find((key) => key.startsWith('wt-pwa-'));
+      if (!name) return { names, name: null, entries: [] };
+      const cache = await caches.open(name);
+      return {
+        names,
+        name,
+        entries: (await cache.keys()).map((request) => new URL(request.url).pathname)
+      };
+    })()`);
+    check(!!cacheState.name, `no versioned planner cache in ${JSON.stringify(cacheState.names)}`);
+    const requiredCacheEntries = [
+      "/index.html", "/tree.html", "/grind.html",
+      "/style.css", "/tree.css", "/assets/app.css",
+      "/i18n.js", "/index.js", "/tree-core.js", "/tree.js", "/pwa.js",
+      "/grind-data.js", "/site-summary.js",
+      "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png",
+      "/icons/icon-maskable-512.png", "/icons/apple-touch-icon.png"
+    ];
+    const missingCacheEntries = requiredCacheEntries.filter((entry) => !cacheState.entries.includes(entry));
+    check(
+      missingCacheEntries.length === 0,
+      `cache ${cacheState.name} misses: ${missingCacheEntries.join(", ")}`
+    );
+
+    const onlinePwa = await evaluate(`(() => ({
+      connection: document.documentElement.getAttribute('data-connection'),
+      hint: getComputedStyle(document.querySelector('.offline-hint')).display
+    }))()`);
+    check(
+      onlinePwa.connection === "online" && onlinePwa.hint === "none",
+      `online PWA hint state: ${JSON.stringify(onlinePwa)}`
+    );
+
+    /* Offline: navigation, data, local search and global search come from the
+     * service worker cache. The status file may be absent on a static host;
+     * that one failed request is expected and handled by tree.js. */
+    offlineStatusMiss = true;
+    await cdp.send("Network.emulateNetworkConditions", {
+      offline: true,
+      latency: 0,
+      downloadThroughput: -1,
+      uploadThroughput: -1,
+    });
+    await delay(300);
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "offline tree");
+    await waitFor(`navigator.onLine === false`, "offline network state");
+    const offlineState = await evaluate(`(() => ({
+      cards: document.querySelectorAll('#treeGrid .node-wrap').length,
+      online: navigator.onLine,
+      connection: document.documentElement.getAttribute('data-connection'),
+      hint: getComputedStyle(document.querySelector('.offline-hint')).display,
+      hintText: document.querySelector('#offlineHintText').textContent.trim(),
+      dataDate: document.querySelector('#dataDateTop').textContent.trim(),
+      controller: !!navigator.serviceWorker.controller,
+      searchIndex: window.WT_TREE_APP ? window.WT_TREE_APP.searchIndexSize() : -1
+    }))()`);
+    check(offlineState.cards > 0 && offlineState.controller, `offline tree: ${JSON.stringify(offlineState)}`);
+    check(
+      offlineState.connection === "offline" && offlineState.hint !== "none" &&
+        /offline/i.test(offlineState.hintText),
+      `offline hint: ${JSON.stringify(offlineState)}`
+    );
+    check(/^\d{4}-\d{2}-\d{2}$/.test(offlineState.dataDate), `offline data date is '${offlineState.dataDate}'`);
+    check(offlineState.searchIndex >= 3384, `offline search index has ${offlineState.searchIndex} entries`);
+
+    await evaluate(`document.querySelector('#globalSearchOpen').click()`);
+    await waitFor(`document.querySelector('#globalSearchModal').open`, "offline global search open");
+    await evaluate(`(() => {
+      const input = document.querySelector('#globalSearchInput');
+      input.value = 'Fletcher';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitFor(`document.querySelectorAll('#globalSearchList [role="option"]').length === 1`, "offline Fletcher result");
+    const offlineSearch = await evaluate(`(() => {
+      const option = document.querySelector('#globalSearchList [role="option"]');
+      return {
+        id: option.dataset.id,
+        text: option.textContent.replace(/\\s+/g, ' ').trim(),
+        meta: document.querySelector('#globalSearchMeta').textContent.trim()
+      };
+    })()`);
+    check(
+      offlineSearch.id === "us_destroyer_fletcher" && /USS Fletcher/.test(offlineSearch.text),
+      `offline global search: ${JSON.stringify(offlineSearch)}`
+    );
+    shots.push(await screenshot("pwa-offline", "window.scrollTo(0, 0)"));
+    await evaluate(`document.querySelector('#globalSearchInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    await waitFor(`!document.querySelector('#globalSearchModal').open`, "offline global search close");
+
+    const offlineCardCount = offlineState.cards;
+    await evaluate(`(() => {
+      const input = document.querySelector('#search');
+      input.value = 'JAS39';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await delay(300);
+    const offlineLocal = await evaluate(`(() => ({
+      total: document.querySelectorAll('#treeGrid .node-wrap').length,
+      dim: document.querySelectorAll('#treeGrid .node-wrap.dim').length,
+      hit: document.querySelectorAll('#treeGrid .node-wrap.hit').length,
+      count: (document.querySelector('#searchCount') || {}).textContent || ''
+    }))()`);
+    check(
+      offlineLocal.dim > 0 && offlineLocal.hit > 0 &&
+        offlineLocal.dim + offlineLocal.hit === offlineLocal.total,
+      `offline local search: ${JSON.stringify(offlineLocal)} of ${offlineCardCount}`
+    );
+    await evaluate(`(() => {
+      const input = document.querySelector('#search');
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await delay(200);
+
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 1,
+      mobile: true,
+    });
+    await delay(300);
+    const offlineMobile = await evaluate(`(() => ({
+      viewport: window.innerWidth,
+      docScroll: document.documentElement.scrollWidth,
+      hint: getComputedStyle(document.querySelector('.offline-hint')).display
+    }))()`);
+    check(
+      offlineMobile.docScroll <= offlineMobile.viewport + 1 && offlineMobile.hint !== "none",
+      `offline mobile: ${JSON.stringify(offlineMobile)}`
+    );
+    shots.push(await screenshot("pwa-offline-mobile", "window.scrollTo(0, 0)"));
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1440,
+      height: 1000,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await delay(250);
+
+    /* Online again: tamper with the cached data copy, reload and prove that
+     * network-first replaced it with the served data stand. */
+    offlineStatusMiss = false;
+    await cdp.send("Network.emulateNetworkConditions", {
+      offline: false,
+      latency: 0,
+      downloadThroughput: -1,
+      uploadThroughput: -1,
+    });
+    await delay(300);
+    const tampered = await evaluate(`(async () => {
+      const name = (await caches.keys()).find((key) => key.startsWith('wt-pwa-'));
+      const cache = await caches.open(name);
+      const key = new URL('grind-data.js', location.href).href;
+      await cache.put(
+        new Request(key),
+        new Response('window.WT_META={dataDate:"1900-01-01"};window.WT_TREES={};', {
+          headers: { 'Content-Type': 'application/javascript' }
+        })
+      );
+      const hit = await cache.match(key);
+      return { key, body: hit ? (await hit.text()).slice(0, 48) : null };
+    })()`);
+    check(/1900-01-01/.test(tampered.body || ""), `cache tamper failed: ${JSON.stringify(tampered)}`);
+
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "online tree after offline");
+    const refreshed = await evaluate(`(async () => {
+      const name = (await caches.keys()).find((key) => key.startsWith('wt-pwa-'));
+      const cache = await caches.open(name);
+      const key = new URL('grind-data.js', location.href).href;
+      const hit = await cache.match(key);
+      return {
+        dataDate: window.WT_META ? window.WT_META.dataDate : null,
+        cached: hit ? (await hit.text()).slice(0, 48) : null,
+        connection: document.documentElement.getAttribute('data-connection'),
+        hint: getComputedStyle(document.querySelector('.offline-hint')).display,
+        controller: !!navigator.serviceWorker.controller
+      };
+    })()`);
+    check(
+      refreshed.controller && refreshed.dataDate && refreshed.dataDate !== "1900-01-01" &&
+        /^\d{4}-\d{2}-\d{2}$/.test(refreshed.dataDate),
+      `online refresh: ${JSON.stringify(refreshed)}`
+    );
+    if (expectedDataDate) {
+      check(
+        refreshed.dataDate === expectedDataDate,
+        `online data date is '${refreshed.dataDate}', expected '${expectedDataDate}'`
+      );
+    }
+    check(
+      refreshed.cached && !/1900-01-01/.test(refreshed.cached),
+      `network-first did not replace cached data: ${JSON.stringify(refreshed.cached)}`
+    );
+    check(
+      refreshed.connection === "online" && refreshed.hint === "none",
+      `online hint after refresh: ${JSON.stringify(refreshed)}`
+    );
+    shots.push(await screenshot("pwa-online", "window.scrollTo(0, 0)"));
+    assertClean("pwa");
+    console.log(
+      `PASS  pwa          manifest 192/512+maskable · SW activated · ${cacheState.entries.length} cached entries · offline tree+search · network-first data refresh`
+    );
+
+    /* file:// stays supported: no registration attempt, no console errors,
+     * the tree still renders. */
+    resetPhase("file://");
+    const fileUrl = pathToFileURL(path.join(process.cwd(), "tree.html")).href;
+    await navigate(fileUrl);
+    await waitFor(treeReadyI18n, "file:// tree");
+    const fileState = await evaluate(`(() => ({
+      protocol: location.protocol,
+      cards: document.querySelectorAll('#treeGrid .node-wrap').length,
+      controller: !!(navigator.serviceWorker && navigator.serviceWorker.controller),
+      connection: document.documentElement.getAttribute('data-connection'),
+      hint: getComputedStyle(document.querySelector('.offline-hint')).display,
+      dataDate: document.querySelector('#dataDateTop').textContent.trim()
+    }))()`);
+    check(fileState.protocol === "file:", `file:// protocol is '${fileState.protocol}'`);
+    check(fileState.cards > 0 && !fileState.controller, `file:// tree: ${JSON.stringify(fileState)}`);
+    check(fileState.hint === "none", `file:// hint is '${fileState.hint}'`);
+    check(/^\d{4}-\d{2}-\d{2}$/.test(fileState.dataDate), `file:// data date is '${fileState.dataDate}'`);
+    assertClean("file://");
+    console.log(
+      `PASS  file://      no service worker · tree renders · no console errors`
+    );
 
     console.log("PASS  english only · 0 missing keys · no ?lang=/stored choice/switch · en-US numbers");
     console.log("Browser smoke passed.");

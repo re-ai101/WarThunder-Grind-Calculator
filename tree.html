@@ -4,15 +4,30 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='M24 3 45 14v20L24 45 3 34V14Z' fill='none' stroke='%23dcb05e' stroke-width='2.2'/%3E%3Cpath d='M24 12v24M14 19l10 5 10-5' fill='none' stroke='%23dcb05e' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E">
+<template id="pwaManifest"><link rel="manifest" href="manifest.webmanifest"></template>
+<meta name="theme-color" content="#1d232a">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>Research Tree — All Nations | War Thunder</title>
-<link rel="stylesheet" href="assets/app.css?v=2026-12-10">
-<link rel="stylesheet" href="style.css?v=2026-12-10">
-<link rel="stylesheet" href="tree.css?v=2026-12-10">
-<script src="i18n.js?v=2026-12-10"></script>
-<script src="grind-data.js?v=2026-12-10"></script>
-<script src="tree-core.js?v=2026-12-10"></script>
+<link rel="stylesheet" href="assets/app.css?v=2026-12-11">
+<link rel="stylesheet" href="style.css?v=2026-12-11">
+<link rel="stylesheet" href="tree.css?v=2026-12-11">
+<script src="i18n.js?v=2026-12-11"></script>
+<script src="grind-data.js?v=2026-12-11"></script>
+<script src="tree-core.js?v=2026-12-11"></script>
 </head>
 <body class="min-h-screen bg-base-100 text-base-content">
+<noscript>
+  <div class="wrap py-4">
+    <div class="noscript-card" role="alert">
+      <svg viewBox="0 0 24 24" width="22" height="22" class="noscript-icon" aria-hidden="true"><path d="M12 3 22 20H2L12 3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 9v5m0 3h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <div>
+        <h2>JavaScript is required</h2>
+        <p>This planner builds the research trees, rank gates and target plans in your browser. The vehicle data itself is static, but without JavaScript the tree and the controls stay empty.</p>
+        <p>Progress is stored only in this browser and is never sent to a server.</p>
+      </div>
+    </div>
+  </div>
+</noscript>
 <header class="sticky top-0 z-30 border-b border-base-300 bg-base-100/95 backdrop-blur">
   <div class="wrap flex flex-wrap items-center justify-between gap-3 py-3">
     <div class="flex min-w-0 items-center gap-3">
@@ -30,16 +45,23 @@
         <select id="profileSelect" class="select select-bordered select-sm join-item max-w-[11rem]" aria-label="Active profile"></select>
       </label>
       <button class="btn btn-ghost btn-sm" id="profileManage" type="button" title="Create, rename, delete, import and export profiles">Profiles…</button>
-      <span class="badge badge-outline gap-1.5 border-base-300 bg-base-200 px-2.5 py-2 text-[0.68rem] font-semibold text-base-content/70" id="updateBadge" data-status="unknown" title="Data date">
+      <span class="badge badge-outline gap-1.5 border-base-300 bg-base-200 px-2.5 py-2 text-xs font-semibold text-base-content/70" id="updateBadge" data-status="unknown" title="Data date">
         <i class="h-2 w-2 rounded-full bg-current" aria-hidden="true"></i><span>Data <b id="dataDateTop" class="text-base-content">–</b></span>
       </span>
-      <span class="badge badge-outline gap-1.5 border-base-300 bg-base-200 px-2.5 py-2 text-[0.68rem] font-semibold text-base-content/70" id="storeBadge" data-mode="local" title="Progress stays in this browser; export regularly." role="status">
-        <i class="h-2 w-2 rounded-full bg-current" aria-hidden="true"></i><span id="storeBadgeText">Saved locally</span>
+      <span class="badge badge-outline gap-1.5 border-base-300 bg-base-200 px-2.5 py-2 text-xs font-semibold text-base-content/70" id="storeBadge" data-mode="checking" title="Progress stays in this browser; export regularly." role="status">
+        <i class="h-2 w-2 rounded-full bg-current" aria-hidden="true"></i><span id="storeBadgeText">Checking storage…</span>
       </span>
       <a class="btn btn-ghost btn-sm" href="index.html">Home</a>
     </div>
   </div>
 </header>
+
+<div class="wrap pt-3 offline-hint" role="status" aria-live="polite">
+  <div class="alert alert-warning border-warning/40 bg-warning/10 text-sm text-base-content/80">
+    <svg viewBox="0 0 24 24" width="18" height="18" class="shrink-0 text-warning" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    <span id="offlineHintText">You are offline. The last loaded tree and search are available; progress stays in this browser.</span>
+  </div>
+</div>
 
 <main class="wrap space-y-4 py-5">
   <div class="alert alert-warning border-warning/40 bg-warning/10 text-sm text-base-content/80" id="localHint" role="note">
@@ -56,35 +78,46 @@
           <svg viewBox="0 0 24 24" width="18" height="18" class="text-base-content/50" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m16 16 5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
           <input id="search" type="search" class="grow bg-transparent" placeholder="Search: name, BR, rank …" aria-label="Search the tree" autocomplete="off">
         </label>
-        <label class="flex flex-col gap-1 text-[0.68rem] uppercase tracking-wider text-base-content/60 tree-target-field"><span>Add target</span>
+        <button class="btn btn-outline btn-sm tree-global-open" id="globalSearchOpen" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" title="Search all trees (Ctrl+K)">
+          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m16 16 5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M11 7.5v7M7.5 11h7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          <span id="globalSearchOpenLabel">Search all trees</span>
+          <kbd class="kbd kbd-sm tree-global-kbd" id="globalSearchKbd">Ctrl K</kbd>
+        </button>
+        <label class="flex flex-col gap-1 text-xs uppercase tracking-wider text-base-content/60 tree-target-field"><span>Add target</span>
           <select id="targetSelect" class="select select-bordered select-sm w-full" aria-label="Add target"></select>
         </label>
-        <label class="flex flex-col gap-1 text-[0.68rem] uppercase tracking-wider text-base-content/60 tree-objective-field"><span>Optimise</span>
-          <div class="join" id="objective" role="group" aria-label="Optimise">
-            <button type="button" data-obj="rp" class="btn btn-sm join-item btn-active btn-primary" aria-pressed="true">Min. RP</button>
-            <button type="button" data-obj="sl" class="btn btn-sm join-item" aria-pressed="false">Min. SL</button>
+        <label class="flex flex-col gap-1 text-xs uppercase tracking-wider text-base-content/60 tree-type-field"><span>Type</span>
+          <select id="typeSelectMobile" class="select select-bordered select-sm w-full" aria-label="Type"></select>
+        </label>
+        <button class="btn btn-sm btn-outline tree-more-toggle" id="moreToggle" type="button" aria-expanded="false" aria-controls="moreFields">More options</button>
+        <div class="tree-more-body" id="moreFields">
+          <label class="flex flex-col gap-1 text-xs uppercase tracking-wider text-base-content/60 tree-objective-field"><span>Optimise</span>
+            <div class="join" id="objective" role="group" aria-label="Optimise">
+              <button type="button" data-obj="rp" class="btn btn-sm join-item btn-active btn-primary" aria-pressed="true">Min. RP</button>
+              <button type="button" data-obj="sl" class="btn btn-sm join-item" aria-pressed="false">Min. SL</button>
+            </div>
+          </label>
+          <label class="flex flex-col gap-1 text-xs uppercase tracking-wider text-base-content/60 tree-start-field"><span>Start</span>
+            <select id="startRank" class="select select-bordered select-sm w-full" aria-label="Start rank">
+              <option value="1">From rank I (full tree)</option>
+            </select>
+          </label>
+          <div class="flex flex-col gap-1 text-xs uppercase tracking-wider text-base-content/60 tree-filter-field"><span>Show</span>
+            <div class="kind-filter flex flex-wrap gap-1" id="kindFilter" role="group" aria-label="Show premium, event and squadron vehicles"></div>
           </div>
-        </label>
-        <label class="flex flex-col gap-1 text-[0.68rem] uppercase tracking-wider text-base-content/60 tree-start-field"><span>Start</span>
-          <select id="startRank" class="select select-bordered select-sm w-full" aria-label="Start rank">
-            <option value="1">From rank I (full tree)</option>
-          </select>
-        </label>
-        <div class="flex flex-col gap-1 text-[0.68rem] uppercase tracking-wider text-base-content/60 tree-filter-field"><span>Show</span>
-          <div class="kind-filter flex flex-wrap gap-1" id="kindFilter" role="group" aria-label="Show premium, event and squadron vehicles"></div>
-        </div>
-        <label class="label cursor-pointer justify-start gap-2 py-2 tree-crew">
-          <input type="checkbox" id="crew" class="checkbox checkbox-primary checkbox-sm">
-          <span class="label-text text-sm text-base-content/70">Crew training</span>
-        </label>
-        <div class="ml-auto flex flex-wrap gap-1">
-          <button class="btn btn-primary btn-sm" id="share" type="button">Copy link</button>
-          <button class="btn btn-ghost btn-sm" id="reset" type="button">Reset</button>
+          <label class="label cursor-pointer justify-start gap-2 py-2 tree-crew">
+            <input type="checkbox" id="crew" class="checkbox checkbox-primary checkbox-sm">
+            <span class="label-text text-sm text-base-content/70">Crew training</span>
+          </label>
+          <div class="ml-auto flex flex-wrap gap-1">
+            <button class="btn btn-primary btn-sm" id="share" type="button">Copy link</button>
+            <button class="btn btn-ghost btn-sm" id="reset" type="button">Reset</button>
+          </div>
         </div>
       </div>
 
       <div class="tree-presets flex flex-wrap items-center gap-1.5 border-t border-base-300 pt-2.5">
-        <span class="tree-presets-label text-[0.68rem] uppercase tracking-wider text-base-content/60">Quick start</span>
+        <span class="tree-presets-label text-xs uppercase tracking-wider text-base-content/60">Quick start</span>
         <button class="btn btn-outline btn-xs" type="button" data-preset="rank1">From rank I</button>
         <button class="btn btn-outline btn-xs" type="button" data-preset="rank2">From rank II</button>
         <button class="btn btn-outline btn-xs" type="button" data-preset="sl">Min. SL</button>
@@ -97,11 +130,11 @@
     <aside class="card tree-sidebar border border-base-300 bg-base-200 shadow-lg" aria-label="Types and legend">
       <div class="card-body gap-3 p-3">
         <div class="sidebar-block">
-          <div class="sidebar-title text-[0.68rem] font-semibold uppercase tracking-wider text-base-content/60">Type</div>
+          <div class="sidebar-title text-xs font-semibold uppercase tracking-wider text-base-content/60">Type</div>
           <div id="typeButtons" class="space-y-1.5"></div>
         </div>
         <div class="sidebar-block border-t border-base-300 pt-3">
-          <div class="sidebar-title text-[0.68rem] font-semibold uppercase tracking-wider text-base-content/60">Legend</div>
+          <div class="sidebar-title text-xs font-semibold uppercase tracking-wider text-base-content/60">Legend</div>
           <div class="legend grid gap-1.5 text-sm text-base-content/70">
             <span class="flex items-center gap-2"><i class="sw open"></i><span>open</span></span>
             <span class="flex items-center gap-2"><i class="sw researched"></i><span>researched</span></span>
@@ -113,7 +146,7 @@
           </div>
         </div>
         <div class="sidebar-block border-t border-base-300 pt-3">
-          <div class="sidebar-title text-[0.68rem] font-semibold uppercase tracking-wider text-base-content/60">Plan</div>
+          <div class="sidebar-title text-xs font-semibold uppercase tracking-wider text-base-content/60">Plan</div>
           <div class="legend grid gap-1.5 text-sm text-base-content/70">
             <span class="flex items-center gap-2"><i class="sw plan-target"></i><span>Target</span></span>
             <span class="flex items-center gap-2"><i class="sw plan-path"></i><span>Target path</span></span>
@@ -121,7 +154,7 @@
           </div>
         </div>
         <div class="sidebar-block log-block border-t border-base-300 pt-3">
-          <div class="sidebar-title text-[0.68rem] font-semibold uppercase tracking-wider text-base-content/60">Activity</div>
+          <div class="sidebar-title text-xs font-semibold uppercase tracking-wider text-base-content/60">Activity</div>
           <div class="log-list flex max-h-60 flex-col gap-1 overflow-auto" id="logList"></div>
         </div>
       </div>
@@ -130,7 +163,7 @@
     <section class="card tree-board min-w-0 overflow-hidden border border-base-300 bg-base-200 shadow-lg" aria-label="Research tree">
       <div class="tree-board-head flex flex-wrap items-start justify-between gap-3 p-4 pb-2">
         <div>
-          <h2 id="boardTitle" class="text-lg font-semibold">Research Tree</h2>
+          <h2 id="boardTitle" class="text-lg font-semibold" tabindex="-1">Research Tree</h2>
           <p class="muted mt-0.5 text-sm text-base-content/60" id="treeBoardMeta">Research trees by nation and type</p>
         </div>
         <div class="target-bar flex flex-wrap items-center justify-end gap-1.5 rounded-box border border-base-300 bg-base-100/70 px-2.5 py-1.5 text-sm text-base-content/70" id="targetBar"></div>
@@ -139,7 +172,7 @@
         <div class="tree-grid" id="treeGrid"></div>
       </div>
       <div class="tree-board-foot flex flex-wrap justify-between gap-2 p-3 text-xs text-base-content/60">
-        <span class="muted">Click: open → researched → purchased · right-click or pin: add/remove target · plan: gold target, blue path, orange gate · premium/event/squadron right: no RP and no prerequisite, owning them counts for the rank gate</span>
+        <span class="muted">Click: open → researched → purchased · right-click or pin: add/remove target · keyboard: arrows move, Enter/Space ownership, P target, Esc leaves the tree · plan: gold target, blue path, orange gate · premium/event/squadron right: no RP and no prerequisite, owning them counts for the rank gate</span>
         <span class="muted" id="searchCount"></span>
       </div>
     </section>
@@ -148,12 +181,12 @@
   </div>
 
   <section class="tree-summary grid gap-2.5" aria-live="polite" aria-label="Summary">
-    <div class="card tcard border border-base-300 bg-base-200 shadow"><div class="card-body gap-1 p-4"><span class="text-[0.66rem] uppercase tracking-wider text-base-content/60">RP left</span><b id="sumRp" class="text-2xl font-bold text-primary">–</b><small id="sumRpNote" class="text-xs text-base-content/60"></small></div></div>
-    <div class="card tcard border border-base-300 bg-base-200 shadow"><div class="card-body gap-1 p-4"><span class="text-[0.66rem] uppercase tracking-wider text-base-content/60">SL left</span><b id="sumSl" class="text-2xl font-bold text-primary">–</b><small id="sumSlNote" class="text-xs text-base-content/60"></small></div></div>
-    <div class="card tcard border border-base-300 bg-base-200 shadow"><div class="card-body gap-1 p-4"><span class="text-[0.66rem] uppercase tracking-wider text-base-content/60">Vehicles</span><b id="sumCount" class="text-2xl font-bold text-primary">–</b><small id="sumCountNote" class="text-xs text-base-content/60"></small></div></div>
-    <div class="card tcard border border-base-300 bg-base-200 shadow"><div class="card-body gap-1 p-4"><span class="text-[0.66rem] uppercase tracking-wider text-base-content/60">Owned</span><b id="sumOwned" class="text-2xl font-bold text-primary">–</b><small id="sumOwnedNote" class="text-xs text-base-content/60"></small></div></div>
-    <div class="card tcard target-card border border-primary/40 bg-primary/5 shadow"><div class="card-body gap-1 p-4"><span class="text-[0.66rem] uppercase tracking-wider text-base-content/60">Targets</span><b id="sumTarget" class="text-2xl font-bold text-primary">–</b><small id="sumTargetNote" class="text-xs text-base-content/60"></small></div></div>
-    <div class="card tcard border border-base-300 bg-base-200 shadow"><div class="card-body gap-1 p-4"><span class="text-[0.66rem] uppercase tracking-wider text-base-content/60">Rank gates</span><b id="sumGates" class="text-2xl font-bold text-primary">–</b><small id="sumGatesNote" class="text-xs text-base-content/60"></small></div></div>
+    <div class="card tcard border border-base-300 bg-base-200 shadow"><div class="card-body gap-1 p-4"><span class="text-xs uppercase tracking-wider text-base-content/60">RP left</span><b id="sumRp" class="text-2xl font-bold text-primary">–</b><small id="sumRpNote" class="text-xs text-base-content/60"></small></div></div>
+    <div class="card tcard border border-base-300 bg-base-200 shadow"><div class="card-body gap-1 p-4"><span class="text-xs uppercase tracking-wider text-base-content/60">SL left</span><b id="sumSl" class="text-2xl font-bold text-primary">–</b><small id="sumSlNote" class="text-xs text-base-content/60"></small></div></div>
+    <div class="card tcard border border-base-300 bg-base-200 shadow"><div class="card-body gap-1 p-4"><span class="text-xs uppercase tracking-wider text-base-content/60">Vehicles</span><b id="sumCount" class="text-2xl font-bold text-primary">–</b><small id="sumCountNote" class="text-xs text-base-content/60"></small></div></div>
+    <div class="card tcard border border-base-300 bg-base-200 shadow"><div class="card-body gap-1 p-4"><span class="text-xs uppercase tracking-wider text-base-content/60">Owned</span><b id="sumOwned" class="text-2xl font-bold text-primary">–</b><small id="sumOwnedNote" class="text-xs text-base-content/60"></small></div></div>
+    <div class="card tcard target-card border border-primary/40 bg-primary/5 shadow"><div class="card-body gap-1 p-4"><span class="text-xs uppercase tracking-wider text-base-content/60">Targets</span><b id="sumTarget" class="text-2xl font-bold text-primary">–</b><small id="sumTargetNote" class="text-xs text-base-content/60"></small></div></div>
+    <div class="card tcard border border-base-300 bg-base-200 shadow"><div class="card-body gap-1 p-4"><span class="text-xs uppercase tracking-wider text-base-content/60">Rank gates</span><b id="sumGates" class="text-2xl font-bold text-primary">–</b><small id="sumGatesNote" class="text-xs text-base-content/60"></small></div></div>
     <div class="tree-spent-line card col-span-full flex flex-wrap items-center gap-2 border border-base-300 bg-base-200 px-3 py-2 shadow">
       <span class="spent-label text-sm text-base-content/70" id="spentLabel"></span>
       <span class="spent-note text-xs text-base-content/50" id="spentNote"></span>
@@ -168,10 +201,10 @@
         <p class="muted text-xs text-base-content/60">Average per match – leave empty or 0 if unknown.</p>
       </div>
       <div class="estimate-fields flex flex-wrap gap-2">
-        <label class="flex flex-col gap-1 text-[0.68rem] uppercase tracking-wider text-base-content/60 estimate-field"><span>Avg. RP per match</span>
+        <label class="flex flex-col gap-1 text-xs uppercase tracking-wider text-base-content/60 estimate-field"><span>Avg. RP per match</span>
           <input id="avgRp" type="number" inputmode="numeric" min="0" step="1" class="input input-bordered input-sm w-40" placeholder="e.g. 12000" autocomplete="off">
         </label>
-        <label class="flex flex-col gap-1 text-[0.68rem] uppercase tracking-wider text-base-content/60 estimate-field"><span>Avg. SL per match</span>
+        <label class="flex flex-col gap-1 text-xs uppercase tracking-wider text-base-content/60 estimate-field"><span>Avg. SL per match</span>
           <input id="avgSl" type="number" inputmode="numeric" min="0" step="1" class="input input-bordered input-sm w-40" placeholder="e.g. 40000" autocomplete="off">
         </label>
       </div>
@@ -263,7 +296,7 @@
     <div class="profile-modal-body flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-4">
       <div class="profile-list flex flex-col gap-1.5" id="profileList" aria-live="polite"></div>
       <div class="profile-form flex flex-wrap items-end gap-2.5">
-        <label class="flex flex-1 basis-60 flex-col gap-1 text-[0.68rem] uppercase tracking-wider text-base-content/60"><span>Profile name</span>
+        <label class="flex flex-1 basis-60 flex-col gap-1 text-xs uppercase tracking-wider text-base-content/60"><span>Profile name</span>
           <input id="profileNameInput" type="text" maxlength="64" class="input input-bordered input-sm" placeholder="e.g. main account" autocomplete="off">
         </label>
         <div class="profile-form-actions flex flex-wrap gap-1.5">
@@ -288,8 +321,34 @@
   <form method="dialog" class="modal-backdrop"><button aria-hidden="true" tabindex="-1"></button></form>
 </dialog>
 
+<dialog class="modal" id="globalSearchModal" aria-labelledby="globalSearchTitle">
+  <div class="modal-box global-search-box flex flex-col overflow-hidden p-0">
+    <div class="global-search-head flex items-start justify-between gap-3 border-b border-base-300 p-4">
+      <div class="min-w-0">
+        <h2 id="globalSearchTitle" class="text-lg font-semibold">Search all trees</h2>
+        <p id="globalSearchIntro" class="mt-1 text-xs text-base-content/70">Find researchable, premium, event and squadron vehicles across all nations and types.</p>
+      </div>
+      <button class="btn btn-ghost btn-sm btn-square" id="globalSearchClose" type="button" aria-label="Close search">×</button>
+    </div>
+    <div class="global-search-field p-4 pb-2">
+      <label class="input input-bordered flex items-center gap-2">
+        <svg viewBox="0 0 24 24" width="18" height="18" class="text-base-content/50" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m16 16 5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <input id="globalSearchInput" type="search" class="grow bg-transparent" role="combobox" aria-expanded="false" aria-controls="globalSearchList" aria-autocomplete="list" aria-haspopup="listbox" placeholder="Name, nation, type, rank or BR…" aria-label="Search all trees" autocomplete="off" spellcheck="false">
+      </label>
+      <p id="globalSearchMeta" class="global-search-meta" role="status" aria-live="polite">Type a name, nation, type, rank, BR or line.</p>
+    </div>
+    <ul id="globalSearchList" class="global-search-list" role="listbox" aria-label="Search results"></ul>
+    <div class="global-search-foot">
+      <span id="globalSearchKeys">Arrow keys move · Enter open · Esc close</span>
+      <span id="globalSearchScope" class="global-search-scope"></span>
+    </div>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button aria-label="Close search" tabindex="-1"></button></form>
+</dialog>
+
 <div class="toast toast-end toast-bottom z-[100]" id="toast" role="status" aria-live="polite"><div id="toastBox" class="alert hidden"></div></div>
 
-<script src="tree.js?v=2026-12-10"></script>
+<script src="pwa.js?v=2026-12-11"></script>
+<script src="tree.js?v=2026-12-11"></script>
 </body>
 </html>
