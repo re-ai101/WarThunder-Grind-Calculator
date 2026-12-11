@@ -31,6 +31,14 @@ a {
   color: oklch(var(--bc) / 0.8);
 }
 
+/* PWA offline banner: hidden unless pwa.js reports navigator.onLine false. */
+.offline-hint {
+  display: none;
+}
+html[data-connection="offline"] .offline-hint {
+  display: block;
+}
+
 /* Legend swatches (state colours come from the DaisyUI theme tokens). */
 .sw {
   display: inline-block;

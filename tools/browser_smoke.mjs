@@ -16,6 +16,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import vm from "node:vm";
 
 const baseUrl = (process.argv[2] || "http://127.0.0.1:8080").replace(/\/+$/, "");
@@ -412,14 +413,23 @@ async function main() {
       if (/ERR_ABORTED/.test(entry.text || "")) return;
       // Standalone preview: only that file is missing; the page handles it.
       if (suppressStatusMisses && /update-status\.json/.test(entry.text || "")) return;
+      // Offline phase: the status file has no cache entry on a static host.
+      if (offlineStatusMiss && /update-status\.json/.test(entry.text || "")) return;
       issues.push(`[${phase}] ${entry.source || "log"}: ${entry.text || ""}`);
+    });
+    const requestUrls = new Map();
+    cdp.on("Network.requestWillBeSent", (params) => {
+      if (params.request && params.request.url) requestUrls.set(params.requestId, params.request.url);
     });
     cdp.on("Network.loadingFailed", (params) => {
       if (params.canceled) return;
       if (/ERR_ABORTED/.test(params.errorText || "")) return;
+      const failedUrl = requestUrls.get(params.requestId) || "";
+      if (offlineStatusMiss && /update-status\.json/.test(failedUrl)) return;
       issues.push(`[${phase}] network failed: ${params.errorText} (${params.type || "?"})`);
     });
     let suppressStatusMisses = false;
+    let offlineStatusMiss = false;
 
     cdp.on("Network.responseReceived", (params) => {
       const response = params.response;
@@ -665,7 +675,10 @@ async function main() {
     check(tree.nations === 10, `WT_TREES has ${tree.nations} nations instead of 10`);
     check(tree.trees === 44, `WT_TREES has ${tree.trees} trees instead of 44`);
     check(tree.profileOptions >= 1, "profile selector is empty");
-    check(tree.updateTone === "ok", `update badge is '${tree.updateTone}', expected 'ok'`);
+    check(
+      tree.updateTone === "ok" || (standaloneStatus && tree.updateTone === "unknown"),
+      `update badge is '${tree.updateTone}', expected 'ok'${standaloneStatus ? " (or 'unknown' on a static host without a worker-intercepted status file)" : ""}`
+    );
     // The header badge shows the data date only; updater internals stay out
     // of the page (they live in /update-status.json).
     check(/^Data \d{4}-\d{2}-\d{2}$/.test(tree.badge), `data badge is '${tree.badge}', expected 'Data YYYY-MM-DD'`);
@@ -2388,6 +2401,740 @@ async function main() {
     assertClean("extras mobile");
     console.log(
       `PASS  mobile       390px · board before sidebar · first card at ${mobile.firstCardTop}px · type select · options collapse · extras below`
+    );
+
+    // global vehicle search across all 44 trees
+    resetPhase("global search");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "tree before global search");
+    await evaluate(`(() => {
+      localStorage.removeItem("wt-tree-profiles-v1");
+      localStorage.removeItem("wt-tree-profile-v1");
+      localStorage.removeItem("wt-tree-v1");
+      localStorage.removeItem("wt-tree-estimate-v1");
+      localStorage.removeItem("wt-lang-v1");
+    })()`);
+    const reloadSearch = waitEvent("Page.loadEventFired");
+    await cdp.send("Page.reload", { ignoreCache: true });
+    await reloadSearch;
+    await waitFor(treeReadyI18n, "clean tree for global search");
+    await delay(250);
+
+    const searchBefore = await evaluate(`(() => {
+      const btn = document.querySelector('#globalSearchOpen');
+      const indexSize = window.WT_TREE_APP ? window.WT_TREE_APP.searchIndexSize() : -1;
+      return {
+        visible: !!btn && btn.offsetParent !== null,
+        label: btn ? btn.textContent.replace(/\\s+/g, ' ').trim() : '',
+        shortcut: btn ? btn.getAttribute('aria-keyshortcuts') : '',
+        title: btn ? btn.title : '',
+        scope: (document.querySelector('#globalSearchScope') || {}).textContent || '',
+        indexSize,
+        expectedVehicles: window.WT_I18N ? window.WT_I18N.n(indexSize) : String(indexSize),
+        targets: JSON.parse(JSON.stringify(window.WT_TREE_APP.ui.targets)),
+        status: window.WT_TREE_APP.status(),
+      };
+    })()`);
+    check(searchBefore.visible, "global search button is not visible");
+    check(/Search all trees/.test(searchBefore.label), `global search button label is '${searchBefore.label}'`);
+    check(/Control\+K/.test(searchBefore.shortcut), `global search shortcut attribute is '${searchBefore.shortcut}'`);
+    check(
+      /44 trees/.test(searchBefore.scope) &&
+        searchBefore.scope.includes(`${searchBefore.expectedVehicles} vehicles`),
+      `global search scope is '${searchBefore.scope}' (index ${searchBefore.indexSize})`
+    );
+    check(
+      searchBefore.indexSize >= 3384,
+      `global search index has ${searchBefore.indexSize} entries (expected at least 3,384)`
+    );
+    shots.push(await screenshot("global-search-before"));
+
+    // Ctrl/Cmd+K opens the dialog, focuses the combobox and exposes the ARIA state.
+    await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))`);
+    await waitFor(`document.querySelector('#globalSearchModal').open`, "global search dialog");
+    const searchOpen = await evaluate(`(() => {
+      const input = document.querySelector('#globalSearchInput');
+      return {
+        open: document.querySelector('#globalSearchModal').open,
+        focus: document.activeElement.id,
+        role: input.getAttribute('role'),
+        expanded: input.getAttribute('aria-expanded'),
+        controls: input.getAttribute('aria-controls'),
+        autocomplete: input.getAttribute('aria-autocomplete'),
+        listRole: document.querySelector('#globalSearchList').getAttribute('role'),
+        hint: document.querySelector('#globalSearchMeta').textContent.trim(),
+        locked: document.documentElement.classList.contains('global-search-open'),
+      };
+    })()`);
+    check(searchOpen.open && searchOpen.focus === "globalSearchInput", `global search focus is '${searchOpen.focus}'`);
+    check(
+      searchOpen.role === "combobox" && searchOpen.expanded === "true" &&
+        searchOpen.controls === "globalSearchList" && searchOpen.autocomplete === "list",
+      `global search combobox is ${JSON.stringify(searchOpen)}`
+    );
+    check(searchOpen.listRole === "listbox", `global search list role is '${searchOpen.listRole}'`);
+    check(searchOpen.locked, "global search did not lock the page scroll");
+    check(/Type a name/.test(searchOpen.hint), `global search hint is '${searchOpen.hint}'`);
+
+    await evaluate(`(() => {
+      const input = document.querySelector('#globalSearchInput');
+      input.value = 'Fletcher';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitFor(`document.querySelectorAll('#globalSearchList [role="option"]').length === 1`, "Fletcher result");
+    const fletcher = await evaluate(`(() => {
+      const input = document.querySelector('#globalSearchInput');
+      const option = document.querySelector('#globalSearchList [role="option"]');
+      return {
+        id: option.dataset.id,
+        key: option.dataset.key,
+        text: option.textContent.replace(/\\s+/g, ' ').trim(),
+        selected: option.getAttribute('aria-selected'),
+        active: input.getAttribute('aria-activedescendant'),
+        optionId: option.id,
+        meta: document.querySelector('#globalSearchMeta').textContent.trim(),
+        tabStops: document.querySelectorAll('#globalSearchList [tabindex]').length,
+      };
+    })()`);
+    check(
+      fletcher.id === "us_destroyer_fletcher" && fletcher.key === "usa:ships",
+      `Fletcher result is ${fletcher.id} (${fletcher.key})`
+    );
+    check(
+      /USS Fletcher/.test(fletcher.text) && /USA/.test(fletcher.text) && /Bluewater/.test(fletcher.text) &&
+        /Rank II/.test(fletcher.text) && /BR 4.7/.test(fletcher.text) && /Researchable/.test(fletcher.text),
+      `Fletcher result context is '${fletcher.text}'`
+    );
+    check(fletcher.selected === "true" && fletcher.active === fletcher.optionId, "Fletcher is not the active option");
+    check(fletcher.tabStops === 0, `global search results add ${fletcher.tabStops} tab stops`);
+    check(/^1 match$/.test(fletcher.meta), `Fletcher match count is '${fletcher.meta}'`);
+    shots.push(await screenshot("global-search-results"));
+
+    // ArrowDown moves aria-activedescendant; the result list is not a tab stop.
+    await evaluate(`(() => {
+      const input = document.querySelector('#globalSearchInput');
+      input.value = 'f-16a';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitFor(`document.querySelectorAll('#globalSearchList [role="option"]').length > 1`, "F-16A results");
+    const arrowSearch = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const input = document.querySelector('#globalSearchInput');
+      const before = input.getAttribute('aria-activedescendant');
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+      await wait(80);
+      const after = input.getAttribute('aria-activedescendant');
+      const options = [...document.querySelectorAll('#globalSearchList [role="option"]')];
+      const active = after ? document.getElementById(after) : null;
+      return {
+        before,
+        after,
+        activeText: active ? active.textContent.replace(/\\s+/g, ' ').trim() : '',
+        selected: options.filter((option) => option.getAttribute('aria-selected') === 'true').length,
+        metas: new Set(options.map((option) => (option.querySelector('.gsr-meta') || {}).textContent || '')).size,
+        count: options.length,
+        tabStops: document.querySelectorAll('#globalSearchList [tabindex]').length,
+      };
+    })()`);
+    check(arrowSearch.before !== arrowSearch.after, "ArrowDown did not move the active search result");
+    check(arrowSearch.selected === 1 && !!arrowSearch.activeText, `ArrowDown selected ${arrowSearch.selected} options`);
+    check(arrowSearch.metas > 1, "duplicate F-16A results do not show distinct nation/type lines");
+    check(arrowSearch.count > 1 && arrowSearch.tabStops === 0, `F-16A list is ${arrowSearch.count} options with ${arrowSearch.tabStops} tab stops`);
+
+    // Close the shortcut-opened dialog first, then open it from the button so
+    // Escape can be checked against that button as the focus origin.
+    await evaluate(`document.querySelector('#globalSearchInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    await waitFor(`!document.querySelector('#globalSearchModal').open`, "global search closed after arrows");
+    await evaluate(`(() => {
+      const btn = document.querySelector('#globalSearchOpen');
+      btn.focus();
+      btn.click();
+    })()`);
+    await waitFor(`document.querySelector('#globalSearchModal').open`, "global search reopened");
+    await evaluate(`document.querySelector('#globalSearchInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    await waitFor(
+      `!document.querySelector('#globalSearchModal').open && document.activeElement.id === 'globalSearchOpen'`,
+      "global search escape focus"
+    );
+    const searchClosed = await evaluate(`(() => ({
+      locked: document.documentElement.classList.contains('global-search-open'),
+      expanded: document.querySelector('#globalSearchInput').getAttribute('aria-expanded'),
+      active: document.querySelector('#globalSearchInput').getAttribute('aria-activedescendant'),
+    }))()`);
+    check(!searchClosed.locked, "global search left the page scroll locked");
+    check(searchClosed.expanded === "false" && searchClosed.active === null, `global search close state is ${JSON.stringify(searchClosed)}`);
+
+    // Enter opens the vehicle's tree, focuses/highlights the card and keeps progress.
+    await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))`);
+    await waitFor(`document.querySelector('#globalSearchModal').open`, "global search for Fletcher navigation");
+    await evaluate(`(() => {
+      const input = document.querySelector('#globalSearchInput');
+      input.value = 'Fletcher';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitFor(`document.querySelectorAll('#globalSearchList [role="option"]').length === 1`, "Fletcher result for Enter");
+    await evaluate(`document.querySelector('#globalSearchInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`);
+    await waitFor(
+      `!document.querySelector('#globalSearchModal').open && window.WT_TREE_APP.ui.nation === 'usa' &&
+        window.WT_TREE_APP.ui.type === 'ships' && document.activeElement &&
+        document.activeElement.dataset && document.activeElement.dataset.id === 'us_destroyer_fletcher'`,
+      "Fletcher navigation"
+    );
+    const fletcherReveal = await evaluate(`(() => {
+      const card = document.querySelector('#treeGrid .node[data-id="us_destroyer_fletcher"]');
+      const wrap = card ? card.closest('.node-wrap') : null;
+      return {
+        focused: document.activeElement === card,
+        highlight: !!wrap && wrap.classList.contains('search-reveal'),
+        tabindex: card ? card.getAttribute('tabindex') : '',
+        nation: window.WT_TREE_APP.ui.nation,
+        type: window.WT_TREE_APP.ui.type,
+        board: document.querySelector('#boardTitle').textContent.trim(),
+        filter: window.WT_TREE_APP.ui.filter,
+        targets: JSON.parse(JSON.stringify(window.WT_TREE_APP.ui.targets)),
+        status: window.WT_TREE_APP.status(),
+        top: wrap ? Math.round(wrap.getBoundingClientRect().top) : -1,
+      };
+    })()`);
+    check(fletcherReveal.focused && fletcherReveal.highlight, `Fletcher reveal is ${JSON.stringify(fletcherReveal)}`);
+    check(
+      fletcherReveal.nation === "usa" && fletcherReveal.type === "ships" && /USA · Bluewater/.test(fletcherReveal.board),
+      `Fletcher opened ${fletcherReveal.nation}:${fletcherReveal.type} (${fletcherReveal.board})`
+    );
+    check(fletcherReveal.tabindex === "0", `Fletcher card tabindex is '${fletcherReveal.tabindex}'`);
+    check(
+      JSON.stringify(fletcherReveal.status) === JSON.stringify(searchBefore.status),
+      "global search changed ownership status"
+    );
+    check(
+      JSON.stringify(fletcherReveal.targets["sweden:aviation"]) ===
+        JSON.stringify(searchBefore.targets["sweden:aviation"]),
+      "global search changed the Sweden target list"
+    );
+    shots.push(await screenshot("global-search-reveal", "0"));
+
+    // A second result goes back to Sweden Aviation.
+    await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))`);
+    await waitFor(`document.querySelector('#globalSearchModal').open`, "global search for JAS39E");
+    await evaluate(`(() => {
+      const input = document.querySelector('#globalSearchInput');
+      input.value = 'JAS39E';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitFor(
+      `document.querySelector('#globalSearchList [role="option"]') &&
+        document.querySelector('#globalSearchList [role="option"]').dataset.id === 'saab_jas39e'`,
+      "JAS39E result"
+    );
+    await evaluate(`document.querySelector('#globalSearchInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`);
+    await waitFor(
+      `!document.querySelector('#globalSearchModal').open && window.WT_TREE_APP.ui.nation === 'sweden' &&
+        window.WT_TREE_APP.ui.type === 'aviation' && document.activeElement &&
+        document.activeElement.dataset && document.activeElement.dataset.id === 'saab_jas39e'`,
+      "JAS39E navigation"
+    );
+    const jasReveal = await evaluate(`(() => {
+      const card = document.querySelector('#treeGrid .node[data-id="saab_jas39e"]');
+      const wrap = card ? card.closest('.node-wrap') : null;
+      return {
+        focused: document.activeElement === card,
+        highlight: !!wrap && wrap.classList.contains('search-reveal'),
+        board: document.querySelector('#boardTitle').textContent.trim(),
+        filter: window.WT_TREE_APP.ui.filter,
+      };
+    })()`);
+    check(jasReveal.focused && jasReveal.highlight, `JAS39E reveal is ${JSON.stringify(jasReveal)}`);
+    check(/Sweden · Aviation/.test(jasReveal.board), `JAS39E opened '${jasReveal.board}'`);
+
+    // An extras result is found even when the local filter hides extras; opening
+    // it resets the filter and focuses the card in the extras column.
+    await evaluate(`document.querySelector('#kindFilter [data-filter="researchable"]').click()`);
+    await waitFor(`window.WT_TREE_APP.ui.filter === 'researchable'`, "researchable-only filter");
+    await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))`);
+    await waitFor(`document.querySelector('#globalSearchModal').open`, "global search for Iacobi");
+    await evaluate(`(() => {
+      const input = document.querySelector('#globalSearchInput');
+      input.value = 'Iacobi';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitFor(`document.querySelectorAll('#globalSearchList [role="option"]').length === 1`, "Iacobi result");
+    const extraRow = await evaluate(`(() => {
+      const option = document.querySelector('#globalSearchList [role="option"]');
+      return { id: option.dataset.id, text: option.textContent.replace(/\\s+/g, ' ').trim() };
+    })()`);
+    check(
+      extraRow.id === "gladiator_j8a_iacobi" && /Premium/.test(extraRow.text),
+      `extras result is '${extraRow.text}'`
+    );
+    await evaluate(`document.querySelector('#globalSearchInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`);
+    await waitFor(
+      `!document.querySelector('#globalSearchModal').open && window.WT_TREE_APP.ui.filter === 'all' &&
+        document.activeElement && document.activeElement.dataset &&
+        document.activeElement.dataset.id === 'gladiator_j8a_iacobi'`,
+      "extras navigation"
+    );
+    const extraReveal = await evaluate(`(() => {
+      const card = document.querySelector('#extrasColumn .node[data-id="gladiator_j8a_iacobi"]');
+      const wrap = card ? card.closest('.node-wrap') : null;
+      return {
+        inExtras: !!card && !!card.closest('#extrasColumn'),
+        focused: document.activeElement === card,
+        highlight: !!wrap && wrap.classList.contains('search-reveal'),
+        filter: window.WT_TREE_APP.ui.filter,
+        text: card ? card.textContent.replace(/\\s+/g, ' ').trim() : '',
+      };
+    })()`);
+    check(extraReveal.inExtras && extraReveal.focused && extraReveal.highlight, `extras reveal is ${JSON.stringify(extraReveal)}`);
+    check(extraReveal.filter === "all" && /Premium/.test(extraReveal.text), `extras reveal text is '${extraReveal.text}'`);
+    shots.push(await screenshot("global-search-extras", "0"));
+
+    // No matches: the list is empty, the hint says so and no option is active.
+    await evaluate(`(() => {
+      const btn = document.querySelector('#globalSearchOpen');
+      btn.focus();
+      btn.click();
+    })()`);
+    await waitFor(`document.querySelector('#globalSearchModal').open`, "global search for no matches");
+    await evaluate(`(() => {
+      const input = document.querySelector('#globalSearchInput');
+      input.value = 'zzzz-not-a-vehicle';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitFor(`/No vehicles match/.test(document.querySelector('#globalSearchMeta').textContent)`, "no matches hint");
+    const noMatches = await evaluate(`(() => ({
+      options: document.querySelectorAll('#globalSearchList [role="option"]').length,
+      active: document.querySelector('#globalSearchInput').getAttribute('aria-activedescendant'),
+      meta: document.querySelector('#globalSearchMeta').textContent.trim(),
+      hidden: getComputedStyle(document.querySelector('#globalSearchList')).display === 'none',
+    }))()`);
+    check(
+      noMatches.options === 0 && noMatches.active === null && noMatches.hidden,
+      `no-match state is ${JSON.stringify(noMatches)}`
+    );
+    check(/No vehicles match zzzz-not-a-vehicle/.test(noMatches.meta), `no-match hint is '${noMatches.meta}'`);
+    shots.push(await screenshot("global-search-empty"));
+    await evaluate(`document.querySelector('#globalSearchInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    await waitFor(`!document.querySelector('#globalSearchModal').open`, "global search closed after no matches");
+
+    // 390 px: full-width dialog, scrollable list, no horizontal overflow.
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 1,
+      mobile: true,
+    });
+    await delay(350);
+    await evaluate(`(() => {
+      const btn = document.querySelector('#globalSearchOpen');
+      btn.focus();
+      btn.click();
+    })()`);
+    await waitFor(`document.querySelector('#globalSearchModal').open`, "global search mobile");
+    await evaluate(`(() => {
+      const input = document.querySelector('#globalSearchInput');
+      input.value = 'f-16';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitFor(`document.querySelectorAll('#globalSearchList [role="option"]').length > 1`, "global search mobile results");
+    await delay(400);
+    const mobileSearch = await evaluate(`(() => {
+      const box = document.querySelector('#globalSearchModal .global-search-box');
+      const list = document.querySelector('#globalSearchList');
+      const option = document.querySelector('#globalSearchList [role="option"]');
+      const input = document.querySelector('#globalSearchInput');
+      const boxRect = box.getBoundingClientRect();
+      const listRect = list.getBoundingClientRect();
+      const optionRect = option.getBoundingClientRect();
+      return {
+        viewport: innerWidth,
+        docScroll: document.documentElement.scrollWidth,
+        box: { left: boxRect.left, right: boxRect.right, width: boxRect.width, top: boxRect.top, height: boxRect.height },
+        list: { right: listRect.right, clientHeight: list.clientHeight, scrollHeight: list.scrollHeight, overflow: getComputedStyle(list).overflowY },
+        optionRight: optionRect.right,
+        inputWidth: input.getBoundingClientRect().width,
+        options: document.querySelectorAll('#globalSearchList [role="option"]').length,
+      };
+    })()`);
+    check(mobileSearch.docScroll <= 390, `global search mobile page scrolls horizontally (${mobileSearch.docScroll}px)`);
+    check(
+      mobileSearch.box.left >= -0.5 && mobileSearch.box.right <= 390.5 && mobileSearch.box.width >= 380,
+      `global search mobile box is ${JSON.stringify(mobileSearch.box)}`
+    );
+    check(
+      mobileSearch.list.overflow === "auto" && mobileSearch.list.scrollHeight > mobileSearch.list.clientHeight,
+      `global search mobile list is not scrollable: ${JSON.stringify(mobileSearch.list)}`
+    );
+    check(
+      mobileSearch.optionRight <= 390.5 && mobileSearch.inputWidth > 0 && mobileSearch.options > 1,
+      `global search mobile result overflows: ${JSON.stringify(mobileSearch)}`
+    );
+    shots.push(await screenshot("global-search-mobile"));
+    await evaluate(`document.querySelector('#globalSearchInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    await waitFor(`!document.querySelector('#globalSearchModal').open`, "global search mobile close");
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1440,
+      height: 1000,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await delay(250);
+    const searchMissing = await evaluate(`(() => ({
+      app: window.WT_TREE_APP ? window.WT_TREE_APP.missingKeys() : ["no-app"],
+      i18n: window.WT_I18N ? window.WT_I18N.missingKeys() : ["no-i18n"],
+      index: window.WT_TREE_APP ? window.WT_TREE_APP.searchIndexSize() : -1,
+      fletcher: window.WT_TREE_APP ? window.WT_TREE_APP.searchVehicles('Fletcher').total : -1,
+    }))()`);
+    check(
+      searchMissing.app.length === 0 && searchMissing.i18n.length === 0,
+      `global search missing keys: ${JSON.stringify(searchMissing.app.concat(searchMissing.i18n))}`
+    );
+    check(
+      searchMissing.index === searchBefore.indexSize && searchMissing.fletcher === 1,
+      `global search API is ${JSON.stringify(searchMissing)} (index ${searchBefore.indexSize})`
+    );
+    assertClean("global search");
+    console.log(
+      `PASS  global search  Ctrl/Cmd+K · Fletcher -> USA Bluewater · JAS39E -> Sweden Aviation · extras filter reset · 0 tab stops · 390px scrollable`
+    );
+
+    /* ------------------------------------------------------------------
+     * PWA: manifest, installability, service worker, cache, offline use,
+     * network-first data refresh and the file:// boundary.
+     * ------------------------------------------------------------------ */
+    resetPhase("pwa");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "tree before PWA checks");
+    await delay(250);
+
+    const manifestInfo = await evaluate(`(async () => {
+      const link = document.querySelector('link[rel="manifest"]');
+      if (!link) return { href: null };
+      const response = await fetch(link.href, { cache: 'no-store' });
+      const data = await response.json();
+      return { href: link.getAttribute('href'), type: response.headers.get('content-type'), data };
+    })()`);
+    check(manifestInfo.href === "manifest.webmanifest", `manifest link is '${manifestInfo.href}'`);
+    check(
+      /application\/manifest\+json/.test(manifestInfo.type || ""),
+      `manifest content type is '${manifestInfo.type}'`
+    );
+    check(
+      manifestInfo.data &&
+        manifestInfo.data.name === "War Thunder Planner" &&
+        manifestInfo.data.short_name === "WT Planner" &&
+        manifestInfo.data.start_url === "./tree.html" &&
+        manifestInfo.data.scope === "./" &&
+        manifestInfo.data.display === "standalone" &&
+        manifestInfo.data.theme_color === "#1d232a" &&
+        manifestInfo.data.background_color === "#1d232a",
+      `manifest fields: ${JSON.stringify(manifestInfo.data)}`
+    );
+    const iconInfo = await evaluate(`(async () => {
+      const manifest = await (await fetch('manifest.webmanifest', { cache: 'no-store' })).json();
+      const result = [];
+      for (const icon of manifest.icons) {
+        const image = new Image();
+        image.src = icon.src;
+        await image.decode();
+        result.push({
+          src: icon.src,
+          sizes: icon.sizes,
+          purpose: icon.purpose,
+          width: image.naturalWidth,
+          height: image.naturalHeight
+        });
+      }
+      return result;
+    })()`);
+    const icon192 = iconInfo.find((icon) => icon.sizes === "192x192");
+    const icon512 = iconInfo.find((icon) => icon.sizes === "512x512" && /(^|\s)any(\s|$)/.test(icon.purpose || "any"));
+    const maskable = iconInfo.find((icon) => /maskable/.test(icon.purpose || ""));
+    check(
+      icon192 && icon192.width === 192 && icon192.height === 192 &&
+        icon512 && icon512.width === 512 && icon512.height === 512 &&
+        maskable && maskable.width === 512 && maskable.height === 512,
+      `manifest icons: ${JSON.stringify(iconInfo)}`
+    );
+
+    const appManifest = await cdp.send("Page.getAppManifest");
+    check(
+      !!appManifest.url && /manifest\.webmanifest$/.test(appManifest.url) &&
+        Array.isArray(appManifest.errors) && appManifest.errors.length === 0,
+      `Page.getAppManifest: ${appManifest.url} errors ${JSON.stringify(appManifest.errors)}`
+    );
+    const installability = await cdp.send("Page.getInstallabilityErrors").catch((error) => ({ error: error.message }));
+    check(
+      installability && Array.isArray(installability.installabilityErrors) &&
+        installability.installabilityErrors.length === 0,
+      `installability errors: ${JSON.stringify(installability)}`
+    );
+
+    await waitFor(
+      `!!navigator.serviceWorker && !!navigator.serviceWorker.ready`,
+      "service worker ready",
+      30000
+    );
+    let swState = await evaluate(`(async () => {
+      const registration = await navigator.serviceWorker.ready;
+      return {
+        controller: !!navigator.serviceWorker.controller,
+        scope: registration.scope,
+        state: registration.active ? registration.active.state : null,
+        script: registration.active ? registration.active.scriptURL : null
+      };
+    })()`);
+    if (!swState.controller) {
+      const reload = waitEvent("Page.loadEventFired");
+      await cdp.send("Page.reload", { ignoreCache: true });
+      await reload;
+      await waitFor(treeReadyI18n, "tree after service worker claim");
+      swState = await evaluate(`(async () => {
+        const registration = await navigator.serviceWorker.ready;
+        return {
+          controller: !!navigator.serviceWorker.controller,
+          scope: registration.scope,
+          state: registration.active ? registration.active.state : null,
+          script: registration.active ? registration.active.scriptURL : null
+        };
+      })()`);
+    }
+    check(
+      swState.controller && swState.state === "activated" && /\/sw\.js$/.test(swState.script || ""),
+      `service worker state: ${JSON.stringify(swState)}`
+    );
+    check(
+      new URL(swState.scope).pathname === "/",
+      `service worker scope is '${swState.scope}'`
+    );
+
+    const cacheState = await evaluate(`(async () => {
+      const names = await caches.keys();
+      const name = names.find((key) => key.startsWith('wt-pwa-'));
+      if (!name) return { names, name: null, entries: [] };
+      const cache = await caches.open(name);
+      return {
+        names,
+        name,
+        entries: (await cache.keys()).map((request) => new URL(request.url).pathname)
+      };
+    })()`);
+    check(!!cacheState.name, `no versioned planner cache in ${JSON.stringify(cacheState.names)}`);
+    const requiredCacheEntries = [
+      "/index.html", "/tree.html", "/grind.html",
+      "/style.css", "/tree.css", "/assets/app.css",
+      "/i18n.js", "/index.js", "/tree-core.js", "/tree.js", "/pwa.js",
+      "/grind-data.js", "/site-summary.js",
+      "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png",
+      "/icons/icon-maskable-512.png", "/icons/apple-touch-icon.png"
+    ];
+    const missingCacheEntries = requiredCacheEntries.filter((entry) => !cacheState.entries.includes(entry));
+    check(
+      missingCacheEntries.length === 0,
+      `cache ${cacheState.name} misses: ${missingCacheEntries.join(", ")}`
+    );
+
+    const onlinePwa = await evaluate(`(() => ({
+      connection: document.documentElement.getAttribute('data-connection'),
+      hint: getComputedStyle(document.querySelector('.offline-hint')).display
+    }))()`);
+    check(
+      onlinePwa.connection === "online" && onlinePwa.hint === "none",
+      `online PWA hint state: ${JSON.stringify(onlinePwa)}`
+    );
+
+    /* Offline: navigation, data, local search and global search come from the
+     * service worker cache. The status file may be absent on a static host;
+     * that one failed request is expected and handled by tree.js. */
+    offlineStatusMiss = true;
+    await cdp.send("Network.emulateNetworkConditions", {
+      offline: true,
+      latency: 0,
+      downloadThroughput: -1,
+      uploadThroughput: -1,
+    });
+    await delay(300);
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "offline tree");
+    await waitFor(`navigator.onLine === false`, "offline network state");
+    const offlineState = await evaluate(`(() => ({
+      cards: document.querySelectorAll('#treeGrid .node-wrap').length,
+      online: navigator.onLine,
+      connection: document.documentElement.getAttribute('data-connection'),
+      hint: getComputedStyle(document.querySelector('.offline-hint')).display,
+      hintText: document.querySelector('#offlineHintText').textContent.trim(),
+      dataDate: document.querySelector('#dataDateTop').textContent.trim(),
+      controller: !!navigator.serviceWorker.controller,
+      searchIndex: window.WT_TREE_APP ? window.WT_TREE_APP.searchIndexSize() : -1
+    }))()`);
+    check(offlineState.cards > 0 && offlineState.controller, `offline tree: ${JSON.stringify(offlineState)}`);
+    check(
+      offlineState.connection === "offline" && offlineState.hint !== "none" &&
+        /offline/i.test(offlineState.hintText),
+      `offline hint: ${JSON.stringify(offlineState)}`
+    );
+    check(/^\d{4}-\d{2}-\d{2}$/.test(offlineState.dataDate), `offline data date is '${offlineState.dataDate}'`);
+    check(offlineState.searchIndex >= 3384, `offline search index has ${offlineState.searchIndex} entries`);
+
+    await evaluate(`document.querySelector('#globalSearchOpen').click()`);
+    await waitFor(`document.querySelector('#globalSearchModal').open`, "offline global search open");
+    await evaluate(`(() => {
+      const input = document.querySelector('#globalSearchInput');
+      input.value = 'Fletcher';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitFor(`document.querySelectorAll('#globalSearchList [role="option"]').length === 1`, "offline Fletcher result");
+    const offlineSearch = await evaluate(`(() => {
+      const option = document.querySelector('#globalSearchList [role="option"]');
+      return {
+        id: option.dataset.id,
+        text: option.textContent.replace(/\\s+/g, ' ').trim(),
+        meta: document.querySelector('#globalSearchMeta').textContent.trim()
+      };
+    })()`);
+    check(
+      offlineSearch.id === "us_destroyer_fletcher" && /USS Fletcher/.test(offlineSearch.text),
+      `offline global search: ${JSON.stringify(offlineSearch)}`
+    );
+    shots.push(await screenshot("pwa-offline", "window.scrollTo(0, 0)"));
+    await evaluate(`document.querySelector('#globalSearchInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    await waitFor(`!document.querySelector('#globalSearchModal').open`, "offline global search close");
+
+    const offlineCardCount = offlineState.cards;
+    await evaluate(`(() => {
+      const input = document.querySelector('#search');
+      input.value = 'JAS39';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await delay(300);
+    const offlineLocal = await evaluate(`(() => ({
+      total: document.querySelectorAll('#treeGrid .node-wrap').length,
+      dim: document.querySelectorAll('#treeGrid .node-wrap.dim').length,
+      hit: document.querySelectorAll('#treeGrid .node-wrap.hit').length,
+      count: (document.querySelector('#searchCount') || {}).textContent || ''
+    }))()`);
+    check(
+      offlineLocal.dim > 0 && offlineLocal.hit > 0 &&
+        offlineLocal.dim + offlineLocal.hit === offlineLocal.total,
+      `offline local search: ${JSON.stringify(offlineLocal)} of ${offlineCardCount}`
+    );
+    await evaluate(`(() => {
+      const input = document.querySelector('#search');
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await delay(200);
+
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 1,
+      mobile: true,
+    });
+    await delay(300);
+    const offlineMobile = await evaluate(`(() => ({
+      viewport: window.innerWidth,
+      docScroll: document.documentElement.scrollWidth,
+      hint: getComputedStyle(document.querySelector('.offline-hint')).display
+    }))()`);
+    check(
+      offlineMobile.docScroll <= offlineMobile.viewport + 1 && offlineMobile.hint !== "none",
+      `offline mobile: ${JSON.stringify(offlineMobile)}`
+    );
+    shots.push(await screenshot("pwa-offline-mobile", "window.scrollTo(0, 0)"));
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1440,
+      height: 1000,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await delay(250);
+
+    /* Online again: tamper with the cached data copy, reload and prove that
+     * network-first replaced it with the served data stand. */
+    offlineStatusMiss = false;
+    await cdp.send("Network.emulateNetworkConditions", {
+      offline: false,
+      latency: 0,
+      downloadThroughput: -1,
+      uploadThroughput: -1,
+    });
+    await delay(300);
+    const tampered = await evaluate(`(async () => {
+      const name = (await caches.keys()).find((key) => key.startsWith('wt-pwa-'));
+      const cache = await caches.open(name);
+      const key = new URL('grind-data.js', location.href).href;
+      await cache.put(
+        new Request(key),
+        new Response('window.WT_META={dataDate:"1900-01-01"};window.WT_TREES={};', {
+          headers: { 'Content-Type': 'application/javascript' }
+        })
+      );
+      const hit = await cache.match(key);
+      return { key, body: hit ? (await hit.text()).slice(0, 48) : null };
+    })()`);
+    check(/1900-01-01/.test(tampered.body || ""), `cache tamper failed: ${JSON.stringify(tampered)}`);
+
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "online tree after offline");
+    const refreshed = await evaluate(`(async () => {
+      const name = (await caches.keys()).find((key) => key.startsWith('wt-pwa-'));
+      const cache = await caches.open(name);
+      const key = new URL('grind-data.js', location.href).href;
+      const hit = await cache.match(key);
+      return {
+        dataDate: window.WT_META ? window.WT_META.dataDate : null,
+        cached: hit ? (await hit.text()).slice(0, 48) : null,
+        connection: document.documentElement.getAttribute('data-connection'),
+        hint: getComputedStyle(document.querySelector('.offline-hint')).display,
+        controller: !!navigator.serviceWorker.controller
+      };
+    })()`);
+    check(
+      refreshed.controller && refreshed.dataDate && refreshed.dataDate !== "1900-01-01" &&
+        /^\d{4}-\d{2}-\d{2}$/.test(refreshed.dataDate),
+      `online refresh: ${JSON.stringify(refreshed)}`
+    );
+    if (expectedDataDate) {
+      check(
+        refreshed.dataDate === expectedDataDate,
+        `online data date is '${refreshed.dataDate}', expected '${expectedDataDate}'`
+      );
+    }
+    check(
+      refreshed.cached && !/1900-01-01/.test(refreshed.cached),
+      `network-first did not replace cached data: ${JSON.stringify(refreshed.cached)}`
+    );
+    check(
+      refreshed.connection === "online" && refreshed.hint === "none",
+      `online hint after refresh: ${JSON.stringify(refreshed)}`
+    );
+    shots.push(await screenshot("pwa-online", "window.scrollTo(0, 0)"));
+    assertClean("pwa");
+    console.log(
+      `PASS  pwa          manifest 192/512+maskable · SW activated · ${cacheState.entries.length} cached entries · offline tree+search · network-first data refresh`
+    );
+
+    /* file:// stays supported: no registration attempt, no console errors,
+     * the tree still renders. */
+    resetPhase("file://");
+    const fileUrl = pathToFileURL(path.join(process.cwd(), "tree.html")).href;
+    await navigate(fileUrl);
+    await waitFor(treeReadyI18n, "file:// tree");
+    const fileState = await evaluate(`(() => ({
+      protocol: location.protocol,
+      cards: document.querySelectorAll('#treeGrid .node-wrap').length,
+      controller: !!(navigator.serviceWorker && navigator.serviceWorker.controller),
+      connection: document.documentElement.getAttribute('data-connection'),
+      hint: getComputedStyle(document.querySelector('.offline-hint')).display,
+      dataDate: document.querySelector('#dataDateTop').textContent.trim()
+    }))()`);
+    check(fileState.protocol === "file:", `file:// protocol is '${fileState.protocol}'`);
+    check(fileState.cards > 0 && !fileState.controller, `file:// tree: ${JSON.stringify(fileState)}`);
+    check(fileState.hint === "none", `file:// hint is '${fileState.hint}'`);
+    check(/^\d{4}-\d{2}-\d{2}$/.test(fileState.dataDate), `file:// data date is '${fileState.dataDate}'`);
+    assertClean("file://");
+    console.log(
+      `PASS  file://      no service worker · tree renders · no console errors`
     );
 
     console.log("PASS  english only · 0 missing keys · no ?lang=/stored choice/switch · en-US numbers");

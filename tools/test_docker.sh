@@ -581,8 +581,10 @@ log "Pages and runtime assets"
 for path in \
   / /index.html /tree.html /grind.html \
   /assets/app.css /style.css /tree.css \
-  /tree.js /tree-core.js /i18n.js /index.js \
+  /tree.js /tree-core.js /i18n.js /index.js /pwa.js \
   /grind-data.js /site-summary.js /grind-redirect.js \
+  /manifest.webmanifest /sw.js \
+  /icons/icon-192.png /icons/icon-512.png /icons/icon-maskable-512.png /icons/apple-touch-icon.png \
   /README.md /healthz /update-status.json; do
   assert_status "$path" 200
 done
@@ -620,6 +622,14 @@ grep -q 'data-theme="dark"' "$TMP/index.html" \
   || fail "index.html does not opt into the DaisyUI dark theme"
 grep -q 'assets/app.css' "$TMP/index.html" \
   || fail "index.html does not load the built Tailwind/DaisyUI stylesheet"
+grep -q '<template id="pwaManifest"><link rel="manifest" href="manifest.webmanifest"></template>' "$TMP/index.html" \
+  || fail "index.html does not carry the PWA manifest link"
+grep -q 'name="theme-color" content="#1d232a"' "$TMP/index.html" \
+  || fail "index.html has no dark PWA theme color"
+grep -q 'rel="apple-touch-icon" href="icons/apple-touch-icon.png"' "$TMP/index.html" \
+  || fail "index.html has no Apple touch icon"
+grep -q 'src="pwa.js' "$TMP/index.html" \
+  || fail "index.html does not load pwa.js"
 grep -q '<meta name="description"[^>]*content="All research trees' "$TMP/index.html" \
   || fail "index.html meta description is not the English default"
 grep -q '<script src="site-summary.js' "$TMP/index.html" \
@@ -655,6 +665,53 @@ then
   fail "site-summary.js does not match the served data metadata"
 fi
 pass "Landing summary matches the served data (44 trees / 2,328 researchable / 1,056 extras)"
+
+# PWA manifest and icons: valid JSON, installable fields, real PNG dimensions.
+curl -fsS --max-time 10 "http://127.0.0.1:$PORT/manifest.webmanifest" -o "$TMP/manifest.webmanifest"
+curl -fsS --max-time 10 "http://127.0.0.1:$PORT/icons/icon-192.png" -o "$TMP/icon-192.png"
+curl -fsS --max-time 10 "http://127.0.0.1:$PORT/icons/icon-512.png" -o "$TMP/icon-512.png"
+curl -fsS --max-time 10 "http://127.0.0.1:$PORT/icons/icon-maskable-512.png" -o "$TMP/icon-maskable-512.png"
+curl -fsS --max-time 10 "http://127.0.0.1:$PORT/icons/apple-touch-icon.png" -o "$TMP/apple-touch-icon.png"
+if ! python3 - "$TMP/manifest.webmanifest" "$TMP/icon-192.png" "$TMP/icon-512.png" "$TMP/icon-maskable-512.png" "$TMP/apple-touch-icon.png" <<'PY'
+import json
+import struct
+import sys
+from urllib.parse import urljoin
+
+with open(sys.argv[1], encoding="utf-8") as fh:
+    manifest = json.load(fh)
+assert manifest["name"] == "War Thunder Planner", manifest
+assert manifest["short_name"] == "WT Planner", manifest
+assert manifest["start_url"] == "./tree.html", manifest
+assert manifest["scope"] == "./", manifest
+assert manifest["display"] == "standalone", manifest
+assert manifest["theme_color"] == "#1d232a", manifest
+assert manifest["background_color"] == "#1d232a", manifest
+assert urljoin("https://example.test/", manifest["start_url"]).startswith(
+    urljoin("https://example.test/", manifest["scope"])
+), manifest
+sizes = {(icon.get("sizes"), icon.get("purpose", "any")) for icon in manifest["icons"]}
+assert ("192x192", "any") in sizes, sizes
+assert ("512x512", "any") in sizes, sizes
+assert any(size == "512x512" and "maskable" in purpose for size, purpose in sizes), sizes
+assert all(not str(icon.get("src", "")).startswith(("http:", "https:")) for icon in manifest["icons"]), manifest
+
+def png_size(path):
+    with open(path, "rb") as fh:
+        head = fh.read(24)
+    assert head[:8] == b"\x89PNG\r\n\x1a\n", path
+    return struct.unpack(">II", head[16:24])
+
+assert png_size(sys.argv[2]) == (192, 192), png_size(sys.argv[2])
+assert png_size(sys.argv[3]) == (512, 512), png_size(sys.argv[3])
+assert png_size(sys.argv[4]) == (512, 512), png_size(sys.argv[4])
+assert png_size(sys.argv[5]) == (180, 180), png_size(sys.argv[5])
+print("PWA manifest: standalone, 192/512 + maskable, apple-touch 180")
+PY
+then
+  fail "PWA manifest or icons are invalid"
+fi
+pass "PWA manifest and icons (192/512 + maskable + Apple 180) are valid"
 curl -fsS --max-time 10 "http://127.0.0.1:$PORT/tree.html" -o "$TMP/tree.html"
 grep -q 'Research Tree' "$TMP/tree.html" \
   || fail "tree.html content check failed"
@@ -664,6 +721,12 @@ grep -q 'data-theme="dark"' "$TMP/tree.html" \
   || fail "tree.html does not opt into the DaisyUI dark theme"
 grep -q 'assets/app.css' "$TMP/tree.html" \
   || fail "tree.html does not load the built Tailwind/DaisyUI stylesheet"
+grep -q '<template id="pwaManifest"><link rel="manifest" href="manifest.webmanifest"></template>' "$TMP/tree.html" \
+  || fail "tree.html does not carry the PWA manifest link"
+grep -q 'name="theme-color" content="#1d232a"' "$TMP/tree.html" \
+  || fail "tree.html has no dark PWA theme color"
+grep -q 'src="pwa.js' "$TMP/tree.html" \
+  || fail "tree.html does not load pwa.js"
 grep -q '<title>Research Tree — All Nations | War Thunder</title>' "$TMP/tree.html" \
   || fail "tree.html title is not the static English title"
 # grind.html now only redirects old bookmarks to the research tree: it must
@@ -724,11 +787,14 @@ header_has() {
   pass "$path  $pattern"
 }
 
-for path in /index.html /tree.html /grind.html /tree.js /grind-data.js /site-summary.js /grind-redirect.js /style.css /README.md /update-status.json; do
+for path in /index.html /tree.html /grind.html /tree.js /pwa.js /grind-data.js /site-summary.js /grind-redirect.js /style.css /README.md /update-status.json /manifest.webmanifest /sw.js; do
   header_has "$path" '^cache-control:.*no-cache'
 done
 header_has /README.md '^content-type: *text/plain'
 header_has /update-status.json '^content-type: *application/json'
+header_has /manifest.webmanifest '^content-type: *application/manifest\+json'
+header_has /sw.js '^content-type: *application/javascript'
+header_has /icons/icon-192.png '^cache-control:.*max-age=2592000'
 for header in \
   '^x-content-type-options: *nosniff' \
   '^x-frame-options: *DENY' \
@@ -741,6 +807,8 @@ for header in \
 done
 header_has /index.html "content-security-policy:.*default-src 'self'"
 header_has /index.html "content-security-policy:.*script-src 'self'"
+header_has /index.html "content-security-policy:.*manifest-src 'self'"
+header_has /index.html "content-security-policy:.*worker-src 'self'"
 CSP_HEADER="$(curl -sSI --max-time 10 "http://127.0.0.1:$PORT/index.html" | tr -d '\r')"
 if grep -Eiq "content-security-policy:.*script-src[^;]*'unsafe-inline'" <<<"$CSP_HEADER"; then
   fail "script-src still allows 'unsafe-inline'"
@@ -773,6 +841,13 @@ if "$ENGINE" exec "$CONTAINER" sh -c '
   test -f /usr/share/nginx/html/site-summary.js &&
   test -f /usr/share/nginx/html/grind-redirect.js &&
   test -f /usr/share/nginx/html/i18n.js &&
+  test -f /usr/share/nginx/html/pwa.js &&
+  test -f /usr/share/nginx/html/manifest.webmanifest &&
+  test -f /usr/share/nginx/html/sw.js &&
+  test -f /usr/share/nginx/html/icons/icon-192.png &&
+  test -f /usr/share/nginx/html/icons/icon-512.png &&
+  test -f /usr/share/nginx/html/icons/icon-maskable-512.png &&
+  test -f /usr/share/nginx/html/icons/apple-touch-icon.png &&
   test ! -e /usr/share/nginx/html/boot-i18n.js &&
   test -f /usr/share/nginx/html/index.js &&
   test -f /usr/share/nginx/html/README.md &&

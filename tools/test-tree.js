@@ -2832,6 +2832,288 @@ for (const nation of EXPECTED_NATIONS) {
   }
 }
 
+/* ---------- global vehicle search ---------- */
+let searchChecks = 0;
+let searchFailures = 0;
+
+function searchOk(name, condition, detail) {
+  searchChecks += 1;
+  if (condition) {
+    console.log(`PASS  search ${name}${detail ? ` — ${detail}` : ""}`);
+  } else {
+    searchFailures += 1;
+    console.error(`FAIL  search ${name}${detail ? ` — ${detail}` : ""}`);
+  }
+}
+
+{
+  console.log("\nGlobale Fahrzeugsuche");
+  const searchLib = coreLib;
+  const index = searchLib.buildSearchIndex(TREES);
+  const treeCount = new Set(index.map((entry) => `${entry.nationKey}:${entry.typeKey}`)).size;
+  const researchable = index.filter((entry) => !entry.extra).length;
+  const extras = index.filter((entry) => entry.extra).length;
+  searchOk("Index: 3.384 Fahrzeuge", index.length === 3384, `${index.length}`);
+  searchOk("Index: alle 44 Bäume", treeCount === 44, `${treeCount}`);
+  searchOk(
+    "Index: 2.328 researchable + 1.056 Extras",
+    researchable === 2328 && extras === 1056,
+    `${researchable} + ${extras}`
+  );
+
+  const fletcher = searchLib.searchVehicles(index, "Fletcher");
+  searchOk(
+    "Fletcher: erster Treffer ist USS Fletcher (USA Bluewater)",
+    fletcher.items[0] &&
+      fletcher.items[0].id === "us_destroyer_fletcher" &&
+      fletcher.items[0].nationKey === "usa" &&
+      fletcher.items[0].typeKey === "ships" &&
+      fletcher.items[0].kind === "researchable",
+    fletcher.items[0] ? `${fletcher.items[0].name} ${fletcher.items[0].nationKey}:${fletcher.items[0].typeKey}` : "kein Treffer"
+  );
+  searchOk("Fletcher: genau ein Name-Treffer", fletcher.total === 1, `${fletcher.total}`);
+
+  const jas = searchLib.searchVehicles(index, "JAS39E");
+  searchOk(
+    "JAS39E: erster Treffer ist Sweden Aviation",
+    jas.items[0] &&
+      jas.items[0].id === "saab_jas39e" &&
+      jas.items[0].nationKey === "sweden" &&
+      jas.items[0].typeKey === "aviation",
+    jas.items[0] ? `${jas.items[0].name} ${jas.items[0].nationKey}:${jas.items[0].typeKey}` : "kein Treffer"
+  );
+  searchOk(
+    "JAS39E: exakt vor Prefix (JAS39EBS)",
+    jas.total === 2 && jas.items[1] && jas.items[1].id === "saab_jas39c_hungary",
+    `${jas.total} Treffer`
+  );
+
+  const iacobi = searchLib.searchVehicles(index, "Iacobi");
+  searchOk(
+    "Extras: Iacobi's J8A ist Premium",
+    iacobi.items[0] &&
+      iacobi.items[0].id === "gladiator_j8a_iacobi" &&
+      iacobi.items[0].kind === "premium" &&
+      iacobi.items[0].extra === true,
+    iacobi.items[0] ? `${iacobi.items[0].name} ${iacobi.items[0].kind}` : "kein Treffer"
+  );
+
+  const byNationType = searchLib.searchVehicles(index, "USA Bluewater", { limit: 100 });
+  searchOk(
+    "Nation + Typ: USA Bluewater filtert auf USA-Schiffe",
+    byNationType.total === 61 &&
+      byNationType.items.every((entry) => entry.nationKey === "usa" && entry.typeKey === "ships"),
+    `${byNationType.total} Treffer`
+  );
+  const byNation = searchLib.searchVehicles(index, "Germany", { limit: 100 });
+  searchOk(
+    "Nation: Germany filtert auf deutsche Fahrzeuge",
+    byNation.total > 0 && byNation.items.every((entry) => entry.nationKey === "germany"),
+    `${byNation.total} Treffer`
+  );
+  const byType = searchLib.searchVehicles(index, "helicopters", { limit: 100 });
+  searchOk(
+    "Typ: helicopters filtert auf Hubschrauber",
+    byType.total > 0 && byType.items.every((entry) => entry.typeKey === "helicopters"),
+    `${byType.total} Treffer`
+  );
+
+  const rank7 = searchLib.searchVehicles(index, "rank 7", { limit: 100 });
+  searchOk(
+    "Rang: rank 7 filtert auf Rang VII",
+    rank7.total > 0 && rank7.items.every((entry) => entry.rank === 7),
+    `${rank7.total} Treffer`
+  );
+  const rankRoman = searchLib.searchVehicles(index, "rank vii", { limit: 100 });
+  searchOk(
+    "Rang: rank vii ist derselbe Filter",
+    rankRoman.total === rank7.total,
+    `${rankRoman.total} === ${rank7.total}`
+  );
+  const br47 = searchLib.searchVehicles(index, "BR 4.7", { limit: 100 });
+  searchOk(
+    "BR: BR 4.7 filtert auf 4.7",
+    br47.total > 0 && br47.items.every((entry) => entry.br === "4.7"),
+    `${br47.total} Treffer`
+  );
+  const lineName = searchLib.searchVehicles(index, "Finnland", { limit: 100 });
+  searchOk(
+    "Linie: Finnland findet die schwedische Linie",
+    lineName.total === 13 &&
+      lineName.items.every(
+        (entry) =>
+          entry.nationKey === "sweden" &&
+          entry.typeKey === "aviation" &&
+          entry.lineName === "Finnland"
+      ),
+    `${lineName.total} Treffer`
+  );
+  const lineNumber = searchLib.searchVehicles(index, "line 4", { limit: 100 });
+  searchOk(
+    "Linie: line 4 filtert auf die vierte Linie (0-basiert 3)",
+    lineNumber.total > 0 && lineNumber.items.every((entry) => entry.line === 3),
+    `${lineNumber.total} Treffer`
+  );
+
+  const duplicates = searchLib.searchVehicles(index, "F-16A", { limit: 50 });
+  searchOk(
+    "Duplikate: F-16A kommt in mehreren Nationen/Typen vor",
+    new Set(duplicates.items.map((entry) => `${entry.nationKey}:${entry.typeKey}`)).size > 1,
+    `${duplicates.total} Treffer`
+  );
+  const b239 = searchLib.searchVehicles(index, "B-239");
+  searchOk(
+    "B-239: eindeutiger Treffer in Sweden Aviation",
+    b239.total === 1 &&
+      b239.items[0].id === "b_239_finland" &&
+      b239.items[0].nationKey === "sweden" &&
+      b239.items[0].typeKey === "aviation",
+    `${b239.total} Treffer`
+  );
+  const idSearch = searchLib.searchVehicles(index, "saab_jas39e");
+  searchOk(
+    "ID-Suche mit Unterstrich: saab_jas39e",
+    idSearch.total === 1 && idSearch.items[0].id === "saab_jas39e",
+    `${idSearch.total} Treffer`
+  );
+  const noIdLeak = searchLib.searchVehicles(index, "Fletcher");
+  searchOk(
+    "Kein ID-Leak ohne Unterstrich: Fletcher findet keine Geniere",
+    noIdLeak.total === 1,
+    `${noIdLeak.total} Treffer`
+  );
+
+  const premium = searchLib.searchVehicles(index, "premium");
+  searchOk(
+    "Limit: Standard 24 Treffer, Gesamtzahl 809",
+    premium.items.length === 24 && premium.total === 809,
+    `${premium.items.length}/${premium.total}`
+  );
+  searchOk(
+    "Limit: Hinweisgrund total > items",
+    premium.total > premium.items.length,
+    `${premium.total} > ${premium.items.length}`
+  );
+  const limited = searchLib.searchVehicles(index, "premium", { limit: 3 });
+  searchOk(
+    "Limit: limit 3 wird eingehalten",
+    limited.items.length === 3 && limited.total === 809,
+    `${limited.items.length}/${limited.total}`
+  );
+  const clamped = searchLib.searchVehicles(index, "premium", { limit: 500 });
+  searchOk("Limit: Obergrenze 100", clamped.items.length === 100, `${clamped.items.length}`);
+  const zeroLimit = searchLib.searchVehicles(index, "premium", { limit: 0 });
+  searchOk("Limit: 0 fällt auf 24 zurück", zeroLimit.items.length === 24, `${zeroLimit.items.length}`);
+
+  const none = searchLib.searchVehicles(index, "zzzz-not-a-vehicle");
+  searchOk("Keine Treffer: leer und total 0", none.items.length === 0 && none.total === 0, `${none.total}`);
+  const empty = searchLib.searchVehicles(index, "   ");
+  searchOk("Leere Suche: keine Treffer", empty.items.length === 0 && empty.total === 0, `${empty.total}`);
+  const emptyIndex = searchLib.searchVehicles([], "Fletcher");
+  searchOk("Leerer Index: kein Absturz", emptyIndex.items.length === 0 && emptyIndex.total === 0, "0");
+
+  /* Ranking on a tiny synthetic tree: exact > prefix > substring, extras
+     share the exact tier with researchable entries (no kind penalty). */
+  const synthetic = {
+    testland: {
+      aviation: {
+        nationKey: "testland",
+        typeKey: "aviation",
+        lineNames: ["Alpha"],
+        segments: [
+          {
+            line: 0,
+            main: [
+              { id: "exact", name: "Falcon", rank: 1, br: "1.0", rp: 0, sl: 0 },
+              { id: "prefix", name: "Falcon Mk II", rank: 2, br: "2.0", rp: 0, sl: 0 },
+              { id: "substring", name: "Super Falcon", rank: 3, br: "3.0", rp: 0, sl: 0 },
+              { id: "named", name: "Testbed", rank: 4, br: "4.0", rp: 0, sl: 0 },
+            ],
+            optional: [],
+          },
+        ],
+        extras: [
+          { id: "extra", name: "Falcon", rank: 1, br: "1.0", kind: "premium", priceType: "ge", price: 100 },
+        ],
+      },
+    },
+  };
+  const syntheticIndex = searchLib.buildSearchIndex(synthetic);
+  const ranking = searchLib.searchVehicles(syntheticIndex, "Falcon");
+  searchOk(
+    "Ranking: exakt vor Prefix vor Substring",
+    ranking.items.map((entry) => entry.id).join(",") === "exact,extra,prefix,substring",
+    ranking.items.map((entry) => entry.id).join(",")
+  );
+  searchOk(
+    "Ranking: Extras ohne Abzug (exakt gleichauf)",
+    ranking.items[0].extra === false && ranking.items[1].extra === true,
+    `${ranking.items[0].id}/${ranking.items[1].id}`
+  );
+  const nameBeforeNation = searchLib.searchVehicles(syntheticIndex, "test");
+  searchOk(
+    "Ranking: Name vor Nation",
+    nameBeforeNation.items[0] && nameBeforeNation.items[0].id === "named",
+    nameBeforeNation.items[0] ? nameBeforeNation.items[0].id : "kein Treffer"
+  );
+  const syntheticRank = searchLib.searchVehicles(syntheticIndex, "rank 2");
+  searchOk(
+    "Synthetisch: rank 2 filtert",
+    syntheticRank.total === 1 && syntheticRank.items[0].id === "prefix",
+    `${syntheticRank.total}`
+  );
+  const syntheticBr = searchLib.searchVehicles(syntheticIndex, "BR 1.0");
+  searchOk(
+    "Synthetisch: BR 1.0 filtert (researchable + Extra)",
+    syntheticBr.total === 2 && syntheticBr.items.every((entry) => entry.br === "1.0"),
+    `${syntheticBr.total}`
+  );
+  const syntheticLine = searchLib.searchVehicles(syntheticIndex, "line 1");
+  searchOk(
+    "Synthetisch: line 1 filtert researchable, Extras ohne Linie fallen raus",
+    syntheticLine.total === 4 && syntheticLine.items.every((entry) => !entry.extra),
+    `${syntheticLine.total}`
+  );
+  const syntheticKind = searchLib.searchVehicles(syntheticIndex, "premium");
+  searchOk(
+    "Synthetisch: premium filtert Extras",
+    syntheticKind.total === 1 && syntheticKind.items[0].kind === "premium",
+    `${syntheticKind.total}`
+  );
+  const syntheticCase = searchLib.searchVehicles(syntheticIndex, "fAlCoN");
+  searchOk(
+    "Synthetisch: Groß-/Kleinschreibung egal",
+    syntheticCase.total === ranking.total,
+    `${syntheticCase.total} === ${ranking.total}`
+  );
+  const syntheticDiacritic = searchLib.buildSearchIndex({
+    testland: {
+      aviation: {
+        nationKey: "testland",
+        typeKey: "aviation",
+        segments: [{ line: 0, main: [{ id: "umlaut", name: "Zerstörer", rank: 1, br: "1.0" }], optional: [] }],
+        extras: [],
+      },
+    },
+  });
+  const diacritic = searchLib.searchVehicles(syntheticDiacritic, "zerstorer");
+  searchOk(
+    "Synthetisch: Diakritika werden normalisiert",
+    diacritic.total === 1 && diacritic.items[0].id === "umlaut",
+    `${diacritic.total}`
+  );
+  const parsed = searchLib.parseSearchQuery("USA Bluewater rank 7 BR 4.7 Finnland");
+  searchOk(
+    "Parser: Nation/Typ/Rang/BR als Filter, Finnland als Freitext",
+    parsed.nations.join(",") === "usa" &&
+      parsed.types.join(",") === "ships" &&
+      parsed.ranks.join(",") === "7" &&
+      parsed.brs.join(",") === "4.7" &&
+      parsed.terms.join(",") === "finnland",
+    JSON.stringify(parsed)
+  );
+}
+
 /* ---------- i18n: English only ---------- */
 let i18nChecks = 0;
 let i18nFailures = 0;
@@ -2933,7 +3215,8 @@ const I18N_KEYS = {
     required: "6", current: "6", added: "3", met: "8", needed: "8", trees: "20", premium: "18", event: "1", squadron: "2",
     hits: "3", total: "56", last: "IX", first: "I", lines: "4", researchable: "56", plan: "met", state: "owned",
     reserve: "", target: "", source: "2026-12-09", shown: "21", extra: "3", bought: "4", list: "rank VII: 1",
-    saved: " · 400,000 RP saved", need: "3", ranks: "rank VII: 1", start: "II", objective: "min. RP", nations: "10" };
+    saved: " · 400,000 RP saved", need: "3", ranks: "rank VII: 1", start: "II", objective: "min. RP", nations: "10",
+    query: "Fletcher", vehicles: "3,384" };
   const germanValues = enKeys.filter((key) => GERMAN_WORD.test(String(render(EN[key], SAMPLE))));
   i18nOk("keine deutschen Werte im Wörterbuch", germanValues.length === 0, germanValues.join(", ") || `${enKeys.length} Keys geprüft`);
 
@@ -3081,10 +3364,25 @@ const I18N_KEYS = {
       /class="pinbtn[^"]*"[^>]*tabindex="-1"/.test(treeScript),
     "eine Karte pro Gruppe tabbable"
   );
+  i18nOk(
+    "Globale Suche: Button, Combobox/Listbox, Index, Limit und Reveal in tree.html/tree.js",
+    /id="globalSearchOpen"/.test(treePage) &&
+      /id="globalSearchModal"/.test(treePage) &&
+      /role="combobox"/.test(treePage) &&
+      /role="listbox"/.test(treePage) &&
+      /aria-controls="globalSearchList"/.test(treePage) &&
+      /aria-activedescendant/.test(treeScript) &&
+      /buildSearchIndex/.test(treeScript) &&
+      /searchVehicles/.test(treeScript) &&
+      /GLOBAL_SEARCH_LIMIT = 24/.test(treeScript) &&
+      /search-reveal/.test(treeScript) &&
+      /e\.key === "Escape"/.test(treeScript),
+    "Ctrl/Cmd+K, ARIA-Combobox, 24 Treffer, Reveal"
+  );
 
   /* Script keys: every t()/callMessage() literal and every dynamically built
      key exists in the one dictionary, and nothing is orphaned. */
-  const jsFiles = ["tree.js", "index.js"];
+  const jsFiles = ["tree.js", "index.js", "pwa.js"];
   const jsKeys = new Set();
   for (const file of jsFiles) {
     const source = fs.readFileSync(path.join(ROOT, file), "utf8");
@@ -3244,6 +3542,273 @@ const I18N_KEYS = {
   );
 
   console.log(`\n${i18nChecks} i18n-Checks · ${i18nFailures} Fehler`);
+}
+
+/* ---------- PWA: manifest, icons, service worker, registration ---------- */
+let pwaChecks = 0;
+let pwaFailures = 0;
+
+function pwaOk(name, condition, detail) {
+  pwaChecks += 1;
+  if (condition) {
+    console.log(`PASS  pwa ${name}${detail ? ` — ${detail}` : ""}`);
+  } else {
+    pwaFailures += 1;
+    console.error(`FAIL  pwa ${name}${detail ? ` — ${detail}` : ""}`);
+  }
+}
+
+function pngSize(file) {
+  const buffer = fs.readFileSync(file);
+  if (buffer.length < 24 || buffer.toString("ascii", 1, 4) !== "PNG") return null;
+  return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
+}
+
+{
+  console.log("\nPWA / Manifest + Service Worker");
+  const manifestPath = path.join(ROOT, "manifest.webmanifest");
+  const swPath = path.join(ROOT, "sw.js");
+  const pwaPath = path.join(ROOT, "pwa.js");
+  const manifestSource = fs.existsSync(manifestPath) ? fs.readFileSync(manifestPath, "utf8") : "";
+  const swSource = fs.existsSync(swPath) ? fs.readFileSync(swPath, "utf8") : "";
+  const pwaSource = fs.existsSync(pwaPath) ? fs.readFileSync(pwaPath, "utf8") : "";
+  let manifest = null;
+  try {
+    manifest = JSON.parse(manifestSource);
+  } catch (error) {
+    manifest = null;
+  }
+
+  pwaOk(
+    "Manifest, Worker, Bootstrap und Icons liegen im Repository",
+    ["manifest.webmanifest", "sw.js", "pwa.js", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", "icons/apple-touch-icon.png"].every(
+      (file) => fs.existsSync(path.join(ROOT, file))
+    ),
+    "manifest + sw + pwa + 4 PNGs"
+  );
+  pwaOk("Manifest ist gültiges JSON", !!manifest && typeof manifest === "object", manifest ? "JSON" : "Parse-Fehler");
+  pwaOk(
+    "Manifest: name/short_name/description/start_url/scope",
+    !!manifest &&
+      typeof manifest.name === "string" &&
+      manifest.name.length > 0 &&
+      typeof manifest.short_name === "string" &&
+      manifest.short_name.length > 0 &&
+      typeof manifest.description === "string" &&
+      manifest.description.length > 0 &&
+      manifest.start_url === "./tree.html" &&
+      manifest.scope === "./",
+    manifest ? `${manifest.name} · ${manifest.start_url}` : "fehlt"
+  );
+  pwaOk(
+    "Manifest: standalone display, dark theme/background",
+    !!manifest &&
+      manifest.display === "standalone" &&
+      /^#[0-9a-f]{6}$/i.test(manifest.theme_color || "") &&
+      /^#[0-9a-f]{6}$/i.test(manifest.background_color || "") &&
+      manifest.theme_color.toLowerCase() === "#1d232a" &&
+      manifest.background_color.toLowerCase() === "#1d232a",
+    manifest ? `${manifest.display} · ${manifest.theme_color}` : "fehlt"
+  );
+  const startUrl = manifest ? new URL(manifest.start_url, "https://example.test/") : null;
+  const scopeUrl = manifest ? new URL(manifest.scope, "https://example.test/") : null;
+  pwaOk(
+    "Manifest: start_url liegt im scope",
+    !!startUrl && !!scopeUrl && startUrl.href.startsWith(scopeUrl.href),
+    startUrl && scopeUrl ? `${startUrl.pathname} in ${scopeUrl.pathname}` : "fehlt"
+  );
+
+  const icons = (manifest && Array.isArray(manifest.icons) ? manifest.icons : []).map((icon) => {
+    const size = icon.sizes || "";
+    const file = path.join(ROOT, String(icon.src || "").replace(/^\.\//, ""));
+    return { ...icon, size, file, png: fs.existsSync(file) ? pngSize(file) : null };
+  });
+  const icon192 = icons.find((icon) => icon.size === "192x192");
+  const icon512 = icons.find((icon) => icon.size === "512x512" && /(^|\s)any(\s|$)/.test(icon.purpose || "any"));
+  const maskable = icons.find((icon) => icon.size === "512x512" && /maskable/.test(icon.purpose || ""));
+  pwaOk(
+    "Icons: 192x192 und 512x512 vorhanden und echte PNGs",
+    !!icon192 && !!icon512 && !!icon192.png && !!icon512.png &&
+      icon192.png.width === 192 && icon192.png.height === 192 &&
+      icon512.png.width === 512 && icon512.png.height === 512,
+    icon192 && icon512 ? `${icon192.png.width} / ${icon512.png.width}` : "fehlt"
+  );
+  pwaOk(
+    "Icons: maskable 512x512 und Apple-Touch-Icon 180x180",
+    !!maskable && !!maskable.png && maskable.png.width === 512 && maskable.png.height === 512 &&
+      (() => {
+        const apple = pngSize(path.join(ROOT, "icons", "apple-touch-icon.png"));
+        return !!apple && apple.width === 180 && apple.height === 180;
+      })(),
+    maskable ? `maskable ${maskable.png ? maskable.png.width : "?"} · apple 180` : "fehlt"
+  );
+  pwaOk(
+    "Manifest: alle Icon-Pfade relativ und vorhanden",
+    icons.length >= 3 && icons.every((icon) => icon.src && !/^[a-z]+:/i.test(icon.src) && fs.existsSync(icon.file)),
+    icons.map((icon) => icon.src).join(", ")
+  );
+
+  pwaOk(
+    "Worker: versionierter Cache und Precaching der App-Shell",
+    /const CACHE_PREFIX = "wt-pwa-"/.test(swSource) &&
+      /const CACHE_VERSION = "/.test(swSource) &&
+      /const CACHE_NAME = `\$\{CACHE_PREFIX\}\$\{CACHE_VERSION\}`/.test(swSource) &&
+      /cache\.addAll\(/.test(swSource),
+    "wt-pwa-<version> + addAll"
+  );
+  const shellRequired = [
+    "./index.html", "./tree.html", "./grind.html", "./style.css", "./tree.css", "./assets/app.css",
+    "./i18n.js", "./index.js", "./tree-core.js", "./tree.js", "./pwa.js", "./grind-redirect.js",
+    "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png",
+    "./icons/icon-maskable-512.png", "./icons/apple-touch-icon.png",
+  ];
+  pwaOk(
+    "Worker: App-Shell vollständig im Precache",
+    shellRequired.every((entry) => swSource.includes(`"${entry}"`)),
+    `${shellRequired.length} Shell-Dateien`
+  );
+  pwaOk(
+    "Worker: Datenstand (grind-data.js, site-summary.js) im Precache",
+    /const DATA_FILES = \["grind-data\.js", "site-summary\.js", "update-status\.json"\]/.test(swSource) &&
+      swSource.includes('"./grind-data.js"') &&
+      swSource.includes('"./site-summary.js"'),
+    "Daten + Status"
+  );
+  pwaOk(
+    "Worker: Daten network-first mit Cache-Fallback",
+    /function networkFirstData/.test(swSource) &&
+      /cache: "no-store"/.test(swSource) &&
+      /cache\.match\(key\)/.test(swSource) &&
+      /isDataRequest\(url\)/.test(swSource),
+    "network-first + Fallback"
+  );
+  pwaOk(
+    "Worker: Navigation network-first mit Cache-Fallback",
+    /function networkFirstNavigation/.test(swSource) &&
+      /request\.mode === "navigate"/.test(swSource) &&
+      /cache\.match\(request, \{ ignoreSearch: true \}\)/.test(swSource),
+    "Navigation"
+  );
+  pwaOk(
+    "Worker: statische Assets stale-while-revalidate",
+    /function staleWhileRevalidate/.test(swSource) &&
+      /event\.waitUntil\(network\)/.test(swSource) &&
+      /isStaticAsset\(url\)/.test(swSource),
+    "SWR"
+  );
+  pwaOk(
+    "Worker: alte Caches werden gelöscht",
+    /caches\.keys\(\)/.test(swSource) &&
+      /key\.startsWith\(CACHE_PREFIX\) && key !== CACHE_NAME/.test(swSource) &&
+      /caches\.delete\(key\)/.test(swSource),
+    "Cleanup"
+  );
+  pwaOk(
+    "Worker: skipWaiting/clients.claim ohne erzwungenen Reload",
+    /self\.skipWaiting\(\)/.test(swSource) &&
+      /self\.clients\.claim\(\)/.test(swSource) &&
+      !/location\.reload|clients\.matchAll/.test(swSource),
+    "kein Reload-Loop"
+  );
+  pwaOk(
+    "Worker: nur same-origin GET, keine externen Ziele",
+    /request\.method !== "GET"/.test(swSource) &&
+      /url\.origin !== self\.location\.origin/.test(swSource) &&
+      !/fetch\(["']https?:/i.test(swSource),
+    "same-origin"
+  );
+
+  pwaOk(
+    "pwa.js: Registrierung nur auf http(s), mit Fehlerfang",
+    /location\.protocol !== "http:" && window\.location\.protocol !== "https:"/.test(pwaSource) &&
+      /navigator\.serviceWorker\.register\("sw\.js", \{ scope: "\.\/" \}\)/.test(pwaSource) &&
+      /\.catch\(function \(\)/.test(pwaSource) &&
+      !/location\.reload/.test(pwaSource),
+    "Protokoll-Guard + catch"
+  );
+  pwaOk(
+    "pwa.js: Offline-Hinweis über online/offline-Events",
+    /navigator\.onLine === false/.test(pwaSource) &&
+      /addEventListener\("online"/.test(pwaSource) &&
+      /addEventListener\("offline"/.test(pwaSource) &&
+      /data-connection/.test(pwaSource),
+    "online/offline"
+  );
+
+  const pwaPages = ["index.html", "tree.html"].map((file) => [file, fs.readFileSync(path.join(ROOT, file), "utf8")]);
+  pwaOk(
+    "index.html und tree.html tragen Manifest, Theme und Apple-Icon",
+    pwaPages.every(([, html]) =>
+      /<template id="pwaManifest"><link rel="manifest" href="manifest\.webmanifest"><\/template>/.test(html) &&
+      /<meta name="theme-color" content="#1d232a">/.test(html) &&
+      /<link rel="apple-touch-icon" href="icons\/apple-touch-icon\.png">/.test(html)
+    ) &&
+      /function activateManifest/.test(pwaSource) &&
+      /document\.head\.appendChild\(template\.content\.cloneNode\(true\)\)/.test(pwaSource),
+    "Template + theme-color + apple-touch-icon + Aktivierung"
+  );
+  pwaOk(
+    "index.html und tree.html laden pwa.js und enthalten den Offline-Hinweis",
+    pwaPages.every(([, html]) =>
+      /<script src="pwa\.js\?v=/.test(html) &&
+      /id="offlineHintText"/.test(html) &&
+      /class="[^"]*offline-hint/.test(html)
+    ),
+    "pwa.js + #offlineHintText"
+  );
+  const styleCss = fs.readFileSync(path.join(ROOT, "style.css"), "utf8");
+  pwaOk(
+    "style.css: Offline-Hinweis standardmäßig verborgen, nur offline sichtbar",
+    /\.offline-hint\s*\{\s*display:\s*none;/.test(styleCss) &&
+      /html\[data-connection="offline"\]\s+\.offline-hint\s*\{\s*display:\s*block;/.test(styleCss),
+    "display none/block"
+  );
+  pwaOk(
+    "i18n: Offline-Text im einen Wörterbuch und in pwa.js referenziert",
+    typeof EN["pwa.offline"] === "string" &&
+      /offline/i.test(EN["pwa.offline"]) &&
+      /t\("pwa\.offline"\)/.test(pwaSource),
+    EN["pwa.offline"] ? "pwa.offline" : "fehlt"
+  );
+
+  const nginxSource = fs.readFileSync(path.join(ROOT, "nginx.conf"), "utf8");
+  pwaOk(
+    "nginx: Manifest-MIME application/manifest+json",
+    /location = \/manifest\.webmanifest\s*\{[^}]*default_type application\/manifest\+json;/.test(nginxSource),
+    "manifest.webmanifest"
+  );
+  pwaOk(
+    "nginx: sw.js ohne langlebigen Cache",
+    /location = \/sw\.js\s*\{[^}]*expires -1;/.test(nginxSource),
+    "sw.js no-cache"
+  );
+  pwaOk(
+    "nginx: Icons mit Cache-Regel",
+    /location \^~ \/icons\/\s*\{[^}]*expires 30d;/.test(nginxSource),
+    "icons 30d"
+  );
+  pwaOk(
+    "CSP: worker-src 'self' und manifest-src 'self'",
+    /worker-src 'self'/.test(nginxSource) && /manifest-src 'self'/.test(nginxSource),
+    "CSP"
+  );
+  const dockerSource = fs.readFileSync(path.join(ROOT, "Dockerfile"), "utf8");
+  const ignoreSource = fs.readFileSync(path.join(ROOT, ".dockerignore"), "utf8");
+  pwaOk(
+    "Dockerfile: Manifest, Worker, pwa.js und Icons im Runtime-Image",
+    /manifest\.webmanifest/.test(dockerSource) &&
+      /sw\.js/.test(dockerSource) &&
+      /pwa\.js/.test(dockerSource) &&
+      /COPY icons\//.test(dockerSource),
+    "COPY"
+  );
+  pwaOk(
+    ".dockerignore schließt die PWA-Dateien nicht aus",
+    !/^\s*(manifest\.webmanifest|sw\.js|pwa\.js|icons\/?)\s*$/m.test(ignoreSource),
+    "nicht ignoriert"
+  );
+
+  console.log(`\n${pwaChecks} PWA-Checks · ${pwaFailures} Fehler`);
 }
 
 /* ---------- UI build: Tailwind CSS + DaisyUI ---------- */
@@ -3454,6 +4019,14 @@ let uiFailures = 0;
       /\.tree-toolbar-row\.more-open \.tree-more-body/.test(treeCss),
     "order 1/2/3 + typeSelectMobile + moreToggle"
   );
+  uiOk(
+    "Globale Suche: mobiler Vollbreiten-Dialog, scrollbare Liste und Reveal-Highlight",
+    /\.global-search-box\s*\{[\s\S]*?max-width:\s*42rem/.test(treeCss) &&
+      /\.global-search-list\s*\{[\s\S]*?overflow-y:\s*auto/.test(treeCss) &&
+      /@media \(max-width: 520px\)[\s\S]*?\.global-search-box\s*\{[\s\S]*?width:\s*100%/.test(treeCss) &&
+      /\.node-wrap\.search-reveal > \.node/.test(treeCss),
+    "42rem Desktop / 100% Mobile / scrollbare Liste / Highlight"
+  );
   console.log(`\n${uiChecks} UI-Checks · ${uiFailures} Fehler`);
 }
 
@@ -3473,15 +4046,17 @@ console.log(`${extraChecks} Extras-Checks · ${extraFailures} Fehler`);
 console.log(`${gateChecks} Rank-Gate-/Extras-Rank-Checks · ${gateFailures} Fehler`);
 console.log(`${startChecks} Startrang-Checks · ${startFailures} Fehler`);
 console.log(`${stressChecks} Solver-/Kern-Checks · ${stressFailures} Fehler`);
+console.log(`${searchChecks} Globale-Suche-Checks · ${searchFailures} Fehler`);
 console.log(`${i18nChecks} i18n-Checks · ${i18nFailures} Fehler`);
+console.log(`${pwaChecks} PWA-Checks · ${pwaFailures} Fehler`);
 console.log(`${uiChecks} UI-Checks · ${uiFailures} Fehler`);
 {
-  const total = checks + liveChecks + allChecks + spentChecks + planChecks + multiChecks + extraChecks + gateChecks + startChecks + stressChecks + i18nChecks + uiChecks;
+  const total = checks + liveChecks + allChecks + spentChecks + planChecks + multiChecks + extraChecks + gateChecks + startChecks + stressChecks + searchChecks + i18nChecks + pwaChecks + uiChecks;
   const failed =
-    failures + liveFailures + allFailures + spentFailures + planFailures + multiFailures + extraFailures + gateFailures + startFailures + stressFailures + i18nFailures + uiFailures;
+    failures + liveFailures + allFailures + spentFailures + planFailures + multiFailures + extraFailures + gateFailures + startFailures + stressFailures + searchFailures + i18nFailures + pwaFailures + uiFailures;
   console.log(`${total} Checks gesamt · ${failed} Fehler`);
 }
-if (failures || liveFailures || allFailures || spentFailures || planFailures || multiFailures || extraFailures || gateFailures || startFailures || stressFailures || i18nFailures || uiFailures) {
+if (failures || liveFailures || allFailures || spentFailures || planFailures || multiFailures || extraFailures || gateFailures || startFailures || stressFailures || searchFailures || i18nFailures || pwaFailures || uiFailures) {
   process.exit(1);
 }
 console.log("Alle Tests bestanden.");

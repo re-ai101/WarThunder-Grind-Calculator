@@ -190,6 +190,363 @@
     return normalizeExtras(data).filter((node) => node.rank == null);
   }
 
+  /* ---- global vehicle search --------------------------------------------
+   *
+   * tree.html builds one flat index from WT_TREES at boot and calls
+   * searchVehicles() on every keystroke. The search is DOM-free and only
+   * reads the loaded payload: there is no search data file, no network and
+   * no duplicate of the tree data.
+   *
+   * Matched fields: name, nation, type, line, kind and id. "rank N"/"tier N",
+   * "BR 4.7" and "line N" are field filters; a bare number 1-9 is a rank and
+   * a number with a decimal point is a BR. Ranking is name exact > name
+   * prefix > name word prefix > name substring > nation/type/line/kind.
+   * Premium/event/squadron entries get no penalty, so they can appear at the
+   * same rank as a researchable vehicle. The result list is capped by the
+   * caller; the total is returned so the UI can say how many matches remain.
+   */
+  const SEARCH_NATION_ALIASES = {
+    usa: ["usa", "us", "america", "american", "united states"],
+    germany: ["germany", "german", "deutschland"],
+    ussr: ["ussr", "soviet", "soviet union", "russia", "russian"],
+    britain: ["britain", "british", "great britain", "uk", "united kingdom", "england", "english"],
+    japan: ["japan", "japanese"],
+    china: ["china", "chinese"],
+    italy: ["italy", "italian"],
+    france: ["france", "french"],
+    sweden: ["sweden", "swedish", "sverige"],
+    israel: ["israel", "israeli"],
+  };
+  const SEARCH_TYPE_ALIASES = {
+    aviation: ["aviation", "air", "aircraft", "plane", "planes", "air force"],
+    army: ["army", "ground", "tank", "tanks", "ground forces"],
+    helicopters: ["helicopters", "helicopter", "heli", "helis", "rotary"],
+    ships: ["ships", "ship", "bluewater", "blue water", "naval", "navy", "destroyer", "cruiser", "battleship"],
+    boats: ["boats", "boat", "coastal", "naval", "navy", "patrol"],
+  };
+  const SEARCH_KIND_ALIASES = {
+    researchable: ["researchable", "regular", "tech tree", "techtree"],
+    premium: ["premium", "premiums"],
+    event: ["event", "events"],
+    squadron: ["squadron", "squadrons", "clan"],
+  };
+  const SEARCH_ROMAN = { i: 1, ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9 };
+  const SEARCH_COLLATOR = new Intl.Collator("en", { sensitivity: "base" });
+
+  function normalizeSearchText(value) {
+    return String(value == null ? "" : value)
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[’']/g, "")
+      .replace(/[^a-z0-9._\-+/ ]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function searchAliasText(key, aliases) {
+    const list = (aliases && aliases[key]) || [];
+    return normalizeSearchText([key || "", ...list].join(" "));
+  }
+
+  /* A token/phrase that names a nation, type or kind is a filter, not a free
+   * text term. That keeps "USA Bluewater" a clean nation+type query instead
+   * of also matching "USA" inside an unrelated name. Longest phrase first so
+   * "great britain"/"blue water" win over their single words. */
+  const SEARCH_META = (() => {
+    const map = new Map();
+    const add = (field, groups) => {
+      for (const [key, aliases] of Object.entries(groups)) {
+        for (const alias of [key, ...aliases]) {
+          const phrase = normalizeSearchText(alias);
+          if (!phrase) continue;
+          const existing = map.get(phrase);
+          if (existing) {
+            if (!existing.values.includes(key)) existing.values.push(key);
+          } else {
+            map.set(phrase, { field, values: [key] });
+          }
+        }
+      }
+    };
+    add("nation", SEARCH_NATION_ALIASES);
+    add("type", SEARCH_TYPE_ALIASES);
+    add("kind", SEARCH_KIND_ALIASES);
+    return map;
+  })();
+  const SEARCH_META_PHRASES = [...SEARCH_META.keys()].sort(
+    (a, b) => b.split(" ").length - a.split(" ").length || b.length - a.length
+  );
+  const SEARCH_META_PATTERN = new Map(
+    SEARCH_META_PHRASES.map((phrase) => [
+      phrase,
+      new RegExp(`(^|\\s)${phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=\\s|$)`, "g"),
+    ])
+  );
+
+  function searchRankValue(value) {
+    const numeric = Number(value);
+    if (Number.isFinite(numeric) && numeric >= 1 && numeric <= MAX_RANK) {
+      return Math.trunc(numeric);
+    }
+    return SEARCH_ROMAN[String(value || "").toLowerCase()] || null;
+  }
+
+  function searchEntry(node, meta) {
+    const name = typeof node.name === "string" && node.name ? node.name : node.id;
+    const rankValue = Number(node.rank);
+    const rank = Number.isFinite(rankValue) && rankValue >= 1 ? Math.min(MAX_RANK, Math.trunc(rankValue)) : null;
+    const br = node.br == null ? "" : String(node.br);
+    return {
+      id: node.id,
+      name,
+      nameNorm: normalizeSearchText(name),
+      nationKey: meta.nationKey,
+      typeKey: meta.typeKey,
+      nationNorm: meta.nationNorm,
+      typeNorm: meta.typeNorm,
+      rank,
+      br,
+      brNum: Number(br) || 0,
+      kind: meta.kind,
+      extra: !!meta.extra,
+      line: meta.line,
+      lineName: meta.lineName || "",
+      lineNorm: meta.lineNorm || "",
+      kindNorm: normalizeSearchText(`${meta.kind} ${SEARCH_KIND_ALIASES[meta.kind] || ""}`),
+      idNorm: normalizeSearchText(node.id),
+    };
+  }
+
+  /* Flat search index over all trees. Researchable nodes keep their line;
+   * extras have no line in the payload and therefore match no line filter. */
+  function buildSearchIndex(trees) {
+    const index = [];
+    for (const { data, nationKey, typeKey } of treeEntries(trees)) {
+      const nationNorm = searchAliasText(nationKey, SEARCH_NATION_ALIASES);
+      const typeNorm = searchAliasText(typeKey, SEARCH_TYPE_ALIASES);
+      const lineNames = Array.isArray(data.lineNames) ? data.lineNames : [];
+      for (const segment of data.segments) {
+        const rawLine = Number(segment.line);
+        const line = Number.isFinite(rawLine) ? Math.trunc(rawLine) : null;
+        const lineName =
+          line != null && typeof lineNames[line] === "string" ? lineNames[line] : "";
+        const lineNorm = normalizeSearchText(lineName);
+        for (const node of [
+          ...(Array.isArray(segment.main) ? segment.main : []),
+          ...(Array.isArray(segment.optional) ? segment.optional : []),
+        ]) {
+          if (!node || typeof node.id !== "string" || !node.id) continue;
+          index.push(
+            searchEntry(node, {
+              nationKey,
+              typeKey,
+              nationNorm,
+              typeNorm,
+              kind: KIND.researchable,
+              extra: false,
+              line,
+              lineName,
+              lineNorm,
+            })
+          );
+        }
+      }
+      for (const node of normalizeExtras(data)) {
+        index.push(
+          searchEntry(node, {
+            nationKey,
+            typeKey,
+            nationNorm,
+            typeNorm,
+            kind: node.kind,
+            extra: true,
+            line: null,
+            lineName: "",
+            lineNorm: "",
+          })
+        );
+      }
+    }
+    return index;
+  }
+
+  /* Split the query into free terms and field filters. The returned object is
+   * stable and cheap to inspect in tests and the UI. */
+  function parseSearchQuery(query) {
+    const raw = String(query == null ? "" : query).trim();
+    let text = normalizeSearchText(raw);
+    const ranks = [];
+    const brs = [];
+    const lines = [];
+    const nations = [];
+    const types = [];
+    const kinds = [];
+    text = text.replace(
+      /\b(?:rank|tier)\s+(ix|viii|vii|vi|v|iv|iii|ii|i|[1-9])\b/g,
+      (match, value) => {
+        const rank = searchRankValue(value);
+        if (rank) ranks.push(rank);
+        return " ";
+      }
+    );
+    text = text.replace(/\bbr\s+(\d+(?:\.\d+)?)\b/g, (match, value) => {
+      const br = Number(value);
+      if (Number.isFinite(br)) brs.push(br);
+      return " ";
+    });
+    text = text.replace(/\bline\s+(\d+)\b/g, (match, value) => {
+      const line = Number(value);
+      if (Number.isFinite(line)) lines.push(line);
+      return " ";
+    });
+    for (const phrase of SEARCH_META_PHRASES) {
+      const pattern = SEARCH_META_PATTERN.get(phrase);
+      const before = text;
+      text = text.replace(pattern, " ");
+      if (text === before) continue;
+      const meta = SEARCH_META.get(phrase);
+      const target =
+        meta.field === "nation" ? nations : meta.field === "type" ? types : kinds;
+      for (const value of meta.values) {
+        if (!target.includes(value)) target.push(value);
+      }
+    }
+    const terms = [];
+    for (const token of text.split(" ").filter(Boolean)) {
+      if (/^\d+\.\d+$/.test(token)) {
+        const br = Number(token);
+        if (Number.isFinite(br)) brs.push(br);
+        continue;
+      }
+      if (/^[1-9]$/.test(token)) {
+        ranks.push(Number(token));
+        continue;
+      }
+      if (!terms.includes(token)) terms.push(token);
+    }
+    const unique = (values) => [...new Set(values)];
+    return {
+      raw,
+      terms,
+      ranks: unique(ranks),
+      brs: unique(brs),
+      lines: unique(lines),
+      nations: unique(nations),
+      types: unique(types),
+      kinds: unique(kinds),
+    };
+  }
+
+  function fieldMatchScore(haystack, term) {
+    if (!haystack || !term) return 0;
+    if (haystack === term) return 60;
+    if (haystack.startsWith(term)) return 55;
+    if (haystack.split(" ").some((word) => word.startsWith(term))) return 50;
+    if (haystack.includes(term)) return 40;
+    return 0;
+  }
+
+  function nameMatchScore(name, term) {
+    if (!name || !term) return 0;
+    if (name === term) return 100;
+    if (name.startsWith(term)) return 90;
+    if (name.split(/[\s\-/]+/).some((word) => word.startsWith(term))) return 80;
+    if (name.includes(term)) return 70;
+    return 0;
+  }
+
+  /* Search the flat index. Returns { items, total, limit, query, terms,
+   * ranks, brs, lines }; total counts every match, items is the capped list. */
+  function searchVehicles(index, query, options) {
+    const parsed = parseSearchQuery(query);
+    const requested = Number(options && options.limit);
+    const limit =
+      Number.isFinite(requested) && requested > 0
+        ? Math.min(100, Math.max(1, Math.trunc(requested)))
+        : 24;
+    const result = { items: [], total: 0, limit, ...parsed };
+    if (!Array.isArray(index) || !index.length) return result;
+    if (
+      !parsed.terms.length &&
+      !parsed.ranks.length &&
+      !parsed.brs.length &&
+      !parsed.lines.length &&
+      !parsed.nations.length &&
+      !parsed.types.length &&
+      !parsed.kinds.length
+    ) {
+      return result;
+    }
+    const phrase = parsed.terms.join(" ");
+    const matches = [];
+    for (const entry of index) {
+      if (parsed.nations.length && !parsed.nations.includes(entry.nationKey)) continue;
+      if (parsed.types.length && !parsed.types.includes(entry.typeKey)) continue;
+      if (parsed.kinds.length && !parsed.kinds.includes(entry.kind)) continue;
+      if (parsed.ranks.length && !parsed.ranks.includes(entry.rank)) continue;
+      if (
+        parsed.brs.length &&
+        !parsed.brs.some((br) => Math.abs(br - entry.brNum) < 1e-9)
+      ) {
+        continue;
+      }
+      if (
+        parsed.lines.length &&
+        !(entry.line != null && parsed.lines.includes(entry.line + 1))
+      ) {
+        continue;
+      }
+      let score = 0;
+      let matched = true;
+      for (const term of parsed.terms) {
+        /* Canonical ids are searchable only with an underscore, so a plain
+         * word like "Fletcher" does not surface a vehicle whose display name
+         * is "Geniere" just because its id is it_destroyer_fletcher_geniere. */
+        const idScore = term.includes("_")
+          ? entry.idNorm === term
+            ? 50
+            : entry.idNorm.includes(term)
+              ? 20
+              : 0
+          : 0;
+        const best = Math.max(
+          nameMatchScore(entry.nameNorm, term),
+          fieldMatchScore(entry.nationNorm, term),
+          fieldMatchScore(entry.typeNorm, term),
+          fieldMatchScore(entry.lineNorm, term),
+          fieldMatchScore(entry.kindNorm, term),
+          idScore
+        );
+        if (!best) {
+          matched = false;
+          break;
+        }
+        score += best;
+      }
+      if (!matched) continue;
+      if (phrase) {
+        if (entry.nameNorm === phrase) score += 300;
+        else if (entry.nameNorm.startsWith(phrase)) score += 150;
+        else if (entry.nameNorm.includes(phrase)) score += 80;
+      }
+      matches.push({ entry, score });
+    }
+    matches.sort(
+      (a, b) =>
+        b.score - a.score ||
+        SEARCH_COLLATOR.compare(a.entry.name, b.entry.name) ||
+        (a.entry.rank == null ? MAX_RANK + 1 : a.entry.rank) -
+          (b.entry.rank == null ? MAX_RANK + 1 : b.entry.rank) ||
+        SEARCH_COLLATOR.compare(a.entry.nationKey, b.entry.nationKey) ||
+        SEARCH_COLLATOR.compare(a.entry.typeKey, b.entry.typeKey) ||
+        SEARCH_COLLATOR.compare(a.entry.id, b.entry.id)
+    );
+    result.total = matches.length;
+    result.items = matches.slice(0, limit).map((match) => match.entry);
+    return result;
+  }
+
   /* Derive the resources already spent from the current progress state.
    *
    * spentRP = sum of rp for every researchable vehicle that is owned or
@@ -2046,6 +2403,10 @@
     normalizeExtras,
     extraCounts,
     extrasWithoutRank,
+    buildSearchIndex,
+    searchVehicles,
+    parseSearchQuery,
+    normalizeSearchText,
     targetIdsFromValue,
     payloadTargets,
     encodeShare,

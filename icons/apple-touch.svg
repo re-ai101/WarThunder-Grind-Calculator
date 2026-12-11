@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="War Thunder Planner">
+  <rect width="512" height="512" fill="#1d232a"/>
+  <g transform="translate(256 256) scale(.86) translate(-256 -256)" fill="none" stroke="#dcb05e" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M256 38 474 152.5v207L256 474 38 359.5v-207Z" stroke-width="22"/>
+    <path d="M256 137v238M151 207l105 53 105-53" stroke-width="22"/>
+  </g>
+</svg>

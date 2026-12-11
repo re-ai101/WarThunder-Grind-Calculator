@@ -53,6 +53,7 @@
   "nation.israel": "Israel",
   "brand.planer": "War Thunder Planner",
   "brand.tagline": "Research trees, targets and RP/SL costs",
+  "pwa.offline": "You are offline. The last loaded tree and search are available; progress stays in this browser.",
   "brand.groundTagline": "Ground (Army) · ownership, research & target plan",
   "brand.helicopterTagline": "Helicopters · ownership, research & target plan",
   "brand.navalTagline": "Naval · ownership, research & target plan",
@@ -96,6 +97,32 @@
   "tree.nation.aria": "Nation",
   "tree.search.placeholder": "Search: name, BR, rank …",
   "tree.search.aria": "Search the tree",
+
+  /* ---- global search (all 44 trees) ---- */
+  "search.button": "Search all trees",
+  "search.buttonTitle": "Search all {trees} trees (Ctrl+K)",
+  "search.title": "Search all trees",
+  "search.intro":
+    "Find researchable, premium, event and squadron vehicles across all nations and types.",
+  "search.placeholder": "Name, nation, type, rank or BR…",
+  "search.aria": "Search all trees",
+  "search.listAria": "Search results",
+  "search.close": "Close search",
+  "search.keys": "Arrow keys move · Enter open · Esc close",
+  "search.shortcut": "Ctrl K",
+  "search.scope": "{trees} trees · {vehicles} vehicles",
+  "search.hint":
+    "Type a name, nation, type, rank, BR or line. For example: Fletcher, rank 7 or BR 4.7.",
+  "search.empty": "No vehicles match {query}.",
+  "search.count": (p) => {
+    const total = Number(p.total) || 0;
+    const shown = Math.min(Number(p.shown) || total, total);
+    if (total === 1) return "1 match";
+    return shown < total ? `${shown} of ${total} matches` : `${total} matches`;
+  },
+  "search.refine": "Refine the search to see more.",
+  "search.br": "BR {br}",
+  "search.optionMeta": "{nation} · {type}",
   "tree.targetAdd": "Add target",
   "tree.targetAdd.placeholder": "+ Add target …",
   "tree.objective": "Optimise",

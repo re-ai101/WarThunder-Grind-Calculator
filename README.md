@@ -6,7 +6,9 @@ Aviation, Ground/Army and Helicopters plus Bluewater and Coastal for the seven
 naval nations), keeps ownership, research and targets in the
 browser and calculates **everything** in the research tree: target,
 optimisation (minimum RP or minimum SL), remaining RP/SL, rank gates, crew
-training and start rank. There is no separate grind calculator any more;
+training and start rank. One global search finds every researchable,
+premium, event and squadron vehicle across all 44 trees by name, nation, type,
+rank, BR or line. There is no separate grind calculator any more;
 `grind.html` only redirects old bookmarks to `tree.html`.
 
 The earlier wiki feature-filter page (MAWS, ESA, SARH, …) and the wiki
@@ -19,7 +21,10 @@ The landing page loads only `i18n.js`, the generated `site-summary.js` and
 loaded by `tree.html` only.
 
 The interface is **English only** — one language, no language switch and no
-language parameter (see [Language](#language)).
+language parameter (see [Language](#language)). On HTTPS or `localhost` the
+planner is also an installable PWA: after the first online visit the app shell
+and the last data stand are cached for offline use (see
+[PWA and offline use](#pwa-and-offline-use)).
 
 ## Opening the site
 
@@ -45,6 +50,47 @@ python3 -m http.server 8765
 
 and open <http://127.0.0.1:8765>. For a ready-made nginx image see
 [Docker / Podman](#docker--podman-container).
+
+## PWA and offline use
+
+The planner is an installable PWA on HTTPS or `localhost`. Both
+`index.html` and `tree.html` carry the manifest link in an inert
+`<template id="pwaManifest">`; `pwa.js` activates it on http(s). The manifest
+uses the DaisyUI dark background (`#1d232a`), `start_url: "./tree.html"`,
+`scope: "./"`, `display: "standalone"`, 192×192 and 512×512 icons (plus a
+maskable 512×512 icon) and a 180×180 Apple touch icon. Installation uses the
+browser's own install action; there is no separate install button.
+
+After the first online visit `pwa.js` registers `sw.js` and the worker
+precaches the app shell (HTML, CSS, `i18n.js`, `index.js`, `tree-core.js`,
+`tree.js`, `pwa.js`, the manifest and the icons) together with the last
+published data files (`grind-data.js`, `site-summary.js`). Navigation, the
+tree, the local search and the global search then work offline. An offline
+banner appears while `navigator.onLine` is false; progress stays in
+`localStorage` and is never sent anywhere.
+
+Cache strategy:
+
+- **Navigation and data:** network first, cache only as the offline fallback.
+  This applies to `grind-data.js`, `site-summary.js` and
+  `update-status.json`, so an online visit always sees the current daily data
+  stand and never freezes it permanently.
+- **Static assets:** stale-while-revalidate. The cached file is returned
+  immediately and refreshed in the background, so a deployment is picked up
+  on the next reload without blocking the page.
+- **Versioned cache:** `wt-pwa-<version>`; activation deletes older planner
+  caches. `skipWaiting()`/`clients.claim()` are used without a forced page
+  reload, so there is no reload loop.
+- **Headers:** `sw.js` and `manifest.webmanifest` are served `no-cache`; icons
+  use a 30-day cache. The CSP allows `worker-src 'self'` and
+  `manifest-src 'self'`.
+
+Service workers require a secure context: HTTPS or `localhost`/`127.0.0.1`.
+`file://` keeps working exactly as before — `pwa.js` never activates the
+manifest link and never registers a worker, so the browser starts no manifest
+or service-worker request and logs no errors; PWA features are simply inactive
+there. A browser without service worker support still runs the planner
+normally.
 
 ## Interface (Tailwind CSS + DaisyUI)
 
@@ -106,7 +152,7 @@ switch:
 ### Implementation
 
 - `i18n.js` is the central module (`window.WT_I18N`): the English `DICT`
-  (477 keys), `t(key, params)` with `{placeholders}`, `n()` for numbers,
+  (495 keys), `t(key, params)` with `{placeholders}`, `n()` for numbers,
   `roman()` for ranks, `formatPrice()`, `dateTime()`, `kindLabel()` and the
   diagnostics `missingKeys()`/`resetMissing()`. There is no `getLang`,
   `setLang`, `onChange` or `browserLang`.
@@ -115,8 +161,8 @@ switch:
 - **Fallback rule:** a missing key makes `t()` return the key and records it in
   `WT_I18N.missingKeys()`. The browser proof fails when anything is listed
   there.
-- **The keys are tested:** `node tools/test-tree.js` runs 60 English-only i18n
-  checks: the 477-key dictionary has no German values, no page carries
+- **The keys are tested:** `node tools/test-tree.js` runs 61 English-only i18n
+  checks: the 495-key dictionary has no German values, no page carries
   `data-i18n*` attributes or a language switch, `boot-i18n.js` is gone, every
   `t()`/`callMessage()` key exists and none is orphaned, the storage-failure
   badge and `<noscript>` text are covered, and the formatting (numbers, GE
@@ -157,6 +203,27 @@ researchable chains, gates and costs are untouched by the layout.
   their Bluewater/Coastal buttons are disabled and switching to such a nation
   falls back to Aviation. Helicopter trees start at rank V and show only the
   ranks that exist (V–VII).
+- **Global search:** **Search all trees** in the toolbar (or `Ctrl`/`Cmd`+`K`,
+  or `/` outside a text field) opens one search across all **44 trees** and
+  all 3,384 vehicles, researchable and premium/event/squadron. The fields are
+  name, nation, type, rank, BR and line; `rank 7`/`rank VII`, `BR 4.7` and
+  `line 4` are filters, and nation/type/kind words such as `USA`, `Bluewater`
+  or `premium` are filters too. The result row shows name, nation · type,
+  rank, BR, kind and (when the data has one) the line, so equal names such as
+  `F-16A` are distinguishable by nation and type.
+- **Global search ranking:** exact name, name prefix, name word prefix, name
+  substring, then nation/type/line/kind. Extras get no penalty. The list is
+  capped at **24** results; the status line says `24 of 137 matches` and asks
+  to refine when more exist. A plain word does not search internal ids; an id
+  with an underscore (`saab_jas39e`) does.
+- **Global search navigation:** `ArrowUp`/`ArrowDown`, `Enter` and `Escape`
+  work in the list (the result options add no tab stops; the input is the one
+  combobox). Enter switches to the result's tree, clears a
+  local search or kind filter that would hide the card, scrolls to it, focuses
+  it and shows a short highlight. Progress, targets and the share format are
+  untouched; switching trees keeps the existing per-tree target behaviour.
+  Escape closes the dialog and returns focus to the opener. On 390 px the
+  dialog is full width with a scrollable list and no horizontal overflow.
 - **Click** on a card: open → researched → purchased → open. The same holds
   for premium/event/squadron cards in the right column; there only the
   ownership status changes. Right-click or the pin adds/removes a target
@@ -901,19 +968,24 @@ outside the publication path; it is not part of the repository.
 ```bash
 python3 tools/test_update_data.py   # 75 tests: parser, premium/event/squadron classification + extras, gates (incl. trailing trim), required/optional tree types, all 44 trees, catalogue from the datamine, FORMAT 13/WT_META/WT_SUMMARY, serialisation/diff, backup/atomic/retention, network mocks
 python3 tools/test_name_cache.py    # 34 tests: BR/rank/name validation, economy-rank formula, carry/reject rules, first start, unchanged commit (no download/write), new commit, empty/broken volume, optional seed/error paths, update_sync.py, status file (no network)
-node tools/test-tree.js             # 1887 checks: 131 snapshot, 13 live, 1258 tree, 61 spending, 84 plan-card, 77 multi-target/share, 34 extras, 115 rank-gate/extras-rank, 18 start-rank, 14 solver/core, 60 English-only i18n and 22 UI/Tailwind checks
-tools/test_docker.sh                # container: build, HTTP, /api 404, headers, gzip, healthcheck, first start (datamine fixture -> webroot + volume), no-op run, error path, summary/CSP/dotfile checks, browser smoke
+node tools/test-tree.js             # 1956 checks: 131 snapshot, 13 live, 1258 tree, 61 spending, 84 plan-card, 77 multi-target/share, 34 extras, 115 rank-gate/extras-rank, 18 start-rank, 14 solver/core, 38 global-search, 61 English-only i18n, 29 PWA/manifest/service-worker and 23 UI/Tailwind checks
+tools/test_docker.sh                # container: build, HTTP, /api 404, headers, gzip, healthcheck, PWA manifest/icons/SW headers, first start (datamine fixture -> webroot + volume), no-op run, error path, summary/CSP/dotfile checks, browser smoke incl. offline PWA
 ```
 
-The 1,887 tree checks include the frozen snapshot, live `grind-data.js`
+The 1,956 tree checks include the frozen snapshot, live `grind-data.js`
 invariants, all 44 trees (14 naval and 10 helicopter pins, cross-line
 prerequisites, minimum rank V), solver/plans, re-solve after deviations,
 off-plan markers, spent overview, share links, extras/direct targets, 18
-start-rank checks, the 477-key English dictionary, the short footer and the
-redirect. The 22 UI checks cover the built `assets/app.css`, DaisyUI
-components, dark theme, the Node builder, `site-summary.js`, CSP/no inline
-script, the nginx dotfile order, Compose hardening, contrast/size and the
-mobile layout.
+start-rank checks, the 495-key English dictionary, the short footer and the
+redirect. The 29 PWA checks cover the manifest fields, real PNG icon
+dimensions (192/512/maskable/Apple 180), the versioned cache and precache
+list, network-first data/navigation, stale-while-revalidate assets, cache
+cleanup, `skipWaiting`/`clients.claim` without a reload loop, the http(s)
+registration guard, the offline banner, the nginx MIME/cache/CSP rules and the
+Dockerfile runtime files. The 23 UI checks cover the built `assets/app.css`,
+DaisyUI components, dark theme, the Node builder, `site-summary.js`, CSP/no
+inline script, the nginx dotfile order, Compose hardening, contrast/size and
+the mobile layout.
 
 For a local browser check without a container (static preview) there is a
 standalone mode with a status stub for `update-status.json`:
@@ -922,6 +994,11 @@ standalone mode with a status stub for `update-status.json`:
 python3 -m http.server 8767 &
 SMOKE_STANDALONE_STATUS=1 node tools/browser_smoke.mjs http://127.0.0.1:8767 data/proof
 ```
+
+For the running container, `SMOKE_LIVE=1 node tools/browser_smoke.mjs
+http://127.0.0.1:8080 data/proof` compares the landing summary with the served
+`grind-data.js` (the live stand can differ from the repository pin) and runs
+the same global-search phase.
 
 There are no backend server tests because the public site runs without a
 server. `tools/test_docker.sh` checks the static nginx image (no backend, no
@@ -936,7 +1013,11 @@ focus restoration, a simulated storage quota/security failure (**Not saved**
 toast, then recovery to **Saved locally**), contrast/size (>= 4.5:1 and
 >= 12 px for node meta/cost, rank labels and plan costs) and the 390x844
 mobile layout (board before sidebar, first card at 792 px instead of
-1,887 px, type select and collapsed options).
+1,887 px, type select and collapsed options). The global-search phase opens
+the dialog with Ctrl/Cmd+K, checks the Fletcher → USA Bluewater and JAS39E →
+Sweden Aviation navigation, focus/highlight, an extras result with a reset
+kind filter, no-match state, 0 result tab stops and the full-width scrollable
+390 px dialog.
 
 The exact solver regression figures (3,641,000 RP / 10,836,200 SL / 39
 vehicles) live in the frozen snapshot
@@ -979,6 +1060,15 @@ switch, no `?lang=`, no stored language, no German text on the pages, en-US
 numbers (`3,641,000`), a share link without a language, 0 missing keys
 (`WT_I18N.missingKeys()`), the English start-rank/quick-start controls and a
 landing page that names no single nation.
+The PWA phase checks the served manifest (fields, content type, 192/512 and
+maskable icon dimensions), `Page.getAppManifest`/installability, the active
+service worker and its root scope, the versioned cache entries (shell + data),
+the offline banner, an offline reload with tree, local search and global
+search, a tampered cached data copy that is replaced by network-first data on
+the next online reload, and a `file://` reload without a worker or console
+errors. It takes `data/proof/docker-pwa-offline.png`,
+`data/proof/docker-pwa-offline-mobile.png` and
+`data/proof/docker-pwa-online.png`.
 For the update test the container runs with a local `grind-data.js` fixture
 (`dataDate 2099-01-02`, commit `ffffffff…`) and `UPDATE_INTERVAL=2`; the
 browser checks that the badge shows only the data date **Data 2099-01-02**
@@ -1007,11 +1097,13 @@ publish); `index.html` is the entry, `tree.html` is the only calculator page;
 - **GitHub Pages:** publish the repository, choose the branch/folder under
   Pages in the settings (e.g. `main` / `/ (root)`). `index.html`,
   `tree.html`, `grind.html`, `grind-redirect.js`, `grind-data.js`,
-  `site-summary.js`, `tree-core.js`, `tree.js`, `i18n.js`, `index.js` and
-  the CSS files must be in the published folder. Do not publish
-  `data/proof/`, caches and backups. `README.md` is optional for the site
-  itself (the container serves it as text/plain); `AGENTS.md` is not a
-  runtime file and is not copied into the image.
+  `site-summary.js`, `tree-core.js`, `tree.js`, `i18n.js`, `index.js`,
+  `pwa.js`, `sw.js`, `manifest.webmanifest`, the `icons/` folder and the CSS
+  files must be in the published folder. Do not publish `data/proof/`,
+  caches and backups. `README.md` is optional for the site itself (the
+  container serves it as text/plain); `AGENTS.md` is not a runtime file and is
+  not copied into the image. GitHub Pages serves HTTPS, so the PWA and service
+  worker work there; `file://` has no PWA features by browser design.
 - **Netlify:** connect the folder by drag-and-drop or Git integration; no
   build command, publish directory is the project folder.
 - **Cloudflare Pages:** Git integration or direct upload; framework “None”,
@@ -1259,8 +1351,10 @@ change without an export means an empty stand.
 In the container the scheduler updates `grind-data.js`, `site-summary.js`
 **and** the name/BR catalogue itself; **no rebuild** is needed for that. The
 browser loads the new files after a reload (no-cache/ETag), local progress
-stays. The old stand stays online when the run fails before the served-file
-rename; a summary-only failure keeps the previous summary.
+stays. The service worker serves navigation and data network-first, so the
+next online reload uses the new stand; the offline cache keeps the last loaded
+stand until then. The old stand stays online when the run fails before the
+served-file rename; a summary-only failure keeps the previous summary.
 
 An image rebuild is only needed when code or runtime files change. Names/BRs/
 ranks are built from the datamine on the first start, no shipped seed is
@@ -1323,7 +1417,11 @@ inspection unless `CLEAN_IMAGE=1` is set.
 index.html        landing page; loads only i18n.js, site-summary.js and index.js
 grind.html        redirect (meta refresh + link + external grind-redirect.js); no calculator
 tree.html         research trees of all nations (loads grind-data.js, tree-core.js, tree.js)
-i18n.js           the English dictionary (477 keys), t()/n(), en-US numbers/timestamps; no language switch
+i18n.js           the English dictionary (495 keys), t()/n(), en-US numbers/timestamps; no language switch
+pwa.js            PWA bootstrap: http(s)-only service-worker registration, offline banner, file:// guard
+sw.js             service worker: versioned cache, shell/data precache, network-first data, SWR assets
+manifest.webmanifest  installable PWA manifest (standalone, dark theme, 192/512 + maskable icons)
+icons/             local PNG icons: 192, 512, maskable 512, Apple touch 180 (+ SVG sources)
 site-summary.js   generated window.WT_SUMMARY for the landing page (~253 B)
 grind-redirect.js external location.replace("tree.html") fallback for grind.html (CSP-safe)
 index.js          landing-page counts from WT_SUMMARY (en-US formatting)
@@ -1339,7 +1437,7 @@ tree-core.js      sparse-DP solver (single and multi-target union, start rank), 
 grind-data.js     generated FORMAT 13 payload: window.WT_META + window.WT_TREES + window.WT_GRIND alias (383,822 bytes)
 data/datamine/    local datamine cache (gitignored): units.csv, shop/wpcost/rank.blkx, state.json. The only name/BR/rank source; no catalogue is versioned
 Dockerfile        Node builder (Tailwind/DaisyUI) + nginx:1.30.8-alpine with python3/ca-certificates/su-exec, runtime files, updater, EXPOSE 80, HEALTHCHECK
-nginx.conf        gzip, no-cache for HTML/JS/JSON/CSS, security headers/CSP, dotfile deny, /healthz, /update-status.json, /api -> 404
+nginx.conf        gzip, no-cache for HTML/JS/JSON/CSS/manifest/sw.js, 30d icons, security headers/CSP (worker-src/manifest-src), dotfile deny, /healthz, /update-status.json, /api -> 404
 docker-compose.yml  build, port 8080:80, restart, UPDATE_INTERVAL, cap_drop ALL + 7 caps, no-new-privileges, volumes, healthcheck
 .dockerignore     keeps .git, node_modules, the build output, most tools, caches, raw data, backups and proofs out of the build context
 docker/entrypoint.sh  starts nginx (PID 1) and the update loop as nginx via su-exec
@@ -1353,7 +1451,7 @@ tools/name_cache.py         name/BR/rank catalogue from datamine files (validati
 tools/build_name_cache.py   optional catalogue build outside the publication path (inspection, --seed-cache)
 tools/test_name_cache.py    tests for the catalogue, first start/commit check, error paths, update_sync.py
 tools/fixtures/grind-data-snapshot.js  frozen 55-node regression
-tools/test_docker.sh        container build, HTTP/header/healthcheck/update/summary/CSP/dotfile/browser test
+tools/test_docker.sh        container build, HTTP/header/healthcheck/PWA/update/summary/CSP/dotfile/browser test
 tools/browser_smoke.mjs     headless Chromium smoke without npm dependencies
 tools/                      parser, build and test scripts
 ```

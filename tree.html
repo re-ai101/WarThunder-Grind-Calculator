@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='M24 3 45 14v20L24 45 3 34V14Z' fill='none' stroke='%23dcb05e' stroke-width='2.2'/%3E%3Cpath d='M24 12v24M14 19l10 5 10-5' fill='none' stroke='%23dcb05e' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E">
+<template id="pwaManifest"><link rel="manifest" href="manifest.webmanifest"></template>
+<meta name="theme-color" content="#1d232a">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>Research Tree — All Nations | War Thunder</title>
 <link rel="stylesheet" href="assets/app.css?v=2026-12-11">
 <link rel="stylesheet" href="style.css?v=2026-12-11">
@@ -53,6 +56,13 @@
   </div>
 </header>
 
+<div class="wrap pt-3 offline-hint" role="status" aria-live="polite">
+  <div class="alert alert-warning border-warning/40 bg-warning/10 text-sm text-base-content/80">
+    <svg viewBox="0 0 24 24" width="18" height="18" class="shrink-0 text-warning" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    <span id="offlineHintText">You are offline. The last loaded tree and search are available; progress stays in this browser.</span>
+  </div>
+</div>
+
 <main class="wrap space-y-4 py-5">
   <div class="alert alert-warning border-warning/40 bg-warning/10 text-sm text-base-content/80" id="localHint" role="note">
     <svg viewBox="0 0 24 24" width="18" height="18" class="shrink-0 text-warning" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
@@ -68,6 +78,11 @@
           <svg viewBox="0 0 24 24" width="18" height="18" class="text-base-content/50" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m16 16 5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
           <input id="search" type="search" class="grow bg-transparent" placeholder="Search: name, BR, rank …" aria-label="Search the tree" autocomplete="off">
         </label>
+        <button class="btn btn-outline btn-sm tree-global-open" id="globalSearchOpen" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" title="Search all trees (Ctrl+K)">
+          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m16 16 5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M11 7.5v7M7.5 11h7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          <span id="globalSearchOpenLabel">Search all trees</span>
+          <kbd class="kbd kbd-sm tree-global-kbd" id="globalSearchKbd">Ctrl K</kbd>
+        </button>
         <label class="flex flex-col gap-1 text-xs uppercase tracking-wider text-base-content/60 tree-target-field"><span>Add target</span>
           <select id="targetSelect" class="select select-bordered select-sm w-full" aria-label="Add target"></select>
         </label>
@@ -306,8 +321,34 @@
   <form method="dialog" class="modal-backdrop"><button aria-hidden="true" tabindex="-1"></button></form>
 </dialog>
 
+<dialog class="modal" id="globalSearchModal" aria-labelledby="globalSearchTitle">
+  <div class="modal-box global-search-box flex flex-col overflow-hidden p-0">
+    <div class="global-search-head flex items-start justify-between gap-3 border-b border-base-300 p-4">
+      <div class="min-w-0">
+        <h2 id="globalSearchTitle" class="text-lg font-semibold">Search all trees</h2>
+        <p id="globalSearchIntro" class="mt-1 text-xs text-base-content/70">Find researchable, premium, event and squadron vehicles across all nations and types.</p>
+      </div>
+      <button class="btn btn-ghost btn-sm btn-square" id="globalSearchClose" type="button" aria-label="Close search">×</button>
+    </div>
+    <div class="global-search-field p-4 pb-2">
+      <label class="input input-bordered flex items-center gap-2">
+        <svg viewBox="0 0 24 24" width="18" height="18" class="text-base-content/50" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m16 16 5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <input id="globalSearchInput" type="search" class="grow bg-transparent" role="combobox" aria-expanded="false" aria-controls="globalSearchList" aria-autocomplete="list" aria-haspopup="listbox" placeholder="Name, nation, type, rank or BR…" aria-label="Search all trees" autocomplete="off" spellcheck="false">
+      </label>
+      <p id="globalSearchMeta" class="global-search-meta" role="status" aria-live="polite">Type a name, nation, type, rank, BR or line.</p>
+    </div>
+    <ul id="globalSearchList" class="global-search-list" role="listbox" aria-label="Search results"></ul>
+    <div class="global-search-foot">
+      <span id="globalSearchKeys">Arrow keys move · Enter open · Esc close</span>
+      <span id="globalSearchScope" class="global-search-scope"></span>
+    </div>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button aria-label="Close search" tabindex="-1"></button></form>
+</dialog>
+
 <div class="toast toast-end toast-bottom z-[100]" id="toast" role="status" aria-live="polite"><div id="toastBox" class="alert hidden"></div></div>
 
+<script src="pwa.js?v=2026-12-11"></script>
 <script src="tree.js?v=2026-12-11"></script>
 </body>
 </html>

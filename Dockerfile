@@ -28,8 +28,8 @@ RUN pnpm build
 FROM docker.io/nginx:1.30.8-alpine
 
 LABEL org.opencontainers.image.title="War Thunder Planer" \
-      org.opencontainers.image.description="Static War Thunder research-tree and target planner (Aviation, Ground, Naval) with a 24h datamine auto-updater (localStorage only)" \
-      org.opencontainers.image.version="2026-12-10-naval" \
+      org.opencontainers.image.description="Static War Thunder research-tree and target planner (Aviation, Ground, Naval) with offline PWA support and a 24h datamine auto-updater (localStorage only)" \
+      org.opencontainers.image.version="2026-12-11-pwa" \
       org.opencontainers.image.licenses="NOASSERTION"
 
 # python3 runs the updater; ca-certificates is required for GitHub HTTPS.
@@ -44,9 +44,11 @@ COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY index.html tree.html grind.html \
      style.css tree.css \
      tree.js tree-core.js \
-     i18n.js index.js grind-redirect.js \
+     i18n.js index.js grind-redirect.js pwa.js \
      grind-data.js site-summary.js README.md \
+     manifest.webmanifest sw.js \
      /usr/share/nginx/html/
+COPY icons/ /usr/share/nginx/html/icons/
 
 # Built by the Node stage above; no node_modules or package files reach the
 # runtime image.

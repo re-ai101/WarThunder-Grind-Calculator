@@ -221,6 +221,17 @@
     profileBusy: false,
   };
   const FILTERS = ["all", "researchable", "premium", "event", "squadron"];
+  /* Global search: one flat index over WT_TREES, built at boot. The list is
+     capped; the UI reports the full match count so a visitor can refine. */
+  const GLOBAL_SEARCH_LIMIT = 24;
+  const globalSearch = {
+    index: null,
+    items: [],
+    active: -1,
+    opener: null,
+    pending: null,
+    query: "",
+  };
   /* Progress storage can fail (quota, blocked storage, private mode). The
      badge must not keep claiming "Saved locally" after such a write. */
   let storeState = { ok: true, reason: null, checked: false };
@@ -1774,6 +1785,353 @@
     const total = core.nodes.length;
     const count = $("#searchCount");
     if (count) count.textContent = q ? t("tree.searchCount", { hits: fmt(hits), total: fmt(total) }) : "";
+  }
+
+  /* ---- global search UI -------------------------------------------------
+   * The local #search above only dims cards of the active tree. This dialog
+   * searches all 44 trees, keeps the tree-core ranking and opens the matching
+   * tree/card without touching progress, targets or the share format. */
+  function ensureSearchIndex() {
+    if (!globalSearch.index) {
+      const build = window.WTTreeCore && window.WTTreeCore.buildSearchIndex;
+      globalSearch.index = typeof build === "function" ? build(TREES) : [];
+    }
+    return globalSearch.index;
+  }
+
+  function buildGlobalSearchChrome() {
+    const index = ensureSearchIndex();
+    const setText = (selector, value) => {
+      const el = $(selector);
+      if (el) el.textContent = value;
+    };
+    setText("#globalSearchOpenLabel", t("search.button"));
+    setText("#globalSearchKbd", t("search.shortcut"));
+    setText("#globalSearchTitle", t("search.title"));
+    setText("#globalSearchIntro", t("search.intro"));
+    setText("#globalSearchKeys", t("search.keys"));
+    setText("#globalSearchScope", t("search.scope", {
+      trees: fmt(treeData.size),
+      vehicles: fmt(index.length),
+    }));
+    setText("#globalSearchMeta", t("search.hint"));
+    const open = $("#globalSearchOpen");
+    if (open) open.title = t("search.buttonTitle", { trees: fmt(treeData.size) });
+    const input = $("#globalSearchInput");
+    if (input) {
+      input.placeholder = t("search.placeholder");
+      input.setAttribute("aria-label", t("search.aria"));
+    }
+    const list = $("#globalSearchList");
+    if (list) list.setAttribute("aria-label", t("search.listAria"));
+    const close = $("#globalSearchClose");
+    if (close) close.setAttribute("aria-label", t("search.close"));
+  }
+
+  function globalSearchOptionId(index) {
+    return `globalSearchOption-${index}`;
+  }
+
+  function globalSearchResultHTML(item, index) {
+    const nation = nationLabel(item.nationKey);
+    const type = typeLabel(item.typeKey);
+    const rank =
+      item.rank == null ? t("extras.noRankNote") : t("node.rank", { rank: roman(item.rank) });
+    const br = item.br ? t("search.br", { br: item.br }) : "";
+    const kind = kindLabel(item.kind);
+    const badge =
+      item.kind === "premium"
+        ? "badge-warning"
+        : item.kind === "event"
+          ? "badge-secondary"
+          : item.kind === "squadron"
+            ? "badge-info"
+            : "badge-ghost";
+    return `<li id="${globalSearchOptionId(index)}" class="global-search-result" role="option" aria-selected="${
+      index === 0 ? "true" : "false"
+    }" data-index="${index}" data-key="${esc(treeKey(item.nationKey, item.typeKey))}" data-id="${esc(item.id)}">
+      <span class="gsr-main">
+        <span class="gsr-name">${esc(item.name)}</span>
+        <span class="gsr-meta">${esc(t("search.optionMeta", { nation, type }))}</span>
+        <span class="gsr-stats">${esc(rank)}${br ? ` · ${esc(br)}` : ""}</span>
+      </span>
+      <span class="gsr-side">
+        <span class="badge badge-xs ${badge}">${esc(kind)}</span>
+        ${item.lineName ? `<span class="gsr-line">${esc(item.lineName)}</span>` : ""}
+      </span>
+    </li>`;
+  }
+
+  function renderGlobalSearchResults(query) {
+    const input = $("#globalSearchInput");
+    const list = $("#globalSearchList");
+    const meta = $("#globalSearchMeta");
+    if (!input || !list || !meta) return;
+    globalSearch.query = String(query == null ? "" : query);
+    const index = ensureSearchIndex();
+    const result = window.WTTreeCore.searchVehicles(index, globalSearch.query, {
+      limit: GLOBAL_SEARCH_LIMIT,
+    });
+    globalSearch.items = result.items;
+    globalSearch.active = result.items.length ? 0 : -1;
+    const text = globalSearch.query.trim();
+    if (!text) {
+      list.innerHTML = "";
+      meta.textContent = t("search.hint");
+      input.removeAttribute("aria-activedescendant");
+      return;
+    }
+    if (!result.items.length) {
+      list.innerHTML = "";
+      meta.textContent = t("search.empty", { query: text });
+      input.removeAttribute("aria-activedescendant");
+      return;
+    }
+    list.innerHTML = result.items.map((item, indexValue) => globalSearchResultHTML(item, indexValue)).join("");
+    const count = t("search.count", {
+      shown: result.items.length,
+      total: result.total,
+    });
+    meta.textContent =
+      result.total > result.items.length ? `${count} · ${t("search.refine")}` : count;
+    setGlobalSearchActive(0, false);
+    list.scrollTop = 0;
+  }
+
+  function setGlobalSearchActive(index, scroll) {
+    const list = $("#globalSearchList");
+    const input = $("#globalSearchInput");
+    if (!list || !input || !globalSearch.items.length) return;
+    const count = globalSearch.items.length;
+    const wanted = Number(index);
+    const next = Number.isFinite(wanted)
+      ? Math.max(0, Math.min(count - 1, Math.trunc(wanted)))
+      : 0;
+    globalSearch.active = next;
+    const options = [...list.querySelectorAll('[role="option"]')];
+    for (let i = 0; i < options.length; i++) {
+      options[i].setAttribute("aria-selected", i === next ? "true" : "false");
+    }
+    input.setAttribute("aria-activedescendant", globalSearchOptionId(next));
+    if (!scroll || !options[next]) return;
+    const option = options[next];
+    const box = list.getBoundingClientRect();
+    const rect = option.getBoundingClientRect();
+    if (rect.top < box.top) list.scrollTop -= box.top - rect.top;
+    else if (rect.bottom > box.bottom) list.scrollTop += rect.bottom - box.bottom;
+  }
+
+  function openGlobalSearch(opener) {
+    const dialog = $("#globalSearchModal");
+    const input = $("#globalSearchInput");
+    if (!dialog || !input) return;
+    if (dialog.open) {
+      input.focus();
+      input.select();
+      return;
+    }
+    ensureSearchIndex();
+    globalSearch.opener = opener || document.activeElement;
+    globalSearch.pending = null;
+    input.value = "";
+    input.setAttribute("aria-expanded", "true");
+    renderGlobalSearchResults("");
+    dialog.showModal();
+    document.documentElement.classList.add("global-search-open");
+    input.focus();
+  }
+
+  function closeGlobalSearch() {
+    const dialog = $("#globalSearchModal");
+    if (dialog && dialog.open) dialog.close();
+  }
+
+  function handleGlobalSearchClose() {
+    const input = $("#globalSearchInput");
+    const opener = globalSearch.opener;
+    const pending = globalSearch.pending;
+    globalSearch.opener = null;
+    globalSearch.pending = null;
+    globalSearch.items = [];
+    globalSearch.active = -1;
+    globalSearch.query = "";
+    document.documentElement.classList.remove("global-search-open");
+    if (input) {
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-activedescendant");
+    }
+    if (pending) {
+      revealVehicle(pending);
+      return;
+    }
+    if (opener && typeof opener.focus === "function" && document.contains(opener)) {
+      opener.focus();
+      return;
+    }
+    const open = $("#globalSearchOpen");
+    if (open) open.focus();
+  }
+
+  function chooseGlobalSearchResult(index) {
+    const item = globalSearch.items[index];
+    if (!item) return;
+    globalSearch.pending = item;
+    closeGlobalSearch();
+  }
+
+  /* Switch to the result's tree, clear anything that would hide the card,
+     scroll it into view and focus/highlight it. Progress and target lists are
+     only read; switchTree keeps its existing per-tree target behaviour. */
+  function revealVehicle(item) {
+    if (!item) return;
+    const key = treeKey(item.nationKey, item.typeKey);
+    if (!dataFor(key)) return;
+    const isExtra = !!item.extra;
+    const filterHides = isExtra && !extraVisible({ kind: item.kind });
+    if (filterHides) {
+      ui.filter = "all";
+      buildFilterButtons();
+    }
+    if (key === activeKey()) {
+      let rerender = filterHides;
+      if (ui.search) {
+        ui.search = "";
+        const search = $("#search");
+        if (search) search.value = "";
+        rerender = true;
+      }
+      if (rerender) renderAll();
+    } else {
+      switchTree(item.nationKey, item.typeKey);
+    }
+    const group = isExtra ? "extras" : "grid";
+    const scope = isExtra ? $("#extrasColumn") : $("#treeGrid");
+    const find = () =>
+      scope ? [...scope.querySelectorAll(".node")].find((card) => card.dataset.id === item.id) : null;
+    let card = find();
+    if (!card) {
+      if (isExtra && ui.filter !== "all") {
+        ui.filter = "all";
+        buildFilterButtons();
+      }
+      renderAll();
+      card = find();
+    }
+    if (!card) {
+      const open = $("#globalSearchOpen");
+      if (open) open.focus();
+      return;
+    }
+    focusCard(group, item.id);
+    const wrap = card.closest(".node-wrap") || card;
+    if (wrap._searchRevealTimer) window.clearTimeout(wrap._searchRevealTimer);
+    wrap.classList.remove("search-reveal");
+    void wrap.offsetWidth;
+    wrap.classList.add("search-reveal");
+    wrap._searchRevealTimer = window.setTimeout(() => {
+      wrap.classList.remove("search-reveal");
+      wrap._searchRevealTimer = null;
+    }, 3200);
+    const reduce =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    wrap.scrollIntoView({
+      behavior: reduce ? "auto" : "smooth",
+      block: "center",
+      inline: "center",
+    });
+  }
+
+  function isTypingTarget(target) {
+    if (!target || !target.tagName) return false;
+    const tag = target.tagName;
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+  }
+
+  function bindGlobalSearch() {
+    const dialog = $("#globalSearchModal");
+    const input = $("#globalSearchInput");
+    const list = $("#globalSearchList");
+    const open = $("#globalSearchOpen");
+    const close = $("#globalSearchClose");
+    if (open) {
+      open.addEventListener("click", () => openGlobalSearch(open));
+    }
+    if (close) {
+      close.addEventListener("click", closeGlobalSearch);
+    }
+    if (input) {
+      input.addEventListener("input", () => renderGlobalSearchResults(input.value));
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          if (globalSearch.items.length) {
+            setGlobalSearchActive(
+              globalSearch.active < 0 ? 0 : (globalSearch.active + 1) % globalSearch.items.length,
+              true
+            );
+          }
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          if (globalSearch.items.length) {
+            setGlobalSearchActive(
+              globalSearch.active <= 0
+                ? globalSearch.items.length - 1
+                : globalSearch.active - 1,
+              true
+            );
+          }
+        } else if (e.key === "Enter") {
+          if (globalSearch.items.length) {
+            e.preventDefault();
+            chooseGlobalSearchResult(globalSearch.active < 0 ? 0 : globalSearch.active);
+          }
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          closeGlobalSearch();
+        }
+      });
+    }
+    if (list) {
+      list.addEventListener("click", (e) => {
+        const option = e.target.closest('[role="option"]');
+        if (option) chooseGlobalSearchResult(Number(option.dataset.index));
+      });
+      list.addEventListener("mousemove", (e) => {
+        const option = e.target.closest('[role="option"]');
+        if (option) setGlobalSearchActive(Number(option.dataset.index), false);
+      });
+    }
+    if (dialog) {
+      dialog.addEventListener("cancel", (e) => {
+        e.preventDefault();
+        closeGlobalSearch();
+      });
+      dialog.addEventListener("close", handleGlobalSearchClose);
+      dialog.addEventListener("click", (e) => {
+        if (e.target === dialog) closeGlobalSearch();
+      });
+    }
+    document.addEventListener("keydown", (e) => {
+      const key = String(e.key || "").toLowerCase();
+      const modifier = e.ctrlKey || e.metaKey;
+      if (modifier && !e.altKey && key === "k") {
+        e.preventDefault();
+        if (dialog && dialog.open) {
+          if (input) {
+            input.focus();
+            input.select();
+          }
+        } else {
+          openGlobalSearch(document.activeElement);
+        }
+        return;
+      }
+      if (!modifier && !e.altKey && key === "/" && !isTypingTarget(e.target)) {
+        e.preventDefault();
+        openGlobalSearch(document.activeElement);
+      }
+    });
   }
 
   function renderSummary(res, planInfo) {
@@ -3793,6 +4151,7 @@
       });
     }
 
+    bindGlobalSearch();
     bindProfileUI();
   }
 
@@ -3800,6 +4159,7 @@
     buildNationTabs();
     buildTypeButtons();
     buildFilterButtons();
+    buildGlobalSearchChrome();
     bind();
     loadEstimate();
     applyEstimateInputs();
@@ -3884,6 +4244,11 @@
     missingKeys: () => I18N.missingKeys(),
     targetIds: () => activeTargetIds(),
     status: () => ({ ...ui.status }),
+    searchVehicles: (query) =>
+      window.WTTreeCore.searchVehicles(ensureSearchIndex(), query, {
+        limit: GLOBAL_SEARCH_LIMIT,
+      }),
+    searchIndexSize: () => ensureSearchIndex().length,
     payload,
     renderAll,
     ui,
