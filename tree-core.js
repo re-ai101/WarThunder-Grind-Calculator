@@ -751,10 +751,6 @@
     }
 
 
-    const targetExtraOwned = (id) => {
-      const node = lookupNode(id);
-      return !!node && (!!node._extra || node.kind === "premium" || node.kind === "event" || node.kind === "squadron") && levelOf(id, 0) > 0;
-    };
     const levels = resolvedTargets.map((id) => levelOf(id, 0));
     if (result.alreadyOwned || levels.every((level) => level === 2)) {
       info.targetOwned = true;
@@ -766,8 +762,10 @@
           typeof status.entries === "function" ? [...status.entries()] : Object.entries(status);
         for (const [id, rawLevel] of statusEntries) {
           const state = clampLevel(rawLevel);
-          /* A bought extra that is one of the targets still gets its card. */
-          if (state < 1 || (targetSet.has(id) && !targetExtraOwned(id))) continue;
+          /* Target ids never become off-plan, even when the target itself is
+           * an owned extra: the target card is already rendered as a target
+           * and the plan panel reports "target already owned". */
+          if (state < 1 || targetSet.has(id)) continue;
           const node = lookupNode(id);
           if (!node) continue;
           const isExtra =
@@ -1125,13 +1123,13 @@
       return maxOpenRank > start;
     }
 
-    /* Disable the gate between rank `startRank - 1` and `startRank`: the
-     * entry with that index describes how many vehicles of rank `startRank - 1`
-     * are needed to open `startRank`, which is already open. Keeping the higher
-     * gates untouched also keeps the "start at rank N" plan identical to
-     * owning the cheapest vehicles below N. */
+    /* Starting at rank N means every gate below N is already open: disable
+     * all of them, not only the last one. Index i is the gate between rank
+     * i+1 and i+2, so 0..startRank-2 covers every gate below startRank. */
     function applyStartRank(req, startRank) {
-      if (startRankApplies(startRank, req.maxOpenRank)) req[startRank - 2] = 0;
+      if (!startRankApplies(startRank, req.maxOpenRank)) return req;
+      const count = Math.min(Math.max(0, Number(startRank) - 1), req.length);
+      for (let index = 0; index < count; index += 1) req[index] = 0;
       return req;
     }
 
@@ -2327,8 +2325,10 @@
   }
 
   /* Normalize the targets of a share/local payload (v1/v2/v3) or an API
-   * progress object into { treeKey: { ids, objective } }. Unknown tree keys
-   * are kept; the caller validates them against the loaded tree data. */
+   * progress object into { treeKey: { ids, objective, startRank } }. The raw
+   * start rank is kept here; tree.js normalizes it against the target tree.
+   * Unknown tree keys are kept; the caller validates them against the loaded
+   * tree data. */
   function payloadTargets(payload) {
     const out = {};
     if (!payload || typeof payload !== "object") return out;
@@ -2344,6 +2344,9 @@
         out[key] = {
           ids: targetIdsFromValue(value),
           objective: value.o === "sl" || value.objective === "sl" ? "sl" : "rp",
+          /* Local payloads use `r`, profile exports use `startRank`. Keep the
+           * raw value here; tree.js normalizes it against the target tree. */
+          startRank: value.r != null ? value.r : value.startRank,
         };
       }
     }
@@ -2351,12 +2354,14 @@
       out["sweden:aviation"] = {
         ids: targetIdsFromValue(payload.targetIds),
         objective: payload.o === "sl" || payload.objective === "sl" ? "sl" : "rp",
+        startRank: payload.r != null ? payload.r : payload.startRank,
       };
     }
     if (!out["sweden:aviation"] && typeof payload.t === "string" && payload.t) {
       out["sweden:aviation"] = {
         ids: [payload.t],
         objective: payload.o === "sl" ? "sl" : "rp",
+        startRank: payload.r != null ? payload.r : payload.startRank,
       };
     }
     return out;

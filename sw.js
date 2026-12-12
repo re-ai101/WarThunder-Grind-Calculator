@@ -17,7 +17,7 @@
 "use strict";
 
 const CACHE_PREFIX = "wt-pwa-";
-const CACHE_VERSION = "2026-12-11.1";
+const CACHE_VERSION = "2026-12-11.4";
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 
 const APP_SHELL = [
@@ -26,7 +26,6 @@ const APP_SHELL = [
   "./grind.html",
   "./style.css",
   "./tree.css",
-  "./assets/app.css",
   "./i18n.js",
   "./index.js",
   "./tree-core.js",

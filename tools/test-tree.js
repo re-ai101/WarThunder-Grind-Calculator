@@ -1608,7 +1608,7 @@ const shareV3 = {
   t: "saab_jas39e",
   o: "sl",
   trees: {
-    "sweden:aviation": { ids: ["saab_jas39e", "saab_105g"], t: "saab_jas39e", o: "sl" },
+    "sweden:aviation": { ids: ["saab_jas39e", "saab_105g"], t: "saab_jas39e", o: "sl", r: 2 },
   },
   c: 1,
   s: { gladiator_j8a: 2 },
@@ -1617,14 +1617,27 @@ const decodedV3 = coreLib.decodeShare(coreLib.encodeShare(shareV3));
 const shareTargetsV3 = coreLib.payloadTargets(decodedV3);
 multiEq("Share v3: beide Ziele", shareTargetsV3["sweden:aviation"].ids.join(","), "saab_jas39e,saab_105g");
 multiEq("Share v3: Optimierung", shareTargetsV3["sweden:aviation"].objective, "sl");
+multiEq("Share v3: Startrang r", shareTargetsV3["sweden:aviation"].startRank, 2);
 multiEq("Share v3: Crew", decodedV3.c, 1);
 multiEq("Share v3: Status", decodedV3.s.gladiator_j8a, 2);
-const shareV2 = { v: 2, tree: "sweden:aviation", t: "saab_j35d", o: "rp", trees: { "sweden:aviation": { t: "saab_j35d", o: "rp" } } };
+const shareV2 = { v: 2, tree: "sweden:aviation", t: "saab_j35d", o: "rp", r: 3, trees: { "sweden:aviation": { t: "saab_j35d", o: "rp", r: 3 } } };
 const shareTargetsV2 = coreLib.payloadTargets(coreLib.decodeShare(coreLib.encodeShare(shareV2)));
 multiEq("Share v2: altes Einzelziel", shareTargetsV2["sweden:aviation"].ids.join(","), "saab_j35d");
-const shareV1 = coreLib.payloadTargets({ v: 1, t: "j6b", o: "sl" });
+multiEq("Share v2: Startrang r", shareTargetsV2["sweden:aviation"].startRank, 3);
+const shareV1 = coreLib.payloadTargets({ v: 1, t: "j6b", o: "sl", r: 2 });
 multiEq("Share v1: Schweden-Ziel", shareV1["sweden:aviation"].ids.join(","), "j6b");
 multiEq("Share v1: Optimierung", shareV1["sweden:aviation"].objective, "sl");
+multiEq("Share v1: Startrang r", shareV1["sweden:aviation"].startRank, 2);
+const shareV1Export = coreLib.payloadTargets({ v: 1, t: "j6b", o: "sl", startRank: 3 });
+multiEq("Share v1: Startrang startRank", shareV1Export["sweden:aviation"].startRank, 3);
+const foreignRanks = coreLib.payloadTargets({
+  trees: {
+    "usa:aviation": { ids: ["f_15ex"], o: "rp", r: 3 },
+    "israel:aviation": { targetIds: ["saab_jas39e"], startRank: 5 },
+  },
+});
+multiEq("Payload: fremder Baum Startrang r", foreignRanks["usa:aviation"].startRank, 3);
+multiEq("Payload: Export-Startrang startRank", foreignRanks["israel:aviation"].startRank, 5);
 
 /* Length and validation budget: a link must stay well below common URL limits
    (8 KiB) even for every tree, and corrupt payloads must be rejected. */
@@ -1904,6 +1917,31 @@ extraOk(
   extraOk(
     "Gekauftes Extra als Ziel: target-owned",
     infoOwnedTarget.active === false && infoOwnedTarget.reason === "target-owned"
+  );
+  extraOk(
+    "Gekauftes Extra als Ziel: nicht als offPlan markiert",
+    !infoOwnedTarget.offPlan[J35XS] && infoOwnedTarget.counts.offPlan === 0,
+    JSON.stringify(infoOwnedTarget.offPlan)
+  );
+  const researchedExtraStatus = liveCore.applyStatus({}, J35XS, 1).status;
+  const researchedExtraPlan = liveCore.solve(researchedExtraStatus, J35XS, "rp");
+  const researchedExtraInfo = planCardInfo(researchedExtraPlan, J35XS, researchedExtraStatus, liveCore.byId);
+  extraOk(
+    "Erforschtes Extra als Ziel: target-owned, nicht offPlan",
+    researchedExtraInfo.targetOwned === true &&
+      researchedExtraInfo.active === false &&
+      !researchedExtraInfo.offPlan[J35XS],
+    JSON.stringify({ reason: researchedExtraInfo.reason, off: researchedExtraInfo.offPlan })
+  );
+  const mixedOwnedPlan = liveCore.solveMany(extraOwned, ["saab_jas39e", J35XS], "rp");
+  const mixedOwnedInfo = planCardInfo(mixedOwnedPlan, ["saab_jas39e", J35XS], extraOwned, liveCore.byId);
+  extraOk(
+    "Gekauftes Extra in gemischten Zielen: Ziel, nicht offPlan",
+    !mixedOwnedInfo.offPlan[J35XS] &&
+      mixedOwnedInfo.nodes[J35XS] === undefined &&
+      mixedOwnedInfo.nodes.saab_jas39e &&
+      mixedOwnedInfo.nodes.saab_jas39e.role === "target",
+    JSON.stringify({ nodes: Object.keys(mixedOwnedInfo.nodes), off: Object.keys(mixedOwnedInfo.offPlan) })
   );
 }
 
@@ -2502,11 +2540,90 @@ let startFailures = 0;
     from2sl.total.rp === 3637300 && from2sl.total.sl === 10803000 && from2sl.plan.length === 33,
     `${num(from2sl.total.rp)} RP / ${num(from2sl.total.sl)} SL / ${from2sl.plan.length}`
   );
+  const from3 = solve({}, "rp", 3);
+  startOk(
+    "Start ab Rank III: 3.628.300 RP / 10.832.000 SL / 33 Fahrzeuge / 6/6",
+    from3.total.rp === 3628300 &&
+      from3.total.sl === 10832000 &&
+      from3.plan.length === 33 &&
+      from3.gatesMet === 6 &&
+      from3.gatesRequired === 6 &&
+      from3.startRank === 3,
+    `${num(from3.total.rp)} RP / ${num(from3.total.sl)} SL / ${from3.plan.length} / ${from3.gatesMet}/${from3.gatesRequired}`
+  );
+  startOk(
+    "Start ab Rank III: Gates I→II und II→III aus",
+    JSON.stringify(from3.req) === JSON.stringify([0, 0, 6, 3, 5, 4, 5, 3]),
+    JSON.stringify(from3.req)
+  );
+  const from4 = solve({}, "rp", 4);
+  startOk(
+    "Start ab Rank IV: 3.576.200 RP / 10.654.000 SL / 29 Fahrzeuge / 5/5",
+    from4.total.rp === 3576200 &&
+      from4.total.sl === 10654000 &&
+      from4.plan.length === 29 &&
+      from4.gatesMet === 5 &&
+      from4.gatesRequired === 5 &&
+      from4.startRank === 4,
+    `${num(from4.total.rp)} RP / ${num(from4.total.sl)} SL / ${from4.plan.length} / ${from4.gatesMet}/${from4.gatesRequired}`
+  );
+  const from5 = solve({}, "rp", 5);
+  startOk(
+    "Start ab Rank V: 3.576.200 RP / 10.654.000 SL / 29 Fahrzeuge / 4/4",
+    from5.total.rp === 3576200 && from5.total.sl === 10654000 && from5.plan.length === 29 && from5.gatesMet === 4 && from5.gatesRequired === 4,
+    `${num(from5.total.rp)} RP / ${num(from5.total.sl)} SL / ${from5.plan.length} / ${from5.gatesMet}/${from5.gatesRequired}`
+  );
+  const from6 = solve({}, "rp", 6);
+  startOk(
+    "Start ab Rank VI: 3.576.200 RP / 10.654.000 SL / 29 Fahrzeuge / 3/3",
+    from6.total.rp === 3576200 && from6.total.sl === 10654000 && from6.plan.length === 29 && from6.gatesMet === 3 && from6.gatesRequired === 3,
+    `${num(from6.total.rp)} RP / ${num(from6.total.sl)} SL / ${from6.plan.length} / ${from6.gatesMet}/${from6.gatesRequired}`
+  );
   const from7 = solve({}, "rp", 7);
   startOk(
-    "Start ab Rank VII: Gate VI→VII aus, 38 Fahrzeuge (3.510.000 RP / 10.565.200 SL)",
-    from7.plan.length === 38 && from7.total.rp === 3510000 && from7.total.sl === 10565200 && from7.startRank === 7,
-    `${num(from7.total.rp)} RP / ${num(from7.total.sl)} SL / ${from7.plan.length}`
+    "Start ab Rank VII: 3.280.100 RP / 9.826.000 SL / 23 Fahrzeuge / 2/2",
+    from7.total.rp === 3280100 &&
+      from7.total.sl === 9826000 &&
+      from7.plan.length === 23 &&
+      from7.gatesMet === 2 &&
+      from7.gatesRequired === 2 &&
+      from7.startRank === 7,
+    `${num(from7.total.rp)} RP / ${num(from7.total.sl)} SL / ${from7.plan.length} / ${from7.gatesMet}/${from7.gatesRequired}`
+  );
+  const from8 = solve({}, "rp", 8);
+  startOk(
+    "Start ab Rank VIII: 2.248.100 RP / 6.598.000 SL / 14 Fahrzeuge / 1/1",
+    from8.total.rp === 2248100 &&
+      from8.total.sl === 6598000 &&
+      from8.plan.length === 14 &&
+      from8.gatesMet === 1 &&
+      from8.gatesRequired === 1 &&
+      from8.startRank === 8,
+    `${num(from8.total.rp)} RP / ${num(from8.total.sl)} SL / ${from8.plan.length} / ${from8.gatesMet}/${from8.gatesRequired}`
+  );
+  const from3sl = solve({}, "sl", 3);
+  startOk(
+    "Start ab Rank III, minimale SL: 3.637.300 RP / 10.803.000 SL / 33 Fahrzeuge",
+    from3sl.total.rp === 3637300 && from3sl.total.sl === 10803000 && from3sl.plan.length === 33,
+    `${num(from3sl.total.rp)} RP / ${num(from3sl.total.sl)} SL / ${from3sl.plan.length}`
+  );
+  const from7sl = solve({}, "sl", 7);
+  startOk(
+    "Start ab Rank VII, minimale SL: 3.410.100 RP / 9.746.000 SL / 23 Fahrzeuge",
+    from7sl.total.rp === 3410100 && from7sl.total.sl === 9746000 && from7sl.plan.length === 23,
+    `${num(from7sl.total.rp)} RP / ${num(from7sl.total.sl)} SL / ${from7sl.plan.length}`
+  );
+  const starts = [1, 2, 3, 4, 5, 6, 7, 8].map((rank) => solve({}, "rp", rank));
+  startOk(
+    "Startrang monoton: RP, Fahrzeuge und Gates steigen nie mit höherem Startrang",
+    starts.every(
+      (entry, index) =>
+        index === 0 ||
+        (entry.total.rp <= starts[index - 1].total.rp &&
+          entry.plan.length <= starts[index - 1].plan.length &&
+          entry.gatesRequired <= starts[index - 1].gatesRequired)
+    ),
+    starts.map((entry) => `${entry.startRank}:${entry.total.rp}/${entry.plan.length}/${entry.gatesRequired}`).join(" · ")
   );
   const from9 = solve({}, "rp", 9);
   startOk(
@@ -2554,7 +2671,7 @@ let startFailures = 0;
   startOk(
     "Tree-UI: Presets setzen Default-Ziel, Optimierung und Startrang (kein Baumwechsel)",
     /function applyPreset\(name\)/.test(treeSource) &&
-      /normalizeStartRank\(rank\)/.test(treeSource) &&
+      /normalizeStartRank\(rank, key\)/.test(treeSource) &&
       /defaultTarget\(activeData\(\), key\)/.test(applyPresetBody) &&
       !/sweden|jas|saab_jas39e/.test(applyPresetBody),
     applyPresetBody.length ? `${applyPresetBody.length} Zeichen` : "applyPreset fehlt"
@@ -3298,7 +3415,7 @@ const I18N_KEYS = {
     "tree.html: keine Verhaltens-/Technik-Hinweisblöcke mehr (notes-grid, notesTests, notesScope, updateStatus)",
     !/notes-grid|notes\.status\.|notes\.cost\.|notes\.persist\.|notes\.scope\.|id="notesTests"|id="notesScope"|id="updateStatus"|id="sourceDate"|id="updateBadgeText"/.test(treePage) &&
       /id="dataDate"/.test(treePage) &&
-      /Progress, targets and profiles stay in this browser only/.test(treePage) &&
+      /Progress stays in this browser only/.test(treePage) &&
       /War Thunder Datamine<\/a>/.test(treePage),
     `${treePage.length} Bytes`
   );
@@ -3657,7 +3774,7 @@ function pngSize(file) {
     "wt-pwa-<version> + addAll"
   );
   const shellRequired = [
-    "./index.html", "./tree.html", "./grind.html", "./style.css", "./tree.css", "./assets/app.css",
+    "./index.html", "./tree.html", "./grind.html", "./style.css", "./tree.css",
     "./i18n.js", "./index.js", "./tree-core.js", "./tree.js", "./pwa.js", "./grind-redirect.js",
     "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png",
     "./icons/icon-maskable-512.png", "./icons/apple-touch-icon.png",
@@ -3811,11 +3928,11 @@ function pngSize(file) {
   console.log(`\n${pwaChecks} PWA-Checks · ${pwaFailures} Fehler`);
 }
 
-/* ---------- UI build: Tailwind CSS + DaisyUI ---------- */
+/* ---------- UI: plain CSS design system ---------- */
 let uiChecks = 0;
 let uiFailures = 0;
 {
-  console.log("\nUI-Build / Tailwind + DaisyUI");
+  console.log("\nUI / eigenes CSS");
   const uiOk = (name, condition, detail) => {
     uiChecks += 1;
     if (condition) {
@@ -3825,19 +3942,24 @@ let uiFailures = 0;
       console.error(`FAIL  ${name}${detail ? ` — ${detail}` : ""}`);
     }
   };
-  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
-  const cssPath = path.join(ROOT, "assets", "app.css");
-  const css = fs.existsSync(cssPath) ? fs.readFileSync(cssPath, "utf8") : "";
-  const pages = ["index.html", "tree.html"].map((file) => [
-    file,
-    fs.readFileSync(path.join(ROOT, file), "utf8"),
-  ]);
-  const tailwindConfig = fs.readFileSync(path.join(ROOT, "tailwind.config.js"), "utf8");
-  const dockerfile = fs.readFileSync(path.join(ROOT, "Dockerfile"), "utf8");
-  const dockerignore = fs.readFileSync(path.join(ROOT, ".dockerignore"), "utf8");
-  const nginxConf = fs.readFileSync(path.join(ROOT, "nginx.conf"), "utf8");
-  const grindPage = fs.readFileSync(path.join(ROOT, "grind.html"), "utf8");
-  const allPages = [...pages, ["grind.html", grindPage]];
+  const read = (file) => fs.readFileSync(path.join(ROOT, file), "utf8");
+  const pages = ["index.html", "tree.html"].map((file) => [file, read(file)]);
+  const allPages = [...pages, ["grind.html", read("grind.html")]];
+  const pageSources = [
+    ...allPages,
+    ["tree.js", read("tree.js")],
+    ["index.js", read("index.js")],
+  ];
+  const styleCss = read("style.css");
+  const treeCss = read("tree.css");
+  const dockerfile = read("Dockerfile");
+  const dockerignore = read(".dockerignore");
+  const nginxConf = read("nginx.conf");
+  const treePage = pages.find(([file]) => file === "tree.html")[1];
+  const indexPage = pages.find(([file]) => file === "index.html")[1];
+  const grindPage = read("grind.html");
+  const treeJs = read("tree.js");
+  const indexJs = read("index.js");
   const summaryPath = path.join(ROOT, "site-summary.js");
   const summaryText = fs.existsSync(summaryPath) ? fs.readFileSync(summaryPath, "utf8") : "";
   const summaryMatch = summaryText.match(/window\.WT_SUMMARY = (\{.*\});/);
@@ -3848,56 +3970,141 @@ let uiFailures = 0;
     summary = null;
   }
 
+  /* The old toolchain is gone: no sources, no lockfile, no build output. */
+  const removedFiles = [
+    "package.json",
+    "pnpm-lock.yaml",
+    "input.css",
+    "tailwind.config.js",
+    "assets/app.css",
+  ];
   uiOk(
-    "package.json: Tailwind CSS und DaisyUI als devDependencies",
-    !!(pkg.devDependencies && pkg.devDependencies.tailwindcss && pkg.devDependencies.daisyui),
-    `${pkg.devDependencies?.tailwindcss || "?"} / ${pkg.devDependencies?.daisyui || "?"}`
+    "Tailwind/DaisyUI/pnpm entfernt (keine Quellen, kein Build-Output, kein node_modules)",
+    removedFiles.every((file) => !fs.existsSync(path.join(ROOT, file))) &&
+      !fs.existsSync(path.join(ROOT, "assets")) &&
+      !fs.existsSync(path.join(ROOT, "node_modules")),
+    removedFiles.filter((file) => fs.existsSync(path.join(ROOT, file))).join(", ") || "0 Reste"
   );
-  uiOk("assets/app.css ist eingecheckt und nicht leer", css.length > 20000, `${css.length} Bytes`);
+
+  /* No Tailwind directives, no DaisyUI plugin, no DaisyUI theme variables. */
+  const cssAll = styleCss + "\n" + treeCss;
   uiOk(
-    "gebautes CSS enthält DaisyUI-Komponenten",
-    [".btn", ".card", ".modal", ".table", ".alert", ".tabs", ".badge"].every((selector) => css.includes(selector)),
-    "btn/card/modal/table/alert/tabs/badge"
+    "CSS ohne @tailwind/@apply/DaisyUI-Plugin und ohne DaisyUI-Farbvariablen",
+    !/@tailwind|@apply|require\("daisyui"\)/.test(cssAll) &&
+      !/--(?:bc|b1|b2|b3|p|pc|s|a|in|su|wa|er)\b/.test(cssAll),
+    "keine Utility-Direktiven, keine --bc/--p-Token"
   );
+
+  /* No DaisyUI component classes or Tailwind utilities in class attributes. */
+  const classTokens = [];
+  for (const [file, source] of pageSources) {
+    for (const match of source.matchAll(/class="([^"]*)"/g)) {
+      for (const token of match[1].split(/\s+/)) {
+        if (!token || token.includes("${")) continue;
+        classTokens.push({ file, token });
+      }
+    }
+  }
+  const daisyExact = new Set([
+    "btn", "badge", "card", "alert", "select", "input", "checkbox", "toggle",
+    "tabs", "tab", "join", "join-item", "kbd", "table", "modal", "modal-box",
+    "modal-backdrop", "toast", "toast-end", "toast-bottom", "menu", "link",
+    "footer", "footer-center", "navbar", "drawer", "hero", "stats", "stat",
+    "loading", "progress", "range", "radio", "textarea", "file-input",
+  ]);
+  const daisyPrefix = /^(?:btn|badge|card|alert|modal|toast|table|join|tab)-/;
+  const utilityPattern =
+    /^(?:-?(?:m[trblxy]?|p[trblxy]?)-|w-|h-|min-|max-|gap-|space-|bg-|border-|rounded|shadow|font-|items-|justify-|flex-|grid$|hidden$|uppercase$|tracking-|leading-|basis-|col-span-|overflow-|place-|sticky$|top-|z-|list-|marker:|transition$|hover:|md:|pointer-events-|shrink-|grow$)/;
+  const classHits = classTokens.filter(({ token }) => {
+    if (daisyExact.has(token) || daisyPrefix.test(token)) return true;
+    if (token === "text-input") return false;
+    return utilityPattern.test(token);
+  });
   uiOk(
-    "alle Seiten laden assets/app.css",
-    pages.every(([, html]) => /<link rel="stylesheet" href="assets\/app\.css/.test(html)),
-    pages.map(([file]) => file).join(", ")
+    "keine DaisyUI-Komponenten oder Tailwind-Utilities in HTML/JS-Klassen",
+    classHits.length === 0,
+    classHits.slice(0, 8).map(({ file, token }) => `${file}:${token}`).join(", ") || `${classTokens.length} Klassen geprüft`
   );
+
   uiOk(
-    "alle Seiten nutzen data-theme=\"dark\"",
-    pages.every(([, html]) => /<html[^>]*data-theme="dark"/.test(html)),
-    pages.map(([file]) => file).join(", ")
+    "alle Seiten laden das eigene CSS (index/grind style.css, tree style.css + tree.css)",
+    /<link rel="stylesheet" href="style\.css\?v=/.test(indexPage) &&
+      /<link rel="stylesheet" href="style\.css\?v=/.test(grindPage) &&
+      /<link rel="stylesheet" href="style\.css\?v=/.test(treePage) &&
+      /<link rel="stylesheet" href="tree\.css\?v=/.test(treePage) &&
+      allPages.every(([, html]) => !/assets\/app\.css/.test(html)),
+    "style.css + tree.css, kein assets/app.css"
   );
+
   uiOk(
-    "Tailwind-Config: DaisyUI-Plugin, nur dark theme",
-    /require\("daisyui"\)/.test(tailwindConfig) && /themes:\s*\["dark"\]/.test(tailwindConfig),
-    "daisyui dark"
+    "Dark-Theme-Token und eine Akzentfarbe in :root",
+    /:root\s*\{[\s\S]*?--bg:\s*#1d232a;[\s\S]*?--accent:\s*#7aa7ff;/.test(styleCss) &&
+      /--success:\s*#6fd39a;/.test(styleCss) &&
+      /--warning:\s*#e6b95c;/.test(styleCss) &&
+      /--danger:\s*#f28b8b;/.test(styleCss) &&
+      /--text:\s*#e7ebf0;/.test(styleCss) &&
+      /--muted:\s*#b8c1cc;/.test(styleCss),
+    "bg #1d232a · accent #7aa7ff · success/warning/danger"
   );
+
+  const semantic = [
+    "button", "panel", "tag", "notice", "app-dialog", "text-input",
+    "select-input", "check-input", "summary-card", "tree-toolbar",
+    "tree-sidebar", "tree-controls", "tree-overview", "tree-board",
+    "tree-extras-head", "tree-extras-cell", "tree-dashboard", "side-plan-grid",
+    "gate", "plan-line", "global-search-box",
+  ];
   uiOk(
-    "Dockerfile: Node-Builder + CSS-Copy in die nginx-Runtime",
-    /FROM docker\.io\/library\/node:[^\s]+ AS css/.test(dockerfile) &&
-      /COPY --from=css \/build\/assets\/app\.css/.test(dockerfile),
-    "multi-stage"
+    "semantische Komponenten sind in CSS und Markup vorhanden",
+    semantic.every((name) => cssAll.includes(`.${name}`) && (treePage + indexPage + treeJs).includes(name)),
+    `${semantic.length} Komponenten`
+  );
+
+  uiOk(
+    "keine externen Assets, Fonts oder @import im CSS",
+    !/@import|@font-face|url\(\s*['"]?https?:/i.test(cssAll) &&
+      !/<link[^>]+href="https?:/i.test(treePage + indexPage),
+    "nur lokale Dateien/data:-URI"
+  );
+
+  uiOk(
+    "Fokus ist sichtbar (Tastatur) und Karten haben einen eigenen Fokusring",
+    /:focus-visible\s*\{[\s\S]*?outline:\s*2px solid var\(--accent\)/.test(styleCss) &&
+      /\.node:focus-visible\s*\{[\s\S]*?outline:\s*2px solid var\(--accent\)/.test(treeCss),
+    ":focus-visible + .node:focus-visible"
+  );
+
+  /* Docker: no Node stage, CSS directly in the runtime image. */
+  uiOk(
+    "Dockerfile ohne Node-/pnpm-Builder, CSS direkt im Runtime-Image",
+    !/FROM[^\n]*node:|corepack|COPY --from=css|pnpm (?:install|build)/.test(dockerfile) &&
+      /COPY index\.html tree\.html grind\.html/.test(dockerfile) &&
+      /style\.css tree\.css/.test(dockerfile),
+    "nginx-Runtime + style.css/tree.css"
   );
   uiOk(
     "Dockerfile kopiert keine gelöschten Grind-Dateien",
-    !/grind\.js|grind\.css/.test(dockerfile) && /COPY index\.html tree\.html grind\.html/.test(dockerfile),
+    !/grind\.js|grind\.css/.test(dockerfile),
     "kein grind.js/grind.css"
   );
   uiOk(
-    "Tailwind-Content enthält keine gelöschten Seiten",
-    !/grind\.html|grind\.js/.test(tailwindConfig),
-    "index/tree nur"
+    ".dockerignore ohne node_modules/assets/pnpm-Reste",
+    !/node_modules|^assets\/?$|pnpm-store|\.npm\//m.test(dockerignore),
+    "keine Build-Tooling-Ausschlüsse"
   );
+
+  /* PWA: the app shell precaches the two CSS files and no build output. */
+  const swSource = read("sw.js");
   uiOk(
-    ".dockerignore hält node_modules und den Build-Output aus dem Kontext",
-    /node_modules\//.test(dockerignore) && /assets\//.test(dockerignore),
-    "node_modules, assets"
+    "Service Worker: style.css/tree.css im Precache, kein assets/app.css",
+    /"\.\/style\.css"/.test(swSource) &&
+      /"\.\/tree\.css"/.test(swSource) &&
+      !/assets\/app\.css/.test(swSource) &&
+      /const CACHE_VERSION = "2026-12-11\.4"/.test(swSource),
+    "CACHE_VERSION 2026-12-11.4"
   );
 
   /* Small landing-page summary: index.html must not load the full data file. */
-  const indexPage = pages.find(([file]) => file === "index.html")[1];
   uiOk(
     "index.html lädt site-summary.js statt grind-data.js/tree-core.js",
     /<script src="site-summary\.js/.test(indexPage) &&
@@ -3905,7 +4112,6 @@ let uiFailures = 0;
       !/tree-core\.js/.test(indexPage),
     "site-summary.js"
   );
-  const indexJs = fs.readFileSync(path.join(ROOT, "index.js"), "utf8");
   uiOk(
     "index.js nutzt WT_SUMMARY und bleibt ohne Summary neutral",
     /window\.WT_SUMMARY/.test(indexJs) &&
@@ -3964,9 +4170,7 @@ let uiFailures = 0;
     "grind.html: externer Redirect, Meta-Refresh bleibt",
     /<meta http-equiv="refresh" content="0; url=tree\.html">/.test(grindPage) &&
       /<script src="grind-redirect\.js/.test(grindPage) &&
-      /location\.replace\("tree\.html"\)/.test(
-        fs.readFileSync(path.join(ROOT, "grind-redirect.js"), "utf8")
-      ),
+      /location\.replace\("tree\.html"\)/.test(read("grind-redirect.js")),
     "grind-redirect.js"
   );
   uiOk(
@@ -3975,7 +4179,7 @@ let uiFailures = 0;
       nginxConf.indexOf("location ~ /\\.") < nginxConf.indexOf("location ~* \\.(?:html?"),
     "location ~ /\\. zuerst"
   );
-  const compose = fs.readFileSync(path.join(ROOT, "docker-compose.yml"), "utf8");
+  const compose = read("docker-compose.yml");
   uiOk(
     "Container-Härtung: cap_drop ALL, no-new-privileges, kein read_only",
     /cap_drop:\s*\n\s*-\s*ALL/.test(compose) &&
@@ -3988,36 +4192,32 @@ let uiFailures = 0;
     "Dockerfile: Updater läuft über su-exec als nginx",
     /apk add --no-cache python3 ca-certificates su-exec/.test(dockerfile) &&
       /chown -R nginx:nginx/.test(dockerfile) &&
-      /su-exec nginx:nginx/.test(
-        fs.readFileSync(path.join(ROOT, "docker", "entrypoint.sh"), "utf8")
-      ),
+      /su-exec nginx:nginx/.test(read(path.join("docker", "entrypoint.sh"))),
     "su-exec nginx"
   );
 
-  const treeCss = fs.readFileSync(path.join(ROOT, "tree.css"), "utf8");
-  const styleCss = fs.readFileSync(path.join(ROOT, "style.css"), "utf8");
-  const treePage = pages.find(([file]) => file === "tree.html")[1];
   const cssRule = (css, selector) =>
     (css.match(new RegExp(selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*\\{([^}]*)\\}")) || [])[1] || "";
   const metaRule = cssRule(treeCss, ".node-meta");
   const costRule = cssRule(treeCss, ".node-cost");
   const rankRule = cssRule(treeCss, ".tree-rank small");
-  const planCostsRule = cssRule(styleCss, ".plan-costs");
+  const planCostsRule = cssRule(treeCss, ".plan-costs");
   uiOk(
-    "Kontrast/Größe: Karten-Meta, Kosten, Rang und Plan-Kosten >= 12px und 4,5:1",
-    [metaRule, costRule, rankRule].every(
-      (rule) => /font-size:\s*0\.75rem/.test(rule) && /oklch\(var\(--bc\) \/ 0\.8\)/.test(rule)
-    ) && /oklch\(var\(--bc\) \/ 0\.8\)/.test(planCostsRule),
+    "Kontrast/Größe: Karten-Meta, Kosten, Rang und Plan-Kosten >= 12px und var(--muted)",
+    [metaRule, costRule, rankRule, planCostsRule].every(
+      (rule) => /font-size:\s*0\.75rem/.test(rule) && /color:\s*var\(--muted\)/.test(rule)
+    ),
     "node-meta/node-cost/tree-rank small/plan-costs"
   );
   uiOk(
     "Mobil: Board vor der Sidebar, kompakte Typwahl und eingeklappte Zusatzfelder",
-    /@media \(max-width: 1180px\)[\s\S]*?\.tree-board\s*\{\s*order:\s*1;/.test(treeCss) &&
+    /@media \(max-width: 1180px\)[\s\S]*?\.tree-board\s*\{[\s\S]*?order:\s*1;/.test(treeCss) &&
       /@media \(max-width: 1180px\)[\s\S]*?\.tree-sidebar\s*\{[\s\S]*?order:\s*2;/.test(treeCss) &&
+      /@media \(max-width: 820px\)[\s\S]*?\.tree-corner,[\s\S]*?\.tree-line-head\s*\{\s*display:\s*none;/.test(treeCss) &&
       /id="typeSelectMobile"/.test(treePage) &&
       /id="moreToggle"/.test(treePage) &&
       /\.tree-toolbar-row\.more-open \.tree-more-body/.test(treeCss),
-    "order 1/2/3 + typeSelectMobile + moreToggle"
+    "overview/board before controls, stacked rank cells, typeSelectMobile, moreToggle"
   );
   uiOk(
     "Globale Suche: mobiler Vollbreiten-Dialog, scrollbare Liste und Reveal-Highlight",
@@ -4026,6 +4226,73 @@ let uiFailures = 0;
       /@media \(max-width: 520px\)[\s\S]*?\.global-search-box\s*\{[\s\S]*?width:\s*100%/.test(treeCss) &&
       /\.node-wrap\.search-reveal > \.node/.test(treeCss),
     "42rem Desktop / 100% Mobile / scrollbare Liste / Highlight"
+  );
+
+  /* The premium/event/squadron vehicles are part of the tree grid: one header
+   * cell and one cell per rank row, no second aside/panel beside the board. */
+  uiOk(
+    "Extras im Tree-Grid: Header + Rang-Zelle, kein separates aside",
+    !/id="extrasColumn"/.test(treePage) &&
+      !/tree-extras-col/.test(treePage + treeCss) &&
+      /aria-controls="treeGrid"/.test(treePage) &&
+      /tree-extras-head/.test(treeJs) &&
+      /tree-extras-cell/.test(treeJs) &&
+      /class="tree-extras-cell/.test(treeJs) &&
+      /\.tree-extras-head\s*\{[\s\S]*?position:\s*sticky/.test(treeCss),
+    "tree-extras-head + tree-extras-cell in #treeGrid, sticky head"
+  );
+  uiOk(
+    "Extras-Spalte: responsive Grid-Spalte mit Trenner und Collapse",
+    /clamp\(200px, 15vw, 220px\)/.test(treeJs) &&
+      /gridColumns\(lines\)/.test(treeJs) &&
+      /\.tree-grid\.extras-collapsed \.tree-extras-head/.test(treeCss) &&
+      /\.tree-grid\.extras-collapsed \.tree-extras-cell/.test(treeCss) &&
+      /\.tree-extras-cell\s*\{[\s\S]*?border-left:\s*1px solid var\(--line-strong\)/.test(treeCss),
+    "clamp(200px, 15vw, 220px), sticky, border-left, extras-collapsed"
+  );
+  uiOk(
+    "Extras-Kopf: voller Titel, Zaehler im Tooltip statt abgeschnitten",
+    /\.tree-extras-head\s*\{[\s\S]*?gap:\s*0\.2rem/.test(treeCss) &&
+      /\.tree-extras-head b\s*\{[\s\S]*?font-size:\s*0\.7rem/.test(treeCss) &&
+      /title="\$\{esc\(meta\)\}"/.test(treeJs) &&
+      /extras\.columnMeta/.test(treeJs),
+    "0.7rem title, 0.2rem gap, columnMeta tooltip"
+  );
+  uiOk(
+    "Tree-Breiten: 5 Linien + Extras passen, Grid fuellt das Board, Karten pro Rang-Zeile gleich hoch",
+    /grid-template-columns:\s*clamp\(220px, 17vw, 250px\) minmax\(0, 1fr\)/.test(treeCss) &&
+      /58px repeat\(\$\{lines\}, minmax\(160px, 1fr\)\)/.test(treeJs) &&
+      /\.tree-grid\s*\{[\s\S]*?width:\s*100%;[\s\S]*?min-width:\s*760px;/.test(treeCss) &&
+      /equalizeRowCardHeights\(\)/.test(treeJs) &&
+      /\.node-name\s*\{[\s\S]*?-webkit-line-clamp:\s*2/.test(treeCss) &&
+      /class="node-name" title="\$\{esc\(n\.name\)\}"/.test(treeJs) &&
+      /\.tree-scroll\s*\{[\s\S]*?overflow:\s*auto/.test(treeCss),
+    "clamp sidebar, 58px rank, minmax(160px,1fr), equal row heights, line-clamp 2"
+  );
+  uiOk(
+    "Roving-Gruppen: researchable (.tree-cell) und Extras (.tree-extras-cell)",
+    /closest\("\.tree-extras-cell"\)/.test(treeJs) &&
+      /group === "extras" \? "\.tree-extras-cell \.node" : "\.tree-cell \.node"/.test(treeJs) &&
+      /applyRoving\("grid"/.test(treeJs) &&
+      /applyRoving\("extras"/.test(treeJs),
+    "cardGroupFor + groupCards + applyRoving grid/extras"
+  );
+  uiOk(
+    "Mobil: Extras-Zelle pro Rang nach den researchable Zellen",
+    /@media \(max-width: 820px\)[\s\S]*?\.tree-extras-head\s*\{\s*display:\s*none/.test(treeCss) &&
+      /@media \(max-width: 820px\)[\s\S]*?\.tree-extras-cell\s*\{[\s\S]*?flex:\s*1 1 100%/.test(treeCss) &&
+      /\.tree-extras-cell::before\s*\{[\s\S]*?content:\s*attr\(data-extra-label\)/.test(treeCss) &&
+      /data-extra-label=/.test(treeJs),
+    "einspaltig, data-extra-label, Header aus"
+  );
+  uiOk(
+    "Unranked-Extras: eigene letzte Zeile, Rang-Zeilen unberuehrt",
+    /withoutRank/.test(treeJs) &&
+      /tree-rank-none/.test(treeJs) &&
+      /tree-extras-none/.test(treeJs) &&
+      /\.tree-rank-none\s*\{[\s\S]*?grid-column:\s*1 \/ -2/.test(treeCss) &&
+      /\.tree-extras-none\s*\{[\s\S]*?grid-column:\s*-2 \/ -1/.test(treeCss),
+    "tree-rank-none + tree-extras-none"
   );
   console.log(`\n${uiChecks} UI-Checks · ${uiFailures} Fehler`);
 }

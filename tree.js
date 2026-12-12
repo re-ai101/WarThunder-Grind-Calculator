@@ -23,14 +23,14 @@
       const INTERVAL = 30000;
       const box = document.createElement("div");
       box.id = "loadingNotice";
-      box.className = "wrap py-16 text-center";
+      box.className = "wrap loading-notice";
       box.setAttribute("role", "status");
       box.setAttribute("aria-live", "polite");
       const title = document.createElement("h2");
-      title.className = "text-lg font-semibold";
+      title.className = "loading-title";
       title.textContent = t("boot.loadingData");
       const note = document.createElement("p");
-      note.className = "mx-auto mt-2 max-w-xl text-sm text-base-content/70";
+      note.className = "loading-note";
       note.textContent = t("boot.loadingDataNote");
       box.title = t("boot.loadingDataTitle", { n: n(INTERVAL / 1000) });
       box.append(title, note);
@@ -187,6 +187,11 @@
     return treeData.get(key) || null;
   }
 
+  function coreForKey(key) {
+    const parts = splitKey(key);
+    return parts ? coreFor(parts.nation, parts.type) : null;
+  }
+
   function defaultTarget(data, key) {
     const ids = nodeIds.get(key);
     if (data && typeof data.targetDefault === "string" && ids && ids.has(data.targetDefault)) {
@@ -251,6 +256,11 @@
   let bootNote = null;
   let updateStatus = null;
   let updateRetryTimer = null;
+  /* The extras column can be folded away so the board uses the full width.
+     The state is a view preference only and never touches progress/share. */
+  let extrasCollapsed = false;
+  let gridResizeObserver = null;
+  let shareViewUnsaved = false;
 
   function normalizeTargetIds(ids, key) {
     const valid = nodeIds.get(key);
@@ -293,15 +303,16 @@
     if (!entry) return;
     entry.ids = normalizeTargetIds(entry.ids, key);
     if (entry.o !== "sl") entry.o = "rp";
-    entry.r = normalizeStartRank(entry.r);
+    entry.r = normalizeStartRank(entry.r, key);
   }
 
   /* Start rank of a target list: one of the ranks that actually contain
    * researchable vehicles (1..maxRank). A tree may start above rank I (the
    * Israeli trees start at IV), so an unavailable rank snaps up to the next
-   * one that exists instead of producing a blank select. */
-  function normalizeStartRank(value) {
-    const core = activeCore();
+   * one that exists instead of producing a blank select. Normalize against
+   * the target tree, not the active one: a payload may carry several trees. */
+  function normalizeStartRank(value, key) {
+    const core = key ? coreForKey(key) : activeCore();
     const ranks = core && Array.isArray(core.ranks) && core.ranks.length
       ? core.ranks
       : [1];
@@ -403,7 +414,7 @@
         ids,
         t: ids[0] || "",
         o: value.o === "sl" ? "sl" : "rp",
-        r: normalizeStartRank(value.r),
+        r: normalizeStartRank(value.r, treeKeyValue),
       };
     }
     const active = trees[key] || { ids: [], t: "", o: "rp", r: 1 };
@@ -471,7 +482,7 @@
         const fallback = defaultTarget(dataFor(key), key);
         ids = fallback ? [fallback] : [];
       }
-      ui.targets[key] = { ids, o: value.objective, r: normalizeStartRank(value.startRank) };
+      ui.targets[key] = { ids, o: value.objective, r: normalizeStartRank(value.startRank, key) };
     }
 
     // v1 share/local payloads only knew the Swedish aviation tree.
@@ -481,7 +492,7 @@
         ui.targets[DEFAULT_TREE] = {
           ids: [loaded.t],
           o: loaded.o === "sl" ? "sl" : "rp",
-          r: normalizeStartRank(loaded.r),
+          r: normalizeStartRank(loaded.r != null ? loaded.r : loaded.startRank, DEFAULT_TREE),
         };
       }
     }
@@ -828,11 +839,13 @@
     },
 
     async flushNow() {
+      if (shareViewUnsaved) return;
       this.writeLocal(ui.profileId, payload());
     },
   };
 
   function saveState() {
+    if (shareViewUnsaved) return;
     ProgressStore.queueSave(payload());
   }
 
@@ -883,13 +896,14 @@
     pushLog(message, tone);
     const box = $("#toastBox");
     if (!box) return;
-    const toneClass = tone === "buy" ? "alert-success" : tone === "warn" ? "alert-warning" : "alert-info";
+    const toneClass =
+      tone === "buy" ? "flash--success" : tone === "warn" ? "flash--warning" : "flash--info";
     box.textContent = messageText(message);
-    box.className = `alert ${toneClass} show`;
+    box.className = `flash ${toneClass} show`;
     box.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
-      box.className = "alert hidden";
+      box.className = "flash";
       box.hidden = true;
     }, 4600);
   }
@@ -901,14 +915,13 @@
     for (const [key] of NATIONS) {
       const available = TYPES.some(([type]) => !!dataFor(treeKey(key, type)));
       const btn = document.createElement("button");
-      btn.className = "nation tab";
+      btn.className = "nation-tab";
       btn.type = "button";
       btn.dataset.nation = key;
       btn.textContent = nationLabel(key);
       btn.disabled = !available;
       btn.setAttribute("role", "tab");
       btn.setAttribute("aria-selected", key === ui.nation ? "true" : "false");
-      if (key === ui.nation) btn.classList.add("tab-active");
       wrap.appendChild(btn);
     }
   }
@@ -920,21 +933,19 @@
     for (const group of TYPE_GROUPS) {
       if (group.label) {
         const head = document.createElement("div");
-        head.className = "sidebar-title mt-2 text-xs font-semibold uppercase tracking-wider text-base-content/60";
+        head.className = "sidebar-title sidebar-title--group";
         head.textContent = t(group.label);
         wrap.appendChild(head);
       }
       for (const key of group.types) {
         const available = !!dataFor(treeKey(ui.nation, key));
         const btn = document.createElement("button");
-        btn.className = "type btn btn-sm w-full justify-start";
+        btn.className = "type-button";
         btn.type = "button";
         btn.dataset.type = key;
         btn.textContent = typeLabel(key);
         btn.disabled = !available;
         btn.setAttribute("aria-pressed", key === ui.type ? "true" : "false");
-        if (key === ui.type) btn.classList.add("btn-primary");
-        else btn.classList.add("btn-outline");
         wrap.appendChild(btn);
       }
     }
@@ -1209,7 +1220,7 @@
   function setStartRank(rank) {
     const key = activeKey();
     ensureTarget(key);
-    const next = normalizeStartRank(rank);
+    const next = normalizeStartRank(rank, key);
     if (!ui.targets[key] || ui.targets[key].r === next) return;
     ui.targets[key].r = next;
     ui.startRank = next;
@@ -1242,12 +1253,10 @@
     for (const key of FILTERS) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "filter-btn btn btn-xs";
+      btn.className = "filter-button";
       btn.dataset.filter = key;
       btn.textContent = filterLabel(key);
       btn.setAttribute("aria-pressed", key === ui.filter ? "true" : "false");
-      if (key === ui.filter) btn.classList.add("btn-primary");
-      else btn.classList.add("btn-outline");
       wrap.appendChild(btn);
     }
   }
@@ -1274,7 +1283,7 @@
     const role = plan ? plan.role : "";
     const isExtra = !!n._extra;
     const offClass = offPlan ? (offPlan.gateUseful ? "plan-offplan-gate" : "plan-offplan") : "";
-    const cls = ["node", "card", STATUS_CLASS[lvl]];
+    const cls = ["node", STATUS_CLASS[lvl]];
     if (isExtra) cls.push("extra", `kind-${n.kind}`);
     else if (n._kind === "optional") cls.push("optional");
     if (isTarget) cls.push("target");
@@ -1314,16 +1323,17 @@
       target: isTarget ? t("node.titleTarget") : "",
       plan: planTitle,
     });
-    const cost =
-      lvl > 0
+    const cost = isExtra
+      ? lvl > 0
         ? t("node.owned")
-        : isExtra
-          ? `${kindLabel(n.kind)} · ${price}`
+        : `${kindLabel(n.kind)} · ${price}`
+      : lvl === 2
+        ? t("node.owned")
+        : lvl === 1
+          ? t("node.costResearched", { sl: fmt(n.sl) })
           : reserve
             ? t("node.reserveCost")
-            : lvl === 1
-              ? t("node.costResearched", { sl: fmt(n.sl) })
-              : t("node.costOpen", { rp: fmt(n.rp), sl: fmt(n.sl) });
+            : t("node.costOpen", { rp: fmt(n.rp), sl: fmt(n.sl) });
 
     const roleLabel =
       role === "target"
@@ -1335,9 +1345,9 @@
             : role === "gate"
               ? t("node.badgeGate")
               : "";
-    const badgeTone = role === "path" ? "badge-info" : "badge-primary";
+    const badgeTone = role === "path" ? "path" : role === "ready" ? "ready" : "target";
     const gateBadge = (done) =>
-      `<span class="plan-badge badge badge-sm badge-outline ${
+      `<span class="plan-badge ${
         done ? "gate-flag-done" : "gate-flag"
       }" title="${esc(
         done ? t("node.badgeGateOwnedTitle", { rank: roman(n.rank) }) : t("node.badgeGateTitle")
@@ -1345,9 +1355,7 @@
     const badge = role
       ? role === "gate"
         ? gateBadge(plan.done)
-        : `<span class="plan-badge badge badge-sm ${badgeTone}${plan.done ? " badge-outline" : ""} ${role}${
-            plan.done ? " done" : ""
-          }" title="${
+        : `<span class="plan-badge ${badgeTone}${plan.done ? " is-done" : ""}" title="${
             plan.done
               ? t("node.badgeDoneTitle")
               : role === "ready"
@@ -1355,8 +1363,8 @@
                 : t("node.badgePathTitle")
           }">${roleLabel}${plan.done ? " ✓" : ""}</span>`
       : offPlan
-        ? `<span class="plan-badge badge badge-sm badge-outline ${
-            offPlan.gateUseful ? "gate-flag-done" : "badge-ghost offplan"
+        ? `<span class="plan-badge ${
+            offPlan.gateUseful ? "gate-flag-done" : "offplan"
           }" title="${
             offPlan.gateUseful
               ? t("node.badgeGateOwnedTitle", { rank: roman(offPlan.rank) })
@@ -1403,26 +1411,23 @@
     }${offClass ? ` ${offClass}` : ""}" data-id="${esc(n.id)}">
       <article class="${cls.join(" ")}" data-id="${esc(n.id)}" tabindex="-1" role="button" aria-keyshortcuts="Enter Space P" aria-label="${esc(title)}">
         <div class="node-head">
-          <span class="node-name">${esc(n.name)}</span>
-          ${reserve ? `<span class="badge badge-xs badge-outline badge-info reserve-tag">${t("node.reserveTag")}</span>` : ""}
+          <span class="node-name" title="${esc(n.name)}">${esc(n.name)}</span>
+          ${reserve ? `<span class="reserve-tag">${t("node.reserveTag")}</span>` : ""}
           ${
             isExtra
-              ? `<span class="kind-tag badge badge-xs ${
-                  n.kind === "premium" ? "badge-warning" : n.kind === "event" ? "badge-secondary" : "badge-info"
-                } ${esc(n.kind)}">${esc(kindLabel(n.kind))}</span>`
+              ? `<span class="kind-tag kind-${esc(n.kind)}">${esc(kindLabel(n.kind))}</span>`
               : ""
           }
-          ${!isExtra && n._kind === "optional" ? `<span class="opt-tag badge badge-xs badge-ghost">${t("node.optionalTag")}</span>` : ""}
-          ${isTarget && !role ? `<span class="target-flag badge badge-xs badge-primary">${t("legend.planTarget")}</span>` : ""}
-          ${badge}
+          ${!isExtra && n._kind === "optional" ? `<span class="opt-tag">${t("node.optionalTag")}</span>` : ""}
+          ${isTarget && !role ? `<span class="target-flag">${t("legend.planTarget")}</span>` : ""}
         </div>
         <div class="node-meta">${esc(rankText(n))} · BR ${esc(n.br)}${
           isExtra && price ? ` · ${esc(price)}` : ""
         }</div>
-        <div class="node-foot"><span class="node-status">${statusText(lvl)}</span><span class="node-cost">${cost}</span></div>
+        <div class="node-foot"><span class="node-status">${statusText(lvl)}</span>${badge}<span class="node-cost">${cost}</span></div>
         ${planLine}
       </article>
-      <button class="pinbtn btn btn-ghost btn-xs btn-square${isTarget ? " active" : ""}" type="button" data-pin="${esc(n.id)}" tabindex="-1" title="${
+      <button class="pinbtn${isTarget ? " active" : ""}" type="button" data-pin="${esc(n.id)}" tabindex="-1" title="${
         isTarget ? t("node.pinRemove") : t("node.pinAdd")
       }" aria-label="${esc(
         isTarget ? t("node.pinRemoveAria", { name: n.name }) : t("node.pinAddAria", { name: n.name })
@@ -1457,19 +1462,23 @@
     return list.map((n) => cardHTML(n, core, planInfo)).join("");
   }
 
-  /* Roving tabindex: each card container has exactly one tab stop. Arrow keys
-     move spatially, Home/End jump to the first/last card, Escape leaves the
-     group. Pin buttons stay clickable but out of the tab order; P on the
-     focused card toggles the target. */
+  /* Roving tabindex: each card group has exactly one tab stop. The researchable
+     cells and the premium cells share one grid, but stay two roving groups
+     (`.tree-cell` vs `.tree-extras-cell`). Arrow keys move spatially inside the
+     group, Home/End jump to the first/last card, Escape leaves the tree. Pin
+     buttons stay clickable but out of the tab order; P on the focused card
+     toggles the target. */
   const roving = { grid: { id: null }, extras: { id: null } };
 
-  function cardGroupFor(host) {
-    return host && host.id === "extrasColumn" ? "extras" : "grid";
+  function cardGroupFor(el) {
+    return el && el.closest && el.closest(".tree-extras-cell") ? "extras" : "grid";
   }
 
   function groupCards(group) {
-    const scope = group === "extras" ? $("#extrasColumn") : $("#treeGrid");
-    return scope ? [...scope.querySelectorAll(".node")] : [];
+    const scope = $("#treeGrid");
+    if (!scope) return [];
+    const selector = group === "extras" ? ".tree-extras-cell .node" : ".tree-cell .node";
+    return [...scope.querySelectorAll(selector)];
   }
 
   function applyRoving(group, preferredId) {
@@ -1495,9 +1504,9 @@
   function captureCardFocus() {
     const el = document.activeElement;
     if (!el || !el.closest) return null;
-    const host = el.closest("#treeGrid, #extrasColumn");
+    const host = el.closest("#treeGrid");
     if (!host) return null;
-    const group = cardGroupFor(host);
+    const group = cardGroupFor(el);
     const pin = el.closest(".pinbtn");
     if (pin) return { group, id: pin.dataset.pin, target: "pin" };
     const card = el.closest(".node");
@@ -1507,18 +1516,20 @@
 
   function restoreCardFocus(saved) {
     if (!saved) return;
-    const scope = saved.group === "extras" ? $("#extrasColumn") : $("#treeGrid");
+    const scope = $("#treeGrid");
     if (!scope) return;
     const id = saved.id;
     if (saved.target === "pin") {
-      const pin = [...scope.querySelectorAll(".pinbtn")].find((entry) => entry.dataset.pin === id);
+      const pin = [...scope.querySelectorAll(".pinbtn")].find(
+        (entry) => entry.dataset.pin === id && cardGroupFor(entry) === saved.group
+      );
       if (pin) {
         applyRoving(saved.group, id);
         pin.focus({ preventScroll: true });
         return;
       }
     }
-    const card = [...scope.querySelectorAll(".node")].find((entry) => entry.dataset.id === id);
+    const card = groupCards(saved.group).find((entry) => entry.dataset.id === id);
     if (!card) {
       const fallback = groupCards(saved.group)[0];
       if (fallback) {
@@ -1582,6 +1593,45 @@
     if (title) title.focus();
   }
 
+  /* The premium/event/squadron vehicles are part of the tree grid: one header
+     cell in the last column and one cell per rank row. The rank rows therefore
+     run through the researchable lines and the premium column without any
+     separate height sync; the last column can scroll horizontally with a very
+     wide tree, but never leaves the tree panel. */
+  function gridColumns(lines) {
+    /* The rank column and the line minimums are sized so a five-line tree
+     * with the premium column still fits the board at 1440/1366. Narrower
+     * boards keep the minimums and scroll inside .tree-scroll; 1fr shares the
+     * remaining width equally, so four-line trees get wider cards. */
+    return `58px repeat(${lines}, minmax(160px, 1fr))${
+      extrasCollapsed ? "" : " clamp(200px, 15vw, 220px)"
+    }`;
+  }
+
+  function extrasHeadHTML(core, shown) {
+    /* The visible header carries the full title; the shown/total counter
+       lives in the tooltip/accessible name because the Extras button already
+       shows the tree total and the narrow column must not clip the title. */
+    const meta = t("extras.columnMeta", { shown: fmt(shown), total: fmt(core.extras.length) });
+    const title = t("extras.columnTitle");
+    return `<div class="tree-extras-head" id="treeExtrasHead" title="${esc(meta)}" aria-label="${esc(
+      `${title} (${meta})`
+    )}"><span class="kind-dot-strip" aria-hidden="true"><i class="kind-premium"></i><i class="kind-event"></i><i class="kind-squadron"></i></span><b>${title}</b></div>`;
+  }
+
+  function extrasCellHTML(core, rank, list, planInfo) {
+    const cover = rankExtraCover(core, rank);
+    const coverClass = cover.required && cover.owned ? (cover.owned >= cover.required ? " full" : " partial") : "";
+    const label = t("extras.blockAria", { rank: roman(rank), n: fmt(list.length) });
+    const count = list.length ? t("extras.blockCount", { n: fmt(list.length) }) : "";
+    return `<div class="tree-extras-cell${list.length ? " has-extras" : ""}" id="extras-rank-${rank}" data-rank="${rank}" data-extra-block="${rank}" data-extra-label="${esc(
+      t("extras.columnTitle")
+    )}${count}" aria-label="${esc(label)}">
+      <div class="extra-rank-body">${extrasColumnCards(list, core, planInfo)}</div>
+      <div class="extra-cell-note${coverClass}">${esc(extrasColumnNote(core, rank, list, cover))}</div>
+    </div>`;
+  }
+
   function renderTree(res, planInfo) {
     const grid = $("#treeGrid");
     const core = activeCore();
@@ -1598,7 +1648,17 @@
     for (const list of cellMap.values()) {
       list.sort((a, b) => nodeOrder(a) - nodeOrder(b));
     }
-    grid.style.gridTemplateColumns = `66px repeat(${lines.length}, minmax(200px, 1fr))`;
+    const column = core.extrasByRankColumn();
+    const visibleByRank = new Map();
+    for (const entry of column.ranks) {
+      visibleByRank.set(entry.rank, entry.extras.filter(extraVisible));
+    }
+    const withoutRank = column.withoutRank.filter(extraVisible);
+    const shown =
+      [...visibleByRank.values()].reduce((sum, list) => sum + list.length, 0) + withoutRank.length;
+
+    grid.dataset.lines = String(lines.length);
+    grid.style.gridTemplateColumns = gridColumns(lines.length);
 
     const parts = [`<div class="tree-corner">${t("tree.rankCorner")}</div>`];
     for (const line of lines) {
@@ -1607,6 +1667,7 @@
         `<div class="tree-line-head" data-line="${line}"><span class="line-dot l${line % 6}"></span><b>${t("tree.line", { n: fmt(line + 1) })}</b>${name ? `<small>${esc(name)}</small>` : ""}</div>`
       );
     }
+    parts.push(extrasHeadHTML(core, shown));
 
     for (const rank of core.ranks) {
       const req = rank <= core.gateRanks ? core.rankRequirements[rank - 1] : 0;
@@ -1617,76 +1678,97 @@
       );
       for (const line of lines) {
         const list = cellMap.get(`${line}:${rank}`) || [];
+        const name = lineName(line);
+        const label = name || t("tree.line", { n: fmt(line + 1) });
         parts.push(
-          `<div class="tree-cell" data-line="${line}" data-rank="${rank}">${
+          `<div class="tree-cell${list.length ? " has-cards" : ""}" data-line="${line}" data-rank="${rank}" data-line-name="${esc(
+            label
+          )}">${
             list.map((n) => cardHTML(n, core, planInfo)).join("") ||
             '<span class="cell-empty" aria-hidden="true">·</span>'
           }</div>`
         );
       }
+      parts.push(extrasCellHTML(core, rank, visibleByRank.get(rank) || [], planInfo));
+    }
+
+    /* Extras the datamine cannot place get one full-width row below the rank
+       rows instead of a fake tier; the row is not rendered when the tree has
+       none (no rank rows are disturbed either way). */
+    if (column.withoutRank.length) {
+      parts.push(
+        `<div class="tree-rank tree-rank-none" data-rank="none"><b>–</b><small>${t("extras.noRankRow")}</small></div>`,
+        `<div class="tree-extras-cell tree-extras-none" id="extras-rank-none" data-extra-block="none" data-extra-label="${esc(
+          t("extras.noRankRow")
+        )}" aria-label="${esc(t("extras.noRankRow"))}">
+          <div class="extra-rank-body">${extrasColumnCards(withoutRank, core, planInfo)}</div>
+          <div class="extra-cell-note">${esc(t("extras.noRankNote"))}</div>
+        </div>`
+      );
     }
 
     grid.innerHTML = parts.join("");
     applyRoving("grid", focusBefore && focusBefore.group === "grid" ? focusBefore.id : null);
-    renderExtrasColumn(core, planInfo);
     applyRoving("extras", focusBefore && focusBefore.group === "extras" ? focusBefore.id : null);
     restoreCardFocus(focusBefore);
+    const toggle = $("#extrasToggle");
+    const count = $("#extrasToggleCount");
+    if (count) count.textContent = fmt(core.extras.length);
+    if (toggle) {
+      toggle.hidden = !core.extras.length;
+      toggle.disabled = !core.extras.length;
+    }
+    setExtrasCollapsed(core.extras.length ? extrasCollapsed : false);
     renderExtrasPanel(core, planInfo);
   }
 
-  /* Right-hand extras list: one fixed, self-contained block per rank beside the
-   * tree. Every block carries its own header ("VII · 6 needed"), so a card can
-   * never leave its tier and a block never depends on its neighbours' height. */
-  function renderExtrasColumn(core, planInfo) {
-    const host = $("#extrasColumn");
-    if (!host) return;
-    const column = core.extrasByRankColumn();
-    const visibleByRank = new Map();
-    for (const entry of column.ranks) {
-      visibleByRank.set(entry.rank, entry.extras.filter(extraVisible));
+  function setExtrasCollapsed(collapsed) {
+    extrasCollapsed = !!collapsed;
+    const grid = $("#treeGrid");
+    const toggle = $("#extrasToggle");
+    if (grid) {
+      grid.classList.toggle("extras-collapsed", extrasCollapsed);
+      const lines = Number(grid.dataset.lines || 0);
+      if (lines) grid.style.gridTemplateColumns = gridColumns(lines);
     }
-    const withoutRank = column.withoutRank.filter(extraVisible);
-    const shown = [...visibleByRank.values()].reduce((sum, list) => sum + list.length, 0) + withoutRank.length;
-    const blocks = [];
-    for (const entry of column.ranks) {
-      const rank = entry.rank;
-      const extras = visibleByRank.get(rank) || [];
-      const cover = rankExtraCover(core, rank);
-      const req = rank <= core.gateRanks ? core.rankRequirements[rank - 1] || 0 : 0;
-      const coverClass = cover.required && cover.owned ? (cover.owned >= cover.required ? " full" : " partial") : "";
-      blocks.push(
-        `<section class="extra-rank-block${extras.length ? " has-extras" : ""}" id="extras-rank-${rank}" data-rank="${rank}" data-extra-block="${rank}" aria-label="${esc(
-          t("extras.blockAria", { rank: roman(rank), n: fmt(extras.length) })
-        )}">
-          <header class="extra-rank-head"><b>${roman(rank)}</b><small>${
-            req ? t("tree.rankNeeded", { n: fmt(req) }) : t("tree.rankNoGate")
-          }${extras.length ? t("extras.blockCount", { n: fmt(extras.length) }) : ""}</small></header>
-          <div class="extra-rank-body">${extrasColumnCards(extras, core, planInfo)}</div>
-          <div class="extra-cell-note${coverClass}">${esc(extrasColumnNote(core, rank, extras, cover))}</div>
-        </section>`
-      );
-    }
-    /* Extras the datamine cannot place never enter a rank block. */
-    blocks.push(
-      `<section class="extra-rank-block extra-rank-none" id="extras-rank-none" data-extra-block="none" aria-label="${esc(
-        t("extras.noRankRow")
-      )}"${withoutRank.length ? "" : " hidden"}>
-        <header class="extra-rank-head"><b>${t("extras.noRankRow")}</b><small>${t("extras.noRankRowNote")}</small></header>
-        <div class="extra-rank-body">${extrasColumnCards(withoutRank, core, planInfo)}</div>
-        <div class="extra-cell-note">${esc(t("extras.noRankNote"))}</div>
-      </section>`
-    );
-    host.innerHTML = `<div class="extra-rank-head main"><span class="kind-dot-strip" aria-hidden="true"><i class="kind-premium"></i><i class="kind-event"></i><i class="kind-squadron"></i></span><b>${t(
-      "extras.columnTitle"
-    )}</b><small>${t("extras.columnMeta", { shown: fmt(shown), total: fmt(core.extras.length) })}</small></div>${blocks.join("")}`;
-    host.hidden = false;
+    if (toggle) toggle.setAttribute("aria-expanded", extrasCollapsed ? "false" : "true");
+    equalizeRowCardHeights();
   }
 
-  /* Extras table for the note below the tree; content is rendered inside the
-   * tree board so the right-hand column stays the only place for the cards. */
+  /* One card height per rank row, taken from the tallest card content in that
+   * row (researchable cells and the premium cell together). Pure flex stretch
+   * would inflate a sparse cell to the full height of the fullest cell; this
+   * keeps the row compact while every card in the row shares the same height. */
+  function equalizeRowCardHeights() {
+    const grid = $("#treeGrid");
+    if (!grid) return;
+    const cards = [...grid.querySelectorAll(".node")];
+    if (!cards.length) return;
+    for (const card of cards) card.style.height = "";
+    const rows = new Map();
+    for (const card of cards) {
+      const cell = card.closest(".tree-cell, .tree-extras-cell");
+      if (!cell) continue;
+      const rank = cell.dataset.rank || cell.dataset.extraBlock || "";
+      if (!rank) continue;
+      if (!rows.has(rank)) rows.set(rank, []);
+      rows.get(rank).push(card);
+    }
+    for (const group of rows.values()) {
+      let height = 0;
+      for (const card of group) height = Math.max(height, Math.ceil(card.getBoundingClientRect().height));
+      if (!height) continue;
+      for (const card of group) card.style.height = `${height}px`;
+    }
+  }
+
+  /* Secondary extras table below the tree; the cards themselves live in the
+   * premium column of the tree grid, this list stays for scanning all extras
+   * by rank in one place. */
   function renderExtrasPanel(core, planInfo) {
     const panel = $("#extrasPanel");
-    if (!panel) return;
+    const body = $("#extrasPanelBody");
+    if (!panel || !body) return;
     const collator = new Intl.Collator(LOCALE);
     const visible = core.extras
       .filter(extraVisible)
@@ -1702,7 +1784,7 @@
     }
     if (!visible.length) {
       panel.hidden = true;
-      panel.innerHTML = "";
+      body.innerHTML = "";
       return;
     }
     const byRank = new Map();
@@ -1734,11 +1816,11 @@
       .join("");
     const withoutRankCount = byRank.get("none")?.length || 0;
     panel.hidden = false;
-    panel.innerHTML = `<div class="section-head"><h2>${t("extras.tableTitle")}</h2><span class="muted">${t("extras.tableIntro", {
-      count: fmt(visible.length),
-      total: fmt(core.extras.length),
-    })}</span></div>
-      <div class="extras-notes">
+    body.innerHTML = `<div class="extras-notes">
+        <p class="muted">${t("extras.tableIntro", {
+          count: fmt(visible.length),
+          total: fmt(core.extras.length),
+        })}</p>
         <p class="muted">${t("extras.tableLegend")}</p>
         ${
           withoutRankCount
@@ -1746,15 +1828,12 @@
             : ""
         }
       </div>
-      <div class="extras-table-wrap"><table class="table table-xs extras-table"><tbody>${rows}</tbody></table></div>`;
+      <div class="extras-table-wrap"><table class="extras-table"><tbody>${rows}</tbody></table></div>`;
   }
 
   function updateObjectiveButtons() {
     document.querySelectorAll("[data-obj]").forEach((btn) => {
       const active = btn.dataset.obj === activeObjective();
-      btn.classList.toggle("active", active);
-      btn.classList.toggle("btn-active", active);
-      btn.classList.toggle("btn-primary", active);
       btn.setAttribute("aria-pressed", active ? "true" : "false");
     });
   }
@@ -1816,7 +1895,10 @@
     }));
     setText("#globalSearchMeta", t("search.hint"));
     const open = $("#globalSearchOpen");
-    if (open) open.title = t("search.buttonTitle", { trees: fmt(treeData.size) });
+    if (open) {
+      open.title = t("search.buttonTitle", { trees: fmt(treeData.size) });
+      open.setAttribute("aria-label", t("search.button"));
+    }
     const input = $("#globalSearchInput");
     if (input) {
       input.placeholder = t("search.placeholder");
@@ -1839,14 +1921,6 @@
       item.rank == null ? t("extras.noRankNote") : t("node.rank", { rank: roman(item.rank) });
     const br = item.br ? t("search.br", { br: item.br }) : "";
     const kind = kindLabel(item.kind);
-    const badge =
-      item.kind === "premium"
-        ? "badge-warning"
-        : item.kind === "event"
-          ? "badge-secondary"
-          : item.kind === "squadron"
-            ? "badge-info"
-            : "badge-ghost";
     return `<li id="${globalSearchOptionId(index)}" class="global-search-result" role="option" aria-selected="${
       index === 0 ? "true" : "false"
     }" data-index="${index}" data-key="${esc(treeKey(item.nationKey, item.typeKey))}" data-id="${esc(item.id)}">
@@ -1856,7 +1930,7 @@
         <span class="gsr-stats">${esc(rank)}${br ? ` · ${esc(br)}` : ""}</span>
       </span>
       <span class="gsr-side">
-        <span class="badge badge-xs ${badge}">${esc(kind)}</span>
+        <span class="result-kind kind-${esc(item.kind)}">${esc(kind)}</span>
         ${item.lineName ? `<span class="gsr-line">${esc(item.lineName)}</span>` : ""}
       </span>
     </li>`;
@@ -2005,9 +2079,7 @@
       switchTree(item.nationKey, item.typeKey);
     }
     const group = isExtra ? "extras" : "grid";
-    const scope = isExtra ? $("#extrasColumn") : $("#treeGrid");
-    const find = () =>
-      scope ? [...scope.querySelectorAll(".node")].find((card) => card.dataset.id === item.id) : null;
+    const find = () => groupCards(group).find((card) => card.dataset.id === item.id) || null;
     let card = find();
     if (!card) {
       if (isExtra && ui.filter !== "all") {
@@ -2304,6 +2376,38 @@
         : "");
   }
 
+  /* Compact plan echo in the control sidebar: the target, vehicles, gates and
+   * remaining RP/SL stay visible while the visitor scrolls the tree. It only
+   * mirrors the summary values and never changes the plan. */
+  function renderSidebarPlan(res) {
+    const body = $("#sidePlanBody");
+    const core = activeCore();
+    if (!body || !core) return;
+    const targets = activeTargetIds()
+      .map((id) => core.byId.get(id))
+      .filter(Boolean);
+    const targetLabel = !targets.length
+      ? t("summary.noTargets")
+      : targets.length === 1
+        ? targets[0].name
+        : t("summary.targetLabel", { count: fmt(targets.length) });
+    const ok = !!(res && !res.error);
+    const owned = !!(res && res.alreadyOwned);
+    const directOnly = targets.length > 0 && targets.every((target) => target._extra);
+    const dash = t("misc.dash");
+    const vehicles = ok ? fmt(owned || directOnly ? 0 : res.plan.length) : dash;
+    const gates = ok ? `${fmt(res.gatesMet)}/${fmt(res.gatesRequired)}` : dash;
+    const rp = ok ? fmt(owned ? 0 : res.total.rp) : dash;
+    const sl = ok ? fmt(owned ? 0 : res.total.sl + (ui.crew ? res.total.train : 0)) : dash;
+    body.innerHTML = `<div class="side-plan-target" title="${esc(targetLabel)}">${esc(targetLabel)}</div>
+      <div class="side-plan-grid">
+        <span><b>${vehicles}</b><small>${t("summary.count")}</small></span>
+        <span><b>${gates}</b><small>${t("summary.gates")}</small></span>
+        <span><b>${rp}</b><small>${t("summary.rp")}</small></span>
+        <span><b>${sl}</b><small>${t("summary.sl")}</small></span>
+      </div>`;
+  }
+
   function spentData() {
     const owned = [];
     const researched = [];
@@ -2566,9 +2670,7 @@
         if (!target) return "";
         const lvl = ui.status[id] || 0;
         const kindChip = target._extra
-          ? `<span class="chip-kind badge badge-xs ${
-              target.kind === "premium" ? "badge-warning" : target.kind === "event" ? "badge-secondary" : "badge-info"
-            } ${esc(target.kind)}">${esc(kindLabel(target.kind))}</span>`
+          ? `<span class="chip-kind kind-${esc(target.kind)}">${esc(kindLabel(target.kind))}</span>`
           : "";
         const price = target._extra ? priceText(target) : "";
         return `<span class="target-chip${target._extra ? " is-extra" : ""}" title="${esc(
@@ -2581,9 +2683,7 @@
           })
         )}">
           ${kindChip}<span class="chip-name">${esc(target.name)}</span>
-          <span class="chip-state badge badge-xs ${
-            lvl === 2 ? "badge-success" : lvl === 1 ? "badge-info" : "badge-ghost"
-          } ${STATUS_CLASS[lvl]}">${statusText(lvl)}</span>
+          <span class="chip-state ${lvl === 2 ? "is-owned" : lvl === 1 ? "is-researched" : ""}">${statusText(lvl)}</span>
           <button class="chip-remove" type="button" data-remove-target="${esc(id)}" aria-label="${esc(
             t("targets.removeAria", { name: target.name })
           )}" title="${t("targets.remove")}">×</button>
@@ -2744,10 +2844,10 @@
             extra: extra ? t("gates.ownedNoteReduced", { extra: fmt(extra), need: fmt(needBuy) }) : "",
           })}</span>`
         : "";
-      return `<div class="${cls.join(" ")} card bg-base-100" data-rank="${g.rank}" title="${esc(title)}" role="group" aria-label="${esc(
+      return `<div class="${cls.join(" ")}" data-rank="${g.rank}" title="${esc(title)}" role="group" aria-label="${esc(
         t("gates.ariaOne", { rank: roman(g.rank), count, plan, extra: extraText })
       )}">
-        <span class="gate-rank badge badge-sm badge-outline badge-primary">${roman(g.rank)}</span>
+        <span class="gate-rank">${roman(g.rank)}</span>
         <span class="gate-count">${count}</span>
         <span class="gate-plan">${plan}</span>
         ${ownedNote}
@@ -2778,17 +2878,17 @@
 
   function planRow(e, core) {
     const tags = [];
-    if (e.extra) tags.push(`<span class="tag2 kind badge badge-sm badge-outline">${esc(kindLabel(e.kind))}</span>`);
-    if (e.isTarget) tags.push(`<span class="tag2 target badge badge-sm badge-primary">${t("plan.tagTarget")}</span>`);
-    if (e.onPath && !e.isTarget && !e.extra) tags.push(`<span class="tag2 path badge badge-sm badge-info">${t("plan.tagPath")}</span>`);
+    if (e.extra) tags.push(`<span class="tag2 kind">${esc(kindLabel(e.kind))}</span>`);
+    if (e.isTarget) tags.push(`<span class="tag2 target">${t("plan.tagTarget")}</span>`);
+    if (e.onPath && !e.isTarget && !e.extra) tags.push(`<span class="tag2 path">${t("plan.tagPath")}</span>`);
     if (e.isGate)
       tags.push(
-        `<span class="tag2 plan-gate-flag badge badge-sm badge-outline">${GATE_LOCK_SVG}${t("plan.tagGate")}</span>`
+        `<span class="tag2 plan-gate-flag">${GATE_LOCK_SVG}${t("plan.tagGate")}</span>`
       );
-    if (e.extra) tags.push(`<span class="tag2 direct badge badge-sm badge-outline badge-primary">${t("plan.tagDirect")}</span>`);
-    if (e.was === 1) tags.push(`<span class="tag2 researched badge badge-sm badge-info badge-outline">${t("plan.tagResearched")}</span>`);
+    if (e.extra) tags.push(`<span class="tag2 direct">${t("plan.tagDirect")}</span>`);
+    if (e.was === 1) tags.push(`<span class="tag2 researched">${t("plan.tagResearched")}</span>`);
     if (!e.extra && e.node._kind === "optional")
-      tags.push(`<span class="tag2 opt badge badge-sm badge-ghost">${t("plan.tagOptional")}</span>`);
+      tags.push(`<span class="tag2 opt">${t("plan.tagOptional")}</span>`);
     const rp = e.extra ? "0 <small>RP</small>" : `${fmt(e.rp)} <small>RP</small>`;
     const sl = `${fmt(e.sl)} <small>SL</small>`;
     const price = e.extra ? `<span class="plan-price">${esc(priceText(e.node))}</span>` : "";
@@ -2874,7 +2974,7 @@
         })
         .join("");
       const name = lineName(line);
-      groups.push(`<div class="plan-line card bg-base-100">
+      groups.push(`<div class="plan-line">
         <div class="plan-line-head"><span>${t("plan.lineHead", {
           n: fmt(line + 1),
           name: name ? ` · ${esc(name)}` : "",
@@ -2896,7 +2996,7 @@
         0
       );
       const unknown = extras.filter((e) => e.priceType !== "ge" && e.priceType !== "sl").length;
-      groups.push(`<div class="plan-line plan-line-extras card bg-base-100">
+      groups.push(`<div class="plan-line plan-line-extras">
         <div class="plan-line-head"><span>${t("plan.extrasHead")}</span><span>${t("plan.extrasSum", {
           count: fmt(extras.length),
           ge: ge ? t("plan.ge", { ge: fmt(ge) }) : "",
@@ -3035,6 +3135,7 @@
         : t("tree.meta.researchable", { count: fmt(core.nodes.filter((n) => !n._extra).length) });
     }
     renderSummary(res, planInfo);
+    renderSidebarPlan(res);
     renderEstimate(res);
     renderTargetBar(res);
     renderGates(res);
@@ -3249,8 +3350,8 @@
       const firstRank = core && Array.isArray(core.ranks) && core.ranks.length ? core.ranks[0] : 1;
       const ranks = core && Array.isArray(core.ranks) && core.ranks.length ? core.ranks : [1];
       const rank = name === "rank2" ? ranks[1] || firstRank : firstRank;
-      if (ui.targets[key]) ui.targets[key].r = normalizeStartRank(rank);
-      ui.startRank = normalizeStartRank(rank);
+      if (ui.targets[key]) ui.targets[key].r = normalizeStartRank(rank, key);
+      ui.startRank = normalizeStartRank(rank, key);
       updateObjectiveButtons();
       buildStartSelect();
       saveState();
@@ -3380,7 +3481,7 @@
             ${esc(profile.name)}<small>${esc(profile.id)}${isDefault ? t("profile.notDeletable") : ""}</small>
           </button>
           ${active ? `<span class="profile-active-tag">${t("profile.active")}</span>` : ""}
-          <button class="btn btn-ghost btn-xs profile-delete" type="button" data-profile-delete="${esc(
+          <button class="profile-delete" type="button" data-profile-delete="${esc(
             profile.id
           )}" ${isDefault ? "disabled" : ""} title="${
             isDefault ? t("profile.defaultStays") : t("profile.deleteTitle")
@@ -3470,6 +3571,7 @@
     ui.profileBusy = true;
     try {
       await ProgressStore.flushNow();
+      shareViewUnsaved = false;
       clearHash();
       ui.profileId = id;
       ProgressStore.setActiveProfile(id);
@@ -3610,7 +3712,7 @@
       targets[key] = {
         targetIds: normalizeTargetIds(value.ids, key),
         objective: value.objective === "sl" ? "sl" : "rp",
-        startRank: normalizeStartRank(value.startRank),
+        startRank: normalizeStartRank(value.startRank, key),
       };
     }
     return { owned, researched, targets };
@@ -3784,7 +3886,7 @@
       targets[key] = {
         ids: normalizeTargetIds(value.ids, key),
         o: value.objective === "sl" ? "sl" : "rp",
-        r: normalizeStartRank(value.startRank),
+        r: normalizeStartRank(value.startRank, key),
       };
     }
     const importedTargetTotal = Object.values(targets).reduce(
@@ -3980,7 +4082,7 @@
     host.addEventListener("keydown", (e) => {
       const card = e.target.closest(".node");
       if (!card || e.ctrlKey || e.metaKey || e.altKey) return;
-      const group = cardGroupFor(host);
+      const group = cardGroupFor(card);
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
         cycleNode(card.dataset.id);
@@ -4008,7 +4110,7 @@
     host.addEventListener("focusin", (e) => {
       const card = e.target.closest(".node");
       if (!card) return;
-      const group = cardGroupFor(host);
+      const group = cardGroupFor(card);
       roving[group].id = card.dataset.id;
       for (const entry of groupCards(group)) entry.tabIndex = entry === card ? 0 : -1;
     });
@@ -4036,11 +4138,30 @@
     const grid = $("#treeGrid");
     if (grid) bindCardContainer(grid);
 
-    /* The extras live in their own right-hand column; they behave exactly
-       like the cards in the tree (click cycles, right-click/pin toggles the
-       target, arrows move inside the column, P pins). */
-    const extrasColumnEl = $("#extrasColumn");
-    if (extrasColumnEl) bindCardContainer(extrasColumnEl);
+    /* Card heights are measured per rank row; recalculate when the grid width
+       changes (viewport resize, scrollbar or extras collapse). The observer
+       only reacts to width changes, so setting the card heights cannot loop. */
+    let rowHeightTimer = 0;
+    const scheduleRowHeights = () => {
+      clearTimeout(rowHeightTimer);
+      rowHeightTimer = setTimeout(equalizeRowCardHeights, 80);
+    };
+    window.addEventListener("resize", scheduleRowHeights);
+    if (grid && typeof ResizeObserver === "function") {
+      let lastWidth = Math.round(grid.getBoundingClientRect().width);
+      gridResizeObserver = new ResizeObserver((entries) => {
+        const width = Math.round(entries[0].contentRect.width);
+        if (width === lastWidth) return;
+        lastWidth = width;
+        scheduleRowHeights();
+      });
+      gridResizeObserver.observe(grid);
+    }
+
+    /* Researchable and premium cards share one grid but stay two roving
+       groups: bindCardContainer derives the group from the card's cell
+       (.tree-cell vs .tree-extras-cell), so arrows/Home/End/Enter/P/Escape and
+       focus restoration keep working per group. */
 
     const moreToggle = $("#moreToggle");
     if (moreToggle) {
@@ -4049,6 +4170,11 @@
         const open = row ? row.classList.toggle("more-open") : false;
         moreToggle.setAttribute("aria-expanded", open ? "true" : "false");
       });
+    }
+
+    const extrasToggle = $("#extrasToggle");
+    if (extrasToggle) {
+      extrasToggle.addEventListener("click", () => setExtrasCollapsed(!extrasCollapsed));
     }
 
     const typeSelectMobile = $("#typeSelectMobile");
@@ -4179,12 +4305,37 @@
     const hashPayload = readHashPayload();
     const loaded = await ProgressStore.load();
     let applied = false;
+    let sharedProfile = null;
 
     if (hashPayload) {
       applied = applyPayload(hashPayload);
       if (applied) {
+        /* A share link is a separate view, never an overwrite of the active
+         * local profile. Reuse one "Shared link" scratch profile if present;
+         * the visitor can switch back to their own profile unchanged. */
+        try {
+          const sharedName = t("share.profile");
+          /* A share link is a view, not a profile switch: remember the
+           * active local profile so the next ordinary visit returns to it
+           * (also repair a scratch profile left active by an older build). */
+          if (profileMeta(ui.profileId).name === sharedName) {
+            ProgressStore.setActiveProfile(DEFAULT_PROFILE_ID);
+          }
+          sharedProfile =
+            ui.profiles.find(
+              (profile) => profile.name === sharedName && profile.id !== DEFAULT_PROFILE_ID
+            ) || ProgressStore.createLocalProfile(sharedName);
+          ui.profileId = sharedProfile.id;
+          ui.profileName = sharedProfile.name;
+          ui.profiles = ProgressStore.listLocalProfiles();
+          ProgressStore.queueSave(payload());
+        } catch (err) {
+          /* Max profiles or unavailable storage: keep the share in memory,
+           * but never write it into the active local profile below. */
+          sharedProfile = null;
+          shareViewUnsaved = true;
+        }
         bootNote = callMessage("msg.shareLoaded");
-        ProgressStore.queueSave(payload());
       }
     } else if (loaded.payload) {
       applied = applyPayload(loaded.payload);
@@ -4211,7 +4362,9 @@
     buildTargetSelect();
     buildStartSelect();
     buildProfileChrome();
-    ProgressStore.writeLocal(ui.profileId, payload());
+    /* Without a shared profile the hash view stays in memory only; writing it
+     * here would silently replace the local progress it was opened next to. */
+    if (!hashPayload || sharedProfile) ProgressStore.writeLocal(ui.profileId, payload());
     const crew = $("#crew");
     if (crew) crew.checked = ui.crew;
     renderAll();

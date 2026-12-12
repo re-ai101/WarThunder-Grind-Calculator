@@ -580,7 +580,7 @@ assert_status() {
 log "Pages and runtime assets"
 for path in \
   / /index.html /tree.html /grind.html \
-  /assets/app.css /style.css /tree.css \
+  /style.css /tree.css \
   /tree.js /tree-core.js /i18n.js /index.js /pwa.js \
   /grind-data.js /site-summary.js /grind-redirect.js \
   /manifest.webmanifest /sw.js \
@@ -619,9 +619,9 @@ grep -q 'War Thunder Planner' "$TMP/index.html" \
 grep -q '<html lang="en"' "$TMP/index.html" \
   || fail "index.html does not declare lang=\"en\""
 grep -q 'data-theme="dark"' "$TMP/index.html" \
-  || fail "index.html does not opt into the DaisyUI dark theme"
-grep -q 'assets/app.css' "$TMP/index.html" \
-  || fail "index.html does not load the built Tailwind/DaisyUI stylesheet"
+  || fail "index.html does not declare the dark theme"
+grep -q 'style.css' "$TMP/index.html" \
+  || fail "index.html does not load the plain stylesheet"
 grep -q '<template id="pwaManifest"><link rel="manifest" href="manifest.webmanifest"></template>' "$TMP/index.html" \
   || fail "index.html does not carry the PWA manifest link"
 grep -q 'name="theme-color" content="#1d232a"' "$TMP/index.html" \
@@ -718,9 +718,11 @@ grep -q 'Research Tree' "$TMP/tree.html" \
 grep -q '<html lang="en"' "$TMP/tree.html" \
   || fail "tree.html does not declare lang=\"en\""
 grep -q 'data-theme="dark"' "$TMP/tree.html" \
-  || fail "tree.html does not opt into the DaisyUI dark theme"
-grep -q 'assets/app.css' "$TMP/tree.html" \
-  || fail "tree.html does not load the built Tailwind/DaisyUI stylesheet"
+  || fail "tree.html does not declare the dark theme"
+grep -q 'style.css' "$TMP/tree.html" \
+  || fail "tree.html does not load the plain stylesheet"
+grep -q 'tree.css' "$TMP/tree.html" \
+  || fail "tree.html does not load the tree stylesheet"
 grep -q '<template id="pwaManifest"><link rel="manifest" href="manifest.webmanifest"></template>' "$TMP/tree.html" \
   || fail "tree.html does not carry the PWA manifest link"
 grep -q 'name="theme-color" content="#1d232a"' "$TMP/tree.html" \
@@ -836,7 +838,9 @@ if "$ENGINE" exec "$CONTAINER" sh -c '
   test -f /usr/share/nginx/html/grind.html &&
   test ! -e /usr/share/nginx/html/grind.js &&
   test ! -e /usr/share/nginx/html/grind.css &&
-  test -f /usr/share/nginx/html/assets/app.css &&
+  test -f /usr/share/nginx/html/style.css &&
+  test -f /usr/share/nginx/html/tree.css &&
+  test ! -e /usr/share/nginx/html/assets &&
   test -f /usr/share/nginx/html/grind-data.js &&
   test -f /usr/share/nginx/html/site-summary.js &&
   test -f /usr/share/nginx/html/grind-redirect.js &&

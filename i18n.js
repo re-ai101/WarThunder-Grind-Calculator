@@ -170,7 +170,7 @@
   "tree.board.metaExtras": " · {count} premium/event/squadron (no RP)",
   "tree.extras.aria": "Premium, event and squadron vehicles",
   "tree.board.foot":
-    "Click: open → researched → purchased · right-click or pin: add/remove target · plan: gold target, blue path, orange gate · premium/event/squadron: no RP, prerequisite or gate",
+    "Click: open → researched → purchased · right-click or pin: add/remove target · plan: blue target, light-blue path, amber gate · premium/event/squadron: no RP, prerequisite or gate",
   "tree.meta.researchableSpecials": "{researchable} researchable · {count} extras",
   "tree.meta.researchable": "{count} researchable",
   "tree.line": "Line {n}",
@@ -236,7 +236,7 @@
     "<b>Premium · Event · Squadron</b><span class=\"muted\">no RP tree and no rank gate · click the card in the tree or here to purchase/remove</span>",
   "extras.chipTitle": "{name} · rank {rank} · {kind} · {price}",
   "extras.columnTitle": "Premium · Event · Squadron",
-  "extras.columnMeta": "{shown}/{total} shown",
+  "extras.columnMeta": "{shown}/{total}",
   "extras.blockAria": "Rank {rank}: {n} premium/event/squadron",
   "extras.blockCount": " · {n} extras",
   "extras.noRankNote": "no rank",
@@ -517,6 +517,7 @@
   "msg.exportedAll": "All {count} profiles exported.",
   "msg.stateLoaded": "State loaded from local storage.",
   "msg.shareLoaded": "State loaded from share link.",
+  "share.profile": "Shared link",
   "msg.prefixLoad": "{n} prerequisites added automatically while loading.",
 
   /* import validation */

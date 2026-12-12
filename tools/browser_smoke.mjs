@@ -572,7 +572,7 @@ async function main() {
       heading: document.querySelector('h1') ? document.querySelector('h1').textContent.trim() : '',
       treeLinks: document.querySelectorAll('a[href="tree.html"]').length,
       grindLinks: document.querySelectorAll('a[href="grind.html"]').length,
-      cards: document.querySelectorAll('main .card').length,
+      cards: document.querySelectorAll('main .panel').length,
       hasFilter: !!document.querySelector('#rows, #features, #stats'),
       readmeLinks: document.querySelectorAll('a[href="README.md"]').length,
       bodyText: document.body.textContent,
@@ -626,11 +626,20 @@ async function main() {
         cards: document.querySelectorAll('#treeGrid .node-wrap').length,
         researchable: document.querySelectorAll('#treeGrid .node-wrap:not(.is-extra)').length,
         extras: window.WT_TREES.sweden.aviation.extras.length,
-        extraCards: document.querySelectorAll('#extrasColumn .node-wrap.is-extra').length,
-        extraColumnHead: (document.querySelector('#extrasColumn .extra-rank-head.main') || { textContent: '' }).textContent.replace(/\\s+/g, ' ').trim(),
-        extraColumnRanks: [...document.querySelectorAll('#extrasColumn .extra-rank-block')]
-          .map((block) => block.dataset.extraBlock + ':' + block.querySelectorAll('.node-wrap.is-extra').length)
+        extraCards: document.querySelectorAll('#treeGrid .tree-extras-cell .node-wrap.is-extra').length,
+        extraColumnHead: (document.querySelector('#treeExtrasHead') || { textContent: '' }).textContent.replace(/\\s+/g, ' ').trim(),
+        extraColumnTitle: (document.querySelector('#treeExtrasHead') || {}).title || '',
+        extraColumnRanks: [...document.querySelectorAll('#treeGrid .tree-extras-cell[data-extra-block]')]
+          .map((cell) => cell.dataset.extraBlock + ':' + cell.querySelectorAll('.node-wrap.is-extra').length)
           .join(','),
+        extrasInGrid: !!document.querySelector('#treeGrid > .tree-extras-head'),
+        extrasAligned: [...document.querySelectorAll('#treeGrid .tree-extras-cell[data-extra-block]')].every((cell) => {
+          const row = document.querySelector('#treeGrid .tree-rank[data-rank="' + cell.dataset.extraBlock + '"]');
+          if (!row) return false;
+          const a = cell.getBoundingClientRect();
+          const b = row.getBoundingClientRect();
+          return Math.abs(a.top - b.top) <= 1 && Math.abs(a.bottom - b.bottom) <= 1;
+        }),
         extrasTableRows: document.querySelectorAll('#extrasPanel .extras-table tr').length,
         rp: document.querySelector('#sumRp').textContent.trim(),
         sl: document.querySelector('#sumSl').textContent.trim(),
@@ -643,13 +652,19 @@ async function main() {
         badge: document.querySelector('#updateBadge').textContent.trim().replace(/\s+/g, " "),
 
         theme: document.documentElement.getAttribute('data-theme'),
-        daisy: {
-          card: !!document.querySelector('#treeGrid .node.card'),
-          btn: !!document.querySelector('#treeGrid .pinbtn.btn, #treeToolbar .btn, #share.btn'),
-          table: !!document.querySelector('#spentModal table.table'),
-          modal: !!document.querySelector('#spentModal.modal'),
-          alert: !!document.querySelector('#localHint.alert'),
-          badge: !!document.querySelector('#treeGrid .node .badge')
+        ui: {
+          node: !!document.querySelector('#treeGrid .node'),
+          pin: !!document.querySelector('#treeGrid .pinbtn'),
+          board: !!document.querySelector('.tree-board.panel'),
+          table: !!document.querySelector('#spentModal .spent-table'),
+          dialog: !!document.querySelector('#spentModal.app-dialog'),
+          overview: !!document.querySelector('.tree-overview'),
+          controls: !!document.querySelector('.tree-controls'),
+          planBadge: !!document.querySelector('#treeGrid .node .plan-badge'),
+          summary: !!document.querySelector('.summary-card'),
+          toolbar: !!document.querySelector('.tree-toolbar.panel'),
+          extrasToggle: !!document.querySelector('#extrasToggle'),
+          estimateCollapsed: !document.querySelector('#estimatePanel').open
         }
       };
     })()`);
@@ -659,14 +674,16 @@ async function main() {
     check(tree.cards >= 56, `tree rendered ${tree.cards} cards, expected at least 56`);
     check(tree.researchable === 56, `tree has ${tree.researchable} researchable vehicles instead of 56`);
     check(tree.extras === 21, `tree has ${tree.extras} premium/event/squadron vehicles instead of 21`);
-    check(tree.extraCards === 21, `extras column shows ${tree.extraCards} cards instead of 21`);
+    check(tree.extraCards === 21, `premium column shows ${tree.extraCards} cards instead of 21`);
     check(
-      /Premium · Event · Squadron/.test(tree.extraColumnHead) && /21\/21/.test(tree.extraColumnHead),
-      `extras column header is '${tree.extraColumnHead}'`
+      /Premium · Event · Squadron/.test(tree.extraColumnHead) && /21\/21/.test(tree.extraColumnTitle),
+      `premium column header is '${tree.extraColumnHead}' (title '${tree.extraColumnTitle}')`
     );
+    check(tree.extrasInGrid, "premium column head is not a child of #treeGrid");
+    check(tree.extrasAligned, "premium cells are not aligned with their rank rows");
     check(
-      tree.extraColumnRanks === "1:2,2:4,3:3,4:1,5:2,6:2,7:4,8:3,9:0,none:0",
-      `extras per rank row is '${tree.extraColumnRanks}', expected 1:2,2:4,3:3,4:1,5:2,6:2,7:4,8:3,9:0,none:0`
+      tree.extraColumnRanks === "1:2,2:4,3:3,4:1,5:2,6:2,7:4,8:3,9:0",
+      `extras per rank row is '${tree.extraColumnRanks}', expected 1:2,2:4,3:3,4:1,5:2,6:2,7:4,8:3,9:0`
     );
     check(tree.extrasTableRows === 8, `extras table has ${tree.extrasTableRows} rank rows instead of 8`);
     check(tree.badge !== "Static data", `badge shows the standby fallback: ${tree.badge}`);
@@ -701,8 +718,108 @@ async function main() {
     );
     check(tree.theme === "dark", `theme is '${tree.theme}', expected 'dark'`);
     check(
-      tree.daisy.card && tree.daisy.btn && tree.daisy.table && tree.daisy.modal && tree.daisy.alert && tree.daisy.badge,
-      `DaisyUI components missing: ${JSON.stringify(tree.daisy)}`
+      Object.values(tree.ui).every(Boolean),
+      `design-system components missing: ${JSON.stringify(tree.ui)}`
+    );
+    /* New layout: the control column sits beside the board, the summary is
+       directly above the tree and the first card starts within the target
+       offset. */
+    const desktopLayout = await evaluate(`(() => {
+      const first = document.querySelector('#treeGrid .node');
+      const firstRect = first.getBoundingClientRect();
+      const summary = document.querySelector('.tree-summary');
+      const summaryRect = summary.getBoundingClientRect();
+      const controls = document.querySelector('.tree-controls').getBoundingClientRect();
+      const board = document.querySelector('.tree-board').getBoundingClientRect();
+      return {
+        firstCardTop: Math.round(firstRect.top + scrollY),
+        summaryTop: Math.round(summaryRect.top + scrollY),
+        summaryBottom: Math.round(summaryRect.bottom + scrollY),
+        summaryCards: document.querySelectorAll('.tree-summary .summary-card').length,
+        controlsRight: Math.round(controls.right),
+        boardLeft: Math.round(board.left),
+        viewportHeight: innerHeight,
+        hintInFooter: !!document.querySelector('.tree-notes #localHint'),
+        extrasExpanded: document.querySelector('#extrasToggle').getAttribute('aria-expanded'),
+      };
+    })()`);
+    check(
+      desktopLayout.firstCardTop <= 420,
+      `desktop: first card starts at ${desktopLayout.firstCardTop}px, expected <= 420px`
+    );
+    check(
+      desktopLayout.summaryBottom < desktopLayout.firstCardTop &&
+        desktopLayout.summaryBottom <= desktopLayout.viewportHeight,
+      `desktop: summary ${desktopLayout.summaryTop}-${desktopLayout.summaryBottom}px is not above/visible with the tree (first card ${desktopLayout.firstCardTop}px)`
+    );
+    check(desktopLayout.summaryCards === 6, `desktop: ${desktopLayout.summaryCards} summary cards instead of 6`);
+    check(
+      desktopLayout.controlsRight <= desktopLayout.boardLeft,
+      `desktop: controls end at ${desktopLayout.controlsRight}px, board starts at ${desktopLayout.boardLeft}px`
+    );
+    check(desktopLayout.hintInFooter, "the local-storage hint is not in the footer");
+    check(desktopLayout.extrasExpanded === "true", `desktop: extras toggle is '${desktopLayout.extrasExpanded}'`);
+    const desktopCollapse = await evaluate(`(() => {
+      const toggle = document.querySelector('#extrasToggle');
+      const grid = document.querySelector('#treeGrid');
+      const head = document.querySelector('#treeExtrasHead');
+      const firstCell = grid.querySelector('.tree-extras-cell');
+      const line = grid.querySelector('.tree-line-head');
+      const before = {
+        expanded: toggle.getAttribute('aria-expanded'),
+        head: getComputedStyle(head).display,
+        cell: getComputedStyle(firstCell).display,
+        lineWidth: Math.round(line.getBoundingClientRect().width),
+      };
+      toggle.click();
+      const collapsed = {
+        expanded: toggle.getAttribute('aria-expanded'),
+        head: getComputedStyle(head).display,
+        cell: getComputedStyle(firstCell).display,
+        classed: grid.classList.contains('extras-collapsed'),
+        lineWidth: Math.round(line.getBoundingClientRect().width),
+      };
+      toggle.click();
+      return {
+        before,
+        collapsed,
+        restored: {
+          expanded: toggle.getAttribute('aria-expanded'),
+          head: getComputedStyle(head).display,
+          cell: getComputedStyle(firstCell).display,
+          lineWidth: Math.round(line.getBoundingClientRect().width),
+        },
+      };
+    })()`);
+    check(
+      desktopCollapse.before.expanded === "true" &&
+        desktopCollapse.before.head !== "none" &&
+        desktopCollapse.before.cell !== "none" &&
+        desktopCollapse.collapsed.expanded === "false" &&
+        desktopCollapse.collapsed.head === "none" &&
+        desktopCollapse.collapsed.cell === "none" &&
+        desktopCollapse.collapsed.classed &&
+        desktopCollapse.collapsed.lineWidth > desktopCollapse.before.lineWidth &&
+        desktopCollapse.restored.expanded === "true" &&
+        desktopCollapse.restored.head !== "none" &&
+        desktopCollapse.restored.cell !== "none",
+      `desktop: extras collapse is ${JSON.stringify(desktopCollapse)}`
+    );
+    await evaluate(`document.querySelector('#extrasToggle').click()`);
+    shots.push(await screenshot("tree-extras-collapsed", "window.scrollTo(0, 0)"));
+    await evaluate(`document.querySelector('#extrasToggle').click()`);
+    const estimateToggle = await evaluate(`(() => {
+      const panel = document.querySelector('#estimatePanel');
+      const summary = panel.querySelector('summary');
+      const before = panel.open;
+      summary.click();
+      const opened = panel.open;
+      summary.click();
+      return { before, opened, closed: panel.open };
+    })()`);
+    check(
+      !estimateToggle.before && estimateToggle.opened && !estimateToggle.closed,
+      `desktop: estimate disclosure is ${JSON.stringify(estimateToggle)}`
     );
     /* The gate hint on a planned card is a quiet lock label ("Gate"), not an
        all-caps warning button; it must not collide with the pin button. */
@@ -934,7 +1051,7 @@ async function main() {
         meta: document.querySelector('#treeBoardMeta').textContent.trim(),
         researchable: document.querySelectorAll('#treeGrid .node-wrap:not(.is-extra)').length,
         expectedResearchable: tree.fullTree.count,
-        extras: document.querySelectorAll('#extrasColumn .node-wrap.is-extra').length,
+        extras: document.querySelectorAll('#treeGrid .tree-extras-cell .node-wrap.is-extra').length,
         expectedExtras: tree.extras.length,
         rp: document.querySelector('#sumRp').textContent.trim(),
         expectedRp: window.WT_I18N.n(res.total.rp),
@@ -977,7 +1094,7 @@ async function main() {
         title: document.querySelector('#boardTitle').textContent.trim(),
         researchable: document.querySelectorAll('#treeGrid .node-wrap:not(.is-extra)').length,
         expectedResearchable: tree.fullTree.count,
-        extras: document.querySelectorAll('#extrasColumn .node-wrap.is-extra').length,
+        extras: document.querySelectorAll('#treeGrid .tree-extras-cell .node-wrap.is-extra').length,
         expectedExtras: tree.extras.length,
         rp: document.querySelector('#sumRp').textContent.trim(),
         expectedRp: window.WT_I18N.n(res.total.rp),
@@ -1017,7 +1134,7 @@ async function main() {
         meta: document.querySelector('#treeBoardMeta').textContent.trim(),
         researchable: document.querySelectorAll('#treeGrid .node-wrap:not(.is-extra)').length,
         expectedResearchable: tree.fullTree.count,
-        extras: document.querySelectorAll('#extrasColumn .node-wrap.is-extra').length,
+        extras: document.querySelectorAll('#treeGrid .tree-extras-cell .node-wrap.is-extra').length,
         expectedExtras: tree.extras.length,
         rp: document.querySelector('#sumRp').textContent.trim(),
         expectedRp: window.WT_I18N.n(res.total.rp),
@@ -1033,7 +1150,7 @@ async function main() {
         preset1: (document.querySelector('[data-preset="rank1"]') || {}).textContent || '',
         preset2: (document.querySelector('[data-preset="rank2"]') || {}).textContent || '',
         rankRows: [...document.querySelectorAll('#treeGrid .tree-rank')].map((el) => el.dataset.rank),
-        extraBlocks: [...document.querySelectorAll('#extrasColumn [data-extra-block]')]
+        extraBlocks: [...document.querySelectorAll('#treeGrid .tree-extras-cell[data-extra-block]')]
           .map((el) => el.dataset.extraBlock)
           .filter((value) => value !== 'none'),
         planText: document.querySelector('#plan').innerText,
@@ -1146,6 +1263,7 @@ async function main() {
                 badge: el.querySelector(".plan-badge") ? el.querySelector(".plan-badge").textContent.trim() : "",
                 badgeCls: el.querySelector(".plan-badge") ? el.querySelector(".plan-badge").className : "",
                 badgeIcon: !!el.querySelector(".plan-badge svg.gate-icon"),
+                cost: el.querySelector(".node-cost") ? el.querySelector(".node-cost").textContent.trim().replace(/\\s+/g, " ") : "",
                 rest: el.querySelector(".node-plan-rest") ? el.querySelector(".node-plan-rest").textContent.trim().replace(/\\s+/g, " ") : ""
               }
             : null;
@@ -1177,12 +1295,21 @@ async function main() {
       `document.querySelector('#sumRp').textContent.trim() === '1,952,900'`,
       "JAS39A researched summary"
     );
+    const afterResearch = await readLiveTree();
+    check(
+      afterResearch.jas39a && afterResearch.jas39a.cost === "0 RP · 860,000 SL",
+      `researched JAS39A cost is '${afterResearch.jas39a && afterResearch.jas39a.cost}', expected '0 RP · 860,000 SL'`
+    );
     await evaluate(`document.querySelector('.node[data-id="saab_jas39a"]').click()`);
     await waitFor(
       `document.querySelector('#sumCount').textContent.trim() === '27' && document.querySelector('#sumSl').textContent.trim() === '6,178,200'`,
       "JAS39A bought summary"
     );
     const afterPath = await readLiveTree();
+    check(
+      afterPath.jas39a && afterPath.jas39a.cost === "owned",
+      `purchased JAS39A cost is '${afterPath.jas39a && afterPath.jas39a.cost}', expected 'owned'`
+    );
     check(afterPath.planRows === 27, `after JAS39A bought the plan has ${afterPath.planRows} rows instead of 27`);
     check(!afterPath.planNames.includes("JAS39A"), "JAS39A is still in the remaining plan after it was bought");
     check(
@@ -1318,34 +1445,45 @@ async function main() {
 
     function extrasSnapshot() {
       const WS = /\s+/g;
-      const column = document.querySelector('#extrasColumn');
-      const blocks = [...document.querySelectorAll('#extrasColumn .extra-rank-block')];
-      const cards = [...document.querySelectorAll('#extrasColumn .node-wrap.is-extra')];
-      const card = document.querySelector('#extrasColumn [data-id="saab_j35xs"]');
-      const block = card ? card.closest('.extra-rank-block') : null;
-      /* A card belongs to its rank block only when it is a descendant of that
-         rank's block and of no other one. */
-      const cardInRankBlock = !!block && !!card && block.dataset.extraBlock === card.closest('.extra-rank-block').dataset.extraBlock;
-      const cardsInOwnBlock = cards.every((el) => !!el.closest('.extra-rank-block'));
-      const blockByRule = (rule) => {
+      const grid = document.querySelector('#treeGrid');
+      const head = document.querySelector('#treeExtrasHead');
+      const cells = [...document.querySelectorAll('#treeGrid .tree-extras-cell')];
+      const rankCells = cells.filter((el) => el.dataset.extraBlock !== 'none');
+      const cards = [...document.querySelectorAll('#treeGrid .tree-extras-cell .node-wrap.is-extra')];
+      const card = document.querySelector('#treeGrid .tree-extras-cell [data-id="saab_j35xs"]');
+      const cell = card ? card.closest('.tree-extras-cell') : null;
+      /* A card belongs to its rank cell only when it is a descendant of that
+         rank's cell and of no other one. */
+      const cardInRankCell = !!cell && !!card && cell.dataset.extraBlock === card.closest('.tree-extras-cell').dataset.extraBlock;
+      const cardsInOwnCell = cards.every((el) => !!el.closest('.tree-extras-cell'));
+      const cellByRule = () => {
         const found = {};
         for (const el of cards) {
-          const owner = el.closest('.extra-rank-block');
+          const owner = el.closest('.tree-extras-cell');
           if (!owner) continue;
           const list = found[owner.dataset.extraBlock] || (found[owner.dataset.extraBlock] = []);
           list.push(el.dataset.id);
         }
         return found;
       };
-      const cardsPerBlock = blockByRule();
-      const idsFor = (blockName) => (cardsPerBlock[blockName] || []).join(',');
-      /* Right of the researchable tree: the column starts at or after the
-         board's right edge (or below it on narrow screens). */
-      const board = document.querySelector('.tree-board');
-      const boardRect = board.getBoundingClientRect();
-      const columnRect = column ? column.getBoundingClientRect() : null;
-      const rightOfTree = !!columnRect && columnRect.left >= boardRect.right - 1;
-      const blockHeads = blocks.map((b) => b.dataset.extraBlock + ':' + b.querySelectorAll('.node-wrap.is-extra').length + ':' + b.querySelector('.extra-rank-head b').textContent.trim());
+      const cardsPerCell = cellByRule();
+      const idsFor = (cellName) => (cardsPerCell[cellName] || []).join(',');
+      const rankRow = (rank) => document.querySelector('#treeGrid .tree-rank[data-rank="' + rank + '"]');
+      const alignedRows = rankCells.every((el) => {
+        const row = rankRow(el.dataset.extraBlock);
+        if (!row) return false;
+        const a = el.getBoundingClientRect();
+        const b = row.getBoundingClientRect();
+        return Math.abs(a.top - b.top) <= 1 && Math.abs(a.bottom - b.bottom) <= 1;
+      });
+      /* The premium column is the last grid column, right of the line heads,
+         inside the same tree grid (never a second panel beside the board). */
+      const lastLineHead = [...document.querySelectorAll('#treeGrid .tree-line-head')].at(-1);
+      const headInGrid = !!head && head.parentElement === grid;
+      const headRightOfLines = !!head && !!lastLineHead && head.getBoundingClientRect().left >= lastLineHead.getBoundingClientRect().right - 1;
+      const cellRightOfLines = rankCells.length && lastLineHead
+        ? rankCells[0].getBoundingClientRect().left >= lastLineHead.getBoundingClientRect().right - 1
+        : false;
       const gate = (rank) => {
         const el = document.querySelector('#gateGrid .gate[data-rank="' + rank + '"]');
         return el ? {
@@ -1356,22 +1494,24 @@ async function main() {
         } : null;
       };
       return {
-        hidden: column ? column.hidden : true,
+        hidden: !head,
         cards: cards.length,
-        inRankBlocks: cards.filter((el) => el.closest('.extra-rank-block')).length,
-        cardsInOwnBlock,
-        cardInRankBlock,
-        cardRankRow: block ? block.dataset.extraBlock : null,
+        cells: rankCells.length,
+        inRankCells: cards.filter((el) => el.closest('.tree-extras-cell')).length,
+        cardsInOwnCell,
+        cardInRankCell,
+        cardRankRow: cell ? cell.dataset.extraBlock : null,
         rankSevenIds: idsFor('7'),
-        blockHead7: (document.querySelector('#extrasColumn .extra-rank-block[data-extra-block="7"] .extra-rank-head') || { textContent: '' }).textContent.replace(WS, ' ').trim(),
-        blockHeads,
-        rows: blocks.map((b) => b.dataset.extraBlock + ':' + b.querySelectorAll('.node-wrap.is-extra').length).join(','),
-        headText: (document.querySelector('#extrasColumn .extra-rank-head.main') || { textContent: '' }).textContent.trim().replace(WS, ' '),
-        headRightOfLines: rightOfTree,
-        boardRect: { left: Math.round(boardRect.left), right: Math.round(boardRect.right), width: Math.round(boardRect.width) },
-        columnRect: columnRect ? { left: Math.round(columnRect.left), width: Math.round(columnRect.width) } : null,
+        rowHead7: rankRow(7) ? rankRow(7).textContent.replace(WS, ' ').trim() : '',
+        rows: rankCells.map((el) => el.dataset.extraBlock + ':' + el.querySelectorAll('.node-wrap.is-extra').length).join(','),
+        headText: head ? head.textContent.trim().replace(WS, ' ') : '',
+        headTitle: head ? head.title : '',
+        headInGrid,
+        headRightOfLines,
+        cellRightOfLines,
+        alignedRows,
         cardText: card ? card.textContent.trim().replace(WS, ' ') : null,
-        cellNote7: block && block.querySelector('.extra-cell-note') ? block.querySelector('.extra-cell-note').textContent.trim() : '',
+        cellNote7: cell && cell.querySelector('.extra-cell-note') ? cell.querySelector('.extra-cell-note').textContent.trim() : '',
         targetChips: [...document.querySelectorAll('#targetBar .target-chip')].map((el) => el.textContent.trim().replace(WS, ' ')),
         planRows: [...document.querySelectorAll('#plan .plan-row.is-extra')].map((el) => el.textContent.trim().replace(WS, ' ')),
         planRowsAny: [...document.querySelectorAll('#plan .plan-row')].map((el) => el.textContent.trim().replace(WS, ' ')),
@@ -1393,8 +1533,9 @@ async function main() {
     const readExtras = () => evaluate(`(${extrasSnapshot.toString()})()`);
 
     /* State classes and clicks address the card article (.node) inside the
-       extras column; the wrapper only carries the is-extra marker. */
-    const extraCard = (id) => `#extrasColumn .node-wrap[data-id="${id}"] .node`;
+       premium cells of the tree grid; the wrapper only carries the is-extra
+       marker. */
+    const extraCard = (id) => `#treeGrid .tree-extras-cell .node-wrap[data-id="${id}"] .node`;
     const extraState = (id) => evaluate(`document.querySelector('${extraCard(id)}').className`);
     const clickExtra = async (id) => {
       await evaluate(`document.querySelector('${extraCard(id)}').click()`);
@@ -1426,42 +1567,48 @@ async function main() {
     const extrasInitial = await readExtras();
     const ownedBefore = extrasInitial.sumOwned;
     const rpBefore = extrasInitial.sumRp;
-    check(extrasInitial.hidden === false, "the extras column is hidden");
-    check(extrasInitial.cards === 21, `extras column shows ${extrasInitial.cards} cards instead of 21`);
+    check(extrasInitial.hidden === false, "the premium column head is missing");
+    check(extrasInitial.cards === 21, `premium column shows ${extrasInitial.cards} cards instead of 21`);
     check(
-      extrasInitial.inRankBlocks === 21 && extrasInitial.cardsInOwnBlock,
-      `extras not all inside a rank block: ${extrasInitial.inRankBlocks}/21 (${JSON.stringify(extrasInitial.rows)})`
+      extrasInitial.inRankCells === 21 && extrasInitial.cardsInOwnCell,
+      `extras not all inside a rank cell: ${extrasInitial.inRankCells}/21 (${JSON.stringify(extrasInitial.rows)})`
     );
     check(
-      extrasInitial.rows === "1:2,2:4,3:3,4:1,5:2,6:2,7:4,8:3,9:0,none:0",
-      `extras per rank block is '${extrasInitial.rows}'`
+      extrasInitial.rows === "1:2,2:4,3:3,4:1,5:2,6:2,7:4,8:3,9:0",
+      `extras per rank row is '${extrasInitial.rows}'`
     );
+    check(extrasInitial.cells === 9, `premium column has ${extrasInitial.cells} rank cells instead of 9`);
     check(
-      extrasInitial.headRightOfLines,
-      `the extras column does not start right of the research tree: ${JSON.stringify({ board: extrasInitial.boardRect, column: extrasInitial.columnRect })}`
+      extrasInitial.headInGrid && extrasInitial.headRightOfLines && extrasInitial.cellRightOfLines,
+      `the premium column is not the last grid column of the tree: ${JSON.stringify({
+        headInGrid: extrasInitial.headInGrid,
+        headRightOfLines: extrasInitial.headRightOfLines,
+        cellRightOfLines: extrasInitial.cellRightOfLines,
+      })}`
     );
-    check(/Premium · Event · Squadron/.test(extrasInitial.headText), `extras column head is '${extrasInitial.headText}'`);
-    check(/21\/21/.test(extrasInitial.headText), `extras column counter is '${extrasInitial.headText}'`);
+    check(extrasInitial.alignedRows, "premium cells are not aligned with their rank rows");
+    check(/Premium · Event · Squadron/.test(extrasInitial.headText), `premium column head is '${extrasInitial.headText}'`);
+    check(/21\/21/.test(extrasInitial.headTitle), `premium column counter is '${extrasInitial.headTitle}'`);
     check(/9,270 GE/.test(extrasInitial.cardText || ""), `J35XS card has no GE price: ${JSON.stringify(extrasInitial.cardText)}`);
     check(
-      extrasInitial.cardRankRow === "7" && extrasInitial.cardInRankBlock,
-      `J35XS is not a card of the rank-VII block (${extrasInitial.cardRankRow}, in block ${extrasInitial.cardInRankBlock}): ${JSON.stringify(
+      extrasInitial.cardRankRow === "7" && extrasInitial.cardInRankCell,
+      `J35XS is not a card of the rank-VII cell (${extrasInitial.cardRankRow}, in cell ${extrasInitial.cardInRankCell}): ${JSON.stringify(
         extrasInitial.rankSevenIds
       )}`
     );
     check(
       extrasInitial.rankSevenIds.includes("saab_j35xs") && !extrasInitial.rankSevenIds.includes("saab_b17bs"),
-      `rank-VII block holds the wrong cards: '${extrasInitial.rankSevenIds}'`
+      `rank-VII cell holds the wrong cards: '${extrasInitial.rankSevenIds}'`
     );
-    check(/VII/.test(extrasInitial.blockHead7), `rank-VII block head is '${extrasInitial.blockHead7}'`);
+    check(/VII/.test(extrasInitial.rowHead7), `rank-VII row head is '${extrasInitial.rowHead7}'`);
     /* Rank VII needs five purchases (the rank-VII pair is on the JAS39E path). */
     check(/5 needed/.test(extrasInitial.cellNote7), `rank-VII extras note is '${extrasInitial.cellNote7}'`);
 
     // a premium on its rank row: open -> researched -> purchased
-    await evaluate(`document.querySelector('#extrasColumn .node-wrap[data-id="saab_j35xs"] .node').click()`);
-    await waitFor(`document.querySelector('#extrasColumn .node-wrap[data-id="saab_j35xs"] .node').className.includes('researched')`, "extra researched");
-    await evaluate(`document.querySelector('#extrasColumn .node-wrap[data-id="saab_j35xs"] .node').click()`);
-    await waitFor(`document.querySelector('#extrasColumn .node-wrap[data-id="saab_j35xs"] .node').className.includes('bought')`, "extra bought");
+    await evaluate(`document.querySelector('#treeGrid .tree-extras-cell .node-wrap[data-id="saab_j35xs"] .node').click()`);
+    await waitFor(`document.querySelector('#treeGrid .tree-extras-cell .node-wrap[data-id="saab_j35xs"] .node').className.includes('researched')`, "extra researched");
+    await evaluate(`document.querySelector('#treeGrid .tree-extras-cell .node-wrap[data-id="saab_j35xs"] .node').click()`);
+    await waitFor(`document.querySelector('#treeGrid .tree-extras-cell .node-wrap[data-id="saab_j35xs"] .node').className.includes('bought')`, "extra bought");
     const extraBought = await readExtras();
     check(
       Number(extraBought.sumOwned) === Number(ownedBefore) + 1 && /1\/21 extras/.test(extraBought.sumOwnedNote),
@@ -1498,9 +1645,9 @@ async function main() {
 
     // bring the extra back to "open" (two more clicks)
     for (let step = 0; step < 3; step++) {
-      const cls = await evaluate(`document.querySelector('#extrasColumn .node-wrap[data-id="saab_j35xs"] .node').className`);
+      const cls = await evaluate(`document.querySelector('#treeGrid .tree-extras-cell .node-wrap[data-id="saab_j35xs"] .node').className`);
       if (/\bopen\b/.test(cls)) break;
-      await evaluate(`document.querySelector('#extrasColumn .node-wrap[data-id="saab_j35xs"] .node').click()`);
+      await evaluate(`document.querySelector('#treeGrid .tree-extras-cell .node-wrap[data-id="saab_j35xs"] .node').click()`);
       await delay(150);
     }
 
@@ -1511,7 +1658,7 @@ async function main() {
       "target cleared for direct target test"
     );
     await evaluate(`(() => {
-      const card = document.querySelector('#extrasColumn [data-id="saab_j35xs"]');
+      const card = document.querySelector('#treeGrid .tree-extras-cell [data-id="saab_j35xs"]');
       const rect = card.getBoundingClientRect();
       card.dispatchEvent(new MouseEvent('contextmenu', {
         bubbles: true,
@@ -1537,29 +1684,60 @@ async function main() {
     // filter: only event extras stay in the column
     await evaluate(`document.querySelector('[data-filter="event"]').click()`);
     await waitFor(
-      `document.querySelectorAll('#extrasColumn .node-wrap.is-extra').length === 1`,
+      `document.querySelectorAll('#treeGrid .tree-extras-cell .node-wrap.is-extra').length === 1`,
       "event filter"
     );
     const filtered = await readExtras();
     check(
-      filtered.cards === 1 && /F-5A\(G\)/.test(await evaluate("document.querySelector('#extrasColumn').innerText")),
+      filtered.cards === 1 && /F-5A\(G\)/.test(await evaluate("document.querySelector('#treeGrid').innerText")),
       `event filter shows ${filtered.cards} extras instead of 1`
     );
     await evaluate(`document.querySelector('[data-filter="all"]').click()`);
     await waitFor(
-      `document.querySelectorAll('#extrasColumn .node-wrap.is-extra').length === 21`,
+      `document.querySelectorAll('#treeGrid .tree-extras-cell .node-wrap.is-extra').length === 21`,
       "filter reset"
+    );
+    /* A bought extra that is the only target is a finished target, not an
+       off-plan card: no "not in plan" badge and no plan-offplan class. */
+    for (let step = 0; step < 2; step++) {
+      await evaluate(`document.querySelector('#treeGrid .tree-extras-cell .node-wrap[data-id="saab_j35xs"] .node').click()`);
+      await delay(150);
+    }
+    await waitFor(
+      `document.querySelector('#treeGrid .tree-extras-cell .node-wrap[data-id="saab_j35xs"] .node').className.includes('bought')`,
+      "owned extra target bought"
+    );
+    const ownedExtraTarget = await evaluate(`(() => {
+      const card = document.querySelector('#treeGrid .tree-extras-cell .node-wrap[data-id="saab_j35xs"] .node');
+      return {
+        cls: card.className,
+        badge: card.querySelector('.plan-badge') ? card.querySelector('.plan-badge').textContent.trim() : '',
+        cost: card.querySelector('.node-cost') ? card.querySelector('.node-cost').textContent.trim() : '',
+        planInfo: document.querySelector('#planInfo').textContent.trim().replace(/\\s+/g, ' '),
+        planSuccess: document.querySelector('#plan .plan-success') ? document.querySelector('#plan .plan-success').textContent.trim().replace(/\\s+/g, ' ') : '',
+        targetChips: document.querySelectorAll('#targetBar .target-chip').length,
+      };
+    })()`);
+    check(
+      !/plan-offplan/.test(ownedExtraTarget.cls) && !/not in plan/i.test(ownedExtraTarget.badge),
+      `owned extra target is marked off-plan: ${JSON.stringify(ownedExtraTarget)}`
+    );
+    check(
+      /Target already owned/.test(ownedExtraTarget.planSuccess) &&
+        /No remaining plan needed/.test(ownedExtraTarget.planSuccess) &&
+        ownedExtraTarget.targetChips === 1,
+      `owned extra target plan panel is '${ownedExtraTarget.planSuccess}' (${ownedExtraTarget.targetChips} chips)`
     );
     // restore: remove the direct target and the bought extra
     await evaluate(`(() => { const chip = document.querySelector('#targetBar .chip-remove'); if (chip) chip.click(); })()`);
     await waitFor(`document.querySelectorAll('#targetBar .target-chip').length === 0`, "direct target removed");
     for (let step = 0; step < 3; step++) {
-      const cls = await evaluate(`document.querySelector('#extrasColumn .node-wrap[data-id="saab_j35xs"] .node').className`);
+      const cls = await evaluate(`document.querySelector('#treeGrid .tree-extras-cell .node-wrap[data-id="saab_j35xs"] .node').className`);
       if (/\bopen\b/.test(cls)) break;
-      await evaluate(`document.querySelector('#extrasColumn .node-wrap[data-id="saab_j35xs"] .node').click()`);
+      await evaluate(`document.querySelector('#treeGrid .tree-extras-cell .node-wrap[data-id="saab_j35xs"] .node').click()`);
       await delay(150);
     }
-    await waitFor(`document.querySelector('#extrasColumn .node-wrap[data-id="saab_j35xs"] .node').className.includes('open')`, "extra reset");
+    await waitFor(`document.querySelector('#treeGrid .tree-extras-cell .node-wrap[data-id="saab_j35xs"] .node').className.includes('open')`, "extra reset");
     const restoredExtras = await readExtras();
     check(restoredExtras.sumOwned === ownedBefore, `extra reset did not restore ownership: ${restoredExtras.sumOwned} vs ${ownedBefore}`);
 
@@ -1687,7 +1865,7 @@ async function main() {
     shots.push(
       await screenshot(
         "tree-extras-column",
-        "document.querySelector('#extrasColumn').scrollIntoView({ block: 'start' })"
+        "document.querySelector('#treeExtrasHead').scrollIntoView({ block: 'start' })"
       )
     );
     shots.push(
@@ -1743,16 +1921,15 @@ async function main() {
     await evaluate(`document.querySelector('#typeButtons [data-type="aviation"]').click()`);
     await waitFor(`document.querySelector('#boardTitle').textContent.includes('Aviation')`, "USA Aviation for keyboard");
     const tabStops = await evaluate(`(() => {
-      const focusable = (root) => [...root.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')]
-        .filter((el) => !(el.getAttribute('tabindex') != null && Number(el.getAttribute('tabindex')) < 0) && !el.disabled);
       const grid = document.querySelector('#treeGrid');
-      const extras = document.querySelector('#extrasColumn');
+      const gridCards = [...grid.querySelectorAll('.tree-cell .node')];
+      const extrasCards = [...grid.querySelectorAll('.tree-extras-cell .node')];
       return {
-        gridCards: grid.querySelectorAll('.node').length,
-        extrasCards: extras.querySelectorAll('.node').length,
-        grid: focusable(grid).length,
-        extras: focusable(extras).length,
-        pins: document.querySelectorAll('#treeGrid .pinbtn[tabindex="0"], #extrasColumn .pinbtn[tabindex="0"]').length,
+        gridCards: gridCards.length,
+        extrasCards: extrasCards.length,
+        grid: gridCards.filter((el) => el.getAttribute('tabindex') === '0').length,
+        extras: extrasCards.filter((el) => el.getAttribute('tabindex') === '0').length,
+        pins: document.querySelectorAll('#treeGrid .pinbtn[tabindex="0"]').length,
       };
     })()`);
     check(
@@ -1763,7 +1940,7 @@ async function main() {
     check(tabStops.pins === 0, `${tabStops.pins} pin buttons are in the tab order`);
     const keyboard = await evaluate(`(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-      const card = document.querySelector('#treeGrid .node[tabindex="0"]');
+      const card = document.querySelector('#treeGrid .tree-cell .node[tabindex="0"]');
       card.focus();
       const start = card.dataset.id;
       const press = (key) => {
@@ -1776,8 +1953,8 @@ async function main() {
       press('ArrowDown');
       await wait(150);
       const down = document.activeElement.closest('.node');
-      const firstId = document.querySelector('#treeGrid .node').dataset.id;
-      const lastId = [...document.querySelectorAll('#treeGrid .node')].at(-1).dataset.id;
+      const firstId = document.querySelector('#treeGrid .tree-cell .node').dataset.id;
+      const lastId = [...document.querySelectorAll('#treeGrid .tree-cell .node')].at(-1).dataset.id;
       press('Home');
       await wait(150);
       const home = document.activeElement.closest('.node');
@@ -1839,9 +2016,38 @@ async function main() {
       keyboard.escapeTag === "H2" && keyboard.escapeId === "boardTitle",
       `Escape left focus on ${keyboard.escapeTag}#${keyboard.escapeId}`
     );
+    /* The premium cards form their own roving group: Enter on a focused extra
+       re-renders the tree and must return the focus to the same premium card,
+       with exactly one tab stop in that group. */
+    const extrasFocus = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const card = document.querySelector('#treeGrid .tree-extras-cell .node');
+      card.focus();
+      const id = card.dataset.id;
+      const before = window.WT_TREE_APP.status()[id] || 0;
+      card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await wait(350);
+      const active = document.activeElement;
+      return {
+        id,
+        inExtras: !!(active && active.closest && active.closest('.tree-extras-cell')),
+        activeId: active && active.dataset ? active.dataset.id || '' : '',
+        stops: document.querySelectorAll('#treeGrid .tree-extras-cell .node[tabindex="0"]').length,
+        before,
+        after: window.WT_TREE_APP.status()[id] || 0,
+      };
+    })()`);
+    check(
+      extrasFocus.inExtras && extrasFocus.activeId === extrasFocus.id && extrasFocus.stops === 1,
+      `premium focus after Enter is ${JSON.stringify(extrasFocus)}`
+    );
+    check(
+      extrasFocus.before === 0 && extrasFocus.after === 1,
+      `premium Enter did not toggle ownership (${extrasFocus.before} -> ${extrasFocus.after})`
+    );
     const pinFocus = await evaluate(`(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-      const card = document.querySelector('#treeGrid .node[tabindex="0"]');
+      const card = document.querySelector('#treeGrid .tree-cell .node[tabindex="0"]');
       const pin = card.parentElement.querySelector('.pinbtn');
       pin.focus();
       pin.click();
@@ -2064,10 +2270,10 @@ async function main() {
         title: document.title,
         boardCaption: text("#boardTitle"),
         subtitle: text("#pageSubtitle"),
-        nation: text('#nationTabs .nation[aria-selected="true"]'),
+        nation: text('#nationTabs .nation-tab[aria-selected="true"]'),
         status: text('.node[data-id="saab_jas39e"] .node-status'),
         legend: text('.tree-sidebar .legend'),
-        typeLabel: text("#typeButtons .type[aria-pressed='true']"),
+        typeLabel: text("#typeButtons .type-button[aria-pressed='true']"),
         search: document.querySelector("#search").placeholder,
         rp: text("#sumRp"),
         sl: text("#sumSl"),
@@ -2129,9 +2335,19 @@ async function main() {
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await waitFor(`window.WT_TREE_APP.targetIds().includes('gladiator_j8a')`, "J8A target for share link");
+    await evaluate(`(() => {
+      const sel = document.querySelector('#startRank');
+      sel.value = '2';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitFor(
+      `document.querySelector('#startRank').value === '2' && document.querySelector('#sumRp').textContent.trim() === '3,628,300'`,
+      "start rank II for share link"
+    );
     const shareState = await evaluate(`(() => ({
       targets: window.WT_TREE_APP.targetIds(),
       status: window.WT_TREE_APP.status(),
+      startRank: document.querySelector('#startRank').value,
       rp: document.querySelector('#sumRp').textContent.trim(),
       sl: document.querySelector('#sumSl').textContent.trim(),
       count: document.querySelector('#sumCount').textContent.trim(),
@@ -2177,6 +2393,7 @@ async function main() {
         lang: document.documentElement.lang,
         targets: window.WT_TREE_APP.targetIds(),
         status: window.WT_TREE_APP.status(),
+        startRank: document.querySelector('#startRank').value,
         rp: document.querySelector('#sumRp').textContent.trim(),
         sl: document.querySelector('#sumSl').textContent.trim(),
         count: document.querySelector('#sumCount').textContent.trim(),
@@ -2188,6 +2405,10 @@ async function main() {
       check(
         JSON.stringify(shared.targets) === JSON.stringify(shareState.targets),
         `${label}: share link changed the targets: ${JSON.stringify(shared.targets)}`
+      );
+      check(
+        shared.startRank === shareState.startRank,
+        `${label}: share link changed the start rank: ${shared.startRank} vs ${shareState.startRank}`
       );
       check(
         shared.status.gladiator_j8a === 2,
@@ -2204,6 +2425,38 @@ async function main() {
       );
       assertClean(`share link ${label}`);
     }
+    /* A payload can carry several trees with different existing rank ranges.
+       Normalizing with the active tree (Israel IV–IX) must not lift the USA
+       start rank from I to IV. */
+    const foreignEncoded = await evaluate(`window.WTTreeCore.encodeShare({
+      v: 3,
+      tree: "israel:aviation",
+      trees: {
+        "israel:aviation": { ids: [], o: "rp", r: 4 },
+        "usa:aviation": { ids: ["f_15ex"], o: "rp", r: 1 }
+      },
+      s: {}
+    })`);
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html#s=${foreignEncoded}`);
+    await waitFor(treeReadyI18n, "tree grid from foreign-tree share");
+    const foreignRanks = await evaluate(`(() => {
+      const p = window.WT_TREE_APP.payload();
+      return {
+        active: p.tree,
+        start: document.querySelector('#startRank').value,
+        usa: p.trees['usa:aviation'] ? p.trees['usa:aviation'].r : null,
+        israel: p.trees['israel:aviation'] ? p.trees['israel:aviation'].r : null,
+      };
+    })()`);
+    check(
+      foreignRanks.active === "israel:aviation" && foreignRanks.start === "4" && foreignRanks.israel === 4,
+      `foreign-tree share active/start is ${JSON.stringify(foreignRanks)}`
+    );
+    check(
+      foreignRanks.usa === 1,
+      `foreign-tree share normalized usa:aviation start rank to ${foreignRanks.usa}, expected 1`
+    );
     /* Leave the clean default tree for the following phases. */
     await evaluate(`(() => {
       localStorage.removeItem("wt-tree-profiles-v1");
@@ -2219,8 +2472,138 @@ async function main() {
       `PASS  share link #s=/#state=/&s=/&state=… restores target + J8A status without localStorage (rank ${sharedTree}, ${shareState.targets.length} targets)`
     );
 
+    /* Opening a share link must not overwrite the active local profile. The
+       link loads into its own "Shared link" profile; switching back shows the
+       untouched local progress. */
+    resetPhase("share local progress");
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "tree before local-progress share");
+    await evaluate(`document.querySelector('.node[data-id="gladiator_j8a"]').click()`);
+    await evaluate(`document.querySelector('.node[data-id="gladiator_j8a"]').click()`);
+    await waitFor(`window.WT_TREE_APP.status().gladiator_j8a === 2`, "local J8A bought before share");
+    const localBeforeShare = await evaluate(`(() => {
+      const store = JSON.parse(localStorage.getItem('wt-tree-profiles-v1'));
+      return {
+        profile: document.querySelector('#profileSelect').value,
+        status: store.profiles.default.payload.s.gladiator_j8a,
+      };
+    })()`);
+    check(
+      localBeforeShare.profile === "default" && localBeforeShare.status === 2,
+      `local profile before share is ${JSON.stringify(localBeforeShare)}`
+    );
+    const emptyShare = await evaluate(`window.WTTreeCore.encodeShare({
+      v: 3,
+      tree: "sweden:aviation",
+      trees: { "sweden:aviation": { ids: [], o: "rp", r: 1 } },
+      s: {}
+    })`);
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html#s=${emptyShare}`);
+    await waitFor(treeReadyI18n, "tree from empty share link");
+    const sharedView = await evaluate(`(() => {
+      const store = JSON.parse(localStorage.getItem('wt-tree-profiles-v1'));
+      const selected = document.querySelector('#profileSelect option:checked');
+      return {
+        status: window.WT_TREE_APP.status().gladiator_j8a || 0,
+        profileId: document.querySelector('#profileSelect').value,
+        profileName: selected ? selected.textContent.trim() : '',
+        active: store.active,
+        defaultStatus: store.profiles.default.payload.s.gladiator_j8a,
+      };
+    })()`);
+    check(
+      sharedView.status === 0 && sharedView.profileId !== "default" && /Shared link/.test(sharedView.profileName),
+      `share link did not open a separate profile: ${JSON.stringify(sharedView)}`
+    );
+    check(
+      sharedView.defaultStatus === 2,
+      `share link overwrote the local profile: ${JSON.stringify(sharedView)}`
+    );
+    check(
+      sharedView.active === "default",
+      `share link changed the active local profile: ${JSON.stringify(sharedView)}`
+    );
+    await evaluate(`document.querySelector('[data-profile-switch="default"]').click()`);
+    await waitFor(
+      `document.querySelector('#profileSelect').value === 'default' && window.WT_TREE_APP.status().gladiator_j8a === 2`,
+      "local profile restored after share"
+    );
+    check(true, "local progress restored after switching back from the shared profile");
+
+    /* Old links without `s` (v1/v2) must not clear the local status either:
+       they load into the shared view and leave the default profile alone. */
+    const legacyShares = [
+      {
+        label: "v2 without s",
+        target: "saab_j35d",
+        payload: {
+          v: 2,
+          tree: "sweden:aviation",
+          t: "saab_j35d",
+          o: "rp",
+          trees: { "sweden:aviation": { t: "saab_j35d", o: "rp" } },
+        },
+      },
+      {
+        label: "v1 without s",
+        target: "j6b",
+        payload: { v: 1, t: "j6b", o: "sl" },
+      },
+    ];
+    for (const legacy of legacyShares) {
+      const encoded = await evaluate(
+        `window.WTTreeCore.encodeShare(${JSON.stringify(legacy.payload)})`
+      );
+      await navigate("about:blank");
+      await navigate(`${baseUrl}/tree.html#s=${encoded}`);
+      await waitFor(treeReadyI18n, `tree from ${legacy.label}`);
+      const legacyView = await evaluate(`(() => {
+        const store = JSON.parse(localStorage.getItem('wt-tree-profiles-v1'));
+        const selected = document.querySelector('#profileSelect option:checked');
+        return {
+          status: window.WT_TREE_APP.status().gladiator_j8a || 0,
+          targets: window.WT_TREE_APP.targetIds(),
+          profileId: document.querySelector('#profileSelect').value,
+          profileName: selected ? selected.textContent.trim() : '',
+          active: store.active,
+          defaultStatus: store.profiles.default.payload.s.gladiator_j8a,
+        };
+      })()`);
+      check(
+        legacyView.status === 0 &&
+          legacyView.profileId !== "default" &&
+          /Shared link/.test(legacyView.profileName) &&
+          legacyView.targets.includes(legacy.target),
+        `${legacy.label}: share view is wrong: ${JSON.stringify(legacyView)}`
+      );
+      check(
+        legacyView.active === "default" && legacyView.defaultStatus === 2,
+        `${legacy.label}: local profile was changed: ${JSON.stringify(legacyView)}`
+      );
+      await evaluate(`document.querySelector('[data-profile-switch="default"]').click()`);
+      await waitFor(
+        `document.querySelector('#profileSelect').value === 'default' && window.WT_TREE_APP.status().gladiator_j8a === 2`,
+        `${legacy.label}: local profile restored`
+      );
+      check(true, `${legacy.label}: local progress restored after switching back`);
+    }
+    await evaluate(`(() => {
+      localStorage.removeItem("wt-tree-profiles-v1");
+      localStorage.removeItem("wt-tree-profile-v1");
+      localStorage.removeItem("wt-tree-v1");
+      localStorage.removeItem("wt-tree-estimate-v1");
+      localStorage.removeItem("wt-lang-v1");
+    })()`);
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "clean tree after local-progress share");
+    console.log("PASS  share local progress · separate Shared link profile · default profile unchanged");
+
     // the tree offers the start-rank control and the quick starts in English
     resetPhase("tree start");
+    await navigate("about:blank");
     await navigate(`${baseUrl}/tree.html`);
     await waitFor(treeReadyI18n, "tree start control");
     const startEn = await evaluate(`(() => ({
@@ -2238,6 +2621,117 @@ async function main() {
     check(startEn.missing.length === 0, `tree missing keys: ${JSON.stringify(startEn.missing)}`);
     assertClean("tree start");
     console.log(`PASS  tree start · '${startEn.startOption}' · preset '${startEn.preset}'`);
+
+    /* Start rank roundtrip: reload, profile export and profile import must keep
+       the per-tree rank. */
+    resetPhase("start rank roundtrip");
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "tree before start-rank roundtrip");
+    await evaluate(`(() => {
+      const sel = document.querySelector('#startRank');
+      sel.value = '2';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitFor(
+      `document.querySelector('#startRank').value === '2' && document.querySelector('#sumRp').textContent.trim() === '3,628,300'`,
+      "start rank II before reload"
+    );
+    const rankBeforeReload = await evaluate(`(() => {
+      const store = JSON.parse(localStorage.getItem('wt-tree-profiles-v1'));
+      return {
+        start: document.querySelector('#startRank').value,
+        stored: store.profiles.default.payload.trees['sweden:aviation'].r,
+      };
+    })()`);
+    check(
+      rankBeforeReload.start === "2" && rankBeforeReload.stored === 2,
+      `start rank before reload is ${JSON.stringify(rankBeforeReload)}`
+    );
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "tree after start-rank reload");
+    const rankAfterReload = await evaluate(`(() => {
+      const store = JSON.parse(localStorage.getItem('wt-tree-profiles-v1'));
+      return {
+        start: document.querySelector('#startRank').value,
+        rp: document.querySelector('#sumRp').textContent.trim(),
+        stored: store.profiles.default.payload.trees['sweden:aviation'].r,
+      };
+    })()`);
+    check(
+      rankAfterReload.start === "2" && rankAfterReload.rp === "3,628,300" && rankAfterReload.stored === 2,
+      `start rank after reload is ${JSON.stringify(rankAfterReload)}`
+    );
+
+    await evaluate(`(() => {
+      window.__wtExportBlob = null;
+      const original = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (blob) => {
+        window.__wtExportBlob = blob;
+        return original(blob);
+      };
+      return true;
+    })()`);
+    await evaluate(`document.querySelector('#profileExport').click()`);
+    await waitFor(`!!window.__wtExportBlob`, "profile export blob");
+    const exportedText = await evaluate(`window.__wtExportBlob.text()`);
+    const exportedProfile = JSON.parse(exportedText);
+    check(
+      exportedProfile.targets &&
+        exportedProfile.targets["sweden:aviation"] &&
+        exportedProfile.targets["sweden:aviation"].startRank === 2,
+      `exported start rank is ${JSON.stringify(exportedProfile.targets)}`
+    );
+
+    const importJson = JSON.stringify({
+      format: "wt-tree-profile",
+      version: 1,
+      name: "rank4",
+      owned: [],
+      researched: [],
+      targets: {
+        "sweden:aviation": {
+          targetIds: ["saab_jas39e"],
+          objective: "rp",
+          startRank: 4,
+        },
+      },
+    });
+    await evaluate(`(() => {
+      const data = ${JSON.stringify(importJson)};
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([data], "rank4.json", { type: "application/json" }));
+      const input = document.querySelector("#profileImport");
+      input.files = transfer.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      return true;
+    })()`);
+    await waitFor(`document.querySelector('#startRank').value === '4'`, "imported start rank IV");
+    const importedRank = await evaluate(`(() => ({
+      start: document.querySelector('#startRank').value,
+      rp: document.querySelector('#sumRp').textContent.trim(),
+      sl: document.querySelector('#sumSl').textContent.trim(),
+      count: document.querySelector('#sumCount').textContent.trim(),
+    }))()`);
+    check(
+      importedRank.start === "4" &&
+        importedRank.rp === "3,576,200" &&
+        importedRank.sl === "10,654,000" &&
+        importedRank.count === "29",
+      `imported start rank is ${JSON.stringify(importedRank)}`
+    );
+    await evaluate(`(() => {
+      localStorage.removeItem("wt-tree-profiles-v1");
+      localStorage.removeItem("wt-tree-profile-v1");
+      localStorage.removeItem("wt-tree-v1");
+      localStorage.removeItem("wt-tree-estimate-v1");
+      localStorage.removeItem("wt-lang-v1");
+    })()`);
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "clean tree after start-rank roundtrip");
+    console.log("PASS  start rank roundtrip · reload II · export II · import IV (3,576,200 RP / 29)");
 
     // landing page: English text, English numbers, no language choice
     resetPhase("landing page");
@@ -2282,7 +2776,7 @@ async function main() {
     shots.push(await screenshot("english-index"));
     console.log(`PASS  landing page english · ${indexEn.vehicles} · no language switch`);
 
-    // narrow screen: the extras column moves below the researchable tree
+    // narrow screen: the premium cells stay in the tree, one per rank row
     resetPhase("extras mobile");
     await navigate(`${baseUrl}/tree.html`);
     await waitFor("document.readyState === 'complete' && window.WT_TREE_APP && window.WT_TREE_APP.ui.booted", "tree before mobile check");
@@ -2295,11 +2789,10 @@ async function main() {
     await delay(400);
     const mobile = await evaluate(`(() => {
       const board = document.querySelector('.tree-board');
-      const extras = document.querySelector('#extrasColumn');
+      const grid = document.querySelector('#treeGrid');
       const scroll = document.querySelector('.tree-scroll');
       const boardRect = board.getBoundingClientRect();
-      const extrasRect = extras.getBoundingClientRect();
-      const firstCard = document.querySelector('#treeGrid .node');
+      const firstCard = document.querySelector('#treeGrid .tree-cell .node');
       const firstRect = firstCard.getBoundingClientRect();
       const typeField = document.querySelector('#typeSelectMobile').closest('label');
       const moreToggle = document.querySelector('#moreToggle');
@@ -2309,16 +2802,30 @@ async function main() {
       const gatePin = gateCard ? gateCard.parentElement.querySelector('.pinbtn') : null;
       const gateBadgeRect = gateBadge ? gateBadge.getBoundingClientRect() : null;
       const gatePinRect = gatePin ? gatePin.getBoundingClientRect() : null;
+      const cells = [...grid.querySelectorAll('.tree-extras-cell[data-extra-block]')];
+      const rank1 = grid.querySelector('.tree-rank[data-rank="1"]');
+      const rank1Cells = [...grid.querySelectorAll('.tree-cell[data-rank="1"]')];
+      const rank1Extras = grid.querySelector('.tree-extras-cell[data-extra-block="1"]');
+      const rank2 = grid.querySelector('.tree-rank[data-rank="2"]');
+      const lastRank1 = rank1Cells.at(-1);
+      const order = (a, b) => !!a && !!b && b.getBoundingClientRect().top >= a.getBoundingClientRect().bottom - 1;
+      const firstLabel = rank1Extras ? getComputedStyle(rank1Extras, '::before').content : '';
       return {
         docScroll: document.documentElement.scrollWidth,
         viewport: innerWidth,
         viewportHeight: innerHeight,
         boardScroll: scroll.scrollWidth,
-        extrasBelow: extrasRect.top >= boardRect.bottom - 1 && extrasRect.width > innerWidth / 2,
-        extrasWidth: Math.round(extrasRect.width),
-        blocks: document.querySelectorAll('#extrasColumn .extra-rank-block').length,
-        cards: document.querySelectorAll('#extrasColumn .node-wrap.is-extra').length,
+        gridScroll: grid.scrollWidth,
+        extrasHead: (document.querySelector('#treeExtrasHead') || {}) ? getComputedStyle(document.querySelector('#treeExtrasHead')).display : 'missing',
+        cells: cells.length,
+        cards: document.querySelectorAll('#treeGrid .tree-extras-cell .node-wrap.is-extra').length,
+        cellWidth: rank1Extras ? Math.round(rank1Extras.getBoundingClientRect().width) : 0,
+        rank1First: order(rank1, rank1Cells[0]),
+        rank1AfterResearchable: order(lastRank1, rank1Extras),
+        rank2AfterExtras: order(rank1Extras, rank2),
+        firstLabel: String(firstLabel).replace(/^"|"$/g, ''),
         firstCardTop: Math.round(firstRect.top + scrollY),
+        summaryBottom: Math.round((document.querySelector('.tree-summary') || board).getBoundingClientRect().bottom + scrollY),
         boardTop: Math.round(boardRect.top + scrollY),
         sidebarTop: Math.round(document.querySelector('.tree-sidebar').getBoundingClientRect().top + scrollY),
         typeDisplay: getComputedStyle(typeField).display,
@@ -2339,14 +2846,31 @@ async function main() {
       };
     })()`);
     check(mobile.cards === 21, `mobile: ${mobile.cards} extras instead of 21`);
-    check(mobile.blocks >= 9, `mobile: ${mobile.blocks} rank blocks instead of at least 9`);
-    check(mobile.extrasBelow, `mobile: extras column is not below the tree (${mobile.extrasWidth}px, viewport ${mobile.viewport}px)`);
+    check(mobile.cells === 9, `mobile: ${mobile.cells} premium rank cells instead of 9`);
+    check(mobile.extrasHead === "none", `mobile: desktop premium header is ${mobile.extrasHead}, expected none`);
+    check(
+      mobile.cellWidth > mobile.viewport / 2,
+      `mobile: premium cell is only ${mobile.cellWidth}px wide (viewport ${mobile.viewport}px)`
+    );
+    check(
+      mobile.rank1First && mobile.rank1AfterResearchable && mobile.rank2AfterExtras,
+      `mobile: rank order is not rank → researchable cells → extras cell → next rank (${JSON.stringify({
+        first: mobile.rank1First,
+        afterResearchable: mobile.rank1AfterResearchable,
+        beforeNextRank: mobile.rank2AfterExtras,
+      })})`
+    );
+    check(/Premium/.test(mobile.firstLabel), `mobile: premium cell label is '${mobile.firstLabel}'`);
     check(mobile.boardScroll <= mobile.viewport + 1, `mobile: tree still scrolls horizontally (${mobile.boardScroll}px > ${mobile.viewport}px)`);
     check(mobile.docScroll <= mobile.viewport + 1, `mobile: page scrolls horizontally (${mobile.docScroll}px > ${mobile.viewport}px)`);
     check(mobile.boardTop < mobile.sidebarTop, `mobile: board starts at ${mobile.boardTop}px, sidebar at ${mobile.sidebarTop}px`);
     check(
-      mobile.firstCardTop <= mobile.viewportHeight,
-      `mobile: first card starts at ${mobile.firstCardTop}px, below the ${mobile.viewportHeight}px viewport`
+      mobile.firstCardTop <= 520,
+      `mobile: first card starts at ${mobile.firstCardTop}px, expected <= 520px`
+    );
+    check(
+      mobile.summaryBottom <= mobile.viewportHeight,
+      `mobile: summary ends at ${mobile.summaryBottom}px, below the ${mobile.viewportHeight}px viewport`
     );
     check(mobile.typeDisplay !== "none" && mobile.typeOptions >= 1, `mobile: type select is ${mobile.typeDisplay} with ${mobile.typeOptions} options`);
     check(mobile.moreDisplay !== "none" && mobile.moreBodyDisplay === "none", `mobile: options toggle is ${mobile.moreDisplay}, body ${mobile.moreBodyDisplay}`);
@@ -2378,13 +2902,52 @@ async function main() {
     })()`);
     check(moreOpen.expanded === "true" && moreOpen.display !== "none", `mobile: options did not open (${JSON.stringify(moreOpen)})`);
     await evaluate(`document.querySelector('#moreToggle').click()`);
+    const extrasToggle = await evaluate(`(() => {
+      const grid = document.querySelector('#treeGrid');
+      const toggle = document.querySelector('#extrasToggle');
+      const head = document.querySelector('#treeExtrasHead');
+      const cell = grid.querySelector('.tree-extras-cell');
+      const before = {
+        expanded: toggle.getAttribute('aria-expanded'),
+        head: getComputedStyle(head).display,
+        cell: getComputedStyle(cell).display,
+      };
+      toggle.click();
+      const collapsed = {
+        expanded: toggle.getAttribute('aria-expanded'),
+        head: getComputedStyle(head).display,
+        cell: getComputedStyle(cell).display,
+        classed: grid.classList.contains('extras-collapsed'),
+      };
+      toggle.click();
+      const restored = {
+        expanded: toggle.getAttribute('aria-expanded'),
+        head: getComputedStyle(head).display,
+        cell: getComputedStyle(cell).display,
+      };
+      return { before, collapsed, restored };
+    })()`);
+    check(
+      extrasToggle.before.expanded === "true" &&
+        extrasToggle.before.cell !== "none" &&
+        extrasToggle.collapsed.expanded === "false" &&
+        extrasToggle.collapsed.head === "none" &&
+        extrasToggle.collapsed.cell === "none" &&
+        extrasToggle.collapsed.classed &&
+        extrasToggle.restored.expanded === "true" &&
+        extrasToggle.restored.cell !== "none",
+      `mobile: extras collapse is ${JSON.stringify(extrasToggle)}`
+    );
+    await evaluate(`document.querySelector('#extrasToggle').click()`);
+    shots.push(await screenshot("tree-extras-collapsed-mobile", "window.scrollTo(0, 0)"));
+    await evaluate(`document.querySelector('#extrasToggle').click()`);
     shots.push(await screenshot("tree-mobile", "window.scrollTo(0, 0)"));
-    await evaluate(`document.querySelector('#extrasColumn').scrollIntoView({ block: 'start' })`);
+    await evaluate(`document.querySelector('#treeGrid .tree-extras-cell[data-extra-block="1"]').scrollIntoView({ block: 'start' })`);
     await delay(300);
     shots.push(
       await screenshot(
         "tree-extras-mobile",
-        "document.querySelector('#extrasColumn').scrollIntoView({ block: 'start' })"
+        "document.querySelector('#treeGrid .tree-extras-cell[data-extra-block=\"1\"]').scrollIntoView({ block: 'start' })"
       )
     );
     await evaluate(`document.querySelector('#toast').style.display = "none"`);
@@ -2395,12 +2958,293 @@ async function main() {
       mobile: false,
     });
     await delay(250);
-    await evaluate(`document.querySelector('#extrasColumn').scrollIntoView({ block: 'start' })`);
+    await evaluate(`document.querySelector('#treeExtrasHead').scrollIntoView({ block: 'start' })`);
     await delay(250);
     shots.push(await screenshot("tree-extras-column"));
     assertClean("extras mobile");
     console.log(
-      `PASS  mobile       390px · board before sidebar · first card at ${mobile.firstCardTop}px · type select · options collapse · extras below`
+      `PASS  mobile       390px · board before sidebar · first card at ${mobile.firstCardTop}px · summary above the tree · type select · options/extras collapse`
+    );
+
+    /* Five-line trees are the width worst case: USA Aviation with the premium
+       column open must fit the board at 1440 and 1366, scroll only inside
+       .tree-scroll at 1280, and never stretch the cards to the row height. */
+    resetPhase("tree widths");
+    await evaluate(`document.querySelector('[data-nation="usa"]').click()`);
+    await waitFor(
+      `document.querySelector('#boardTitle').textContent.includes('USA') && document.querySelectorAll('#treeGrid .node-wrap:not(.is-extra)').length === 134`,
+      "USA tree for width check"
+    );
+    const widthSnapshot = () =>
+      evaluate(`(() => {
+        const grid = document.querySelector('#treeGrid');
+        const scroll = document.querySelector('.tree-scroll');
+        const board = document.querySelector('.tree-board');
+        const heads = [...grid.querySelectorAll('.tree-line-head')];
+        const extras = grid.querySelector('.tree-extras-head');
+        const extrasTitle = extras ? extras.querySelector('b') : null;
+        const first = grid.querySelector('.node');
+        const firstName = first ? first.querySelector('.node-name') : null;
+        const rankRows = {};
+        for (const cell of grid.querySelectorAll('.tree-cell, .tree-extras-cell')) {
+          const rank = cell.dataset.rank || cell.dataset.extraBlock || '';
+          if (!rank) continue;
+          for (const card of cell.querySelectorAll('.node')) {
+            (rankRows[rank] || (rankRows[rank] = [])).push(Math.round(card.getBoundingClientRect().height));
+          }
+        }
+        const rowStats = Object.entries(rankRows).map(([rank, heights]) => ({
+          rank,
+          count: heights.length,
+          min: Math.min(...heights),
+          max: Math.max(...heights),
+          spread: Math.max(...heights) - Math.min(...heights),
+        }));
+        const allCardHeights = Object.values(rankRows).flat();
+        const wrap = first && first.closest('.node-wrap');
+        const row = grid.querySelector('.tree-rank');
+        const rect = (el) => el.getBoundingClientRect();
+        const gr = rect(grid);
+        const sr = rect(scroll);
+        return {
+          viewport: innerWidth,
+          docScroll: document.documentElement.scrollWidth,
+          pageHScroll: document.documentElement.scrollWidth > innerWidth + 1,
+          boardWidth: Math.round(rect(board).width),
+          scrollClient: scroll.clientWidth,
+          scrollWidth: scroll.scrollWidth,
+          innerScroll: scroll.scrollWidth > scroll.clientWidth + 1,
+          scrollLeft: Math.round(scroll.scrollLeft),
+          scrollLeftPx: Math.round(sr.left),
+          scrollRight: Math.round(sr.right),
+          gridWidth: Math.round(gr.width),
+          gridRight: Math.round(gr.right),
+          lineCount: heads.length,
+          lineWidths: heads.map((head) => Math.round(rect(head).width)),
+          lastLineRight: heads.length ? Math.round(rect(heads.at(-1)).right) : 0,
+          extrasDisplay: extras ? getComputedStyle(extras).display : null,
+          extrasWidth: extras ? Math.round(rect(extras).width) : 0,
+          extrasLeft: extras ? Math.round(rect(extras).left) : 0,
+          extrasRight: extras ? Math.round(rect(extras).right) : 0,
+          extrasTitle: extrasTitle ? extrasTitle.textContent.trim() : '',
+          extrasTitleAttr: extras ? extras.title : '',
+          extrasTitleFont: extrasTitle ? getComputedStyle(extrasTitle).fontSize : null,
+          extrasTitleClient: extrasTitle ? extrasTitle.clientWidth : 0,
+          extrasTitleScroll: extrasTitle ? extrasTitle.scrollWidth : 0,
+          extrasTitleClipped: extrasTitle ? extrasTitle.scrollWidth > extrasTitle.clientWidth + 1 : true,
+          cardHeight: first ? Math.round(rect(first).height) : 0,
+          wrapHeight: wrap ? Math.round(rect(wrap).height) : 0,
+          nameClamp: firstName ? getComputedStyle(firstName).webkitLineClamp : null,
+          nameTitle: firstName ? firstName.title : '',
+          firstCard: first
+            ? {
+                name: firstName ? firstName.textContent.trim() : '',
+                top: Math.round(rect(first).top + scrollY),
+                height: Math.round(rect(first).height),
+                width: Math.round(rect(first).width),
+              }
+            : null,
+          rowStats,
+          rowsEqual: rowStats.every((row) => row.spread <= 1),
+          minCardHeight: allCardHeights.length ? Math.min(...allCardHeights) : 0,
+          maxCardHeight: allCardHeights.length ? Math.max(...allCardHeights) : 0,
+          gridDisplay: getComputedStyle(grid).display,
+          rowHeight: row ? Math.round(rect(row).height) : 0,
+          toggleText: document.querySelector('#extrasToggle').textContent.trim().replace(/\\s+/g, ' '),
+          extrasCards: grid.querySelectorAll('.tree-extras-cell .node-wrap.is-extra').length,
+        };
+      })()`);
+    const width1440 = await widthSnapshot();
+    check(
+      !width1440.pageHScroll && !width1440.innerScroll,
+      `1440: page/tree scrolls horizontally (doc ${width1440.docScroll}, tree ${width1440.scrollWidth} > ${width1440.scrollClient})`
+    );
+    check(
+      width1440.lineCount === 5 && width1440.lineWidths.every((width) => width >= 160),
+      `1440: line widths are ${JSON.stringify(width1440.lineWidths)}`
+    );
+    check(
+      width1440.extrasDisplay !== "none" && width1440.extrasRight <= width1440.scrollRight + 1,
+      `1440: premium column is not visible (${width1440.extrasLeft}-${width1440.extrasRight} vs ${width1440.scrollRight})`
+    );
+    check(
+      width1440.extrasTitle === "Premium · Event · Squadron" && !width1440.extrasTitleClipped,
+      `1440: premium header title '${width1440.extrasTitle}' is clipped (${width1440.extrasTitleClient}/${width1440.extrasTitleScroll}px, ${width1440.extrasTitleFont})`
+    );
+    check(
+      width1440.extrasTitleAttr === "84/84",
+      `1440: premium header tooltip is '${width1440.extrasTitleAttr}', expected '84/84'`
+    );
+    check(
+      width1440.lastLineRight <= width1440.scrollRight + 1,
+      `1440: line 5 is clipped at ${width1440.lastLineRight}px (tree ends at ${width1440.scrollRight}px)`
+    );
+    check(
+      width1440.gridWidth >= width1440.scrollClient - 1 && width1440.gridRight >= width1440.scrollRight - 1,
+      `1440: tree grid ${width1440.gridWidth}px does not fill the ${width1440.scrollClient}px scroll area`
+    );
+    check(
+      width1440.rowsEqual && width1440.maxCardHeight <= 220 && width1440.cardHeight === width1440.wrapHeight,
+      `1440: cards are not equal per rank row (${JSON.stringify(width1440.rowStats)}, first ${width1440.cardHeight}/${width1440.wrapHeight})`
+    );
+    check(
+      width1440.nameClamp === "2" && width1440.nameTitle.length > 0,
+      `1440: name clamp '${width1440.nameClamp}', title '${width1440.nameTitle}'`
+    );
+    check(
+      width1440.toggleText === "Extras 84" && width1440.extrasCards === 84,
+      `1440: extras toggle '${width1440.toggleText}' with ${width1440.extrasCards} cards`
+    );
+    await evaluate(`document.querySelector('#kindFilter [data-filter="researchable"]').click()`);
+    await waitFor(`window.WT_TREE_APP.ui.filter === 'researchable'`, "researchable-only width filter");
+    const filteredWidth = await evaluate(`(() => ({
+      toggle: document.querySelector('#extrasToggle').textContent.trim().replace(/\\s+/g, ' '),
+      cards: document.querySelectorAll('#treeGrid .tree-extras-cell .node-wrap.is-extra').length,
+      title: (document.querySelector('#treeExtrasHead b') || {}).textContent || '',
+      titleAttr: (document.querySelector('#treeExtrasHead') || {}).title || '',
+      titleClipped: (() => {
+        const el = document.querySelector('#treeExtrasHead b');
+        return !!el && el.scrollWidth > el.clientWidth + 1;
+      })(),
+      scrollWidth: document.querySelector('.tree-scroll').scrollWidth,
+      scrollClient: document.querySelector('.tree-scroll').clientWidth,
+    }))()`);
+    check(
+      filteredWidth.toggle === "Extras 84" && filteredWidth.cards === 0,
+      `researchable filter: toggle '${filteredWidth.toggle}' with ${filteredWidth.cards} extra cards`
+    );
+    check(
+      filteredWidth.title.trim() === "Premium · Event · Squadron" &&
+        !filteredWidth.titleClipped &&
+        filteredWidth.titleAttr === "0/84",
+      `researchable filter: premium header '${filteredWidth.title}' (${filteredWidth.titleAttr}, clipped ${filteredWidth.titleClipped})`
+    );
+    check(
+      filteredWidth.scrollWidth <= filteredWidth.scrollClient + 1,
+      `researchable filter: tree scrolls horizontally (${filteredWidth.scrollWidth} > ${filteredWidth.scrollClient})`
+    );
+    await evaluate(`document.querySelector('#kindFilter [data-filter="all"]').click()`);
+    await waitFor(`window.WT_TREE_APP.ui.filter === 'all'`, "width filter reset");
+    const widthCollapsed = await evaluate(`(() => {
+      const grid = document.querySelector('#treeGrid');
+      const line = [...grid.querySelectorAll('.tree-line-head')].at(-1);
+      const before = Math.round(line.getBoundingClientRect().width);
+      document.querySelector('#extrasToggle').click();
+      const head = grid.querySelector('.tree-extras-head');
+      return {
+        before,
+        after: Math.round(line.getBoundingClientRect().width),
+        extras: head ? getComputedStyle(head).display : null,
+        scrollWidth: document.querySelector('.tree-scroll').scrollWidth,
+        scrollClient: document.querySelector('.tree-scroll').clientWidth,
+      };
+    })()`);
+    check(
+      widthCollapsed.extras === "none" &&
+        widthCollapsed.after > widthCollapsed.before + 30 &&
+        widthCollapsed.scrollWidth <= widthCollapsed.scrollClient + 1,
+      `1440 collapsed: extras ${widthCollapsed.extras}, line ${widthCollapsed.before}->${widthCollapsed.after}px, tree ${widthCollapsed.scrollWidth}/${widthCollapsed.scrollClient}`
+    );
+    shots.push(await screenshot("tree-width-1440-collapsed"));
+    await evaluate(`document.querySelector('#extrasToggle').click()`);
+    await delay(150);
+
+    const widthViewports = [];
+    for (const [width, height] of [[1424, 832], [1366, 768]]) {
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      await delay(250);
+      const state = await widthSnapshot();
+      widthViewports.push({ width, height, state });
+      check(
+        !state.pageHScroll && !state.innerScroll,
+        `${width}: page/tree scrolls horizontally (doc ${state.docScroll}, tree ${state.scrollWidth} > ${state.scrollClient})`
+      );
+      check(
+        state.extrasDisplay !== "none" && state.extrasRight <= state.scrollRight + 1,
+        `${width}: premium column is clipped (${state.extrasRight} > ${state.scrollRight})`
+      );
+      check(
+        state.extrasTitle === "Premium · Event · Squadron" && !state.extrasTitleClipped,
+        `${width}: premium header title '${state.extrasTitle}' is clipped (${state.extrasTitleClient}/${state.extrasTitleScroll}px, ${state.extrasTitleFont})`
+      );
+      check(
+        state.lastLineRight <= state.scrollRight + 1,
+        `${width}: line 5 is clipped (${state.lastLineRight} > ${state.scrollRight})`
+      );
+      check(
+        state.lineWidths.every((lineWidth) => lineWidth >= 160),
+        `${width}: line widths are ${JSON.stringify(state.lineWidths)}`
+      );
+      check(
+        state.rowsEqual && state.maxCardHeight <= 220,
+        `${width}: card heights are not equal per rank row (${JSON.stringify(state.rowStats)})`
+      );
+      shots.push(await screenshot(`tree-width-${width}`));
+    }
+
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    await delay(250);
+    const width1280 = await widthSnapshot();
+    check(
+      !width1280.pageHScroll && width1280.innerScroll,
+      `1280: expected only an inner tree scroll (doc ${width1280.docScroll}, tree ${width1280.scrollWidth}/${width1280.scrollClient})`
+    );
+    check(
+      width1280.extrasTitle === "Premium · Event · Squadron" && !width1280.extrasTitleClipped,
+      `1280: premium header title '${width1280.extrasTitle}' is clipped (${width1280.extrasTitleClient}/${width1280.extrasTitleScroll}px, ${width1280.extrasTitleFont})`
+    );
+    check(
+      width1280.rowsEqual && width1280.maxCardHeight <= 220,
+      `1280: card heights are not equal per rank row (${JSON.stringify(width1280.rowStats)})`
+    );
+    await evaluate(`(() => { const scroll = document.querySelector('.tree-scroll'); scroll.scrollLeft = scroll.scrollWidth; return true; })()`);
+    await delay(150);
+    const width1280Scrolled = await widthSnapshot();
+    check(
+      width1280Scrolled.extrasDisplay !== "none" &&
+        width1280Scrolled.extrasRight <= width1280Scrolled.scrollRight + 1 &&
+        width1280Scrolled.extrasLeft >= width1280Scrolled.scrollLeftPx - 1,
+      `1280: premium column not reachable after scrolling (${JSON.stringify({
+        left: width1280Scrolled.extrasLeft,
+        right: width1280Scrolled.extrasRight,
+        view: [width1280Scrolled.scrollLeftPx, width1280Scrolled.scrollRight],
+      })})`
+    );
+    check(
+      width1280Scrolled.extrasTitle === "Premium · Event · Squadron" && !width1280Scrolled.extrasTitleClipped,
+      `1280 scrolled: premium header title is clipped (${width1280Scrolled.extrasTitleClient}/${width1280Scrolled.extrasTitleScroll}px)`
+    );
+    shots.push(await screenshot("tree-width-1280-scrolled"));
+    await evaluate(`document.querySelector('.tree-scroll').scrollLeft = 0`);
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await delay(450);
+    const width390 = await widthSnapshot();
+    check(
+      !width390.pageHScroll && width390.scrollWidth <= width390.scrollClient + 1 && width390.gridDisplay === "flex",
+      `390: page/tree scrolls horizontally (doc ${width390.docScroll}, tree ${width390.scrollWidth}/${width390.scrollClient}, ${width390.gridDisplay})`
+    );
+    check(
+      width390.rowsEqual && width390.maxCardHeight <= 220,
+      `390: card heights are not equal per rank row (${JSON.stringify(width390.rowStats)})`
+    );
+    check(
+      width390.firstCard && width390.firstCard.top <= 520 && width390.nameClamp === "2" && width390.nameTitle.length > 0,
+      `390: first card ${width390.firstCard && width390.firstCard.top}px, clamp '${width390.nameClamp}', title '${width390.nameTitle}'`
+    );
+    shots.push(await screenshot("tree-width-390-usa"));
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+    await delay(200);
+    await evaluate(`document.querySelector('[data-nation="sweden"]').click()`);
+    await waitFor(
+      `document.querySelector('#boardTitle').textContent.includes('Sweden') && document.querySelectorAll('#treeGrid .node-wrap:not(.is-extra)').length === 56`,
+      "Sweden tree restored after width check"
+    );
+    shots.push(await screenshot("tree-width-1440-usa", "document.querySelector('[data-nation=\"usa\"]').click(); window.scrollTo(0, 0)"));
+    await evaluate(`document.querySelector('[data-nation="sweden"]').click()`);
+    await waitFor(`document.querySelector('#boardTitle').textContent.includes('Sweden')`, "Sweden tree after width screenshot");
+    assertClean("tree widths");
+    console.log(
+      `PASS  tree widths  USA 5 lines: 1440 ${width1440.lineWidths[0]}px lines · 1424 ${widthViewports[0].state.lineWidths[0]}px · 1366 ${widthViewports[1].state.lineWidths[0]}px · 1280 inner scroll ${width1280.scrollWidth - width1280.scrollClient}px · cards ${width1440.cardHeight}px · ${width1440.rowStats.length} rank rows equal`
     );
 
     // global vehicle search across all 44 trees
@@ -2553,7 +3397,8 @@ async function main() {
     await waitFor(`document.querySelector('#globalSearchModal').open`, "global search reopened");
     await evaluate(`document.querySelector('#globalSearchInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
     await waitFor(
-      `!document.querySelector('#globalSearchModal').open && document.activeElement.id === 'globalSearchOpen'`,
+      `!document.querySelector('#globalSearchModal').open && document.activeElement.id === 'globalSearchOpen' &&
+        !document.documentElement.classList.contains('global-search-open')`,
       "global search escape focus"
     );
     const searchClosed = await evaluate(`(() => ({
@@ -2674,10 +3519,10 @@ async function main() {
       "extras navigation"
     );
     const extraReveal = await evaluate(`(() => {
-      const card = document.querySelector('#extrasColumn .node[data-id="gladiator_j8a_iacobi"]');
+      const card = document.querySelector('#treeGrid .tree-extras-cell .node[data-id="gladiator_j8a_iacobi"]');
       const wrap = card ? card.closest('.node-wrap') : null;
       return {
-        inExtras: !!card && !!card.closest('#extrasColumn'),
+        inExtras: !!card && !!card.closest('.tree-extras-cell'),
         focused: document.activeElement === card,
         highlight: !!wrap && wrap.classList.contains('search-reveal'),
         filter: window.WT_TREE_APP.ui.filter,
@@ -2921,7 +3766,7 @@ async function main() {
     check(!!cacheState.name, `no versioned planner cache in ${JSON.stringify(cacheState.names)}`);
     const requiredCacheEntries = [
       "/index.html", "/tree.html", "/grind.html",
-      "/style.css", "/tree.css", "/assets/app.css",
+      "/style.css", "/tree.css",
       "/i18n.js", "/index.js", "/tree-core.js", "/tree.js", "/pwa.js",
       "/grind-data.js", "/site-summary.js",
       "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png",

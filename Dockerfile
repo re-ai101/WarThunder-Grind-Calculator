@@ -10,26 +10,14 @@
 # Build:  docker build -t warthunder-wiki:latest .
 # Run:    docker run --rm -p 8080:80 warthunder-wiki:latest
 #
-# Tailwind CSS + DaisyUI are compiled in a Node builder stage.  The generated
-# assets/app.css is also checked in so the repository works from file://
-# without a local build; the container always rebuilds it from the lockfile.
-FROM docker.io/library/node:22-alpine AS css
-
-WORKDIR /build
-RUN corepack enable && corepack prepare pnpm@12.23.0 --activate
-
-COPY package.json pnpm-lock.yaml ./
-RUN pnpm install --frozen-lockfile
-
-COPY tailwind.config.js input.css ./
-COPY index.html tree.html grind.html tree.js index.js ./
-RUN pnpm build
-
+# The interface is plain HTML/CSS: style.css (palette, shared components) and
+# tree.css (research grid, cards, plan, extras, global search) are served
+# directly. There is no CSS build step and no Node/pnpm in the image.
 FROM docker.io/nginx:1.30.8-alpine
 
 LABEL org.opencontainers.image.title="War Thunder Planer" \
       org.opencontainers.image.description="Static War Thunder research-tree and target planner (Aviation, Ground, Naval) with offline PWA support and a 24h datamine auto-updater (localStorage only)" \
-      org.opencontainers.image.version="2026-12-11-pwa" \
+      org.opencontainers.image.version="2026-12-11-css" \
       org.opencontainers.image.licenses="NOASSERTION"
 
 # python3 runs the updater; ca-certificates is required for GitHub HTTPS.
@@ -49,10 +37,6 @@ COPY index.html tree.html grind.html \
      manifest.webmanifest sw.js \
      /usr/share/nginx/html/
 COPY icons/ /usr/share/nginx/html/icons/
-
-# Built by the Node stage above; no node_modules or package files reach the
-# runtime image.
-COPY --from=css /build/assets/app.css /usr/share/nginx/html/assets/app.css
 
 # Updater modules.  No name/BR catalogue is baked in: units.csv supplies every
 # display name and wpcost.blkx the RB BR and the rank, so the first start
