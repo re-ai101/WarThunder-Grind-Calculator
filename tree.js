@@ -2147,6 +2147,10 @@
       if (open) open.focus();
       return;
     }
+    /* A collapsed premium column hides the target card (display:none), so a
+       focus/scroll would go nowhere. Open the column before focusing; the
+       toggle state and aria-expanded follow through setExtrasCollapsed. */
+    if (isExtra && extrasCollapsed) setExtrasCollapsed(false);
     focusCard(group, item.id);
     const wrap = card.closest(".node-wrap") || card;
     if (wrap._searchRevealTimer) window.clearTimeout(wrap._searchRevealTimer);

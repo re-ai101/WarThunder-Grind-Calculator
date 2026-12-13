@@ -3794,6 +3794,14 @@ async function main() {
     // it resets the filter and focuses the card in the extras column.
     await evaluate(`document.querySelector('#kindFilter [data-filter="researchable"]').click()`);
     await waitFor(`window.WT_TREE_APP.ui.filter === 'researchable'`, "researchable-only filter");
+    // The premium column is folded away before the global search: a hidden
+    // extra card must be revealed (and focusable) again by opening the column.
+    await evaluate(`document.querySelector('#extrasToggle').click()`);
+    await waitFor(
+      `document.querySelector('#treeGrid').classList.contains('extras-collapsed') &&
+        document.querySelector('#extrasToggle').getAttribute('aria-expanded') === 'false'`,
+      "extras column collapsed before search"
+    );
     await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))`);
     await waitFor(`document.querySelector('#globalSearchModal').open`, "global search for Iacobi");
     await evaluate(`(() => {
@@ -3813,6 +3821,8 @@ async function main() {
     await evaluate(`document.querySelector('#globalSearchInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`);
     await waitFor(
       `!document.querySelector('#globalSearchModal').open && window.WT_TREE_APP.ui.filter === 'all' &&
+        !document.querySelector('#treeGrid').classList.contains('extras-collapsed') &&
+        document.querySelector('#extrasToggle').getAttribute('aria-expanded') === 'true' &&
         document.activeElement && document.activeElement.dataset &&
         document.activeElement.dataset.id === 'gladiator_j8a_iacobi'`,
       "extras navigation"
@@ -3820,15 +3830,27 @@ async function main() {
     const extraReveal = await evaluate(`(() => {
       const card = document.querySelector('#treeGrid .tree-extras-cell .node[data-id="gladiator_j8a_iacobi"]');
       const wrap = card ? card.closest('.node-wrap') : null;
+      const cell = card ? card.closest('.tree-extras-cell') : null;
       return {
-        inExtras: !!card && !!card.closest('.tree-extras-cell'),
+        inExtras: !!card && !!cell,
         focused: document.activeElement === card,
         highlight: !!wrap && wrap.classList.contains('search-reveal'),
         filter: window.WT_TREE_APP.ui.filter,
+        collapsed: document.querySelector('#treeGrid').classList.contains('extras-collapsed'),
+        expanded: document.querySelector('#extrasToggle').getAttribute('aria-expanded'),
+        visible: !!card && !!cell && getComputedStyle(card).display !== 'none' &&
+          getComputedStyle(cell).display !== 'none' && card.offsetParent !== null,
         text: card ? card.textContent.replace(/\\s+/g, ' ').trim() : '',
       };
     })()`);
-    check(extraReveal.inExtras && extraReveal.focused && extraReveal.highlight, `extras reveal is ${JSON.stringify(extraReveal)}`);
+    check(
+      extraReveal.inExtras && extraReveal.focused && extraReveal.highlight && extraReveal.visible,
+      `extras reveal is ${JSON.stringify(extraReveal)}`
+    );
+    check(
+      !extraReveal.collapsed && extraReveal.expanded === "true",
+      `extras column after reveal is ${JSON.stringify(extraReveal)}`
+    );
     check(extraReveal.filter === "all" && /Premium/.test(extraReveal.text), `extras reveal text is '${extraReveal.text}'`);
     shots.push(await screenshot("global-search-extras", "0"));
 
