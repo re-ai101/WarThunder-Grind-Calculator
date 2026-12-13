@@ -1,5 +1,5 @@
 # Local state of the site (progress/profiles live in the browser; the
-# repository only ships code, data and the checked-in build output).
+# repository only ships code, data and the generated site data).
 
 # --- Datamine cache, backups and proofs (see AGENTS.md, README) -------------
 # data/datamine/       downloaded shop.blkx / wpcost.blkx / rank.blkx + state.json
@@ -21,15 +21,6 @@ data/cache/
 data/*.tmp
 data/*.lock
 data/work/
-
-# --- Build-only Node dependencies ------------------------------------------
-# The sources (package.json, pnpm-lock.yaml, input.css, tailwind.config.js)
-# and the compiled assets/app.css are versioned; node_modules/ is not.
-node_modules/
-.pnpm-store/
-pnpm-store/
-.npm/
-.yarn/
 
 # --- Local tool caches (legacy scrapers/helpers, not part of the site) ------
 .cache/

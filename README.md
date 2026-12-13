@@ -16,9 +16,9 @@ scrapers are removed. Only the tree planner remains. The only data source is
 the [War Thunder Datamine](https://github.com/gszabi99/War-Thunder-Datamine);
 names, RB battle ratings and ranks are read from the datamine and refreshed
 automatically on the first container start and on every new datamine commit.
-The landing page loads only `i18n.js`, the generated `site-summary.js` and
-`index.js`; the full payload (`grind-data.js`, `tree-core.js`, `tree.js`) is
-loaded by `tree.html` only.
+The landing page loads only `i18n.js`, the generated `site-summary.js`,
+`pwa.js` and `index.js`; the full payload (`grind-data.js`, `tree-core.js`,
+`tree.js`) is loaded by `tree.html` only.
 
 The interface is **English only** — one language, no language switch and no
 language parameter (see [Language](#language)). On HTTPS or `localhost` the
@@ -161,8 +161,9 @@ switch:
 - **Fallback rule:** a missing key makes `t()` return the key and records it in
   `WT_I18N.missingKeys()`. The browser proof fails when anything is listed
   there.
-- **The keys are tested:** `node tools/test-tree.js` runs 63 English-only i18n
-  checks: the 488-key dictionary has no German values, no page carries
+- **The keys are tested:** `node tools/test-tree.js` runs 82 English-only i18n
+  checks: the 488-key dictionary has no German values, its static HTML mirror
+  copy matches the normalized page text and markup, no page carries
   `data-i18n*` attributes or a language switch, `boot-i18n.js` is gone, every
   `t()`/`callMessage()` key exists and none is orphaned, the storage-failure
   badge and `<noscript>` text are covered, and the formatting (numbers, GE
@@ -655,7 +656,7 @@ fully taken over:
 
 | Former calculator | Today in the tree |
 | --- | --- |
-| Choose a target (default JAS39E) | Pin, right-click or “Add target”; any number of targets per tree, default is the tree's `targetDefault` |
+| Choose a target (default JAS39E) | Pin, right-click or “Add target”; up to 16 targets per tree (128 per profile), default is the tree's `targetDefault` |
 | Optimisation minimum RP / minimum SL | **Min. RP / Min. SL** switch in the control sidebar (stored per tree) |
 | Start from rank I or rank II | **Start** choice (“From rank I (full tree)” up to the tree's highest rank) and the quick starts |
 | Quick start for one tree | Quick starts **From rank I**, **From rank II**, **Min. SL**, **Default** act on the active tree (no tree switch) |
@@ -765,8 +766,8 @@ same over `file://` and over static hosting.
   2026-12-09` for the repository pin, `2026-12-11` live). A quota or
   security/private-mode failure switches the badge to a storage error and
   shows a toast saying the progress is **not saved**; a later successful write
-  restores **Saved locally** and a recovery toast. The hint below the header
-  reminds you in one sentence to export regularly via **Profiles…**.
+  restores **Saved locally** and a recovery toast. The hint in the footer
+  notes reminds you in one sentence to export regularly via **Profiles…**.
 - **Profiles:** the selector in the header and the **Profiles…** modal create,
   rename, delete and switch profiles. Every profile isolates ownership,
   research, target lists and optimisation. `default` always survives and
@@ -876,14 +877,16 @@ The updater also writes `site-summary.js` (253 bytes for the repository
 stand; the size follows the commit id), a single
 `window.WT_SUMMARY` object with `formatVersion`, `source`, `sourceCommit`,
 `dataDate`, `trees`, `nations`, `researchable` and `extras`. `index.html`
-loads only `i18n.js`, `site-summary.js` and `index.js`; it does not load
+loads only `i18n.js`, `site-summary.js`, `pwa.js` and `index.js`; it does not load
 `grind-data.js` or `tree-core.js`. `tree.html` loads the full payload plus
 `tree-core.js` and `tree.js`.
 
 The compact format reduced `grind-data.js` from 495,010 to **383,822 bytes
 (-22.46 %)**. The landing page's initial JavaScript is the raw sum of
-`i18n.js` + `site-summary.js` + `index.js`: **34,826 bytes** instead of
-605,063 bytes (-94.25 %).
+`i18n.js` + `site-summary.js` + `pwa.js` + `index.js`: **38,325 bytes**; the
+tree page loads the full payload (`i18n.js` + `grind-data.js` +
+`tree-core.js` + `pwa.js` + `tree.js`) at **674,052 bytes**, so the landing
+page ships 94.31 % less JavaScript.
 
 ## Updating the grind data
 
@@ -1051,11 +1054,11 @@ outside the publication path; it is not part of the repository.
 ```bash
 python3 tools/test_update_data.py   # 76 tests: parser, premium/event/squadron classification + extras, gates (incl. trailing trim), required/optional tree types, all 44 trees, catalogue from the datamine, FORMAT 13/WT_META/WT_SUMMARY, serialisation/diff, backup prefixes/retention/order, network mocks
 python3 tools/test_name_cache.py    # 34 tests: BR/rank/name validation, economy-rank formula, carry/reject rules, first start, unchanged commit (no download/write), new commit, empty/broken volume, optional seed/error paths, update_sync.py, status file (no network)
-node tools/test-tree.js             # 1993 checks: 131 snapshot, 13 live, 1258 tree, 61 spending, 84 plan-card, 83 multi-target/share, 37 extras, 115 rank-gate/extras-rank, 27 start-rank, 14 solver/core, 38 global-search, 63 English-only i18n, 29 PWA/manifest/service-worker and 40 UI checks
+node tools/test-tree.js             # 2012 checks: 131 snapshot, 13 live, 1258 tree, 61 spending, 84 plan-card, 83 multi-target/share, 37 extras, 115 rank-gate/extras-rank, 27 start-rank, 14 solver/core, 38 global-search, 82 English-only i18n, 29 PWA/manifest/service-worker and 40 UI checks
 tools/test_docker.sh                # container: build, HTTP, /api 404, headers, gzip, healthcheck, PWA manifest/icons/SW headers, first start (datamine fixture -> webroot + volume), no-op run, error path, summary/CSP/dotfile checks, browser smoke incl. offline PWA
 ```
 
-The 1,993 tree checks include the frozen snapshot, live `grind-data.js`
+The 2,012 tree checks include the frozen snapshot, live `grind-data.js`
 invariants, all 44 trees (14 naval and 10 helicopter pins, cross-line
 prerequisites, minimum rank V), solver/plans, re-solve after deviations,
 off-plan markers, spent overview, share links, extras/direct targets, 27
@@ -1134,7 +1137,9 @@ each rank row are equally high (the tallest content of the row, not the full
 row height) with names clamped to two lines. The global-search phase opens
 the dialog with Ctrl/Cmd+K, checks the Fletcher → USA Bluewater and JAS39E →
 Sweden Aviation navigation, focus/highlight, an extras result with a reset
-kind filter, no-match state, 0 result tab stops and the full-width scrollable
+kind filter after the premium column was collapsed first (the toggle reopens
+the column, its `aria-expanded` returns to true, and the card is visible and
+focused), no-match state, 0 result tab stops and the full-width scrollable
 390 px dialog.
 
 The exact solver regression figures (3,641,000 RP / 10,836,200 SL / 39
@@ -1546,7 +1551,7 @@ inspection unless `CLEAN_IMAGE=1` is set.
 ## Files
 
 ```
-index.html        landing page; loads only i18n.js, site-summary.js and index.js
+index.html        landing page; loads only i18n.js, site-summary.js, pwa.js and index.js
 grind.html        redirect (meta refresh + link + external grind-redirect.js); no calculator
 tree.html         research trees of all nations (loads grind-data.js, tree-core.js, tree.js)
 i18n.js           the English dictionary (488 keys), t()/n(), en-US numbers/timestamps; no language switch

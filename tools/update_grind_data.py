@@ -1253,7 +1253,7 @@ def _apply_target_defaults(
     would order its top rank by "—" and index.  Recomputing here uses the
     filled RB ratings.  An existing tree keeps its target as long as the
     vehicle is still there, so a data update never silently moves the default
-    target of the 20 established trees.  Sweden Aviation stays pinned.
+    target of any existing tree.  Sweden Aviation stays pinned.
     """
     previous = flatten_trees(previous_trees)
     for key, tree in flatten_trees(trees).items():
