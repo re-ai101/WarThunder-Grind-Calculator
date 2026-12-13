@@ -1678,7 +1678,7 @@ async function main() {
     /* One owned rank-VII extra is exactly ONE vehicle of rank VII: the gate
        reads 1/5 (no researchable of that rank is bought or planned yet). */
     check(
-      extraBought.gateVII && extraBought.gateVII.count === "1/5" && /1 extras count/.test(extraBought.gateVII.plan),
+      extraBought.gateVII && extraBought.gateVII.count === "1/5" && /1 extra counts/.test(extraBought.gateVII.plan),
       `rank-VII gate does not count the extra: ${JSON.stringify(extraBought.gateVII)}`
     );
     check(
@@ -1686,7 +1686,7 @@ async function main() {
       `rank-VII gate ownership note is '${extraBought.gateVII.owned}'`
     );
     check(/1 owned · 5 needed/.test(extraBought.cellNote7), `rank-VII extras note after buying is '${extraBought.cellNote7}'`);
-    check(/extras/.test(extraBought.spentNote), `spent note does not mention extras: '${extraBought.spentNote}'`);
+    check(/\bextras?\b/.test(extraBought.spentNote), `spent note does not mention extras: '${extraBought.spentNote}'`);
 
     // the gate reduction in the plan: the summary names it
     check(/1 covered by extras/.test(extraBought.sumCountNote), `summary does not mention the extra gate slot: '${extraBought.sumCountNote}'`);

@@ -2349,7 +2349,7 @@
         pending.length === 1
           ? t("summary.partDirectOne")
           : pending.length
-            ? t("summary.partDirect", { n: fmt(pending.length) })
+            ? t("summary.partDirect", { n: fmt(pending.length), raw: pending.length })
             : t("summary.directAllOwned");
       $("#sumGates").textContent = "0/0";
       $("#sumGatesNote").textContent = t("summary.directGates");
@@ -2757,7 +2757,6 @@
       );
       rest = `<span class="tb-rest">${t("targets.direct", {
         count: fmt(pending.length),
-        suffix: pending.length === 1 ? "" : "e",
         ge: ge ? t("targets.directGe", { ge: fmt(ge) }) : "",
       })}</span>`;
       restText = t(pending.length === 1 ? "targets.directAriaOne" : "targets.directAria", {

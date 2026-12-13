@@ -3709,6 +3709,100 @@ const I18N_KEYS = {
   i18nEq("en-US: 2 matches", I18N.t("estimate.gamesUnit", { raw: 2 }), "matches");
   i18nEq("en-US: 1 gate", I18N.t("summary.partGates", { n: I18N.n(1), raw: 1 }), "1 gate");
   i18nEq("en-US: 2 gates", I18N.t("summary.partGates", { n: I18N.n(2), raw: 2 }), "2 gates");
+  i18nEq("en-US: 1 extra in a rank cell", I18N.t("extras.blockCount", { n: I18N.n(1) }), " · 1 extra");
+  i18nEq("en-US: 2 extras in a rank cell", I18N.t("extras.blockCount", { n: I18N.n(2) }), " · 2 extras");
+  i18nEq(
+    "en-US: 1 spent extra",
+    I18N.t("spent.noteExtras", { count: I18N.n(1), ge: "", unknown: "" }),
+    " · 1 extra"
+  );
+  i18nEq(
+    "en-US: 2 spent extras",
+    I18N.t("spent.noteExtras", { count: I18N.n(2), ge: "", unknown: "" }),
+    " · 2 extras"
+  );
+  i18nEq(
+    "en-US: 1 extra without price",
+    I18N.t("spent.metaUnknown", { n: I18N.n(1) }),
+    " · 1 extra without price"
+  );
+  i18nEq(
+    "en-US: 1 direct vehicle",
+    I18N.t("targets.direct", { count: I18N.n(1), ge: "" }),
+    "Direct purchase: <b>1</b> vehicle · no RP"
+  );
+  i18nEq(
+    "en-US: 2 direct vehicles",
+    I18N.t("targets.direct", { count: I18N.n(2), ge: "" }),
+    "Direct purchase: <b>2</b> vehicles · no RP"
+  );
+  i18nEq(
+    "en-US: 1 remaining vehicle",
+    I18N.t("targets.rest", { rp: "1,000", sl: "2,000", ge: "", count: I18N.n(1) }),
+    "Total left: <b>1,000 RP</b> · <b>2,000 SL</b> · 1 vehicle"
+  );
+  i18nEq(
+    "en-US: 2 remaining vehicles",
+    I18N.t("targets.rest", { rp: "1,000", sl: "2,000", ge: "", count: I18N.n(2) }),
+    "Total left: <b>1,000 RP</b> · <b>2,000 SL</b> · 2 vehicles"
+  );
+  i18nEq(
+    "en-US: plan with 1 vehicle",
+    I18N.t("plan.info", {
+      count: I18N.n(1),
+      rp: "1,000",
+      sl: "2,000",
+      ge: "",
+      targets: "1 target",
+      offPlan: "",
+    }),
+    "1 vehicle · 1,000 RP · 2,000 SL · 1 target"
+  );
+  i18nEq(
+    "en-US: plan line with 1 vehicle",
+    I18N.t("plan.lineSum", { count: I18N.n(1), rp: "1,000", sl: "2,000" }),
+    "1 vehicle · 1,000 RP · 2,000 SL"
+  );
+  i18nEq(
+    "en-US: plan extras with 1 vehicle",
+    I18N.t("plan.extrasSum", { count: I18N.n(1), ge: "", sl: "", unknown: "" }),
+    "1 vehicle"
+  );
+  i18nEq(
+    "en-US: 1 owned extra in the summary",
+    I18N.t("summary.ownedNoteExtras", { owned: I18N.n(0), count: I18N.n(1) }),
+    " + 0/1 extra"
+  );
+  i18nEq(
+    "en-US: tree meta with 1 extra",
+    I18N.t("tree.meta.researchableSpecials", { researchable: I18N.n(12), count: I18N.n(1) }),
+    "12 researchable · 1 extra"
+  );
+  i18nEq(
+    "en-US: first target toast",
+    I18N.t("toast.targetAdded", { name: "JAS39E", count: I18N.n(1) }),
+    "Target added: JAS39E · 1 target."
+  );
+  i18nEq(
+    "en-US: import summary with 1 target",
+    I18N.t("imp.summaryOne", {
+      name: "Test",
+      owned: I18N.n(1),
+      researched: I18N.n(0),
+      targets: I18N.n(1),
+    }),
+    "Test: 1 purchased, 0 researched, 1 target"
+  );
+  i18nEq(
+    "en-US: 1 of 1 extra in the extras table",
+    I18N.t("extras.tableIntro", { count: I18N.n(1), total: I18N.n(1) }),
+    "1 of 1 extra in this tree"
+  );
+  i18nEq(
+    "en-US: 1 extra without a rank",
+    I18N.t("extras.noRankSummary", { count: I18N.n(1) }),
+    "1 extra without a rank: listed separately, placed in no rank and no gate effect."
+  );
   i18nEq("en-US: GE-Preis", priceEn({ priceType: "ge", price: 9270 }), "9,270 GE");
   i18nEq("en-US: Preis unbekannt", priceEn({ priceType: "unknown", price: 0 }), "Price unknown");
   i18nEq("en-US: Preis unbekannt ohne price-Key", priceEn({ priceType: "unknown" }), "Price unknown");
