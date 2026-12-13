@@ -697,7 +697,7 @@ allOk(
   JSON.stringify(LIVE.fullTree)
 );
 
-/* The 20 established trees keep their researchable data, gates, targets and
+/* The established trees keep their researchable data, gates, targets and
  * extras.  Only the BR plates may be completed from the datamine. */
 const OLD_TREE_PINS = {
   "usa:aviation": { full: [134, 12274500, 38491100], gates: [6, 6, 6, 6, 5, 5, 5, 3], target: "f_15ex", extras: [59, 23, 2] },
@@ -3446,6 +3446,39 @@ const I18N_KEYS = {
   /* Pages: static English text, no annotations, no switch, <html lang="en">. */
   const htmlFiles = ["index.html", "tree.html", "grind.html"];
   const htmlSources = htmlFiles.map((file) => [file, fs.readFileSync(path.join(ROOT, file), "utf8")]);
+  /* The static mirror keys are not used at runtime; they exist only to pin the
+     plain-English HTML. Check the real copy, not just the key name: normalize
+     whitespace and decode the common entities while keeping the markup, and
+     require the rendered DICT text (including tags such as <b>/<span>) in the
+     page markup plus the title/aria/placeholder/meta content attributes. A
+     drifted sentence or tag fails like a missing key. */
+  const normalizeStaticCopy = (value) =>
+    String(value)
+      .replace(/&nbsp;/g, " ")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&amp;/g, "&")
+      .replace(/\s+/g, " ")
+      .trim();
+  const staticHtmlCopy = htmlSources
+    .map(([, html]) => {
+      const visible = html.replace(/<(script|style|svg)\b[\s\S]*?<\/\1>/gi, " ");
+      const attributes = [...visible.matchAll(/\b(?:title|aria-label|placeholder|content)="([^"]*)"/g)]
+        .map((match) => normalizeStaticCopy(match[1]));
+      return `${normalizeStaticCopy(visible)} ${attributes.join(" ")}`;
+    })
+    .join(" ");
+  const staticDrift = I18N_STATIC_HTML.filter((key) => {
+    const text = normalizeStaticCopy(render(EN[key], {}));
+    return !text || !staticHtmlCopy.includes(text);
+  });
+  i18nOk(
+    "statische HTML-Spiegel: DICT-Text und Markup stimmen normalisiert mit der Seite überein",
+    staticDrift.length === 0,
+    staticDrift.join(", ") || `${I18N_STATIC_HTML.length} Keys`
+  );
   const annotated = [];
   const langSwitches = [];
   for (const [file, html] of htmlSources) {

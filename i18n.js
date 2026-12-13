@@ -78,7 +78,7 @@
   "tree.profile.manageTitle": "Create, rename, delete, import and export profiles",
   "tree.profile.manageTitleActive": "Active profile: {name} · manage profiles",
   "tree.update.badgeTitle": "Data date",
-  "tree.update.badge": "Data <b id=\"dataDateTop\">–</b>",
+  "tree.update.badge": "<span class=\"status-prefix\">Data </span><b id=\"dataDateTop\">–</b>",
   "tree.update.stale": "Data date {date}; the automatic refresh failed last time.",
   "tree.store.title": "Progress stays in this browser; export regularly.",
   "tree.store.text": "Saved locally",
@@ -459,7 +459,7 @@
   "notes.dataSource":
     "War Thunder Datamine",
   "notes.privacy":
-    "Progress, targets and profiles stay in this browser only. Clearing browser data or using another device starts empty, so export regularly via Profiles…",
+    "<span id=\"localHint\">Progress stays in this browser only; export it via Profiles… regularly.</span> Clearing browser data or using another device starts empty.",
   "notes.legal":
     "Not an official Gaijin Entertainment offering. War Thunder and related trademarks are property of Gaijin Entertainment.",
 
