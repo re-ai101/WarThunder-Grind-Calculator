@@ -39,8 +39,12 @@
   --warning-soft: rgba(230, 185, 92, 0.09);
   --danger: #f28b8b;
   --danger-soft: rgba(242, 139, 139, 0.1);
-  --info: #8ec7e8;
-  --info-soft: rgba(142, 199, 232, 0.08);
+  --info: #9fa8ff;
+  --info-strong: #485be8;
+  --info-soft: rgba(72, 91, 232, 0.1);
+  --info-soft-strong: rgba(72, 91, 232, 0.2);
+  --info-soft-pill: rgba(72, 91, 232, 0.2);
+  --info-line: rgba(159, 168, 255, 0.65);
   --event: #b9a5f2;
 
   --radius: 10px;
@@ -544,7 +548,7 @@ html[data-connection="offline"] .offline-hint {
 .sw.bought { background: var(--success-soft); border-color: var(--success); }
 .sw.target { background: var(--accent-soft); border-color: var(--accent); }
 .sw.plan-target { background: var(--accent); border-color: var(--accent); }
-.sw.plan-path { background: var(--info); border-color: var(--info); }
+.sw.plan-path { background: var(--info-strong); border: 2px solid var(--info); }
 .sw.plan-gate { background: var(--warning); border-color: var(--warning); }
 .sw.kind-premium { background: var(--warning); border-color: var(--warning); }
 .sw.kind-event { background: var(--event); border-color: var(--event); }

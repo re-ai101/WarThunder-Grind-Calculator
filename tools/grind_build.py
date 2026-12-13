@@ -91,23 +91,6 @@ VOLATILE_KEYS = ("source", "sourceCommit", "sourceHashes", "dataDate", "generate
 # Keys inside a folder/group object that are metadata, not child vehicles.
 FOLDER_META_KEYS = {"image", "reqAir", "rank", "rankPosXY", "slaveUnit"}
 
-# German line labels.  Unknown lines fall back to "Linie N" in the UI.
-GROUND_LINE_NAMES = {
-    "exp_light_tank": "Leichte Panzer",
-    "exp_medium_tank": "Mittlere Panzer",
-    "exp_tank": "Kampfpanzer",
-    "exp_heavy_tank": "Schwere Panzer",
-    "exp_SPAA": "Flugabwehr",
-    "exp_tank_destroyer": "Jagdpanzer",
-}
-AIR_LINE_NAMES = {
-    "Fighter": "Jäger",
-    "Bomber": "Bomber",
-    "Attacker": "Schlachtflugzeuge",
-    "Assault": "Schlachtflugzeuge",
-    "Naval aircraft": "Marineflugzeuge",
-    "Naval Aircraft": "Marineflugzeuge",
-}
 SWEDEN_AVIATION_LINES = ["Jakt", "Attack", "Bomber", "Finnland"]
 
 
@@ -848,24 +831,6 @@ def choose_target_default(
             best_key = key
             best = node
     return best["id"]
-
-
-def _line_name_for(
-    nodes: list[dict],
-    costs: dict[str, Any],
-    type_key: str,
-) -> str:
-    for node in nodes:
-        cost = costs.get(node["id"], {})
-        if type_key == "aviation":
-            unit_class = cost.get("unitClass") if isinstance(cost, dict) else ""
-            if unit_class in AIR_LINE_NAMES:
-                return AIR_LINE_NAMES[unit_class]
-        else:
-            unit_class = cost.get("unitClass") if isinstance(cost, dict) else ""
-            if unit_class in GROUND_LINE_NAMES:
-                return GROUND_LINE_NAMES[unit_class]
-    return ""
 
 
 def build_payload(

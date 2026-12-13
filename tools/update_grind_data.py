@@ -1015,13 +1015,19 @@ def _read_existing_trees(path: str) -> tuple[dict | None, str | None]:
         return None, f"bestehende Datei nicht parsebar: {exc.message}"
 
 
-def _backup_file(path: str, backup_dir: str) -> str | None:
+def _backup_file(
+    path: str,
+    backup_dir: str,
+    *,
+    prefix: str = "grind-data",
+    suffix: str = ".js",
+) -> str | None:
     if not os.path.exists(path):
         return None
     try:
         os.makedirs(backup_dir, exist_ok=True)
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-        backup = os.path.join(backup_dir, f"grind-data-{stamp}.js")
+        backup = os.path.join(backup_dir, f"{prefix}-{stamp}{suffix}")
         shutil.copy2(path, backup)
         _fsync_dir(os.path.dirname(os.path.abspath(backup)))
         return backup
@@ -1029,17 +1035,20 @@ def _backup_file(path: str, backup_dir: str) -> str | None:
         raise WriteError(f"Backup fehlgeschlagen: {exc}") from exc
 
 
-def _prune_backups(backup_dir: str, keep: int) -> None:
-    """Keep only the newest *keep* grind-data backups (0 = keep all)."""
+def _prune_backups(
+    backup_dir: str,
+    keep: int,
+    *,
+    prefix: str = "grind-data",
+    suffix: str = ".js",
+) -> None:
+    """Keep only the newest *keep* backups of one file type (0 = keep all)."""
     if keep <= 0:
         return
+    pattern = re.compile(rf"{re.escape(prefix)}-\d{{8}}T\d{{12}}Z{re.escape(suffix)}")
     try:
         names = sorted(
-            (
-                name
-                for name in os.listdir(backup_dir)
-                if re.fullmatch(r"grind-data-\d{8}T\d{12}Z\.js", name)
-            ),
+            (name for name in os.listdir(backup_dir) if pattern.fullmatch(name)),
             reverse=True,
         )
     except OSError as exc:
@@ -1819,6 +1828,9 @@ def run(args: argparse.Namespace) -> int:
     prepared_data: tuple[str, str] | None = None
     prepared_summary: tuple[str, str] | None = None
     prepared_catalogue: tuple[str, str] | None = None
+    wrote_data = False
+    wrote_summary = False
+    wrote_catalogue = False
     try:
         # All files are prepared and validated as temp files first; only then
         # are they replaced. A failure while preparing therefore changes
@@ -1840,20 +1852,43 @@ def run(args: argparse.Namespace) -> int:
             or prepared_summary is not None
             or prepared_catalogue is not None
         ):
-            backup_paths = [output]
-            if summary_output:
-                backup_paths.append(summary_output)
-            backup_paths.append(name_cache_path)
-            for path in backup_paths:
-                if os.path.exists(path):
-                    backup = _backup_file(path, backup_dir)
-                    if backup:
-                        backed_up.append(backup)
-            # data file, then the derived summary, then the catalogue: the
-            # served file always has a catalogue that already knows it (see
-            # docker/update_sync.py), and an old summary survives every error
-            # before its own rename.
+            wrote_data = prepared_data is not None
+            wrote_summary = prepared_summary is not None
+            wrote_catalogue = prepared_catalogue is not None
+            if os.path.exists(output):
+                backup = _backup_file(output, backup_dir, prefix="grind-data")
+                if backup:
+                    backed_up.append(backup)
+            if summary_output and os.path.exists(summary_output):
+                backup = _backup_file(summary_output, backup_dir, prefix="site-summary")
+                if backup:
+                    backed_up.append(backup)
+            if os.path.exists(name_cache_path):
+                backup = cache.backup_file(name_cache_path, backup_dir, prefix="name-cache")
+                if backup:
+                    backed_up.append(backup)
+            # Publication order: catalogue -> state -> served data -> summary.
+            # A served file must never go live without the catalogue that
+            # knows it (direct --apply included). The state describes the
+            # prepared data bytes before they are renamed into place; a crash
+            # between state and data leaves an old served file that the next
+            # volume check rebuilds, not new data with an old catalogue.
+            prepared_output_info = {
+                "sha256": sha256_bytes(output_bytes),
+                "semanticHash": semantic_hash_trees(trees),
+                "sourceCommit": meta["sourceCommit"],
+                "size": len(output_bytes),
+            }
             try:
+                if prepared_catalogue is not None:
+                    os.replace(*prepared_catalogue)
+                    prepared_catalogue = None
+                    cache.fsync_dir(os.path.dirname(os.path.abspath(name_cache_path)))
+                if remote is not None:
+                    _save_state(
+                        state_path,
+                        _state_for(remote, file_state, prepared_output_info, catalogue_info),
+                    )
                 if prepared_data is not None:
                     os.replace(*prepared_data)
                     prepared_data = None
@@ -1862,14 +1897,13 @@ def run(args: argparse.Namespace) -> int:
                     os.replace(*prepared_summary)
                     prepared_summary = None
                     _fsync_dir(os.path.dirname(os.path.abspath(summary_output)))
-                if prepared_catalogue is not None:
-                    os.replace(*prepared_catalogue)
-                    prepared_catalogue = None
-                    cache.fsync_dir(os.path.dirname(os.path.abspath(name_cache_path)))
+            except WriteError:
+                raise
             except OSError as exc:
                 raise WriteError(f"Atomisches Ersetzen fehlgeschlagen: {exc}") from exc
-            _prune_backups(backup_dir, args.backup_retention)
-            cache.prune_backups(backup_dir, args.backup_retention)
+            _prune_backups(backup_dir, args.backup_retention, prefix="grind-data")
+            _prune_backups(backup_dir, args.backup_retention, prefix="site-summary")
+            cache.prune_backups(backup_dir, args.backup_retention, prefix="name-cache")
         if remote is not None:
             try:
                 with open(output, "rb") as fh:
@@ -1895,7 +1929,10 @@ def run(args: argparse.Namespace) -> int:
                 "sourceCommit": meta["sourceCommit"],
                 "size": len(served_bytes),
             }
-            _save_state(state_path, _state_for(remote, file_state, output_info, catalogue_info))
+            # The per-publication state write above is authoritative for a
+            # changed file; this keeps an unchanged run's state current too.
+            if not (wrote_data or wrote_summary or wrote_catalogue):
+                _save_state(state_path, _state_for(remote, file_state, output_info, catalogue_info))
     except (WriteError, cache.CacheError) as exc:
         message = one_line(exc.message)
         warn(f"{message}; der vorherige Stand bleibt online")
@@ -1928,20 +1965,20 @@ def run(args: argparse.Namespace) -> int:
 
     for path in backed_up:
         print(f"Backup: {path}" if path else "Backup: keins (Datei war noch nicht vorhanden)")
-    if data_changed:
+    if wrote_data:
         print(f"Geschrieben: {output} ({format_size(len(output_bytes))})")
     else:
         print(f"Unverändert: {output} (gleicher Inhalt)")
-    if _same_file(name_cache_path, catalogue["text"]):
-        print(f"Name-Cache unverändert: {name_cache_path} ({len(units)} Fahrzeuge)")
-    else:
+    if wrote_catalogue:
         print(
             f"Name-Cache geschrieben: {name_cache_path} "
             f"({len(units)} Fahrzeuge, {report['after']['br']} mit RB, "
             f"{report['after']['rank']} mit Rank)"
         )
+    else:
+        print(f"Name-Cache unverändert: {name_cache_path} ({len(units)} Fahrzeuge)")
     if summary_output:
-        if pending_summary:
+        if wrote_summary:
             print(
                 f"Summary geschrieben: {summary_output} "
                 f"({format_size(len(summary_text.encode('utf-8')))}, "
@@ -1997,7 +2034,7 @@ def _print_status(state: dict, name_cache_path: str) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Alle 20 Forschungsbäume und den Name/BR-Stand aus dem War-Thunder-Datamine aktualisieren",
+        description="Alle 44 Forschungsbäume und den Name/BR-Stand aus dem War-Thunder-Datamine aktualisieren",
         epilog=(
             "Exit-Codes: 0 Erfolg/keine Änderung, 1 --check findet Änderungen, "
             "2 Aufruffehler, 3 Netzwerk/Quelle, 4 Daten/Validierung, 5 Schreiben/Backup. "

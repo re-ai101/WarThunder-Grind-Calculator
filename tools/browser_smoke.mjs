@@ -641,6 +641,24 @@ async function main() {
           return Math.abs(a.top - b.top) <= 1 && Math.abs(a.bottom - b.bottom) <= 1;
         }),
         extrasTableRows: document.querySelectorAll('#extrasPanel .extras-table tr').length,
+        pathCards: document.querySelectorAll('#treeGrid .node.plan-path').length,
+        pathBadge: (document.querySelector('#treeGrid .node.plan-path .plan-badge.path') || {}).textContent || '',
+        pathBadgeBg: document.querySelector('#treeGrid .node.plan-path .plan-badge.path')
+          ? getComputedStyle(document.querySelector('#treeGrid .node.plan-path .plan-badge.path')).backgroundColor
+          : '',
+        legendPath: (document.querySelector('.legend .sw.plan-path') || {}).parentElement
+          ? document.querySelector('.legend .sw.plan-path').parentElement.textContent.replace(/\\s+/g, ' ').trim()
+          : '',
+        pathSwatchFill: document.querySelector('.legend .sw.plan-path')
+          ? getComputedStyle(document.querySelector('.legend .sw.plan-path')).backgroundColor
+          : '',
+        pathSwatchBorder: document.querySelector('.legend .sw.plan-path')
+          ? getComputedStyle(document.querySelector('.legend .sw.plan-path')).borderTopColor
+          : '',
+        legendOverflow: (() => {
+          const legend = document.querySelector('.legend');
+          return legend ? legend.scrollWidth > legend.clientWidth + 1 : true;
+        })(),
         rp: document.querySelector('#sumRp').textContent.trim(),
         sl: document.querySelector('#sumSl').textContent.trim(),
         nations: Object.keys(trees).length,
@@ -685,7 +703,37 @@ async function main() {
       tree.extraColumnRanks === "1:2,2:4,3:3,4:1,5:2,6:2,7:4,8:3,9:0",
       `extras per rank row is '${tree.extraColumnRanks}', expected 1:2,2:4,3:3,4:1,5:2,6:2,7:4,8:3,9:0`
     );
-    check(tree.extrasTableRows === 8, `extras table has ${tree.extrasTableRows} rank rows instead of 8`);
+    check(tree.extrasTableRows === 0, `extras table was built while closed (${tree.extrasTableRows} rows)`);
+    const lazyExtras = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const panel = document.querySelector('#extrasPanel');
+      const body = document.querySelector('#extrasPanelBody');
+      const closedChildren = body.childElementCount;
+      panel.open = true;
+      for (let i = 0; i < 40; i++) {
+        if (document.querySelectorAll('#extrasPanel .extras-table tr').length) break;
+        await wait(50);
+      }
+      const rows = document.querySelectorAll('#extrasPanel .extras-table tr').length;
+      panel.open = false;
+      return { closedChildren, rows };
+    })()`);
+    check(
+      lazyExtras.closedChildren === 0 && lazyExtras.rows === 8,
+      `extras table lazy open is ${JSON.stringify(lazyExtras)}, expected 0 -> 8 rows`
+    );
+    check(tree.pathCards > 0, `tree has no target-path cards (${tree.pathCards})`);
+    check(/^PATH/.test(tree.pathBadge.trim()), `path badge is '${tree.pathBadge}', expected PATH`);
+    check(/Target path/.test(tree.legendPath), `path legend is '${tree.legendPath}', expected Target path`);
+    check(
+      tree.pathSwatchFill === "rgb(72, 91, 232)" && tree.pathSwatchBorder === "rgb(159, 168, 255)",
+      `path swatch is ${tree.pathSwatchFill}/${tree.pathSwatchBorder}, expected rgb(72, 91, 232)/rgb(159, 168, 255)`
+    );
+    check(!tree.legendOverflow, "legend overflows its sidebar column");
+    check(
+      /rgba?\(/.test(tree.pathBadgeBg) && tree.pathBadgeBg !== "rgba(0, 0, 0, 0)",
+      `path badge background is '${tree.pathBadgeBg}'`
+    );
     check(tree.badge !== "Static data", `badge shows the standby fallback: ${tree.badge}`);
     check(tree.rp === "3,641,000", `tree JAS39E RP is ${tree.rp}, expected 3,641,000`);
     check(tree.sl === "10,836,200", `tree JAS39E SL is ${tree.sl}, expected 10,836,200`);
@@ -987,7 +1035,7 @@ async function main() {
           text: (el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 40),
         };
       };
-      const entries = ['.node-meta', '.node-cost', '.tree-rank small', '.plan-row .plan-costs', '.plan-badge.gate-flag', '.gate-plan', '.plan-gate-flag'].map((selector) =>
+      const entries = ['.node-meta', '.node-cost', '.tree-rank small', '.plan-row .plan-costs', '.plan-badge.gate-flag', '.plan-badge.path', '.gate-plan', '.plan-gate-flag'].map((selector) =>
         measure(selector, document.querySelector(selector))
       );
       const j6b = [...document.querySelectorAll('#plan .plan-row')].find((row) => {
@@ -1643,6 +1691,33 @@ async function main() {
     // the gate reduction in the plan: the summary names it
     check(/1 covered by extras/.test(extraBought.sumCountNote), `summary does not mention the extra gate slot: '${extraBought.sumCountNote}'`);
 
+    /* The "RP saved" baseline is solved with the same start rank. Rank VII
+       changes the saving (230,000 -> 360,900), so a stale cache key would be
+       visible in the summary note. */
+    const savedRank1 = extraBought.sumCountNote;
+    await evaluate(`(() => {
+      const sel = document.querySelector('#startRank');
+      sel.value = '7';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitFor(
+      `document.querySelector('#sumCountNote').textContent.includes('360,900')`,
+      "baseline saving at start rank VII"
+    );
+    await evaluate(`(() => {
+      const sel = document.querySelector('#startRank');
+      sel.value = '1';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitFor(
+      `document.querySelector('#sumCountNote').textContent.includes('230,000')`,
+      "baseline saving back at rank I"
+    );
+    check(
+      /230,000 RP saved/.test(savedRank1) && /230,000/.test(await evaluate(`document.querySelector('#sumCountNote').textContent`)),
+      `start-rank baseline cache is stale (was '${savedRank1}')`
+    );
+
     // bring the extra back to "open" (two more clicks)
     for (let step = 0; step < 3; step++) {
       const cls = await evaluate(`document.querySelector('#treeGrid .tree-extras-cell .node-wrap[data-id="saab_j35xs"] .node').className`);
@@ -2066,6 +2141,74 @@ async function main() {
       `PASS  keyboard    ${tabStops.gridCards + tabStops.extrasCards} cards · ${tabStops.grid}+${tabStops.extras} tab stops · arrows/Home/End/Enter/P/Escape · focus restored`
     );
 
+    /* Nation/type/filter buttons are rebuilt on every switch. They must not
+       drop keyboard focus to <body>, and the nation rail is a normal pressed
+       button group (not a half-implemented tablist). */
+    const controlFocus = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const activeNation = () => document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.nation || '' : '';
+      const activeType = () => document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.type || '' : '';
+      const activeFilter = () => document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.filter || '' : '';
+      const nation = document.querySelector('#nationTabs [data-nation="germany"]');
+      nation.focus();
+      nation.click();
+      await wait(300);
+      const nationFocus = activeNation();
+      const type = document.querySelector('#typeButtons [data-type="army"]');
+      type.focus();
+      type.click();
+      await wait(300);
+      const typeFocus = activeType();
+      const more = document.querySelector('#moreToggle');
+      if (more.getAttribute('aria-expanded') !== 'true') more.click();
+      await wait(100);
+      const filter = document.querySelector('#kindFilter [data-filter="premium"]');
+      filter.focus();
+      filter.click();
+      await wait(300);
+      const filterFocus = activeFilter();
+      const filterPressed = document.querySelector('#kindFilter [data-filter="premium"]').getAttribute('aria-pressed');
+      const nationGroup = document.querySelector('#nationTabs').getAttribute('role');
+      const nationRole = document.querySelector('#nationTabs [data-nation="germany"]').getAttribute('role');
+      const nationSelected = document.querySelector('#nationTabs [data-nation="germany"]').getAttribute('aria-selected');
+      const nationPressed = document.querySelector('#nationTabs [data-nation="germany"]').getAttribute('aria-pressed');
+      const all = document.querySelector('#kindFilter [data-filter="all"]');
+      all.focus();
+      all.click();
+      await wait(200);
+      if (more.getAttribute('aria-expanded') === 'true') more.click();
+      await wait(100);
+      const usa = document.querySelector('#nationTabs [data-nation="usa"]');
+      usa.focus();
+      usa.click();
+      await wait(300);
+      const aviation = document.querySelector('#typeButtons [data-type="aviation"]');
+      aviation.focus();
+      aviation.click();
+      await wait(300);
+      return {
+        nationFocus,
+        typeFocus,
+        filterFocus,
+        filterPressed,
+        nationGroup,
+        nationRole,
+        nationSelected,
+        nationPressed,
+        nationBack: activeNation(),
+        typeBack: activeType(),
+        isBody: document.activeElement === document.body,
+      };
+    })()`);
+    check(controlFocus.nationFocus === "germany", `nation switch lost focus: ${JSON.stringify(controlFocus)}`);
+    check(controlFocus.typeFocus === "army", `type switch lost focus: ${JSON.stringify(controlFocus)}`);
+    check(controlFocus.filterFocus === "premium" && controlFocus.filterPressed === "true", `filter switch lost focus: ${JSON.stringify(controlFocus)}`);
+    check(controlFocus.nationGroup === "group" && !controlFocus.nationRole && !controlFocus.nationSelected, `nation rail is still a half tablist: ${JSON.stringify(controlFocus)}`);
+    check(controlFocus.nationPressed === "true", `nation pressed state is '${controlFocus.nationPressed}'`);
+    check(controlFocus.typeBack === "aviation" && !controlFocus.isBody, `focus did not return to the selected controls: ${JSON.stringify(controlFocus)}`);
+    assertClean("tree.html control focus");
+    console.log(`PASS  controls    nation/type/filter keep keyboard focus · aria-pressed group · ${controlFocus.typeBack}`);
+
     // 2d) A failing localStorage write must not keep claiming "Saved locally".
     resetPhase("tree.html storage error");
     const quota = await evaluate(`(async () => {
@@ -2175,9 +2318,40 @@ async function main() {
       "grind.html still uses an inline redirect script"
     );
     check(
-      /location\.replace\("tree\.html"\)/.test(redirectSource[1]),
-      "grind-redirect.js does not redirect to tree.html"
+      /location\.replace\("tree\.html" \+ location\.hash\)/.test(redirectSource[1]),
+      "grind-redirect.js does not redirect to tree.html with the hash"
     );
+    /* Old grind bookmarks may carry a share payload in the hash; it must
+       survive the redirect, not just the plain path. */
+    const redirectHashPayload = await evaluate(`window.WTTreeCore.encodeShare({
+      v: 3,
+      tree: "sweden:aviation",
+      trees: { "sweden:aviation": { ids: ["saab_jas39e"], o: "rp", r: 2 } },
+      s: { gladiator_j8a: 2 }
+    })`);
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/grind.html#s=${redirectHashPayload}`);
+    await waitFor(
+      "document.readyState === 'complete' && /tree\\.html$/.test(location.pathname)",
+      "grind.html hash redirect"
+    );
+    await waitFor(treeReadyI18n, "tree grid after the grind hash redirect");
+    const redirectHash = await evaluate(`(() => ({
+      hash: location.hash,
+      start: document.querySelector('#startRank').value,
+      status: window.WT_TREE_APP.status().gladiator_j8a || 0,
+    }))()`);
+    check(
+      redirectHash.start === "2" && redirectHash.status === 2 && /^#s=/.test(redirectHash.hash),
+      `grind.html lost the share hash: ${JSON.stringify(redirectHash)}`
+    );
+    await evaluate(`(() => {
+      localStorage.removeItem("wt-tree-profiles-v1");
+      localStorage.removeItem("wt-tree-profile-v1");
+      localStorage.removeItem("wt-tree-v1");
+    })()`);
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
     await waitFor(treeReadyI18n, "tree grid after the grind redirect");
     const quick = await evaluate(`(() => {
       const text = (sel) => {
@@ -2270,7 +2444,7 @@ async function main() {
         title: document.title,
         boardCaption: text("#boardTitle"),
         subtitle: text("#pageSubtitle"),
-        nation: text('#nationTabs .nation-tab[aria-selected="true"]'),
+        nation: text('#nationTabs .nation-tab[aria-pressed="true"]'),
         status: text('.node[data-id="saab_jas39e"] .node-status'),
         legend: text('.tree-sidebar .legend'),
         typeLabel: text("#typeButtons .type-button[aria-pressed='true']"),
@@ -2280,7 +2454,7 @@ async function main() {
         count: text("#sumCount"),
         estimate: text("#estimateResult"),
         gatePlan: text("#gateGrid .gate .gate-plan"),
-        extrasHead: text("#extrasPanel .extras-head"),
+        extrasHead: text("#treeExtrasHead"),
         planInfo: text("#planInfo"),
         missing: window.WT_TREE_APP ? window.WT_TREE_APP.missingKeys() : ["no-app"],
         i18nMissing: window.WT_I18N ? window.WT_I18N.missingKeys() : ["no-i18n"],
@@ -2309,6 +2483,7 @@ async function main() {
     check(first.search === "Search: name, BR, rank …", `EN search placeholder is '${first.search}'`);
     check(first.rp === "3,641,000" && first.sl === "10,836,200", `EN numbers are ${first.rp}/${first.sl}`);
     check(first.count === "39", `EN vehicle count is '${first.count}', expected '39'`);
+    check(/Premium .*Event .*Squadron/.test(first.extrasHead), `EN premium column head is '${first.extrasHead}'`);
     check(/matches/.test(first.estimate), `EN estimate text is '${first.estimate}'`);
     check(!/\b(Rang-Gate|Fahrzeuge|Rest gesamt|Zielpfad)\b/.test(first.planInfo), `German words left in EN plan info: '${first.planInfo}'`);
     check(first.missing.length === 0 && first.i18nMissing.length === 0, `EN missing keys: ${JSON.stringify(first.missing.concat(first.i18nMissing))}`);
@@ -2496,17 +2671,20 @@ async function main() {
     const emptyShare = await evaluate(`window.WTTreeCore.encodeShare({
       v: 3,
       tree: "sweden:aviation",
-      trees: { "sweden:aviation": { ids: [], o: "rp", r: 1 } },
-      s: {}
+      trees: { "sweden:aviation": { ids: ["saab_j35d"], o: "rp", r: 2 } },
+      s: { saab_j35d: 2 }
     })`);
     await navigate("about:blank");
     await navigate(`${baseUrl}/tree.html#s=${emptyShare}`);
-    await waitFor(treeReadyI18n, "tree from empty share link");
+    await waitFor(treeReadyI18n, "tree from non-empty share link");
     const sharedView = await evaluate(`(() => {
       const store = JSON.parse(localStorage.getItem('wt-tree-profiles-v1'));
       const selected = document.querySelector('#profileSelect option:checked');
       return {
         status: window.WT_TREE_APP.status().gladiator_j8a || 0,
+        sharedStatus: window.WT_TREE_APP.status().saab_j35d || 0,
+        startRank: document.querySelector('#startRank').value,
+        targets: window.WT_TREE_APP.targetIds(),
         profileId: document.querySelector('#profileSelect').value,
         profileName: selected ? selected.textContent.trim() : '',
         active: store.active,
@@ -2516,6 +2694,10 @@ async function main() {
     check(
       sharedView.status === 0 && sharedView.profileId !== "default" && /Shared link/.test(sharedView.profileName),
       `share link did not open a separate profile: ${JSON.stringify(sharedView)}`
+    );
+    check(
+      sharedView.sharedStatus === 2 && sharedView.startRank === "2" && sharedView.targets.includes("saab_j35d"),
+      `share link lost its own status/rank: ${JSON.stringify(sharedView)}`
     );
     check(
       sharedView.defaultStatus === 2,
@@ -2619,8 +2801,36 @@ async function main() {
     check(startEn.preset === "From rank II", `tree preset is '${startEn.preset}'`);
     check(startEn.rp === "3,641,000", `tree RP is '${startEn.rp}'`);
     check(startEn.missing.length === 0, `tree missing keys: ${JSON.stringify(startEn.missing)}`);
+    /* "Default" names the first rank that actually exists: Israel starts at
+       IV, so the reset toast must not say "from rank I". */
+    const israelReset = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      document.querySelector('#nationTabs [data-nation="israel"]').click();
+      await wait(350);
+      document.querySelector('[data-preset="off"]').click();
+      await wait(250);
+      return {
+        start: document.querySelector('#startRank').value,
+        toast: document.querySelector('#toastBox').textContent.replace(/\\s+/g, ' ').trim(),
+      };
+    })()`);
+    check(
+      israelReset.start === "4" && /from rank IV/.test(israelReset.toast),
+      `Israel default quick start names the wrong rank: ${JSON.stringify(israelReset)}`
+    );
+    await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      document.querySelector('#nationTabs [data-nation="sweden"]').click();
+      await wait(350);
+      document.querySelector('[data-preset="off"]').click();
+      await wait(250);
+    })()`);
+    await waitFor(
+      `document.querySelector('#startRank').value === '1' && document.querySelector('#sumRp').textContent.trim() === '3,641,000'`,
+      "Sweden after Israel default quick start"
+    );
     assertClean("tree start");
-    console.log(`PASS  tree start · '${startEn.startOption}' · preset '${startEn.preset}'`);
+    console.log(`PASS  tree start · '${startEn.startOption}' · preset '${startEn.preset}' · Israel default from rank IV`);
 
     /* Start rank roundtrip: reload, profile export and profile import must keep
        the per-tree rank. */
@@ -2732,6 +2942,95 @@ async function main() {
     await navigate(`${baseUrl}/tree.html`);
     await waitFor(treeReadyI18n, "clean tree after start-rank roundtrip");
     console.log("PASS  start rank roundtrip · reload II · export II · import IV (3,576,200 RP / 29)");
+
+    /* Import is all-or-nothing: a bad second item must not leave the first
+       profile behind. A blocked storage write must not claim success. */
+    resetPhase("profile import atomicity");
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "tree before profile import checks");
+    const profileCount = () => evaluate(`document.querySelectorAll('#profileSelect option').length`);
+    const beforeImport = await profileCount();
+    const badBackup = JSON.stringify({
+      format: "wt-tree-profiles",
+      version: 1,
+      profiles: [
+        { name: "Valid import", owned: ["gladiator_j8a"], researched: [], targets: {} },
+        { name: "Bad\u0001Name", owned: [], researched: [], targets: {} },
+      ],
+    });
+    await evaluate(`(() => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([${JSON.stringify(badBackup)}], "bad.json", { type: "application/json" }));
+      const input = document.querySelector("#profileImport");
+      input.files = transfer.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      return true;
+    })()`);
+    await waitFor(
+      `/control characters/i.test(document.querySelector('#profileMessage').textContent)`,
+      "control-character import error"
+    );
+    const afterBadImport = await profileCount();
+    check(
+      afterBadImport === beforeImport,
+      `bad multi-profile import created ${afterBadImport - beforeImport} profile(s)`
+    );
+    check(
+      /control characters/i.test(await evaluate(`document.querySelector('#profileMessage').textContent`)),
+      "control-character import message is missing"
+    );
+
+    const goodBackup = JSON.stringify({
+      format: "wt-tree-profiles",
+      version: 1,
+      profiles: [
+        { name: "Quota import 1", owned: [], researched: [], targets: {} },
+        { name: "Quota import 2", owned: [], researched: [], targets: {} },
+      ],
+    });
+    const quotaImport = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const before = document.querySelectorAll('#profileSelect option').length;
+      window.__wtOrigSetItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function () { throw new DOMException('quota', 'QuotaExceededError'); };
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([${JSON.stringify(goodBackup)}], "quota.json", { type: "application/json" }));
+      const input = document.querySelector("#profileImport");
+      input.files = transfer.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      for (let i = 0; i < 40; i++) {
+        const text = document.querySelector('#profileMessage').textContent;
+        if (/storage is full or blocked/i.test(text)) break;
+        await wait(50);
+      }
+      const after = document.querySelectorAll('#profileSelect option').length;
+      const message = document.querySelector('#profileMessage').textContent;
+      const stored = JSON.parse(localStorage.getItem('wt-tree-profiles-v1')).profiles;
+      Storage.prototype.setItem = window.__wtOrigSetItem;
+      delete window.__wtOrigSetItem;
+      input.value = '';
+      return { before, after, message, stored: Object.keys(stored).length };
+    })()`);
+    check(
+      quotaImport.after === quotaImport.before && quotaImport.stored === quotaImport.before,
+      `blocked-storage import changed profiles: ${JSON.stringify(quotaImport)}`
+    );
+    check(
+      /storage is full or blocked/i.test(quotaImport.message),
+      `blocked-storage import message is '${quotaImport.message}'`
+    );
+    await evaluate(`(() => {
+      localStorage.removeItem("wt-tree-profiles-v1");
+      localStorage.removeItem("wt-tree-profile-v1");
+      localStorage.removeItem("wt-tree-v1");
+      localStorage.removeItem("wt-tree-estimate-v1");
+      localStorage.removeItem("wt-lang-v1");
+    })()`);
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "clean tree after profile import checks");
+    console.log("PASS  profile import · one bad item creates nothing · blocked storage reports failure");
 
     // landing page: English text, English numbers, no language choice
     resetPhase("landing page");

@@ -3271,26 +3271,132 @@ const render = (value, params) =>
 /* Keys that only i18n.js itself or the number/date formatting uses. */
 const I18N_OWN_REFS = ["price.ge", "price.sl", "price.unknown"];
 
+/* Dictionary entries that mirror static English HTML (no data-i18n): the
+ * labels, legends, dialog copy and meta text are written directly in the
+ * pages. They are an exact allowlist, not a namespace prefix: a key listed
+ * here must be the one that is actually in the HTML, and a dead sibling key
+ * (tree.hint, old extras group labels, …) is removed instead of covered by a
+ * broad "tree." / "extras." prefix. */
+const I18N_STATIC_HTML = [
+  "brand.planer",
+  "estimate.aria",
+  "estimate.avgRp",
+  "estimate.avgSl",
+  "estimate.detailIdle",
+  "estimate.hint",
+  "estimate.placeholderRp",
+  "estimate.placeholderSl",
+  "estimate.title",
+  "extras.label",
+  "gates.aria",
+  "gates.note",
+  "gates.title",
+  "index.foot.legal",
+  "index.tree.li2",
+  "index.tree.li3",
+  "index.tree.li4",
+  "index.tree.li5",
+  "index.tree.link",
+  "legend.bought",
+  "legend.event",
+  "legend.open",
+  "legend.planGate",
+  "legend.planPath",
+  "legend.premium",
+  "legend.researched",
+  "legend.squadron",
+  "legend.target",
+  "meta.header.title",
+  "meta.index.desc",
+  "meta.index.title",
+  "meta.tree.titleFallback",
+  "nav.home",
+  "nav.tree",
+  "notes.data",
+  "notes.dataSource",
+  "notes.legal",
+  "notes.privacy",
+  "plan.aria",
+  "plan.title",
+  "profile.close",
+  "profile.closeBtn",
+  "profile.create",
+  "profile.export",
+  "profile.exportAll",
+  "profile.foot",
+  "profile.import",
+  "profile.intro",
+  "profile.nameLabel",
+  "profile.namePlaceholder",
+  "profile.rename",
+  "profile.title",
+  "spent.close",
+  "spent.closeBtn",
+  "spent.colExtras",
+  "spent.colNation",
+  "spent.colOwned",
+  "spent.colResearched",
+  "spent.colRp",
+  "spent.colSl",
+  "spent.colType",
+  "spent.intro",
+  "spent.open",
+  "spent.title",
+  "summary.aria",
+  "summary.owned",
+  "summary.targets",
+  "tree.crew",
+  "tree.extras.aria",
+  "tree.kindFilter",
+  "tree.kindFilter.aria",
+  "tree.nation.aria",
+  "tree.objective",
+  "tree.preset.reset",
+  "tree.preset.sl",
+  "tree.presets",
+  "tree.profile.label",
+  "tree.profile.manage",
+  "tree.profile.manageTitle",
+  "tree.profile.select",
+  "tree.reset",
+  "tree.search.aria",
+  "tree.search.placeholder",
+  "tree.share",
+  "tree.sidebar.activity",
+  "tree.sidebar.legend",
+  "tree.sidebar.plan",
+  "tree.sidebar.type",
+  "tree.start",
+  "tree.targetAdd",
+  "tree.toolbar.aria",
+  "tree.update.badge",
+];
+
 const I18N_KEYS = {
   errors: [
     "err.maxProfiles", "err.profileNotFound", "err.defaultDelete", "err.nameRequired", "err.nameTooLong",
-    "err.createFailed", "err.renameFailed", "err.deleteFailed", "err.exportFailed",
-    "imp.objectExpected", "imp.nameTooLong", "imp.ownedArray", "imp.researchedArray", "imp.idStrings",
+    "err.nameControl", "err.createFailed", "err.renameFailed", "err.deleteFailed", "err.exportFailed",
+    "imp.objectExpected", "imp.ownedArray", "imp.researchedArray", "imp.idStrings",
     "imp.targetsObject", "imp.targetNotObject", "imp.targetsNonString", "imp.fieldArray",
     "imp.fieldNonString", "imp.targetIdString", "imp.targetIdsArray", "imp.tooManyTargets",
     "imp.noProfiles", "imp.tooManyProfiles", "imp.tooManyTotal", "imp.badJson", "imp.failed",
+    "imp.storageFailed", "msg.profileNotSaved",
   ],
   dynamic: [
     "nation.usa", "nation.germany", "nation.ussr", "nation.britain", "nation.japan", "nation.china",
     "nation.italy", "nation.france", "nation.sweden", "nation.israel",
     "type.aviation", "type.army", "type.helicopters", "type.ships", "type.boats",
     "tree.sidebar.naval",
+    "tree.store.reason.quota", "tree.store.reason.security",
+    "tree.store.reason.unavailable", "tree.store.reason.unknown",
     "status.open", "status.researched", "status.bought",
     "kind.premium", "kind.event", "kind.squadron", "kind.researchable",
     "price.ge", "price.sl", "price.unknown",
     "targets.aria", "targets.ariaOne", "targets.directAria", "targets.directAriaOne",
     "summary.directTargetNoGate", "summary.directTargetNoGateOne",
-    "plan.offPlan",
+    "plan.offPlan", "plan.offPlanOne",
+    "gates.extraOne", "gates.extraMany",
+    "tree.objective.rp", "tree.objective.sl",
     "node.badgeGate",
     "toast.depRemoved", "toast.depRemovedOne", "toast.raised", "toast.raisedOne",
     "toast.shareCopied", "toast.shareManual",
@@ -3374,6 +3480,16 @@ const I18N_KEYS = {
     "HTML: index meta description entspricht meta.index.desc (ohne data-i18n-title)",
     !/data-i18n-title/.test(indexDescTag) && indexDescContent === String(EN["meta.index.desc"]).replace(/&/g, "&amp;"),
     indexDescContent || "fehlt"
+  );
+  const pageDescriptions = htmlSources.map(([file, html]) => [
+    file,
+    (/<meta name="description" content="([^"]*)"/.exec(html) || [])[1] || "",
+  ]);
+  i18nOk(
+    "HTML: jede Seite hat eine statische englische meta description",
+    pageDescriptions.every(([, value]) => value.length >= 40 && /[A-Za-z]/.test(value)) &&
+      pageDescriptions.every(([, value]) => !/[ÄÖÜäöüß]/.test(value)),
+    pageDescriptions.map(([file, value]) => `${file}: ${value.length}`).join(", ")
   );
 
   /* No German plain text or attributes left on any page; the UI is English. */
@@ -3533,29 +3649,25 @@ const I18N_KEYS = {
   const unresolved = enKeys.filter((key) => /\{[^}]+\}/.test(String(render(EN[key], SAMPLE))));
   i18nOk("englische Texte lösen alle Platzhalter auf", unresolved.length === 0, unresolved.map((key) => `${key}: ${render(EN[key], SAMPLE)}`).join(" | ") || "ok");
 
-  /* No orphaned keys: every dictionary key is referenced by the pages, the
-     page scripts, the helper lists above or i18n.js itself. */
-  const staticRefs = [...jsStatic, ...I18N_KEYS.dynamic, ...I18N_KEYS.errors, ...I18N_OWN_REFS];
+  /* No orphaned keys: exact allowlist, no namespace prefixes. Every key must
+     be referenced literally by a page script, listed as a dynamic/error key,
+     built by i18n.js itself, or be one of the static HTML labels above. */
+  const staticRefs = [
+    ...jsStatic,
+    ...I18N_KEYS.dynamic,
+    ...I18N_KEYS.errors,
+    ...I18N_OWN_REFS,
+    ...I18N_STATIC_HTML,
+  ];
   const referenced = new Set(staticRefs);
-  for (const key of staticRefs) {
-    const segments = key.split(".");
-    if (segments.length > 1) {
-      referenced.add(segments[0]);
-      referenced.add(segments.slice(0, -1).join("."));
-    }
-  }
-  const i18nOwnSource = fs.readFileSync(path.join(ROOT, "i18n.js"), "utf8");
-  const orphans = enKeys.filter((key) => {
-    if (referenced.has(key)) return false;
-    const segments = key.split(".");
-    for (let i = segments.length - 1; i > 0; i--) {
-      if (referenced.has(segments.slice(0, i).join("."))) return false;
-    }
-    /* i18n.js builds a few keys itself (price/kind fallbacks). */
-    const tail = segments[segments.length - 1];
-    return !new RegExp(`"(?:${key}|${tail})"`).test(i18nOwnSource);
-  });
-  i18nOk("keine verwaisten Keys (Referenz in HTML/JS/i18n nötig)", orphans.length === 0, orphans.join(", ") || `${enKeys.length} Keys referenziert`);
+  const missingStatic = I18N_STATIC_HTML.filter((key) => !(key in EN));
+  i18nOk(
+    "statische HTML-Allowlist ist vollständig und exakt",
+    missingStatic.length === 0,
+    missingStatic.join(", ") || `${I18N_STATIC_HTML.length} Keys`
+  );
+  const orphans = enKeys.filter((key) => !referenced.has(key));
+  i18nOk("keine verwaisten Keys (exakte Allowlist, keine Namensraum-Praefixe)", orphans.length === 0, orphans.join(", ") || `${enKeys.length} Keys referenziert`);
   const removedKeys = ["lang.switch", "lang.switched", "lang.de", "lang.en", "node.badgeGateLong"];
   const stillThere = removedKeys.filter((key) => key in EN);
   i18nOk("Sprawechsel-Keys restlos entfernt", stillThere.length === 0, stillThere.join(", ") || removedKeys.join(", ") + " fehlen");
@@ -3593,8 +3705,8 @@ const I18N_KEYS = {
   i18nEq("en-US: JAS39E SL", I18N.n(10836200), "10,836,200");
   i18nEq("en-US: 1826 vehicles", I18N.n(1826), "1,826");
   i18nEq("en-US: Locale", I18N.indexLocale(), "en-US");
-  i18nEq("en-US: 1 match", I18N.t("estimate.games", { n: I18N.n(1), raw: 1 }), "1 match");
-  i18nEq("en-US: 2 matches", I18N.t("estimate.games", { n: I18N.n(2), raw: 2 }), "2 matches");
+  i18nEq("en-US: 1 match", I18N.t("estimate.gamesUnit", { raw: 1 }), "match");
+  i18nEq("en-US: 2 matches", I18N.t("estimate.gamesUnit", { raw: 2 }), "matches");
   i18nEq("en-US: 1 gate", I18N.t("summary.partGates", { n: I18N.n(1), raw: 1 }), "1 gate");
   i18nEq("en-US: 2 gates", I18N.t("summary.partGates", { n: I18N.n(2), raw: 2 }), "2 gates");
   i18nEq("en-US: GE-Preis", priceEn({ priceType: "ge", price: 9270 }), "9,270 GE");
@@ -4153,6 +4265,75 @@ let uiFailures = 0;
     inlineScripts.length === 0 && inlineHandlers.length === 0,
     inlineScripts.concat(inlineHandlers).join(", ") || "0 inline"
   );
+  const nationBuilderSource =
+    (treeJs.match(/function buildNationTabs\(\)[\s\S]*?\n  \}/) || [""])[0];
+  uiOk(
+    "Steuerleiste: normale aria-pressed-Gruppe, Fokus bleibt nach Nation/Typ/Filter",
+    !/role="tablist"/.test(treePage) &&
+      !/setAttribute\("role", "tab"\)/.test(nationBuilderSource) &&
+      !/aria-selected/.test(nationBuilderSource) &&
+      /setAttribute\("aria-pressed"/.test(nationBuilderSource) &&
+      /wrap\.contains\(document\.activeElement\)/.test(nationBuilderSource) &&
+      /wrap\.contains\(document\.activeElement\)/.test(treeJs) &&
+      (treeJs.match(/focus\(\{ preventScroll: true \}\)/g) || []).length >= 3 &&
+      /\.nation-tab\[aria-pressed="true"\]/.test(treeCss),
+    "Nation/Typ/Filter als Buttons, kein halbes Tablist"
+  );
+  uiOk(
+    "Extras-Tabelle wird erst beim Oeffnen der <details> gebaut",
+    /extrasPanelDirty/.test(treeJs) &&
+      /if \(!panel\.open\)/.test(treeJs) &&
+      /addEventListener\("toggle"/.test(treeJs) &&
+      /renderExtrasPanel\(activeCore\(\), null, true\)/.test(treeJs),
+    "dirty flag + toggle listener"
+  );
+  uiOk(
+    "Zielpfad: Info-Kante, getoente Flaeche, gefuellte PATH-Pille und Legende",
+    /\.node\.plan-path\s*\{[\s\S]*?border-color: var\(--info-line\)[\s\S]*?background: var\(--info-soft-strong\)/.test(treeCss) &&
+      /\.node\.plan-path\.researched[\s\S]{0,220}background: var\(--success-soft\)/.test(treeCss) &&
+      /\.plan-badge\.path\s*\{[\s\S]*?border-radius: 999px[\s\S]*?background: var\(--info-soft-pill\)/.test(treeCss) &&
+      /\.sw\.plan-path\s*\{\s*background: var\(--info-strong\); border: 2px solid var\(--info\)/.test(styleCss) &&
+      /--info:\s*#9fa8ff;/.test(styleCss) &&
+      /--info-strong:\s*#485be8;/.test(styleCss) &&
+      /class="legend-item"><i class="sw plan-path"><\/i><span>Target path<\/span>/.test(treePage) &&
+      /plan: blue target, indigo path, amber gate/.test(treePage),
+    "info-line + info-soft-strong + PATH-Pille + Legende"
+  );
+  uiOk(
+    "Import: Vorvalidierung, Rollback und ehrlicher Speicherfehler",
+    /const prepared = \[\]/.test(treeJs) &&
+      /for \(const profile of created\.reverse\(\)\)/.test(treeJs) &&
+      /imp\.storageFailed/.test(treeJs) &&
+      /function validateProfileName/.test(treeJs) &&
+      /\\u0000-\\u001f/.test(treeJs) &&
+      /return this\.writeStore\(store\)/.test(treeJs),
+    "prepared + rollback + name control chars + writeLocal result"
+  );
+  uiOk(
+    "Baseline-Cache enthaelt den Startrang",
+    /const startRank = activeStartRank\(\);/.test(treeJs) &&
+      /baselineCache[\s\S]{0,400}startRank/.test(treeJs),
+    "Startrang im Cache-Key"
+  );
+  uiOk(
+    "Grind-Redirect behaelt den Share-Hash",
+    /location\.replace\("tree\.html" \+ location\.hash\)/.test(read("grind-redirect.js")),
+    "location.hash"
+  );
+  uiOk(
+    "Default-Quickstart nennt den tatsaechlichen ersten Rang",
+    /toast\.presetReset", \{ rank: roman\(firstRank\) \}/.test(treeJs) &&
+      /from rank \{rank\}/.test(String(EN["toast.presetReset"])),
+    "toast.presetReset mit rank"
+  );
+  uiOk(
+    "Kern-Normalisierung gruppiert Status-IDs nach Baum",
+    /const idToTreeKey = new Map\(\)/.test(treeJs) &&
+      /idToTreeKey\.set\(node\.id, key\)/.test(treeJs) &&
+      /const grouped = new Map\(\)/.test(treeJs) &&
+      /for \(const \[key, subset\] of grouped\)/.test(treeJs),
+    "idToTreeKey + grouped cores"
+  );
   uiOk(
     "CSP: script-src 'self' ohne unsafe-inline",
     (() => {
@@ -4170,8 +4351,8 @@ let uiFailures = 0;
     "grind.html: externer Redirect, Meta-Refresh bleibt",
     /<meta http-equiv="refresh" content="0; url=tree\.html">/.test(grindPage) &&
       /<script src="grind-redirect\.js/.test(grindPage) &&
-      /location\.replace\("tree\.html"\)/.test(read("grind-redirect.js")),
-    "grind-redirect.js"
+      /location\.replace\("tree\.html" \+ location\.hash\)/.test(read("grind-redirect.js")),
+    "grind-redirect.js mit Hash"
   );
   uiOk(
     "nginx: Dotfile-Deny steht vor der Extension-Regex",

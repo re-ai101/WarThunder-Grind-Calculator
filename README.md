@@ -152,7 +152,7 @@ switch:
 ### Implementation
 
 - `i18n.js` is the central module (`window.WT_I18N`): the English `DICT`
-  (496 keys), `t(key, params)` with `{placeholders}`, `n()` for numbers,
+  (488 keys), `t(key, params)` with `{placeholders}`, `n()` for numbers,
   `roman()` for ranks, `formatPrice()`, `dateTime()`, `kindLabel()` and the
   diagnostics `missingKeys()`/`resetMissing()`. There is no `getLang`,
   `setLang`, `onChange` or `browserLang`.
@@ -161,8 +161,8 @@ switch:
 - **Fallback rule:** a missing key makes `t()` return the key and records it in
   `WT_I18N.missingKeys()`. The browser proof fails when anything is listed
   there.
-- **The keys are tested:** `node tools/test-tree.js` runs 61 English-only i18n
-  checks: the 496-key dictionary has no German values, no page carries
+- **The keys are tested:** `node tools/test-tree.js` runs 63 English-only i18n
+  checks: the 488-key dictionary has no German values, no page carries
   `data-i18n*` attributes or a language switch, `boot-i18n.js` is gone, every
   `t()`/`callMessage()` key exists and none is orphaned, the storage-failure
   badge and `<noscript>` text are covered, and the formatting (numbers, GE
@@ -178,9 +178,11 @@ call `t("…")` in a script, then run `node tools/test-tree.js`.
 Ground (Army) and Helicopters, plus Bluewater and Coastal for USA, Germany,
 USSR, Great Britain, Japan, Italy and France. Every tree has ranks as rows and
 lines as columns; the number of lines, ranks and gates comes from the data.
-Unknown line names fall back to `Line N`. Only the active tree is rendered; the
-other trees are created as cores when they are selected. Every nation and type
-is treated the same way: no nation is singled out in the UI, the titles or the
+Unknown line names fall back to `Line N`. Only the active tree is rendered;
+a core is created for the active tree and for trees that actually contain
+stored status ids (grouped via an id→tree map), not for all 44 trees. Unknown
+trees stay data-only until they are selected. Every nation and type is treated
+the same way: no nation is singled out in the UI, the titles or the
 documentation; the Sweden Aviation figures in this README and in the tests are
 only a regression pin for the solver.
 
@@ -212,7 +214,9 @@ and activity are `<details>`. The target chips and the six summary tiles (RP
 left, SL left, vehicles, owned, targets, rank gates) sit in one overview panel
 directly above the tree, so they are visible without scrolling past the tree.
 The plan (wide) and rank gates (narrow) form the dashboard below the board;
-the match estimate and the extras table are collapsed `<details>`. At <= 1180
+the match estimate and the extras table are collapsed `<details>`. The extras
+table (up to 84 rows) is built only when its `<details>` is opened; every
+render marks it dirty and the next open rebuilds it. At <= 1180
 px the overview and board come first and the control sidebar follows the
 tree; at <= 820 px the rank header becomes a full-width row and the cells
 stack, so no horizontal page or tree scroll is needed. Measured on the
@@ -322,20 +326,29 @@ name.
   optimisation, Min. SL sets the default target with minimum SL, Default
   restores the tree's default target, min. RP and its first rank.
 - **Plan in the tree:** the combined remaining plan becomes visible directly
-  on the cards. **Target** is gold (also several), **target path** blue and
-  **rank gate** orange. Every plan card shows its remaining costs (open = RP
+  on the cards. **Target** uses the accent (also several), **target path** the
+  royal/indigo info tone and **rank gate** the warning tone. Path cards carry an info-toned
+  surface and outline plus a filled **PATH** pill (researched/purchased path
+  cards keep their green status wash; the info border and pill stay). Every
+  plan card shows its remaining costs (open = RP
   + SL, researched = 0 RP + purchase SL, purchased = “Owned” 0/0); with
   exactly one target the target card also shows the total remainder. Already
-  completed prerequisites stay subtly marked as path. Purchased or researched
+  completed prerequisites stay visibly marked as path. Purchased or researched
   vehicles outside the remaining plan are marked **Gate ✓** (counts for a
   rank gate) or **not in plan**; the plan list names them in a footnote. So a
-  correct no-op stays distinguishable from a stale plan. The order follows
+  correct no-op stays distinguishable from a stale plan. The legend names
+  open/researched/purchased, target and **Target path**. The order follows
   the plan list only. The summary names the combined remaining RP/SL, the
   vehicle count, gates and the status per target (open/researched/purchased).
   Everything updates live on the click cycle, target toggle, target change,
   min. RP/min. SL, start rank, quick start, crew toggle, nation/type switch,
   reset and reload. If all targets are purchased the remaining costs are 0;
   if only some are purchased the plan contains only the remaining targets.
+- **Controls:** nation, type and the extras filter are ordinary buttons with
+  `aria-pressed` (the nation rail is a labelled `role="group"`, not a
+  half-implemented tablist). A switch rebuilds the group but returns keyboard
+  focus to the selected button; the tree cards keep their own roving
+  tabindex.
 - **Direct target:** premium/event/squadron can be set as a **direct target**
   with pin/right-click/selector. The plan then contains only the purchase (no
   RP, no path, no gate); with mixed targets the extra appears as its own
@@ -369,7 +382,8 @@ name.
   are **never overwritten** (a link without `s`, including old v1/v2 links,
   only shows the shared targets and leaves the local status alone), and the
   next ordinary visit returns to the local profile. The profile selector
-  switches back at any time.
+  switches back at any time. Old `grind.html#s=…` bookmarks keep the hash
+  through the redirect.
 - **Profiles:** the profile selector in the header and the **Profiles…**
   modal manage several saves. Creating, renaming, deleting and switching
   isolate ownership, research, target lists and optimisation. The active
@@ -719,6 +733,15 @@ keeps the guarantee with an isolated child process: the solver buffer for USA
 Aviation must stay below 50 MiB (it reports `0.0 MiB`), plus 14 solver/core
 checks for exact costs, determinism and `stats().researchable`.
 
+The 2026-12-12 UI pass additionally removes boot-time waste: status
+normalization creates cores only for trees that actually contain stored ids
+(all 44 first-create 29.9 ms vs one active core 6.4 ms; warm 0.5–0.9 ms), and
+the extras table is built only when its `<details>` is opened (Sweden 8 rows /
+2 body children before -> 0/0; opening builds 8). In local headless Chromium,
+three runs of USA Aviation after the switch: first-card boot median 491.3 ->
+334.0 ms and a five-click render median 308.6 -> 281.4 ms with the table
+closed in both runs.
+
 Data source: War Thunder Datamine (`shop.blkx`, `wpcost.blkx`, `rank.blkx`,
 `units.csv`). The data is updated with
 `python3 tools/update_grind_data.py --apply --summary-output site-summary.js`.
@@ -747,14 +770,17 @@ same over `file://` and over static hosting.
 - **Profiles:** the selector in the header and the **Profiles…** modal create,
   rename, delete and switch profiles. Every profile isolates ownership,
   research, target lists and optimisation. `default` always survives and
-  cannot be deleted. At most 50 profiles, names 1–64 characters without
-  control characters.
+  cannot be deleted. At most 50 profiles, names 1–64 characters after
+  trimming and without control characters (the dialog and the import use the
+  same rule). A profile is only reported as created or renamed after the
+  storage write succeeded.
 - **Import/export:** the active profile is exported as JSON (`format:
   "wt-tree-profile"`, `name`, `owned`, `researched`, `targets`, `objective`,
   optional `crew`, `avgRp`, `avgSl`). **Export all profiles** writes a full
   backup (`format: "wt-tree-profiles"`). The import reads the file with
-  `JSON.parse` (no `eval`), validates IDs and lengths, creates a **new**
-  profile and adds `(Import)`, `(Import 2)`… on name conflicts. Unknown
+  `JSON.parse` (no `eval`), validates **all** items before creating any
+  profile (a bad second item leaves nothing behind), creates the profiles
+  only then and rolls a partial batch back if a storage write fails. Unknown
   vehicle IDs are ignored, target lists are cut to 16 per tree; files over
   1 MiB are rejected.
 - **Backup:** regularly **Profiles… → Export active profile** or **Export all
@@ -972,23 +998,24 @@ outside the publication path; it is not part of the repository.
   SHAs, SHA-256, sizes, format version, catalogue hash and commit, last written
   output). If the commit is unchanged and the data, summary and catalogue bytes
   match, `--apply` ends without download and without writing.
-- Backup: before every real replacement
-  `data/backups/grind-data-<timestamp>.js` is created (gitignored). For
+- Backup: before every real replacement one backup per file type is created
+  in `data/backups/` (gitignored): `grind-data-<timestamp>.js`,
+  `site-summary-<timestamp>.js` and `name-cache-<timestamp>.json`. For
   unchanged data neither backup nor output is written; `--force` forces both.
-  `--backup-retention N` keeps only the newest `N` backups (`0` = all); the
-  container sets `10` (`UPDATE_BACKUP_RETENTION`).
+  `--backup-retention N` keeps the newest `N` backups **per type** (`0` =
+  all); the container sets `10` (`UPDATE_BACKUP_RETENTION`).
 - Writing: the data file, the summary and the catalogue are first written as
   temp files, `fsync`ed and parsed/validated again; only then are they
-  replaced with `os.replace`. In the container the publication order is
-  **catalogue and `state.json` first, then the served `grind-data.js`, then
-  `site-summary.js`** (see [Automatic data update](#automatic-data-update)).
-  A failure before the served-file rename leaves the old `grind-data.js`
-  online; a later summary failure keeps the previous summary and does not
-  roll back the data file. The next run detects a catalogue/state that does
-  not match the served file and rebuilds. Before every replacement a copy is
-  placed in `data/backups/` under the updater's common
-  `grind-data-<timestamp>.js` backup name; the retention setting applies to
-  those files.
+  replaced with `os.replace`. The publication order is the same for direct
+  `--apply` and the container: **catalogue and `state.json` first, then the
+  served `grind-data.js`, then `site-summary.js`** (see
+  [Automatic data update](#automatic-data-update)). A failure before the
+  served-file rename leaves the old `grind-data.js` online; a later summary
+  failure keeps the previous summary and does not roll back the data file.
+  The next run detects a catalogue/state that does not match the served file
+  and rebuilds. The “written / unchanged” lines are decided from the
+  prepared-file flags before the replacement, not by re-reading the target
+  after it was replaced.
 - Rollback: copy a backup from `data/backups/` to `grind-data.js`, e.g.
   `cp data/backups/grind-data-20261209T114340528848Z.js grind-data.js`. Then
   run `--check`; an older commit is recognised as a change but not written
@@ -1022,13 +1049,13 @@ outside the publication path; it is not part of the repository.
 ### Tests
 
 ```bash
-python3 tools/test_update_data.py   # 75 tests: parser, premium/event/squadron classification + extras, gates (incl. trailing trim), required/optional tree types, all 44 trees, catalogue from the datamine, FORMAT 13/WT_META/WT_SUMMARY, serialisation/diff, backup/atomic/retention, network mocks
+python3 tools/test_update_data.py   # 76 tests: parser, premium/event/squadron classification + extras, gates (incl. trailing trim), required/optional tree types, all 44 trees, catalogue from the datamine, FORMAT 13/WT_META/WT_SUMMARY, serialisation/diff, backup prefixes/retention/order, network mocks
 python3 tools/test_name_cache.py    # 34 tests: BR/rank/name validation, economy-rank formula, carry/reject rules, first start, unchanged commit (no download/write), new commit, empty/broken volume, optional seed/error paths, update_sync.py, status file (no network)
-node tools/test-tree.js             # 1983 checks: 131 snapshot, 13 live, 1258 tree, 61 spending, 84 plan-card, 83 multi-target/share, 37 extras, 115 rank-gate/extras-rank, 27 start-rank, 14 solver/core, 38 global-search, 61 English-only i18n, 29 PWA/manifest/service-worker and 32 UI checks
+node tools/test-tree.js             # 1993 checks: 131 snapshot, 13 live, 1258 tree, 61 spending, 84 plan-card, 83 multi-target/share, 37 extras, 115 rank-gate/extras-rank, 27 start-rank, 14 solver/core, 38 global-search, 63 English-only i18n, 29 PWA/manifest/service-worker and 40 UI checks
 tools/test_docker.sh                # container: build, HTTP, /api 404, headers, gzip, healthcheck, PWA manifest/icons/SW headers, first start (datamine fixture -> webroot + volume), no-op run, error path, summary/CSP/dotfile checks, browser smoke incl. offline PWA
 ```
 
-The 1,983 tree checks include the frozen snapshot, live `grind-data.js`
+The 1,993 tree checks include the frozen snapshot, live `grind-data.js`
 invariants, all 44 trees (14 naval and 10 helicopter pins, cross-line
 prerequisites, minimum rank V), solver/plans, re-solve after deviations,
 off-plan markers, spent overview, share links, extras/direct targets, 27
@@ -1036,20 +1063,27 @@ start-rank checks (rank II = 3,628,300 RP / 10,832,000 SL / 33 vehicles / 7/7,
 rank III = the same plan with 6/6 gates, rank IV–VI = 3,576,200 / 10,654,000 /
 29 vehicles, rank VII = 3,280,100 / 9,826,000 / 23, rank VIII = 2,248,100 /
 6,598,000 / 14, monotonicity, ignored ranks, start rank in reload/share/export),
-the 496-key English dictionary, the short footer and the
+the 488-key English dictionary, the short footer and the
 redirect. The 29 PWA checks cover the manifest fields, real PNG icon
 dimensions (192/512/maskable/Apple 180), the versioned cache and precache
 list, network-first data/navigation, stale-while-revalidate assets, cache
 cleanup, `skipWaiting`/`clients.claim` without a reload loop, the http(s)
 registration guard, the offline banner, the nginx MIME/cache/CSP rules and the
-Dockerfile runtime files. The 32 UI checks cover the plain-CSS system: the
+Dockerfile runtime files. The 40 UI checks cover the plain-CSS system: the
 removed Tailwind/DaisyUI/pnpm sources, no utility or DaisyUI classes in
 HTML/JS, the dark palette and semantic components, local-only assets, visible
 focus, the Dockerfile without a Node stage, the service-worker precache,
 `site-summary.js`, CSP/no inline script, the nginx dotfile order, Compose
 hardening, contrast/size, the mobile layout and the integrated premium column
 (header + one cell per rank inside the tree grid, collapse, mobile order,
-unranked row, two roving groups). They also pin the responsive tree widths:
+unranked row, two roving groups). They also pin the control rail as a normal
+`aria-pressed` button group with focus retention after nation/type/filter
+switches, the lazy extras table (`dirty` flag + `<details>` toggle), the
+atomic import with control-character names and rollback, the start rank in the
+baseline-cache key, the hash-preserving grind redirect and the per-tree status
+normalization. They also pin the target-path styling (info outline and tint,
+filled PATH pill, green status wash on researched/purchased path cards) and
+its **Target path** legend. The responsive tree widths:
 a `clamp(220px, 17vw, 250px)` control sidebar, a 58 px rank column,
 `minmax(160px, 1fr)` line columns, a `clamp(200px, 15vw, 220px)` extras
 column, a `width: 100%` grid with a 760 px lower bound and equal card heights
@@ -1119,8 +1153,13 @@ load without console/page errors, no `/api` requests, create/switch/rename/
 delete profiles, two targets in one tree, combined plan, reload,
 export/import roundtrip incl. name-conflict suffix, full backup, v2/v3 share
 link, reset persistence and migration of the old `wt-tree-v1` single state to
-`default`. Screenshots are in `data/proof/`; the folder is gitignored and does
-not belong in the public repo.
+`default`. The smoke also checks that nation/type/filter switches keep
+keyboard focus, that the extras table is built only when opened, that a
+multi-profile import with a bad item creates nothing, that a blocked storage
+write reports failure, that the start-rank baseline saving updates, that a
+share link with its own status/rank leaves the local profile untouched, and
+that `grind.html#s=…` keeps its payload. Screenshots are in `data/proof/`; the
+folder is gitignored and does not belong in the public repo.
 
 In addition `tools/test_docker.sh` checks the pages against the built nginx
 image (port 8080:80): landing page with only tree links (0 grind links),
@@ -1369,10 +1408,11 @@ docker compose down
   `ca-certificates`.
 - **Backups and cache:** `/opt/warthunder/data/datamine/` holds the download
   cache and `state.json` (commit, hashes, catalogue hash).
-  `/opt/warthunder/data/backups/` keeps the last **10** backups by default
-  (`UPDATE_BACKUP_RETENTION`). The updater uses one common backup helper, so
-  all snapshots carry a `grind-data-<timestamp>.js` name; a catalogue
-  snapshot is JSON content under that name. `/opt/warthunder/data/cache/
+  `/opt/warthunder/data/backups/` keeps the last **10** backups per file type
+  by default (`UPDATE_BACKUP_RETENTION`). Data backups are
+  `grind-data-<timestamp>.js`, summaries `site-summary-<timestamp>.js` and
+  catalogue snapshots `name-cache-<timestamp>.json`; the retention limit is
+  applied separately to each prefix. `/opt/warthunder/data/cache/
   name_cache.json` is the name/BR/rank catalogue and the truth for
   names/BRs/ranks.
 - **What is updated:** `grind-data.js` (all 44 trees, RP/SL/gates),
@@ -1509,7 +1549,7 @@ inspection unless `CLEAN_IMAGE=1` is set.
 index.html        landing page; loads only i18n.js, site-summary.js and index.js
 grind.html        redirect (meta refresh + link + external grind-redirect.js); no calculator
 tree.html         research trees of all nations (loads grind-data.js, tree-core.js, tree.js)
-i18n.js           the English dictionary (496 keys), t()/n(), en-US numbers/timestamps; no language switch
+i18n.js           the English dictionary (488 keys), t()/n(), en-US numbers/timestamps; no language switch
 pwa.js            PWA bootstrap: http(s)-only service-worker registration, offline banner, file:// guard
 sw.js             service worker: versioned cache, shell/data precache, network-first data, SWR assets
 manifest.webmanifest  installable PWA manifest (standalone, dark theme, 192/512 + maskable icons)

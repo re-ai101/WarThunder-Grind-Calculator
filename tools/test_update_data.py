@@ -1319,8 +1319,10 @@ class CliTest(unittest.TestCase):
             self.assertTrue(1 <= len(backups) <= 2)
             self.assertEqual((tmp / "backups" / backups[0].name).read_text(encoding="utf-8"), "/* old */\n")
             self.assertTrue(all(path.stat().st_size > 0 for path in backups))
-            # the volume catalogue is created without a backup (it was new)
-            self.assertEqual(len(list((tmp / "backups").glob("name-cache-*.json"))), 0)
+            # the existing volume catalogue is backed up under its own prefix
+            catalogues = sorted((tmp / "backups").glob("name-cache-*.json"))
+            self.assertEqual(len(catalogues), 1)
+            self.assertIn('"units"', (tmp / "backups" / catalogues[0].name).read_text(encoding="utf-8"))
             self.assertTrue((tmp / "name_cache.json").is_file())
             text = output.read_text(encoding="utf-8")
             trees = gb.validate_trees_text(text)
@@ -1399,16 +1401,73 @@ class CliTest(unittest.TestCase):
             with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                 self.assertEqual(run_cli(tmp, source, "--apply"), 0)
                 self.assertEqual(run_cli(tmp, source, "--apply", extra=["--force"]), 0)
-            # every publication backs up first: /* old */, run 0 before run 1,
-            # run 1 before the forced run 2
+            # every publication backs up first: /* old */ before run 0, run 0
+            # before the forced run 1 (catalogue backups use their own prefix)
             backups = sorted((tmp / "backups").glob("grind-data-*.js"))
-            self.assertEqual(len(backups), 4)
+            self.assertEqual(len(backups), 2)
             self.assertTrue(all(path.stat().st_size > 0 for path in backups))
             # a forced rebuild is reproducible: identical bytes every time
             first = output.read_bytes()
             with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                 self.assertEqual(run_cli(tmp, source, "--apply", extra=["--force"]), 0)
             self.assertEqual(output.read_bytes(), first)
+
+    def test_publication_order_and_log_flags(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source = multi_source(tmp)
+            output = tmp / "grind-data.js"
+            output.write_text("/* old */\n", encoding="utf-8")
+            summary_path = tmp / "site-summary.js"
+            seen = []
+            real_replace = updater.os.replace
+
+            def record(source_path, target_path):
+                seen.append(os.path.abspath(target_path))
+                return real_replace(source_path, target_path)
+
+            stdout = io.StringIO()
+            with mock.patch.object(updater.os, "replace", side_effect=record):
+                with redirect_stdout(stdout), redirect_stderr(io.StringIO()):
+                    self.assertEqual(
+                        run_cli(
+                            tmp,
+                            source,
+                            "--apply",
+                            extra=["--summary-output", str(summary_path)],
+                        ),
+                        0,
+                    )
+            self.assertEqual(
+                seen,
+                [
+                    os.path.abspath(tmp / "name_cache.json"),
+                    os.path.abspath(tmp / "cache" / "state.json"),
+                    os.path.abspath(output),
+                    os.path.abspath(summary_path),
+                ],
+                seen,
+            )
+            text = stdout.getvalue()
+            self.assertIn("Name-Cache geschrieben:", text)
+            self.assertIn("Geschrieben:", text)
+            self.assertIn("Summary geschrieben:", text)
+
+            stdout = io.StringIO()
+            with redirect_stdout(stdout), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    run_cli(
+                        tmp,
+                        source,
+                        "--apply",
+                        extra=["--summary-output", str(summary_path)],
+                    ),
+                    0,
+                )
+            text = stdout.getvalue()
+            self.assertIn("Unverändert:", text)
+            self.assertIn("Name-Cache unverändert:", text)
+            self.assertIn("Summary unverändert:", text)
 
     def test_backup_retention_keeps_newest_backups(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1423,15 +1482,25 @@ class CliTest(unittest.TestCase):
                             tmp,
                             source,
                             "--apply",
-                            extra=["--force", "--backup-retention", "3"],
+                            extra=[
+                                "--force",
+                                "--backup-retention",
+                                "3",
+                                "--summary-output",
+                                str(tmp / "site-summary.js"),
+                            ],
                         ),
                         0,
                     )
             backups = sorted((tmp / "backups").glob("grind-data-*.js"))
             self.assertEqual(len(backups), 3)
             self.assertTrue(all(path.stat().st_size > 0 for path in backups))
-            # the catalogue copies share one retention limit
-            self.assertLessEqual(len(list((tmp / "backups").glob("name-cache-*.json"))), 3)
+            # every file type has its own prefix and its own retention limit
+            summaries = sorted((tmp / "backups").glob("site-summary-*.js"))
+            self.assertEqual(len(summaries), 3)
+            catalogues = sorted((tmp / "backups").glob("name-cache-*.json"))
+            self.assertEqual(len(catalogues), 3)
+            self.assertFalse(list((tmp / "backups").glob("grind-data-*.json")))
 
 
 class SummaryPublicationTest(unittest.TestCase):

@@ -139,6 +139,9 @@
   const treeData = new Map();
   const nodeIds = new Map();
   const allNodeIds = new Set();
+  /* Every id belongs to exactly one tree group; used to avoid creating all
+     44 cores just to normalize a payload's status. */
+  const idToTreeKey = new Map();
   /* Premium/event/squadron vehicles are kept apart from the researchable
      nodes so chains, rank gates and the solver never see them. */
   const extraNodes = new Map();
@@ -157,6 +160,7 @@
           if (node && typeof node.id === "string") {
             ids.add(node.id);
             allNodeIds.add(node.id);
+            idToTreeKey.set(node.id, key);
           }
         }
       }
@@ -166,6 +170,7 @@
       for (const node of extras) {
         extraSet.add(node.id);
         allNodeIds.add(node.id);
+        idToTreeKey.set(node.id, key);
       }
       extraNodes.set(key, extras);
       extraIds.set(key, extraSet);
@@ -259,6 +264,9 @@
   /* The extras column can be folded away so the board uses the full width.
      The state is a view preference only and never touches progress/share. */
   let extrasCollapsed = false;
+  /* The extras table is a <details> below the tree. Its rows are only built
+     when it is opened; every render marks it dirty. */
+  let extrasPanelDirty = true;
   let gridResizeObserver = null;
   let shareViewUnsaved = false;
 
@@ -359,16 +367,19 @@
 
   function normalizeGlobalStatus(status) {
     const out = {};
-    for (const [nation] of NATIONS) {
-      for (const [type] of TYPES) {
-        const core = coreFor(nation, type);
-        if (!core) continue;
-        const subset = {};
-        for (const [id, level] of Object.entries(status || {})) {
-          if (core.byId.has(id)) subset[id] = level;
-        }
-        Object.assign(out, core.normalizeStatus(subset));
-      }
+    /* Group only the ids that are present; creating a core (and its solver
+     * arrays) for a tree without status would make the boot touch all 44
+     * trees. Trees are still created lazily when selected. */
+    const grouped = new Map();
+    for (const [id, level] of Object.entries(status || {})) {
+      const key = idToTreeKey.get(id);
+      if (!key) continue;
+      if (!grouped.has(key)) grouped.set(key, {});
+      grouped.get(key)[id] = level;
+    }
+    for (const [key, subset] of grouped) {
+      const core = coreForKey(key);
+      if (core) Object.assign(out, core.normalizeStatus(subset));
     }
     return out;
   }
@@ -587,6 +598,16 @@
     return false;
   }
 
+  /* One rule for names created in the dialog and names imported from JSON:
+   * 1–64 characters after trimming, no control characters (README promise). */
+  function validateProfileName(value) {
+    const name = String(value == null ? "" : value).trim();
+    if (!name) throw i18nError("err.nameRequired");
+    if (name.length > 64) throw i18nError("err.nameTooLong");
+    if (/[\u0000-\u001f\u007f-\u009f]/.test(name)) throw i18nError("err.nameControl");
+    return name;
+  }
+
   function profileSlug(name) {
     const normalized = String(name || "")
       .normalize("NFKD")
@@ -766,18 +787,23 @@
       if (Object.keys(store.profiles).length >= 50) {
         throw i18nError("err.maxProfiles");
       }
-      const id = this.uniqueLocalId(name);
-      store.profiles[id] = { name, payload: null };
-      this.writeStore(store);
-      return { id, name, createdAt: null, updatedAt: null, isDefault: false };
+      const cleanName = validateProfileName(name);
+      const id = this.uniqueLocalId(cleanName);
+      store.profiles[id] = { name: cleanName, payload: null };
+      if (!this.writeStore(store)) {
+        delete store.profiles[id];
+        return false;
+      }
+      return { id, name: cleanName, createdAt: null, updatedAt: null, isDefault: false };
     },
 
     renameLocalProfile(id, name) {
       const store = this.readStore();
       if (!store.profiles[id]) throw i18nError("err.profileNotFound");
-      store.profiles[id].name = name;
-      this.writeStore(store);
-      return { id, name, createdAt: null, updatedAt: null, isDefault: id === DEFAULT_PROFILE_ID };
+      const cleanName = validateProfileName(name);
+      store.profiles[id].name = cleanName;
+      if (!this.writeStore(store)) return false;
+      return { id, name: cleanName, createdAt: null, updatedAt: null, isDefault: id === DEFAULT_PROFILE_ID };
     },
 
     deleteLocalProfile(id) {
@@ -819,7 +845,7 @@
       }
       store.profiles[profileId].payload = p;
       if (!store.profiles[profileId].name) store.profiles[profileId].name = profileId;
-      this.writeStore(store);
+      return this.writeStore(store);
     },
 
     async loadProfiles() {
@@ -911,6 +937,7 @@
   function buildNationTabs() {
     const wrap = $("#nationTabs");
     if (!wrap) return;
+    const focused = wrap.contains(document.activeElement) ? document.activeElement : null;
     wrap.innerHTML = "";
     for (const [key] of NATIONS) {
       const available = TYPES.some(([type]) => !!dataFor(treeKey(key, type)));
@@ -920,15 +947,21 @@
       btn.dataset.nation = key;
       btn.textContent = nationLabel(key);
       btn.disabled = !available;
-      btn.setAttribute("role", "tab");
-      btn.setAttribute("aria-selected", key === ui.nation ? "true" : "false");
+      btn.setAttribute("aria-pressed", key === ui.nation ? "true" : "false");
       wrap.appendChild(btn);
+    }
+    /* The group is rebuilt on every switch; a keyboard user who activated a
+     * nation must land on the selected nation again, not on <body>. */
+    if (focused) {
+      const selected = wrap.querySelector(`[data-nation="${ui.nation}"]`);
+      if (selected) selected.focus({ preventScroll: true });
     }
   }
 
   function buildTypeButtons() {
     const wrap = $("#typeButtons");
     if (!wrap) return;
+    const focused = wrap.contains(document.activeElement) ? document.activeElement : null;
     wrap.innerHTML = "";
     for (const group of TYPE_GROUPS) {
       if (group.label) {
@@ -948,6 +981,10 @@
         btn.setAttribute("aria-pressed", key === ui.type ? "true" : "false");
         wrap.appendChild(btn);
       }
+    }
+    if (focused) {
+      const selected = wrap.querySelector(`[data-type="${ui.type}"]`);
+      if (selected) selected.focus({ preventScroll: true });
     }
     buildMobileTypeSelect();
   }
@@ -1249,6 +1286,7 @@
   function buildFilterButtons() {
     const wrap = $("#kindFilter");
     if (!wrap) return;
+    const focused = wrap.contains(document.activeElement) ? document.activeElement : null;
     wrap.innerHTML = "";
     for (const key of FILTERS) {
       const btn = document.createElement("button");
@@ -1258,6 +1296,10 @@
       btn.textContent = filterLabel(key);
       btn.setAttribute("aria-pressed", key === ui.filter ? "true" : "false");
       wrap.appendChild(btn);
+    }
+    if (focused) {
+      const selected = wrap.querySelector(`[data-filter="${ui.filter}"]`);
+      if (selected) selected.focus({ preventScroll: true });
     }
   }
 
@@ -1719,6 +1761,7 @@
       toggle.disabled = !core.extras.length;
     }
     setExtrasCollapsed(core.extras.length ? extrasCollapsed : false);
+    extrasPanelDirty = true;
     renderExtrasPanel(core, planInfo);
   }
 
@@ -1765,7 +1808,7 @@
   /* Secondary extras table below the tree; the cards themselves live in the
    * premium column of the tree grid, this list stays for scanning all extras
    * by rank in one place. */
-  function renderExtrasPanel(core, planInfo) {
+  function renderExtrasPanel(core, planInfo, force) {
     const panel = $("#extrasPanel");
     const body = $("#extrasPanelBody");
     if (!panel || !body) return;
@@ -1785,8 +1828,17 @@
     if (!visible.length) {
       panel.hidden = true;
       body.innerHTML = "";
+      extrasPanelDirty = false;
       return;
     }
+    panel.hidden = false;
+    /* The table can list up to 84 extras; building it while the <details> is
+       closed is wasted work. Keep the dirty flag until the visitor opens it. */
+    if (!panel.open) {
+      extrasPanelDirty = true;
+      return;
+    }
+    if (!force && !extrasPanelDirty) return;
     const byRank = new Map();
     for (const n of visible) {
       const key = n.rank == null ? "none" : String(n.rank);
@@ -1829,6 +1881,7 @@
         }
       </div>
       <div class="extras-table-wrap"><table class="extras-table"><tbody>${rows}</tbody></table></div>`;
+    extrasPanelDirty = false;
   }
 
   function updateObjectiveButtons() {
@@ -2578,8 +2631,8 @@
       }
     };
 
-    /* `unit` carries the match/Spiel plural for the number in `games`; on a
-       language switch renderForLanguage() re-translates only that unit. */
+    /* `unit` carries the match plural for the number in `games`; the page is
+       English only, so this unit is written once per estimate update. */
     const show = (games, note, detail, muted) => {
       gamesEl.textContent = games;
       noteEl.textContent = note;
@@ -3085,9 +3138,10 @@
     }
     const researchOpen = targetIds.some((id) => !core.isExtra(id) && (status[id] || 0) < 2);
     if (!extrasOwned || !researchOpen) return null;
-    const key = `${activeKey()}|${objective}|${targetIds.join(",")}|${JSON.stringify(baseStatus)}`;
+    const startRank = activeStartRank();
+    const key = `${activeKey()}|${objective}|${startRank}|${targetIds.join(",")}|${JSON.stringify(baseStatus)}`;
     if (baselineCache.has(key)) return baselineCache.get(key);
-    const base = core.solveMany(baseStatus, targetIds, objective, { startRank: activeStartRank() });
+    const base = core.solveMany(baseStatus, targetIds, objective, { startRank });
     const out =
       base && !base.error
         ? {
@@ -3331,7 +3385,7 @@
       updateObjectiveButtons();
       buildStartSelect();
       renderAll();
-      toast(callMessage("toast.presetReset"), "info");
+      toast(callMessage("toast.presetReset", { rank: roman(firstRank) }), "info");
       return;
     }
     if (name === "rank1" || name === "rank2" || name === "sl") {
@@ -3602,10 +3656,7 @@
 
   function profileNameFromInput() {
     const input = $("#profileNameInput");
-    const name = input ? input.value.trim() : "";
-    if (!name) throw i18nError("err.nameRequired");
-    if (name.length > 64) throw i18nError("err.nameTooLong");
-    return name;
+    return validateProfileName(input ? input.value : "");
   }
 
   async function handleCreateProfile() {
@@ -3620,6 +3671,7 @@
     ui.profileBusy = true;
     try {
       const profile = await createProfile(name);
+      if (!profile) throw i18nError("msg.profileNotSaved");
       const input = $("#profileNameInput");
       if (input) input.value = "";
       await refreshProfiles();
@@ -3645,6 +3697,7 @@
     ui.profileBusy = true;
     try {
       const profile = await renameProfile(ui.profileId, name);
+      if (!profile) throw i18nError("msg.profileNotSaved");
       ui.profileName = profile.name;
       await refreshProfiles();
       const input = $("#profileNameInput");
@@ -3817,12 +3870,12 @@
       throw i18nError("imp.objectExpected");
     }
     const source = raw.profile && typeof raw.profile === "object" ? raw.profile : raw;
-    const name =
+    const name = validateProfileName(
       (typeof raw.name === "string" && raw.name.trim()) ||
-      (typeof source.name === "string" && source.name.trim()) ||
-      fallbackName ||
-      t("imp.importName");
-    if (name.length > 64) throw i18nError("imp.nameTooLong");
+        (typeof source.name === "string" && source.name.trim()) ||
+        fallbackName ||
+        t("imp.importName")
+    );
 
     const cleanIds = (value) => {
       const out = [];
@@ -3949,8 +4002,9 @@
       throw i18nError("imp.tooManyTotal");
     }
     const takenNames = ui.profiles.map((profile) => profile.name);
-    let last = null;
-    const summaries = [];
+    /* Validate every item first: a bad second profile must not leave the
+     * first one behind. Only then create and fill the profiles. */
+    const prepared = [];
     for (const item of items) {
       const raw =
         item && item.progress && typeof item.progress === "object"
@@ -3963,17 +4017,33 @@
       const imported = validateImportedProgress(raw, fallbackName);
       const name = uniqueProfileName(imported.name, takenNames);
       takenNames.push(name);
-      const profile = await createProfile(name);
-      ProgressStore.writeLocal(profile.id, imported.payload);
-      last = { profile, imported };
-      summaries.push(
-        t("imp.summaryOne", {
-          name,
-          owned: fmt(imported.counts.owned),
-          researched: fmt(imported.counts.researched),
-          targets: fmt(imported.counts.targets),
-        })
-      );
+      prepared.push({ name, imported });
+    }
+    let last = null;
+    const summaries = [];
+    const created = [];
+    try {
+      for (const item of prepared) {
+        const profile = await createProfile(item.name);
+        if (!profile) throw i18nError("imp.storageFailed");
+        created.push(profile);
+        if (!ProgressStore.writeLocal(profile.id, item.imported.payload)) {
+          throw i18nError("imp.storageFailed");
+        }
+        last = { profile, imported: item.imported };
+        summaries.push(
+          t("imp.summaryOne", {
+            name: item.name,
+            owned: fmt(item.imported.counts.owned),
+            researched: fmt(item.imported.counts.researched),
+            targets: fmt(item.imported.counts.targets),
+          })
+        );
+      }
+    } catch (err) {
+      for (const profile of created.reverse()) ProgressStore.deleteLocalProfile(profile.id);
+      await refreshProfiles();
+      throw err;
     }
     await refreshProfiles();
     if (last) {
@@ -4177,6 +4247,13 @@
       extrasToggle.addEventListener("click", () => setExtrasCollapsed(!extrasCollapsed));
     }
 
+    const extrasPanel = $("#extrasPanel");
+    if (extrasPanel) {
+      extrasPanel.addEventListener("toggle", () => {
+        if (extrasPanel.open) renderExtrasPanel(activeCore(), null, true);
+      });
+    }
+
     const typeSelectMobile = $("#typeSelectMobile");
     if (typeSelectMobile) {
       typeSelectMobile.addEventListener("change", () => switchTree(ui.nation, typeSelectMobile.value));
@@ -4325,6 +4402,7 @@
             ui.profiles.find(
               (profile) => profile.name === sharedName && profile.id !== DEFAULT_PROFILE_ID
             ) || ProgressStore.createLocalProfile(sharedName);
+          if (!sharedProfile) throw i18nError("msg.profileNotSaved");
           ui.profileId = sharedProfile.id;
           ui.profileName = sharedProfile.name;
           ui.profiles = ProgressStore.listLocalProfiles();

@@ -8,6 +8,7 @@
 <meta name="theme-color" content="#1d232a">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>Research Tree — All Nations | War Thunder</title>
+<meta name="description" content="All 44 research trees with target plans, minimum RP or SL, start rank, rank gates and remaining costs; progress stays in your browser.">
 <link rel="stylesheet" href="style.css?v=2026-12-11">
 <link rel="stylesheet" href="tree.css?v=2026-12-11">
 <script src="i18n.js?v=2026-12-11"></script>
@@ -73,7 +74,7 @@
       <div class="panel-body">
         <div class="sidebar-block sidebar-block--nation">
           <div class="sidebar-title">Nation</div>
-          <div class="nation-tabs" id="nationTabs" role="tablist" aria-label="Nation"></div>
+          <div class="nation-tabs" id="nationTabs" role="group" aria-label="Nation"></div>
         </div>
 
         <div class="sidebar-block">
@@ -144,6 +145,7 @@
             <span class="legend-item"><i class="sw researched"></i><span>researched</span></span>
             <span class="legend-item"><i class="sw bought"></i><span>purchased</span></span>
             <span class="legend-item"><i class="sw target"></i><span>target</span></span>
+            <span class="legend-item"><i class="sw plan-path"></i><span>Target path</span></span>
             <span class="legend-item"><i class="sw kind-premium"></i><span>Premium</span></span>
             <span class="legend-item"><i class="sw kind-event"></i><span>Event</span></span>
             <span class="legend-item"><i class="sw kind-squadron"></i><span>Squadron</span></span>
@@ -196,7 +198,7 @@
         <details class="tree-board-foot">
           <summary>Card controls &amp; plan legend</summary>
           <div class="tree-board-foot-body">
-            <span class="muted">Click: open → researched → purchased · right-click or pin: add/remove target · keyboard: arrows move, Enter/Space ownership, P target, Esc leaves the tree · plan: blue target, light-blue path, amber gate · premium/event/squadron in the right column: no RP and no prerequisite, owning them counts for the rank gate</span>
+            <span class="muted">Click: open → researched → purchased · right-click or pin: add/remove target · keyboard: arrows move, Enter/Space ownership, P target, Esc leaves the tree · plan: blue target, indigo path, amber gate · premium/event/squadron in the right column: no RP and no prerequisite, owning them counts for the rank gate</span>
             <span class="muted" id="searchCount"></span>
           </div>
         </details>

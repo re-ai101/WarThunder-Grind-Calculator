@@ -731,20 +731,24 @@ grep -q 'src="pwa.js' "$TMP/tree.html" \
   || fail "tree.html does not load pwa.js"
 grep -q '<title>Research Tree — All Nations | War Thunder</title>' "$TMP/tree.html" \
   || fail "tree.html title is not the static English title"
+grep -q '<meta name="description" content="All 44 research trees' "$TMP/tree.html" \
+  || fail "tree.html has no static English meta description"
 # grind.html now only redirects old bookmarks to the research tree: it must
 # be a static redirect (meta refresh + JS), carry no calculator markup and
 # link to tree.html. The removed calculator files must be gone.
 curl -fsS --max-time 10 "http://127.0.0.1:$PORT/grind.html" -o "$TMP/grind.html"
 grep -q '<meta http-equiv="refresh" content="0; url=tree.html">' "$TMP/grind.html" \
   || fail "grind.html does not redirect to tree.html (meta refresh)"
+grep -q '<meta name="description" content="The grind calculator has moved' "$TMP/grind.html" \
+  || fail "grind.html has no static English meta description"
 grep -q '<script src="grind-redirect.js' "$TMP/grind.html" \
   || fail "grind.html does not load the external redirect script"
 if grep -q '<script>location.replace' "$TMP/grind.html"; then
   fail "grind.html still has an inline redirect script (CSP violation)"
 fi
 curl -fsS --max-time 10 "http://127.0.0.1:$PORT/grind-redirect.js" -o "$TMP/grind-redirect.js"
-grep -q 'location.replace("tree.html")' "$TMP/grind-redirect.js" \
-  || fail "grind-redirect.js does not redirect to tree.html"
+grep -q 'location.replace("tree.html" + location.hash)' "$TMP/grind-redirect.js" \
+  || fail "grind-redirect.js does not redirect to tree.html with the hash"
 grep -q 'href="tree.html"' "$TMP/grind.html" \
   || fail "grind.html has no tree.html link"
 grep -q 'lang="en"' "$TMP/grind.html" \

@@ -90,7 +90,6 @@
   "tree.store.reason.security": "browser storage is blocked",
   "tree.store.reason.unavailable": "browser storage is unavailable",
   "tree.store.reason.unknown": "the browser refused the write",
-  "tree.hint": "Progress stays in this browser; export it via Profiles… regularly.",
 
   /* ---- tree: toolbar ---- */
   "tree.toolbar.aria": "Tree controls",
@@ -146,7 +145,6 @@
   "tree.reset": "Reset",
 
   /* ---- tree: sidebar ---- */
-  "tree.sidebar.aria": "Types and legend",
   "tree.sidebar.type": "Type",
   "tree.sidebar.naval": "Naval",
   "tree.sidebar.legend": "Legend",
@@ -169,8 +167,6 @@
   "tree.board.meta": "{count} researchable vehicles · ranks {first}–{last} · {lines} lines{extras} · {key}",
   "tree.board.metaExtras": " · {count} premium/event/squadron (no RP)",
   "tree.extras.aria": "Premium, event and squadron vehicles",
-  "tree.board.foot":
-    "Click: open → researched → purchased · right-click or pin: add/remove target · plan: blue target, light-blue path, amber gate · premium/event/squadron: no RP, prerequisite or gate",
   "tree.meta.researchableSpecials": "{researchable} researchable · {count} extras",
   "tree.meta.researchable": "{count} researchable",
   "tree.line": "Line {n}",
@@ -230,11 +226,7 @@
   "node.pinAddAria": "Add {name} as target",
 
   /* ---- tree: extras ---- */
-  "extras.group": "{kind} <small>{count}</small>",
   "extras.meta": "{premium} premium · {event} event · {squadron} squadron · 0 RP, no gates",
-  "extras.panelHead":
-    "<b>Premium · Event · Squadron</b><span class=\"muted\">no RP tree and no rank gate · click the card in the tree or here to purchase/remove</span>",
-  "extras.chipTitle": "{name} · rank {rank} · {kind} · {price}",
   "extras.columnTitle": "Premium · Event · Squadron",
   "extras.columnMeta": "{shown}/{total}",
   "extras.blockAria": "Rank {rank}: {n} premium/event/squadron",
@@ -243,7 +235,6 @@
   "extras.noGateNote": "no gate",
   "extras.gateHint": "counts for the gate ({required} needed)",
   "extras.gateCount": "{owned} owned · {required} needed",
-  "extras.tableTitle": "Premium · Event · Squadron",
   "extras.tableIntro": "{count} of {total} extras in this tree",
   "extras.tableLegend":
     "Every premium, event and squadron card stands in the right-hand column on its rank row. This overview groups the same vehicles by rank; owning them counts for that rank's gate.",
@@ -348,7 +339,6 @@
   "estimate.noTargets": "No targets",
   "estimate.noTargetsDetail": "Pin, right-click or the selector adds targets.",
   "estimate.noRp": "no RP",
-  "estimate.zeroGames": "0 matches",
   "estimate.direct": "(direct purchase without RP)",
   "estimate.ownedOne": "(target already owned)",
   "estimate.ownedAll": "(all targets owned)",
@@ -358,7 +348,6 @@
   "estimate.noPlanDetail": "Check the target or the plan.",
   "estimate.enterPositive": "Please enter averages greater than 0",
   "estimate.ignored": "Empty or 0 is ignored.",
-  "estimate.games": (p) => `${p.n} ${Number(p.raw) === 1 ? "match" : "matches"}`,
   "estimate.gamesUnit": (p) => (Number(p.raw) === 1 ? "match" : "matches"),
   "estimate.gamesEmpty": "matches",
   "estimate.noteBoth": "(RP & SL tie)",
@@ -407,7 +396,6 @@
   "gates.ariaOne": "Rank {rank}: {count} counted ({extra}), {plan}",
   "gates.noTargets": "no targets",
   "gates.met": "met",
-  "gates.ownedCovers": "covered by ownership",
   "gates.missing": "missing {n}",
   "gates.notNeeded": "not needed",
   "gates.infoOwned": "targets owned · gates not needed",
@@ -502,6 +490,7 @@
   "err.defaultDelete": "default cannot be deleted.",
   "err.nameRequired": "Please enter a profile name.",
   "err.nameTooLong": "The profile name may have at most 64 characters.",
+  "err.nameControl": "The profile name must not contain control characters.",
   "err.createFailed": "The profile could not be created.",
   "err.renameFailed": "The profile could not be renamed.",
   "err.deleteFailed": "The profile could not be deleted.",
@@ -513,6 +502,7 @@
   "msg.profileDeleted": "Profile “{name}” deleted.",
   "msg.profileDeletedToast": "Profile deleted: {name}.",
   "msg.profileSwitched": "Profile switched: {name}.",
+  "msg.profileNotSaved": "The profile could not be saved in this browser.",
   "msg.exported": "Active profile “{name}” exported.",
   "msg.exportedAll": "All {count} profiles exported.",
   "msg.stateLoaded": "State loaded from local storage.",
@@ -522,7 +512,6 @@
 
   /* import validation */
   "imp.objectExpected": "Profile import: object expected.",
-  "imp.nameTooLong": "Profile import: name too long (max. 64).",
   "imp.ownedArray": "Profile import: owned must be an array.",
   "imp.researchedArray": "Profile import: researched must be an array.",
   "imp.idStrings": "Profile import: owned/researched may only contain strings.",
@@ -540,6 +529,7 @@
   "imp.tooLarge": "Profile import: file is larger than 1 MiB.",
   "imp.badJson": "Profile import: invalid JSON.",
   "imp.failed": "Profile import failed.",
+  "imp.storageFailed": "Profile import: browser storage is full or blocked; nothing was imported.",
   "imp.summaryOne": "{name}: {owned} purchased, {researched} researched, {targets} targets",
   "imp.done": "Imported: {summary}",
   "imp.toast": "Profile imported: {name}.",
@@ -583,7 +573,7 @@
   "toast.alreadyTarget": "{name} is already a target.",
   "toast.start": "Start: nothing owned, {targets}, min. RP.",
   "toast.preset": "Quick start: {name} from rank {start} · {objective}.",
-  "toast.presetReset": "Default restored: the tree's target, min. RP, from rank I.",
+  "toast.presetReset": "Default restored: the tree's target, min. RP, from rank {rank}.",
 
   /* ---- data labels (kind tags, price) ---- */
   "kind.premium": "Premium",
