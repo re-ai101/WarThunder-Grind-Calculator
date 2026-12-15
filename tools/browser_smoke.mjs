@@ -1657,6 +1657,10 @@ async function main() {
     await waitFor(`document.querySelector('#treeGrid .tree-extras-cell .node-wrap[data-id="saab_j35xs"] .node').className.includes('researched')`, "extra researched");
     await evaluate(`document.querySelector('#treeGrid .tree-extras-cell .node-wrap[data-id="saab_j35xs"] .node').click()`);
     await waitFor(`document.querySelector('#treeGrid .tree-extras-cell .node-wrap[data-id="saab_j35xs"] .node').className.includes('bought')`, "extra bought");
+    await waitFor(
+      `document.querySelector('#sumCountNote').textContent.includes('230,000')`,
+      "deferred baseline saving after extra bought"
+    );
     const extraBought = await readExtras();
     check(
       Number(extraBought.sumOwned) === Number(ownedBefore) + 1 && /1\/21 extras/.test(extraBought.sumOwnedNote),
@@ -2542,6 +2546,10 @@ async function main() {
     const sharedTree = await evaluate(`document.querySelector('#startRank').value`);
     const sharedEncoded = hashAfterShare.slice(3);
     check(sharedEncoded.length > 0, `share hash has no payload: '${hashAfterShare}'`);
+    check(
+      sharedEncoded.startsWith("4.") && sharedEncoded.length < 2048,
+      `share hash does not use the compact codec: '${sharedEncoded.slice(0, 32)}…' (${sharedEncoded.length})`
+    );
 
     /* Every accepted hash form: the leading #s=/#state= and the same payload
      * after another hash parameter. The page saves to localStorage, so clear
@@ -2771,6 +2779,164 @@ async function main() {
       );
       check(true, `${legacy.label}: local progress restored after switching back`);
     }
+
+    /* Unusable/corrupt but valid-base64 hashes (non-object or an object with
+       no usable tree/target/status) must fall back to the local profile
+       instead of blocking it or opening an empty Shared link view. */
+    resetPhase("share validation");
+    const invalidHashes = [
+      { label: "null JSON", encoded: Buffer.from(JSON.stringify(null), "utf8").toString("base64url") },
+      { label: "non-object JSON", encoded: Buffer.from(JSON.stringify("not-a-share"), "utf8").toString("base64url") },
+      { label: "array JSON", encoded: Buffer.from(JSON.stringify([]), "utf8").toString("base64url") },
+      { label: "empty object", encoded: Buffer.from(JSON.stringify({ v: 3 }), "utf8").toString("base64url") },
+    ];
+    for (const invalid of invalidHashes) {
+      await navigate("about:blank");
+      await navigate(`${baseUrl}/tree.html#s=${invalid.encoded}`);
+      await waitFor(treeReadyI18n, `tree from invalid share (${invalid.label})`);
+      const fallbackView = await evaluate(`(() => {
+        const selected = document.querySelector('#profileSelect option:checked');
+        const store = JSON.parse(localStorage.getItem('wt-tree-profiles-v1'));
+        return {
+          profileId: document.querySelector('#profileSelect').value,
+          profileName: selected ? selected.textContent.trim() : '',
+          status: window.WT_TREE_APP.status().gladiator_j8a || 0,
+          active: store.active,
+          defaultStatus: store.profiles.default.payload.s.gladiator_j8a,
+        };
+      })()`);
+      check(
+        fallbackView.profileId === "default" &&
+          fallbackView.profileName === "default" &&
+          fallbackView.status === 2 &&
+          fallbackView.active === "default" &&
+          fallbackView.defaultStatus === 2,
+        `invalid share (${invalid.label}) did not fall back to the local profile: ${JSON.stringify(fallbackView)}`
+      );
+    }
+
+    /* A payload with more than 128 targets is capped on load (16 per tree
+       stays in place); the active tree's target list survives. */
+    const manyShare = await evaluate(`(() => {
+      const trees = {};
+      let total = 0;
+      for (const [nation, types] of Object.entries(window.WT_TREES)) {
+        for (const [type, data] of Object.entries(types)) {
+          if (total >= 160) break;
+          const ids = [];
+          for (const segment of data.segments) {
+            for (const node of segment.main || []) {
+              if (ids.length < 16 && node && node.id) ids.push(node.id);
+              if (ids.length >= 16) break;
+            }
+            if (ids.length >= 16) break;
+          }
+          if (ids.length) {
+            trees[nation + ":" + type] = { ids, o: "rp", r: 1 };
+            total += ids.length;
+          }
+        }
+        if (total >= 160) break;
+      }
+      const payload = {
+        v: 3,
+        tree: "usa:aviation",
+        t: trees["usa:aviation"].ids[0],
+        o: "rp",
+        r: 1,
+        trees,
+        c: 0,
+        s: {},
+      };
+      const enc = window.WTTreeCore.encodeShare(payload, { trees: window.WT_TREES });
+      return { enc, total };
+    })()`);
+    check(
+      manyShare.total > 128 && manyShare.enc.startsWith("4.") && manyShare.enc.length < 8192,
+      `many-target share payload is ${manyShare.total} targets / ${manyShare.enc.length} chars`
+    );
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html#s=${manyShare.enc}`);
+    await waitFor(treeReadyI18n, "tree from many-target share");
+    const cappedTargets = await evaluate(`(() => {
+      const p = window.WT_TREE_APP.payload();
+      const lists = Object.values(p.trees).map((entry) => entry.ids.length);
+      return {
+        total: lists.reduce((sum, n) => sum + n, 0),
+        maxPerTree: Math.max(0, ...lists),
+        active: window.WT_TREE_APP.targetIds().length,
+        profileName: (document.querySelector('#profileSelect option:checked') || {}).textContent || '',
+      };
+    })()`);
+    check(
+      cappedTargets.total === 128 &&
+        cappedTargets.maxPerTree <= 16 &&
+        cappedTargets.active === 16 &&
+        /Shared link/.test(cappedTargets.profileName),
+      `many-target share was not capped on load: ${JSON.stringify(cappedTargets)}`
+    );
+
+    /* Compact link with every vehicle owned in all 44 trees stays below the
+       8 KiB URL budget and decodes in the browser. */
+    const fullShare = await evaluate(`(() => {
+      const trees = {};
+      const s = {};
+      let count = 0;
+      for (const [nation, types] of Object.entries(window.WT_TREES)) {
+        for (const [type, data] of Object.entries(types)) {
+          trees[nation + ":" + type] = { ids: [data.targetDefault], o: "rp", r: 1 };
+          for (const segment of data.segments) {
+            for (const node of [...(segment.main || []), ...(segment.optional || [])]) {
+              if (node && node.id) {
+                s[node.id] = 2;
+                count += 1;
+              }
+            }
+          }
+          for (const extra of data.extras || []) {
+            if (extra && extra.id) {
+              s[extra.id] = 1;
+              count += 1;
+            }
+          }
+        }
+      }
+      const payload = {
+        v: 3,
+        tree: "usa:aviation",
+        t: trees["usa:aviation"].ids[0],
+        o: "rp",
+        r: 1,
+        trees,
+        c: 0,
+        s,
+      };
+      const enc = window.WTTreeCore.encodeShare(payload, { trees: window.WT_TREES });
+      return { enc, count };
+    })()`);
+    check(
+      fullShare.count === 3384 && fullShare.enc.startsWith("4.") && fullShare.enc.length < 8192,
+      `full share link is ${fullShare.enc.length} chars for ${fullShare.count} vehicles`
+    );
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html#s=${fullShare.enc}`);
+    await waitFor(treeReadyI18n, "tree from full-status share");
+    const fullShareView = await evaluate(`(() => {
+      const p = window.WT_TREE_APP.payload();
+      return {
+        statuses: Object.keys(window.WT_TREE_APP.status()).length,
+        trees: Object.keys(p.trees).length,
+        profileName: (document.querySelector('#profileSelect option:checked') || {}).textContent || '',
+      };
+    })()`);
+    check(
+      fullShareView.statuses === fullShare.count &&
+        fullShareView.trees === 44 &&
+        /Shared link/.test(fullShareView.profileName),
+      `full share link decoded wrongly: ${JSON.stringify(fullShareView)}`
+    );
+    assertClean("share validation/compact");
+
     await evaluate(`(() => {
       localStorage.removeItem("wt-tree-profiles-v1");
       localStorage.removeItem("wt-tree-profile-v1");
@@ -2781,7 +2947,7 @@ async function main() {
     await navigate("about:blank");
     await navigate(`${baseUrl}/tree.html`);
     await waitFor(treeReadyI18n, "clean tree after local-progress share");
-    console.log("PASS  share local progress · separate Shared link profile · default profile unchanged");
+    console.log("PASS  share local progress · separate Shared link profile · default profile unchanged · invalid hash falls back · 128-target cap · compact 3,384-status link < 8 KiB");
 
     // the tree offers the start-rank control and the quick starts in English
     resetPhase("tree start");
@@ -3566,6 +3732,9 @@ async function main() {
     const searchBefore = await evaluate(`(() => {
       const btn = document.querySelector('#globalSearchOpen');
       const indexSize = window.WT_TREE_APP ? window.WT_TREE_APP.searchIndexSize() : -1;
+      const meta = window.WT_META || {};
+      const expectedCount =
+        (Number(meta.researchable) || 0) + (Number(meta.extras) || 0) || 3384;
       return {
         visible: !!btn && btn.offsetParent !== null,
         label: btn ? btn.textContent.replace(/\\s+/g, ' ').trim() : '',
@@ -3573,7 +3742,7 @@ async function main() {
         title: btn ? btn.title : '',
         scope: (document.querySelector('#globalSearchScope') || {}).textContent || '',
         indexSize,
-        expectedVehicles: window.WT_I18N ? window.WT_I18N.n(indexSize) : String(indexSize),
+        expectedVehicles: window.WT_I18N ? window.WT_I18N.n(expectedCount) : String(expectedCount),
         targets: JSON.parse(JSON.stringify(window.WT_TREE_APP.ui.targets)),
         status: window.WT_TREE_APP.status(),
       };
@@ -3587,8 +3756,8 @@ async function main() {
       `global search scope is '${searchBefore.scope}' (index ${searchBefore.indexSize})`
     );
     check(
-      searchBefore.indexSize >= 3384,
-      `global search index has ${searchBefore.indexSize} entries (expected at least 3,384)`
+      searchBefore.indexSize === 0,
+      `global search index was built at boot: ${searchBefore.indexSize} entries (expected lazy 0)`
     );
     shots.push(await screenshot("global-search-before"));
 
@@ -3607,6 +3776,7 @@ async function main() {
         listRole: document.querySelector('#globalSearchList').getAttribute('role'),
         hint: document.querySelector('#globalSearchMeta').textContent.trim(),
         locked: document.documentElement.classList.contains('global-search-open'),
+        indexSize: window.WT_TREE_APP ? window.WT_TREE_APP.searchIndexSize() : -1,
       };
     })()`);
     check(searchOpen.open && searchOpen.focus === "globalSearchInput", `global search focus is '${searchOpen.focus}'`);
@@ -3618,12 +3788,20 @@ async function main() {
     check(searchOpen.listRole === "listbox", `global search list role is '${searchOpen.listRole}'`);
     check(searchOpen.locked, "global search did not lock the page scroll");
     check(/Type a name/.test(searchOpen.hint), `global search hint is '${searchOpen.hint}'`);
+    check(
+      searchOpen.indexSize >= 3384,
+      `global search index has ${searchOpen.indexSize} entries after open (expected at least 3,384)`
+    );
 
-    await evaluate(`(() => {
+    /* Input is debounced: right after the synchronous input event the list
+       is still empty; the result arrives after the 100 ms timer. */
+    const immediateSearchCount = await evaluate(`(() => {
       const input = document.querySelector('#globalSearchInput');
       input.value = 'Fletcher';
       input.dispatchEvent(new Event('input', { bubbles: true }));
+      return document.querySelectorAll('#globalSearchList [role="option"]').length;
     })()`);
+    check(immediateSearchCount === 0, `debounced search rendered before the timer: ${immediateSearchCount} options`);
     await waitFor(`document.querySelectorAll('#globalSearchList [role="option"]').length === 1`, "Fletcher result");
     const fletcher = await evaluate(`(() => {
       const input = document.querySelector('#globalSearchInput');
@@ -3707,6 +3885,36 @@ async function main() {
     }))()`);
     check(!searchClosed.locked, "global search left the page scroll locked");
     check(searchClosed.expanded === "false" && searchClosed.active === null, `global search close state is ${JSON.stringify(searchClosed)}`);
+
+    /* Closing while a debounced input is still pending must cancel the timer:
+       no stale results appear during the wait or after reopening. */
+    await evaluate(`(() => {
+      const btn = document.querySelector('#globalSearchOpen');
+      btn.focus();
+      btn.click();
+      const input = document.querySelector('#globalSearchInput');
+      input.value = 'zzzz-stale-query';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    })()`);
+    await waitFor(`!document.querySelector('#globalSearchModal').open`, "global search closed with pending timer");
+    await delay(180);
+    const staleSearch = await evaluate(`(() => {
+      const btn = document.querySelector('#globalSearchOpen');
+      btn.click();
+      return {
+        open: document.querySelector('#globalSearchModal').open,
+        value: document.querySelector('#globalSearchInput').value,
+        options: document.querySelectorAll('#globalSearchList [role="option"]').length,
+        hint: document.querySelector('#globalSearchMeta').textContent.trim(),
+      };
+    })()`);
+    check(
+      staleSearch.open && staleSearch.value === "" && staleSearch.options === 0 && /Type a name/.test(staleSearch.hint),
+      `stale debounced search after reopen: ${JSON.stringify(staleSearch)}`
+    );
+    await evaluate(`document.querySelector('#globalSearchInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    await waitFor(`!document.querySelector('#globalSearchModal').open`, "global search closed after stale check");
 
     // Enter opens the vehicle's tree, focuses/highlights the card and keeps progress.
     await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))`);
@@ -3955,8 +4163,10 @@ async function main() {
       `global search missing keys: ${JSON.stringify(searchMissing.app.concat(searchMissing.i18n))}`
     );
     check(
-      searchMissing.index === searchBefore.indexSize && searchMissing.fletcher === 1,
-      `global search API is ${JSON.stringify(searchMissing)} (index ${searchBefore.indexSize})`
+      searchMissing.index === searchOpen.indexSize &&
+        searchMissing.index >= 3384 &&
+        searchMissing.fletcher === 1,
+      `global search API is ${JSON.stringify(searchMissing)} (index ${searchOpen.indexSize})`
     );
     assertClean("global search");
     console.log(
@@ -4139,7 +4349,7 @@ async function main() {
       `offline hint: ${JSON.stringify(offlineState)}`
     );
     check(/^\d{4}-\d{2}-\d{2}$/.test(offlineState.dataDate), `offline data date is '${offlineState.dataDate}'`);
-    check(offlineState.searchIndex >= 3384, `offline search index has ${offlineState.searchIndex} entries`);
+    check(offlineState.searchIndex === 0, `offline search index was built before open: ${offlineState.searchIndex}`);
 
     await evaluate(`document.querySelector('#globalSearchOpen').click()`);
     await waitFor(`document.querySelector('#globalSearchModal').open`, "offline global search open");
@@ -4154,11 +4364,14 @@ async function main() {
       return {
         id: option.dataset.id,
         text: option.textContent.replace(/\\s+/g, ' ').trim(),
-        meta: document.querySelector('#globalSearchMeta').textContent.trim()
+        meta: document.querySelector('#globalSearchMeta').textContent.trim(),
+        index: window.WT_TREE_APP ? window.WT_TREE_APP.searchIndexSize() : -1
       };
     })()`);
     check(
-      offlineSearch.id === "us_destroyer_fletcher" && /USS Fletcher/.test(offlineSearch.text),
+      offlineSearch.id === "us_destroyer_fletcher" &&
+        /USS Fletcher/.test(offlineSearch.text) &&
+        offlineSearch.index >= 3384,
       `offline global search: ${JSON.stringify(offlineSearch)}`
     );
     shots.push(await screenshot("pwa-offline", "window.scrollTo(0, 0)"));

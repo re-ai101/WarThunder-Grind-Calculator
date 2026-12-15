@@ -1700,6 +1700,202 @@ multiEq("Payload: Export-Startrang startRank", foreignRanks["israel:aviation"].s
       !("usa:aviation" in dirty),
     JSON.stringify(dirty)
   );
+
+  /* Old v3 links are plain base64url JSON and must stay readable without any
+     tree context; new links use the compact "4." wire format when tree data
+     is supplied and stay far below the 8 KiB URL budget. */
+  const legacyV3 = Buffer.from(JSON.stringify(shareV3), "utf8").toString("base64url");
+  const legacyDecoded = coreLib.decodeShare(legacyV3);
+  multiOk(
+    "Share-Legacy: fixer v3-Link (base64url JSON) bleibt dekodierbar",
+    coreLib.payloadTargets(legacyDecoded)["sweden:aviation"].ids.join(",") === "saab_jas39e,saab_105g" &&
+      legacyDecoded.s.gladiator_j8a === 2 &&
+      legacyDecoded.c === 1 &&
+      !legacyV3.startsWith("4."),
+    `${legacyV3.length} Zeichen`
+  );
+  const compactV3 = coreLib.encodeShare(shareV3, { trees: TREES });
+  const compactDecoded = coreLib.decodeShare(compactV3, { trees: TREES });
+  multiOk(
+    "Share v4: kompakter Link beginnt mit 4. und ist deutlich kürzer",
+    /^4\.[A-Za-z0-9_-]+$/.test(compactV3) &&
+      compactV3.length < legacyV3.length / 2 &&
+      !/lang=|wt-lang/i.test(compactV3),
+    `${legacyV3.length} -> ${compactV3.length} Zeichen`
+  );
+  multiOk(
+    "Share v4: Ziele, Optimierung, Startrang, Crew und Status erhalten",
+    coreLib.payloadTargets(compactDecoded)["sweden:aviation"].ids.join(",") === "saab_jas39e,saab_105g" &&
+      coreLib.payloadTargets(compactDecoded)["sweden:aviation"].objective === "sl" &&
+      coreLib.payloadTargets(compactDecoded)["sweden:aviation"].startRank === 2 &&
+      compactDecoded.tree === "sweden:aviation" &&
+      compactDecoded.t === "saab_jas39e" &&
+      compactDecoded.o === "sl" &&
+      compactDecoded.c === 1 &&
+      compactDecoded.s.gladiator_j8a === 2,
+    JSON.stringify(compactDecoded)
+  );
+  multiOk(
+    "Share v4: Neukodierung des dekodierten Links ist stabil",
+    coreLib.encodeShare(compactDecoded, { trees: TREES }) === compactV3,
+    `${compactV3.length} Zeichen`
+  );
+
+  const first400 = [];
+  for (const [nation, types] of Object.entries(TREES)) {
+    for (const [typeKey, tree] of Object.entries(types)) {
+      for (const segment of tree.segments) {
+        for (const node of [...(segment.main || []), ...(segment.optional || [])]) {
+          if (first400.length < 400 && node && node.id) first400.push(node.id);
+        }
+      }
+    }
+  }
+  const status400 = {};
+  first400.forEach((id, index) => {
+    status400[id] = (index % 2) + 1;
+  });
+  const share400 = {
+    v: 3,
+    tree: "usa:aviation",
+    t: first400[0],
+    o: "rp",
+    r: 1,
+    trees: { "usa:aviation": { ids: first400.slice(0, 4), o: "rp", r: 1 } },
+    c: 0,
+    s: status400,
+  };
+  const legacy400 = coreLib.encodeShare(share400);
+  const compact400 = coreLib.encodeShare(share400, { trees: TREES });
+  const decoded400 = coreLib.decodeShare(compact400, { trees: TREES });
+  multiOk(
+    "Share v4: 400 Fahrzeuge (auch nicht-Prefix-Status) kompakt",
+    compact400.startsWith("4.") &&
+      compact400.length < 2048 &&
+      compact400.length < legacy400.length / 5 &&
+      JSON.stringify(Object.entries(decoded400.s).sort()) ===
+        JSON.stringify(Object.entries(status400).sort()),
+    `${legacy400.length} -> ${compact400.length} Zeichen`
+  );
+
+  const fullShare = {
+    v: 3,
+    tree: "usa:aviation",
+    t: TREES.usa.aviation.targetDefault,
+    o: "rp",
+    r: 1,
+    trees: {},
+    c: 0,
+    s: {},
+  };
+  for (const [nation, types] of Object.entries(TREES)) {
+    for (const [typeKey, tree] of Object.entries(types)) {
+      const key = `${nation}:${typeKey}`;
+      fullShare.trees[key] = { ids: [tree.targetDefault], o: "rp", r: 1 };
+      let index = 0;
+      for (const segment of tree.segments) {
+        for (const node of [...(segment.main || []), ...(segment.optional || [])]) {
+          if (node && node.id) fullShare.s[node.id] = (index++ % 2) + 1;
+        }
+      }
+      for (const extra of tree.extras || []) {
+        if (extra && extra.id) fullShare.s[extra.id] = (index++ % 2) + 1;
+      }
+    }
+  }
+  const legacyFull = coreLib.encodeShare(fullShare);
+  const compactFull = coreLib.encodeShare(fullShare, { trees: TREES });
+  const decodedFull = coreLib.decodeShare(compactFull, { trees: TREES });
+  multiOk(
+    "Share v4: alle 44 Bäume + 3.384 Status-IDs bleiben unter 8 KiB",
+    compactFull.startsWith("4.") &&
+      compactFull.length < 8192 &&
+      compactFull.length < legacyFull.length / 10,
+    `${legacyFull.length} -> ${compactFull.length} Zeichen`
+  );
+  multiOk(
+    "Share v4: kompletter Status inkl. optionaler Knoten/Extras rundreist",
+    JSON.stringify(Object.entries(decodedFull.s).sort()) ===
+      JSON.stringify(Object.entries(fullShare.s).sort()) &&
+      Object.keys(decodedFull.trees).length === 44,
+    `${Object.keys(decodedFull.s).length} Status-IDs / ${Object.keys(decodedFull.trees).length} Bäume`
+  );
+  const manyTargets = { ...fullShare, trees: {} };
+  let targetBudget = 0;
+  for (const [nation, types] of Object.entries(TREES)) {
+    for (const [typeKey, tree] of Object.entries(types)) {
+      if (targetBudget >= 128) break;
+      const ids = [];
+      for (const segment of tree.segments) {
+        for (const node of segment.main || []) {
+          if (ids.length < 3 && targetBudget < 128 && node && node.id) {
+            ids.push(node.id);
+            targetBudget += 1;
+          }
+        }
+        if (ids.length >= 3) break;
+      }
+      if (ids.length) manyTargets.trees[`${nation}:${typeKey}`] = { ids, o: "rp", r: 1 };
+    }
+  }
+  const compactMany = coreLib.encodeShare(manyTargets, { trees: TREES });
+  const decodedMany = coreLib.decodeShare(compactMany, { trees: TREES });
+  const decodedTargetCount = Object.values(decodedMany.trees).reduce(
+    (sum, entry) => sum + entry.ids.length,
+    0
+  );
+  multiOk(
+    "Share v4: 128 Ziele + voller Status bleiben unter 8 KiB",
+    compactMany.startsWith("4.") &&
+      compactMany.length < 8192 &&
+      decodedTargetCount === 128,
+    `${compactMany.length} Zeichen / ${decodedTargetCount} Ziele`
+  );
+
+  const rejectsCompact = (value, options) => {
+    try {
+      coreLib.decodeShare(value, options);
+      return false;
+    } catch (err) {
+      return true;
+    }
+  };
+  multiOk(
+    "Share v4: kaputte/abgeschnittene 4.-Links werden abgelehnt",
+    rejectsCompact("4.!!!", { trees: TREES }) &&
+      rejectsCompact("4.AAAA", { trees: TREES }) &&
+      rejectsCompact("4.AQ", { trees: TREES }) &&
+      rejectsCompact("4.", { trees: TREES }),
+    "decodeShare wirft bei kaputter Kompaktform"
+  );
+  multiOk(
+    "Share v4: Kompaktlink ohne Baumdaten wird abgelehnt",
+    rejectsCompact(compactV3),
+    "decodeShare braucht { trees } für 4."
+  );
+  const unknownStatusShare = { ...shareV3, s: { gladiator_j8a: 2, no_such_vehicle_id: 1 } };
+  const fallbackShare = coreLib.encodeShare(unknownStatusShare, { trees: TREES });
+  multiOk(
+    "Share: unbekannte Status-ID fällt sauber auf das alte Format zurück",
+    !fallbackShare.startsWith("4.") &&
+      coreLib.decodeShare(fallbackShare).s.no_such_vehicle_id === 1,
+    `${fallbackShare.length} Zeichen`
+  );
+  const treeShareSource = fs.readFileSync(path.join(ROOT, "tree.js"), "utf8");
+  const nginxShareSource = fs.readFileSync(path.join(ROOT, "nginx.conf"), "utf8");
+  multiOk(
+    "Share-Validierung: applyPayload kappt Gesamtziele und boot fällt aufs lokale Profil zurück",
+    /Array\.isArray\(loaded\)/.test(treeShareSource) &&
+      /validKeys\.length && !hasKnownStatus/.test(treeShareSource) &&
+      /MAX_TOTAL_TARGETS - targetTotal/.test(treeShareSource) &&
+      /if \(!applied && loaded\.payload\)/.test(treeShareSource),
+    "Nicht-Objekt + Gesamtlimit + lokaler Fallback"
+  );
+  multiOk(
+    "nginx: großer Request-Line-Puffer für alte Share-Links (128k)",
+    /large_client_header_buffers\s+4\s+128k;/.test(nginxShareSource),
+    "large_client_header_buffers 4 128k"
+  );
 }
 const apiTargets = coreLib.payloadTargets({
   targets: {
@@ -2858,6 +3054,93 @@ let stressFailures = 0;
   const manyB = JSON.stringify(usaAviation.solveMany({}, ["f_15ex", "f_35a"], "sl", { startRank: 2 }));
   stressOk("Determinismus: solveMany zweimal = gleiches Ergebnis", manyA === manyB, `${manyA.length} Zeichen`);
 
+  /* Result cache: keyed by (status, target, objective, start rank); identical
+     calls hit the cache, adding a target only solves the new target, removing
+     it reuses the old result, returned values are clones and a state change
+     cleanly invalidates the cached entries. */
+  {
+    const cacheCore = coreLib.create(TREES.sweden.aviation);
+    const baseIds = ["saab_jas39e", "saab_105g"];
+    const first = cacheCore.solveMany({}, baseIds, "rp", { startRank: 1 });
+    const firstString = JSON.stringify(first);
+    const firstRp = first.total.rp;
+    const size1 = cacheCore.solveCacheSize();
+    const second = cacheCore.solveMany({}, baseIds, "rp", { startRank: 1 });
+    const size2 = cacheCore.solveCacheSize();
+    stressOk(
+      "Solver-Cache: identischer Aufruf trifft Cache (2 Ziele = 2 Einträge)",
+      firstString === JSON.stringify(second) && size1 === 2 && size2 === size1,
+      `${size1} Einträge · ${first.plan.length} Plan-Knoten`
+    );
+    const added = cacheCore.solveMany({}, [...baseIds, "saab_j35d"], "rp", { startRank: 1 });
+    const freshAdded = coreLib.create(TREES.sweden.aviation).solveMany(
+      {},
+      [...baseIds, "saab_j35d"],
+      "rp",
+      { startRank: 1 }
+    );
+    const size3 = cacheCore.solveCacheSize();
+    stressOk(
+      "Solver-Cache: neues Ziel löst nur das neue Ziel (Wiederverwendung)",
+      JSON.stringify(added) === JSON.stringify(freshAdded) && size3 === size1 + 1,
+      `${size1} -> ${size3} Einträge`
+    );
+    const removed = cacheCore.solveMany({}, baseIds, "rp", { startRank: 1 });
+    stressOk(
+      "Solver-Cache: Ziel entfernen erzeugt keinen neuen Eintrag",
+      JSON.stringify(removed) === firstString && cacheCore.solveCacheSize() === size3,
+      `${cacheCore.solveCacheSize()} Einträge`
+    );
+    first.plan[0].id = "mutated";
+    first.status.saab_jas39e = 0;
+    first.total.rp = 0;
+    first.gates[0].required = 999;
+    const afterMutation = cacheCore.solveMany({}, baseIds, "rp", { startRank: 1 });
+    stressOk(
+      "Solver-Cache: Rückgabewerte sind Klone, Cache bleibt unverändert",
+      JSON.stringify(afterMutation) === firstString,
+      `${afterMutation.plan.length} Plan-Knoten`
+    );
+    const changedStatus = cacheCore.applyStatus({}, "saab_j35d", 2).status;
+    const changed = cacheCore.solveMany(changedStatus, baseIds, "rp", { startRank: 1 });
+    const freshChanged = coreLib.create(TREES.sweden.aviation).solveMany(
+      changedStatus,
+      baseIds,
+      "rp",
+      { startRank: 1 }
+    );
+    const again = cacheCore.solveMany({}, baseIds, "rp", { startRank: 1 });
+    stressOk(
+      "Solver-Cache: Statuswechsel invalidiert sauber, alter Status bleibt korrekt",
+      JSON.stringify(changed) === JSON.stringify(freshChanged) &&
+        changed.total.rp < firstRp &&
+        JSON.stringify(again) === firstString &&
+        cacheCore.solveCacheSize() > size3,
+      `${firstRp} -> ${changed.total.rp} RP · ${cacheCore.solveCacheSize()} Einträge`
+    );
+    const beforeKeys = cacheCore.solveCacheSize();
+    const sl = cacheCore.solveMany({}, baseIds, "sl", { startRank: 1 });
+    const freshSl = coreLib.create(TREES.sweden.aviation).solveMany({}, baseIds, "sl", { startRank: 1 });
+    const afterSl = cacheCore.solveCacheSize();
+    const rank2 = cacheCore.solveMany({}, baseIds, "rp", { startRank: 2 });
+    const freshRank2 = coreLib.create(TREES.sweden.aviation).solveMany(
+      {},
+      baseIds,
+      "rp",
+      { startRank: 2 }
+    );
+    const afterRank = cacheCore.solveCacheSize();
+    stressOk(
+      "Solver-Cache: Zielobjektiv und Startrang sind Teil des Schlüssels",
+      JSON.stringify(sl) === JSON.stringify(freshSl) &&
+        JSON.stringify(rank2) === JSON.stringify(freshRank2) &&
+        afterSl === beforeKeys + 2 &&
+        afterRank === beforeKeys + 4 &&
+        rank2.total.rp !== firstRp,
+      `${beforeKeys} -> ${afterSl} -> ${afterRank} Einträge`
+    );
+  }
+
   /* Start rank above the target is ignored, never an empty plan. */
   const aboveBase = usaAviation.solveMany({}, ["f_15ex"], "rp");
   const above = usaAviation.solveMany({}, ["f_15ex"], "rp", { startRank: 9 });
@@ -3228,6 +3511,43 @@ function searchOk(name, condition, detail) {
       parsed.brs.join(",") === "4.7" &&
       parsed.terms.join(",") === "finnland",
     JSON.stringify(parsed)
+  );
+
+  /* The search index is built lazily on first open (dialog/shortcut) and the
+     input is debounced; the scope counter comes from the loaded data. */
+  const searchTreeSource = fs.readFileSync(path.join(ROOT, "tree.js"), "utf8");
+  const chromeBody =
+    (searchTreeSource.match(/function buildGlobalSearchChrome\(\) \{[\s\S]*?\n  \}/) || [""])[0];
+  searchOk(
+    "Suche: Boot baut keinen Index, Scope-Zähler kommt aus den Daten",
+    chromeBody.length > 0 &&
+      !/ensureSearchIndex/.test(chromeBody) &&
+      /const vehicleCount = allNodeIds\.size/.test(chromeBody) &&
+      /searchIndexSize: \(\) => \(globalSearch\.index \? globalSearch\.index\.length : 0\)/.test(
+        searchTreeSource
+      ) &&
+      /ensureSearchIndex\(\)/.test(searchTreeSource),
+    "lazy Index + allNodeIds.size"
+  );
+  searchOk(
+    "Suche: Eingabe debounced 100 ms mit Cancel/Flush",
+    /GLOBAL_SEARCH_DEBOUNCE_MS = 100/.test(searchTreeSource) &&
+      /function scheduleGlobalSearchResults/.test(searchTreeSource) &&
+      /clearGlobalSearchTimer\(\)/.test(searchTreeSource) &&
+      /function flushGlobalSearchResults/.test(searchTreeSource) &&
+      /input\.addEventListener\("input", \(\) => scheduleGlobalSearchResults\(input\.value\)\)/.test(
+        searchTreeSource
+      ),
+    "100 ms + Timer-Abbruch + Flush"
+  );
+  searchOk(
+    "Suche: Pfeile/Enter flushen den Timer, Escape/Close bricht ihn ab",
+    /if \(e\.key === "Escape"\) \{\s*e\.preventDefault\(\);\s*closeGlobalSearch\(\);\s*return;\s*\}\s*flushGlobalSearchResults\(\)/.test(
+      searchTreeSource
+    ) &&
+      /function openGlobalSearch[\s\S]{0,300}clearGlobalSearchTimer\(\)/.test(searchTreeSource) &&
+      /function closeGlobalSearch\(\) \{\s*clearGlobalSearchTimer\(\)/.test(searchTreeSource),
+    "Flush vor Navigation + Cancel bei Escape/Close"
   );
 }
 
@@ -4441,6 +4761,24 @@ let uiFailures = 0;
     /const startRank = activeStartRank\(\);/.test(treeJs) &&
       /baselineCache[\s\S]{0,400}startRank/.test(treeJs),
     "Startrang im Cache-Key"
+  );
+  const baselineBody =
+    (treeJs.match(/function savedAgainstBaseline\(core, res, objective\) \{[\s\S]*?\n  \}/) || [""])[0];
+  uiOk(
+    "Baseline-Solve nur bei Gate-Extras und asynchron ausserhalb des Renders",
+    /if \(gateCount\) \{[\s\S]{0,120}const saved = savedAgainstBaseline/.test(treeJs) &&
+      /if \(!extrasOwned \|\| !researchOpen\) return null;/.test(baselineBody) &&
+      /window\.setTimeout\(\(\) => \{/.test(baselineBody) &&
+      /core\.solveMany\(baseStatus, plannedTargets, objective, \{ startRank \}\)/.test(baselineBody),
+    "nur owned Extras + setTimeout"
+  );
+  uiOk(
+    "Spent-Leiste berechnet nur den aktiven Baum, Modal alle 44",
+    /function spentActiveData\(\)/.test(treeJs) &&
+      /computeSpent\(\[data\], owned, researched\)/.test(treeJs) &&
+      /function renderSpentLine\(\)[\s\S]{0,200}spentActiveData\(\)/.test(treeJs) &&
+      /function renderSpentTable\(\)[\s\S]{0,200}spentData\(\)/.test(treeJs),
+    "aktiver Baum in der Leiste, 44 im Modal"
   );
   uiOk(
     "Grind-Redirect behaelt den Share-Hash",
