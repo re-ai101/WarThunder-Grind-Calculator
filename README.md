@@ -8,7 +8,7 @@ browser and calculates **everything** in the research tree: target,
 optimisation (minimum RP or minimum SL), remaining RP/SL, rank gates, crew
 training and start rank. One global search finds every researchable,
 premium, event and squadron vehicle across all 44 trees by name, nation, type,
-rank, BR or line. There is no separate grind calculator any more;
+rank, BR or line number. There is no separate grind calculator any more;
 `grind.html` only redirects old bookmarks to `tree.html`.
 
 The earlier wiki feature-filter page (MAWS, ESA, SARH, …) and the wiki
@@ -82,10 +82,10 @@ Cache strategy:
   the offline notice) passes through unchanged. Successful 200 responses still
   update the cache.
 - **Code assets:** the HTML loads the CSS/JS/manifest files with a version
-  query (`?v=2026-12-15`). JS/CSS/manifest requests are network-first with the
+  query (`?v=2026-12-15.2`). JS/CSS/manifest requests are network-first with the
   cache only as an offline/network-error fallback (the cache key drops the
   query, so the precached shell still matches offline). Bump the query and
-  `CACHE_VERSION` (`2026-12-15.1` now) when runtime files change.
+  `CACHE_VERSION` (`2026-12-15.2` now) when runtime files change.
 - **Icons and other static assets:** stale-while-revalidate. The cached file
   is returned immediately and refreshed in the background, so a deployment is
   picked up on the next reload without blocking the page.
@@ -158,9 +158,9 @@ switch:
   `2026-12-11` in the current live container) and is shown as-is in the badge
   and footer. `dateTime()` is used for status timestamps such as the
   stale-data tooltip, not for the data date.
-- **Proper names stay:** vehicle, nation and line names come from the data
-  and are not translated (`JAS39E`, `B17B`, `AKT`, `ATTACK`); every UI string
-  is English.
+- **Proper names stay:** vehicle and nation names come from the data and are
+  not translated (`JAS39E`, `B17B`, `AKT`, `ATTACK`); line labels are
+  uniformly `Line N`. Every UI string is English.
 
 ### Implementation
 
@@ -192,13 +192,13 @@ call `t("…")` in a script, then run `node tools/test-tree.js`.
 Ground (Army) and Helicopters, plus Bluewater and Coastal for USA, Germany,
 USSR, Great Britain, Japan, Italy and France. Every tree has ranks as rows and
 lines as columns; the number of lines, ranks and gates comes from the data.
-Unknown line names fall back to `Line N`. Only the active tree is rendered;
-a core is created for the active tree and for trees that actually contain
-stored status ids (grouped via an id→tree map), not for all 44 trees. Unknown
-trees stay data-only until they are selected. Every nation and type is treated
-the same way: no nation is singled out in the UI, the titles or the
-documentation; the Sweden Aviation figures in this README and in the tests are
-only a regression pin for the solver.
+Every tree labels its lines uniformly `Line N`; the payload carries no line
+names. Only the active tree is rendered; a core is created for the active tree
+and for trees that actually contain stored status ids (grouped via an id→tree
+map), not for all 44 trees. Unknown trees stay data-only until they are
+selected. Every nation and type is treated the same way: no nation is singled
+out in the UI, the titles or the documentation; the Sweden Aviation figures in
+this README and in the tests are only a regression pin for the solver.
 
 Every tree shows its **premium, event and squadron vehicles** (see
 [Premium, event, squadron](#premium-event-squadron)) **inside the tree
@@ -221,7 +221,7 @@ in the board head folds the whole premium column (header + cells) away and
 gives the researchable columns the width back; its number is the tree total
 and stays unchanged when a filter hides the cards. On narrow screens (< 820
 px) the grid is one column: rank
-label, researchable cells with their line label, then that rank's premium
+label, researchable cells with their `Line N` label, then that rank's premium
 cell. The researchable chains, gates and costs are untouched by the layout.
 
 **Layout:** the header is one slim row (brand, profile, data/storage status,
@@ -266,7 +266,7 @@ name.
 - **Local search:** the sidebar search dims non-matching cards of the active
   tree with the same field syntax as the global search (`rank N`/`rank VII`,
   `BR 4.7`, `line N`, nation/type/kind words and free terms; diacritics are
-  normalized and `Finland` matches the Swedish line label). `#searchCount` is
+  normalized). `#searchCount` is
   an `aria-live` status: it shows the active tree's researchable/extras count
   while empty and `hits/total matches` while filtering; focused dimmed cards
   stay readable (`.node-wrap.dim:focus-within { opacity: 1 }`).
@@ -278,13 +278,13 @@ name.
   index. Input is debounced by 100 ms, the timer is cancelled on close/Escape
   or reopen and flushed before Arrow keys/Enter so a quick first keystroke is
   not lost. The fields are
-  name, nation, type, rank, BR and line; `rank 7`/`rank VII`, `BR 4.7` and
+  name, nation, type, rank, BR and line number; `rank 7`/`rank VII`, `BR 4.7` and
   `line 4` are filters, and nation/type/kind words such as `USA`, `Bluewater`
   or `premium` are filters too. The result row shows name, nation · type,
-  rank, BR, kind and (when the data has one) the line, so equal names such as
+  rank, BR and kind, so equal names such as
   `F-16A` are distinguishable by nation and type.
 - **Global search ranking:** exact name, name prefix, name word prefix, name
-  substring, then nation/type/line/kind. Extras get no penalty. The list is
+  substring, then nation/type/kind. Extras get no penalty. The list is
   capped at **24** results; the status line says `24 of 137 matches` and asks
   to refine when more exist. A plain word does not search internal ids; an id
   with an underscore (`saab_jas39e`) does.
@@ -633,7 +633,7 @@ through the gate (fewer gate purchases).
 **Rank source:** the rank comes from the datamine: first from the vehicle's
 shop entry, else from `wpcost` (`rank`), else from the name cache. The
 resolved value is emitted as `rank`; the former per-node `rankSource` field is
-gone (FORMAT 13). If the rank is missing everywhere, `rank: null` stays (the
+gone (since FORMAT 13). If the rank is missing everywhere, `rank: null` stays (the
 vehicle is not dropped) and it appears separately under “No rank”. Validation
 rejects a non-null extra rank above the tree's highest researchable rank
 (`maxRank`); `rank: null` remains allowed. `rankPos` (from `rankPosXY`, else the
@@ -783,13 +783,12 @@ II→III gate are already on the JAS39E path; from rank IV the plan really
 shrinks. Starting at or above the target's rank is deliberately ignored so
 the classic non-empty plan stays.
 
-The researchable **F-35A (Finland)** in rank IX: 410,000 RP / 1,100,000 SL,
-BR 15.0 (`economicRankHistorical` 42 from `wpcost.blkx`). Its name and BR
-come from the datamine. The Swedish aviation line label is **Finland**
-(`SWEDEN_AVIATION_LINES` in `tools/grind_build.py`; `grind-data.js` was
-regenerated and the live test pins `Finland` with no `Finnland` left). The
-JAS39E figures do not depend on names/BRs because RP/SL and gates come only
-from `shop.blkx`, `wpcost.blkx` and `rank.blkx`.
+The researchable **F-35A** (`f_35a_finland`) in rank IX: 410,000 RP / 1,100,000
+SL, BR 15.0 (`economicRankHistorical` 42 from `wpcost.blkx`). Its name and BR
+come from the datamine. Every tree labels its lines uniformly `Line N`; the
+payload carries no line names. The JAS39E figures do not depend on names/BRs
+because RP/SL and gates come only from `shop.blkx`, `wpcost.blkx` and
+`rank.blkx`.
 
 ### Solver and rendering performance
 
@@ -986,9 +985,9 @@ same over `file://` and over static hosting.
   30 s instead of showing raw IDs or half a tree; `update-status.json`
   reports `starting` or the error.
 
-### Generated payload and landing-page summary (FORMAT 13)
+### Generated payload and landing-page summary (FORMAT 14)
 
-`grind-data.js` is generated in **FORMAT_VERSION 13**: one comment line plus
+`grind-data.js` is generated in **FORMAT_VERSION 14**: one comment line plus
 three assignments:
 
 1. `window.WT_META` once: `formatVersion`, neutral `source`/`sourceLabel`,
@@ -1011,12 +1010,12 @@ loads only `i18n.js`, `site-summary.js`, `pwa.js` and `index.js`; it does not lo
 `grind-data.js` or `tree-core.js`. `tree.html` loads the full payload plus
 `tree-core.js` and `tree.js`.
 
-The compact format reduced `grind-data.js` from 495,010 to **383,821 bytes
-(-22.46 %)**. The landing page's initial JavaScript is the raw sum of
-`i18n.js` + `site-summary.js` + `pwa.js` + `index.js`: **38,971 bytes**; the
+The compact format reduced `grind-data.js` from 495,010 to **383,772 bytes
+(-22.47 %)**. The landing page's initial JavaScript is the raw sum of
+`i18n.js` + `site-summary.js` + `pwa.js` + `index.js`: **38,965 bytes**; the
 tree page loads the full payload (`i18n.js` + `grind-data.js` +
-`tree-core.js` + `pwa.js` + `tree.js`) at **722,681 bytes**, so the landing
-page ships 94.61 % less JavaScript.
+`tree-core.js` + `pwa.js` + `tree.js`) at **721,397 bytes**, so the landing
+page ships 94.60 % less JavaScript.
 
 ## Updating the grind data
 
@@ -1121,8 +1120,8 @@ outside the publication path; it is not part of the repository.
   Every tree keeps a target that exists in it. The written file is parsed and
   validated once more afterwards.
 - New ranks and lines are data-driven in `tree-core.js` and `tree.js`; the
-  start rank (`startRank`) works with any rank count; unknown line labels fall
-  back to `Line N`. An incompatible structure (e.g. missing `range`, missing
+  start rank (`startRank`) works with any rank count; every line is labelled
+  uniformly `Line N`. An incompatible structure (e.g. missing `range`, missing
   gates, missing target, duplicates) aborts without replacing the old file.
 
 ### Cache, backup, rollback
@@ -1196,14 +1195,14 @@ outside the publication path; it is not part of the repository.
 ### Tests
 
 ```bash
-python3 tools/test_update_data.py   # 81 tests: parser, premium/event/squadron classification + extras (incl. rank <= maxRank or null), gates (incl. trailing trim), required/optional tree types, all 44 trees (live extra rank bound), catalogue from the datamine, FORMAT 13/WT_META/WT_SUMMARY, serialisation/diff, backup prefixes/retention/order, structured publish-status actions (noop/align/publish) and the log-free update_once.sh contract, network mocks
+python3 tools/test_update_data.py   # 81 tests: parser, premium/event/squadron classification + extras (incl. rank <= maxRank or null), gates (incl. trailing trim), required/optional tree types, all 44 trees (live extra rank bound), catalogue from the datamine, FORMAT 14/WT_META/WT_SUMMARY, serialisation/diff, backup prefixes/retention/order, structured publish-status actions (noop/align/publish) and the log-free update_once.sh contract, network mocks
 python3 tools/test_name_cache.py    # 34 tests: BR/rank/name validation, economy-rank formula, carry/reject rules, first start, unchanged commit (no download/write), new commit, empty/broken volume, optional seed/error paths, update_sync.py, status file (no network)
-node tools/test-tree.js             # 2075 checks: 131 snapshot, 13 live, 1258 tree, 61 spending, 84 plan-card, 96 multi-target/share, 41 extras, 121 rank-gate/extras-rank, 27 start-rank, 21 solver/core, 41 global-search, 85 English-only i18n, 41 PWA/manifest/service-worker and 55 UI checks
+node tools/test-tree.js             # 2074 checks: 131 snapshot, 13 live, 1257 tree, 61 spending, 84 plan-card, 96 multi-target/share, 41 extras, 121 rank-gate/extras-rank, 27 start-rank, 21 solver/core, 41 global-search, 85 English-only i18n, 41 PWA/manifest/service-worker and 55 UI checks
 node tools/bench_perf.js            # reproducible Node benchmark (solver cache/cold + incremental + repeat, baseline, search, spent); no browser/network
 tools/test_docker.sh                # container: build, HTTP, /api 404, headers, gzip, healthcheck, PWA manifest/icons/SW headers, first start (datamine fixture -> webroot + volume), no-op run, error path, summary/CSP/dotfile checks, browser smoke incl. offline/HTTP-error PWA
 ```
 
-The 2,075 tree checks include the frozen snapshot, live `grind-data.js`
+The 2,074 tree checks include the frozen snapshot, live `grind-data.js`
 invariants, all 44 trees (14 naval and 10 helicopter pins, cross-line
 prerequisites, minimum rank V), solver/plans, re-solve after deviations,
 off-plan markers, spent overview, share links (old v1/v2/v3 plus compact
@@ -1225,7 +1224,7 @@ objective/start-rank invalidation), 41 global-search checks (lazy boot index,
 footer and the
 redirect. The 41 PWA checks cover the manifest fields, real PNG icon
 dimensions (192/512/maskable/Apple 180), the versioned cache and precache
-list, network-first data/navigation and JS/CSS code assets (with `?v=2026-12-15` queries),
+list, network-first data/navigation and JS/CSS code assets (with `?v=2026-12-15.2` queries),
 a functional sandbox probe of `sw.js`
 for HTTP-error cache fallback (data 503/404 with cache, network response
 pass-through without cache, navigation 503/502 cached page and landing-page
@@ -1234,8 +1233,8 @@ fallback), stale-while-revalidate icons, cache cleanup,
 `skipWaiting`/`clients.claim` without a reload loop, the http(s) registration
 guard, the offline banner, the nginx MIME/cache/CSP rules and the Dockerfile
 runtime files. The 55 UI checks cover the plain-CSS system: the
-removed Tailwind/DaisyUI/pnpm sources, dead i18n keys and the `Finland` line
-label, no utility or DaisyUI classes in HTML/JS, the dark palette and semantic
+removed Tailwind/DaisyUI/pnpm sources, dead i18n keys and removed line names
+(uniform `Line N`), no utility or DaisyUI classes in HTML/JS, the dark palette and semantic
 components, local-only assets, visible focus, the Dockerfile without a Node
 stage, the service-worker precache, `site-summary.js`, CSP/no inline script,
 the nginx dotfile order, Compose hardening, contrast/size, the mobile layout
@@ -1383,10 +1382,11 @@ replaces, a local reverse-proxy test server answering `grind-data.js` with HTTP
 and a `file://` reload without a worker or console errors. Additional phases
 cover copy-share URL reset (reload stays on the local profile), hashchange
 share loading, full-backup restore (18 and 50 profiles, export-all > 4 MiB),
-undo/Ctrl/Cmd+Z with input guard, local-search syntax/Finland/diacritics/idle
-`aria-live` count/dim focus, start-rank limits/reset/note, full-tree summary,
-synthetic `rank:null`/extra-only rank rows, the 16-target budget (cold
-< 1000 ms, max UI step < 1000 ms) and an English-only/`Finnland` scan. It
+undo/Ctrl/Cmd+Z with input guard, local-search syntax/no line
+names/diacritics/idle `aria-live` count/dim focus, start-rank limits/reset/note,
+full-tree summary, synthetic `rank:null`/extra-only rank rows, the 16-target
+budget (cold < 1000 ms, max UI step < 1000 ms) and an English-only/German
+scan. It
 takes `data/proof/docker-pwa-offline.png`,
 `data/proof/docker-pwa-offline-mobile.png` and
 `data/proof/docker-pwa-online.png`.
@@ -1771,7 +1771,7 @@ style.css         dark palette, typography and shared components (plain CSS)
 tree.css          research-tree layout, cards, plan, gates, extras, global search
 tree.js           tree UI, status cycle, local/global search, start rank/quick start, undo, persistence, profiles, import/export/restore, share link, plan overlay
 tree-core.js      sparse-DP solver (single and multi-target union, start rank), prefix normalisation, spending derivation, plan card roles, share codec (also usable in Node)
-grind-data.js     generated FORMAT 13 payload: window.WT_META + window.WT_TREES + window.WT_GRIND alias (383,821 bytes)
+grind-data.js     generated FORMAT 14 payload: window.WT_META + window.WT_TREES + window.WT_GRIND alias (383,772 bytes)
 data/datamine/    local datamine cache (gitignored): units.csv, shop/wpcost/rank.blkx, state.json. The only name/BR/rank source; no catalogue is versioned
 Dockerfile        nginx:1.30.8-alpine with python3/ca-certificates/su-exec, plain CSS/JS runtime files, updater, EXPOSE 80, HEALTHCHECK
 nginx.conf        gzip, large_client_header_buffers 4 128k for legacy share links, no-cache for HTML/JS/JSON/CSS/manifest/sw.js, 30d icons, security headers/CSP (worker-src/manifest-src), dotfile deny, /healthz, /update-status.json, /api -> 404
