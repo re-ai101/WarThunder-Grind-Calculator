@@ -1503,6 +1503,70 @@ class CliTest(unittest.TestCase):
             self.assertFalse(list((tmp / "backups").glob("grind-data-*.json")))
 
 
+class UpdateFlowContractTest(unittest.TestCase):
+    """The shell decides the publication path from structured status only."""
+
+    def test_publish_status_actions_distinguish_noop_align_and_publish(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source = multi_source(tmp)
+            # Let the datamine alone reproduce every name, so a rebuild
+            # without the volume catalogue has identical data bytes.
+            rows = ['"<ID|readonly|noverify>";"<English>"']
+            rows += [f'"{u["slug"]}_shop";"{u["name"]}"' for u in multi_units()]
+            (source / "units.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+            output = tmp / "grind-data.js"
+            publish = tmp / "publish.json"
+            extra = ["--publish-status", str(publish)]
+
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    run_cli(tmp, source, "--apply", output=output, extra=extra), 0
+                )
+            first = json.loads(publish.read_text(encoding="utf-8"))
+            self.assertEqual(first["action"], "publish")
+            self.assertEqual(first["reason"], "new-commit")
+            self.assertTrue(first["written"]["data"])
+
+            # (A) same commit and current files: no rebuild, nothing written
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    run_cli(tmp, source, "--apply", output=output, extra=extra), 0
+                )
+            second = json.loads(publish.read_text(encoding="utf-8"))
+            self.assertEqual(second["action"], "noop")
+            self.assertEqual(second["reason"], "unchanged")
+            self.assertEqual(
+                second["written"], {"data": False, "catalogue": False, "summary": False}
+            )
+
+            # (B) same commit, missing catalogue: rebuild with identical data bytes
+            (tmp / "name_cache.json").unlink()
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    run_cli(tmp, source, "--apply", output=output, extra=extra), 0
+                )
+            third = json.loads(publish.read_text(encoding="utf-8"))
+            self.assertEqual(third["action"], "align")
+            self.assertEqual(third["reason"], "unchanged")
+            self.assertFalse(third["written"]["data"])
+            self.assertTrue(third["written"]["catalogue"])
+
+    def test_update_once_shell_uses_structured_status_not_log_text(self):
+        script = (ROOT / "docker" / "update_once.sh").read_text(encoding="utf-8")
+        self.assertNotIn("check_log_has", script)
+        self.assertNotIn("Keine Änderungen (Commit", script)
+        self.assertNotIn("Unverändert: ", script)
+        self.assertNotIn("Geschrieben: ", script)
+        self.assertIn("publish_action()", script)
+        self.assertIn('action="$(publish_action)"', script)
+        for branch in ("noop)", "align)", "publish)"):
+            self.assertIn(branch, script)
+        block = script.split("fail_update() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn('exit "$code"', block)
+        self.assertNotIn("exit 0", block)
+
+
 class SummaryPublicationTest(unittest.TestCase):
     """The small landing-page summary is published with the data file."""
 

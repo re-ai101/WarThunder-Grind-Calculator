@@ -325,6 +325,28 @@ assert status["status"] == "ok" and status["reason"] == "first-seed", status
 assert b"window.WT_TREES" in data, "served data missing"
 assert state["output"]["sha256"] == hashlib.sha256(data).hexdigest(), state
 PY
+  # A repeated run with the same commit is a structured no-op.
+  if ! env "${mp_env[@]}" sh "$MP/base/update_once.sh" > "$MP/noop.log" 2>&1; then
+    cat "$MP/noop.log" >&2 || true
+    fail "host repeat run failed"
+  fi
+  python3 - "$MP/webroot/update-status.json" <<'PY' || fail "host repeat run was not a no-op"
+import json, sys
+status = json.load(open(sys.argv[1], encoding="utf-8"))
+assert status["status"] == "ok" and status["reason"] == "unchanged", status
+PY
+  grep -q 'datamine commit unchanged' "$MP/noop.log" \
+    || fail "host repeat run did not take the noop path"
+  # A missing staged summary forces a rebuild with identical data bytes
+  # (action align): the data file stays unchanged and the run still succeeds.
+  cp "$MP/webroot/grind-data.js" "$MP/align-data.js"
+  rm -f "$MP/base/work/site-summary.js"
+  if ! env "${mp_env[@]}" sh "$MP/base/update_once.sh" > "$MP/align.log" 2>&1; then
+    cat "$MP/align.log" >&2 || true
+    fail "host align run failed"
+  fi
+  cmp -s "$MP/webroot/grind-data.js" "$MP/align-data.js" \
+    || fail "host align run changed the served data file"
   # A new commit publication whose summary replace fails once.
   python3 - "$MP/source/rank.blkx" <<'PY'
 import json, sys
@@ -345,7 +367,12 @@ fi
 exec /usr/bin/mv "\$@"
 MVEOF
   chmod +x "$MP/bin/mv"
-  env "${mp_env[@]}" PATH="$MP/bin:$PATH" sh "$MP/base/update_once.sh" > "$MP/fail.log" 2>&1
+  fail_rc=0
+  env "${mp_env[@]}" PATH="$MP/bin:$PATH" sh "$MP/base/update_once.sh" > "$MP/fail.log" 2>&1 || fail_rc=$?
+  if [[ "$fail_rc" -eq 0 ]]; then
+    cat "$MP/fail.log" >&2 || true
+    fail "mid-publish failure returned exit 0"
+  fi
   python3 - "$MP/webroot/update-status.json" "$MP/before-data.js" "$MP/webroot/grind-data.js" "$MP/webroot/site-summary.js" "$MP/before-summary.js" "$MP/base/data/datamine/state.json" <<'PY' || fail "mid-publish failure left an inconsistent stand"
 import hashlib, json, sys
 status = json.load(open(sys.argv[1], encoding="utf-8"))
@@ -807,7 +834,7 @@ grep -q 'src="pwa.js' "$TMP/tree.html" \
   || fail "tree.html does not load pwa.js"
 grep -q '<title>Research Tree — All Nations | War Thunder</title>' "$TMP/tree.html" \
   || fail "tree.html title is not the static English title"
-grep -q '<meta name="description" content="All 44 research trees' "$TMP/tree.html" \
+grep -q '<meta name="description" content="All research trees' "$TMP/tree.html" \
   || fail "tree.html has no static English meta description"
 # grind.html now only redirects old bookmarks to the research tree: it must
 # be a static redirect (meta refresh + JS), carry no calculator markup and
@@ -1157,13 +1184,26 @@ wait_for_status error 25
   || fail "status after failure has no lastError"
 [[ "$(status_value exitCode)" -ne 0 ]] \
   || fail "status after failure has exitCode 0"
+warned=0
+for _ in $(seq 1 20); do
+  "$ENGINE" logs "$CONTAINER" > "$TMP/logs.txt" 2>&1 || true
+  if grep -q 'WARN: update_once.sh returned non-zero' "$TMP/logs.txt"; then
+    warned=1
+    break
+  fi
+  sleep 0.5
+done
+if [[ "$warned" != "1" ]]; then
+  "$ENGINE" logs "$CONTAINER" >&2 || true
+  fail "update loop did not log the non-zero update_once.sh exit"
+fi
 curl -fsS --max-time 10 "http://127.0.0.1:$PORT/grind-data.js" -o "$TMP/after-failure.js"
 [[ "$(sha256sum "$TMP/after-failure.js" | cut -d' ' -f1)" == "$BEFORE_SUM" ]] \
   || fail "old/previous grind-data.js is no longer served after a failed update"
 curl -fsS --max-time 10 "http://127.0.0.1:$PORT/site-summary.js" -o "$TMP/after-failure-summary.js"
 [[ "$(sha256sum "$TMP/after-failure-summary.js" | cut -d' ' -f1)" == "$BEFORE_SUMMARY_SUM" ]] \
   || fail "old/previous site-summary.js is no longer served after a failed update"
-pass "Failed update: status error, lastError set, previous grind-data.js and summary still served"
+pass "Failed update: status error, loop WARN logged, previous grind-data.js and summary still served"
 
 if [[ "$DATAMINE_SOURCE" == "1" ]]; then
   mv "$FIXTURE_DIR/source/shop.blkx.off" "$FIXTURE_DIR/source/shop.blkx"

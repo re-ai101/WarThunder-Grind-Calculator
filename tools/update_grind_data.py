@@ -1510,14 +1510,25 @@ def write_publish_status(
     catalogue: dict[str, Any],
     validation: str,
     reason: str,
+    action: str,
+    written: dict[str, bool],
 ) -> None:
-    """Machine-readable summary for ``update-status.json`` (best effort)."""
+    """Machine-readable summary for ``update-status.json`` and the shell (best effort).
+
+    ``action`` is the structured publication decision for ``docker/update_once.sh``:
+    ``noop`` (nothing was written), ``align`` (rebuilt, data file bytes
+    unchanged, but catalogue or summary was written) or ``publish`` (a
+    new/changed data file was written and must be published). ``written``
+    records which files this run actually replaced.
+    """
     if not path:
         return
     payload = {
         "schema": 1,
         "mode": mode,
         "reason": reason,
+        "action": action,
+        "written": written,
         "generatedAt": utc_now(),
         "source": source["repo"] if source else None,
         "sourceLabel": source.get("sourceLabel") if source else None,
@@ -1751,6 +1762,8 @@ def run(args: argparse.Namespace) -> int:
                         catalogue={"report": cache.empty_report(), "text": None},
                         validation="skipped",
                         reason="unchanged",
+                        action="noop",
+                        written={"data": False, "catalogue": False, "summary": False},
                     )
                 return EXIT_OK
             if not names_current and not os.path.isfile(name_cache_path):
@@ -1980,6 +1993,7 @@ def run(args: argparse.Namespace) -> int:
         publish_status = {
             "status": "failed",
             "validation": "failed",
+            "action": "failed",
             "reason": message,
             "failedAt": now,
             "generatedAt": now,
@@ -2038,6 +2052,18 @@ def run(args: argparse.Namespace) -> int:
         catalogue=catalogue,
         validation="ok",
         reason=reason,
+        action=(
+            "publish"
+            if wrote_data
+            else "align"
+            if (wrote_catalogue or wrote_summary)
+            else "noop"
+        ),
+        written={
+            "data": wrote_data,
+            "catalogue": wrote_catalogue,
+            "summary": wrote_summary,
+        },
     )
     return EXIT_OK
 

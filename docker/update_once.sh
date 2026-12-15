@@ -18,6 +18,10 @@
 #   into place only after the served data file was replaced. A failure keeps
 #   the previous files online and a pending marker makes the next run retry
 #   only the publication of the staged files (no rebuild).
+#   The publication path is chosen from the structured --publish-status JSON
+#   written by the updater (action noop/align/publish), never from its log
+#   text. Failed runs exit non-zero so update_loop.sh logs a WARN and keeps
+#   running.
 #
 # Test hook: UPDATE_FIXTURE_FILE=/path/to/grind-data.js replaces the network
 # updater with a local datamine *directory* (UPDATE_FIXTURE_DIR, default:
@@ -109,7 +113,7 @@ fail_update() {
   message="$2"
   log "FAILED: $message (exit $code); keeping the previous grind-data.js and name/BR catalogue online"
   write_status error "$code" "$message"
-  exit 0
+  exit "$code"
 }
 
 # A data file and its catalogue only work together. Empty, unparsable or
@@ -166,7 +170,20 @@ run_updater() {
   [ -n "$RC" ] || RC=1
 }
 
-check_log_has() { grep -q -- "$1" "$LOG_FILE" 2>/dev/null; }
+publish_action() {
+  # Structured publication decision from the updater's --publish-status JSON.
+  # Log messages are for humans only; this never parses updater output.
+  python3 -c '
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        value = json.load(fh)
+except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+    value = {}
+action = value.get("action") if isinstance(value, dict) else None
+print(action if isinstance(action, str) else "")
+' "$PUBLISH_STATUS"
+}
 
 publish_data() {
   [ -s "$STAGING" ] || { PUBLISH_ERROR="staged grind-data.js is missing or empty"; return 1; }
@@ -326,61 +343,71 @@ if volume_usable; then
   if [ "$RC" -ne 0 ]; then
     fail_update "$RC" "updater exit $RC: $(tail -n 1 "$LOG_FILE" 2>/dev/null || echo 'no output')"
   fi
-  if check_log_has 'Keine Änderungen (Commit unverändert'; then
-    if ! publish_summary; then
-      fail_update 5 "publication incomplete: ${PUBLISH_ERROR:-summary failed}; next run retries"
-    fi
-    write_status ok 0 "Datamine commit unchanged; nothing to do."
-    log "ok: datamine commit unchanged (nothing downloaded or written)"
-  elif check_log_has 'Unverändert: ' && ! check_log_has 'Geschrieben: '; then
-    # The updater rebuilt nothing (identical bytes); only make sure the served
-    # file has that exact content.
-    if cmp -s "$STAGING" "$SERVED_FILE"; then
+  action="$(publish_action)"
+  case "$action" in
+    noop)
+      # (A) Commit unchanged, nothing to do.
       if ! publish_summary; then
         fail_update 5 "publication incomplete: ${PUBLISH_ERROR:-summary failed}; next run retries"
       fi
       write_status ok 0 "Datamine commit unchanged; nothing to do."
       log "ok: datamine commit unchanged (nothing downloaded or written)"
-    else
+      ;;
+    align)
+      # (B) Rebuilt, but the data file bytes are identical; only make sure the
+      # served file has that exact content.
+      if cmp -s "$STAGING" "$SERVED_FILE"; then
+        if ! publish_summary; then
+          fail_update 5 "publication incomplete: ${PUBLISH_ERROR:-summary failed}; next run retries"
+        fi
+        write_status ok 0 "Datamine commit unchanged; nothing to do."
+        log "ok: datamine commit unchanged (nothing downloaded or written)"
+      else
+        [ -s "$STAGING" ] && grep -q 'window.WT_TREES' "$STAGING" \
+          || fail_update 4 "staged grind-data.js is missing or has no window.WT_TREES"
+        if [ -s "$STAGED_STATE" ]; then
+          $PY "$SYNC" sync --staged "$STAGING" --served "$SERVED_FILE" \
+            --name-cache "$NAME_CACHE" --state "$STAGED_STATE" >/dev/null 2>&1 || true
+        fi
+        if ! publish_data; then
+          if [ -s "$STAGED_STATE" ]; then
+            fail_publish "$PUBLISH_ERROR"
+          else
+            fail_update 5 "${PUBLISH_ERROR:-publishing grind-data.js failed}"
+          fi
+        fi
+        if [ -s "$STAGED_STATE" ]; then
+          if ! publish_state; then fail_publish "$PUBLISH_ERROR"; fi
+        fi
+        if ! publish_summary; then fail_publish "$PUBLISH_ERROR"; fi
+        clear_pending
+        write_status ok 0 "Served data file aligned with the current stand (same content)."
+        log "ok: served data file aligned with the current stand (same content)"
+      fi
+      ;;
+    publish)
+      # (C) New stand: publish the complete staged set.
       [ -s "$STAGING" ] && grep -q 'window.WT_TREES' "$STAGING" \
         || fail_update 4 "staged grind-data.js is missing or has no window.WT_TREES"
-      if [ -s "$STAGED_STATE" ]; then
-        $PY "$SYNC" sync --staged "$STAGING" --served "$SERVED_FILE" \
-          --name-cache "$NAME_CACHE" --state "$STAGED_STATE" >/dev/null 2>&1 || true
+      if ! $PY "$SYNC" sync \
+          --staged "$STAGING" \
+          --served "$SERVED_FILE" \
+          --name-cache "$NAME_CACHE" \
+          --state "$STAGED_STATE"; then
+        fail_update 5 "preparing staged state.json failed"
       fi
-      if ! publish_data; then
-        if [ -s "$STAGED_STATE" ]; then
-          fail_publish "$PUBLISH_ERROR"
-        else
-          fail_update 5 "${PUBLISH_ERROR:-publishing grind-data.js failed}"
-        fi
+      if publish_all; then
+        clear_pending
+        write_status ok 0 "New datamine commit published."
+        log "ok: new datamine commit published ($(wc -c < "$SERVED_FILE" 2>/dev/null || echo '?') bytes)"
+      else
+        fail_publish "${PUBLISH_ERROR:-unknown publish error}"
       fi
-      if [ -s "$STAGED_STATE" ]; then
-        if ! publish_state; then fail_publish "$PUBLISH_ERROR"; fi
-      fi
-      if ! publish_summary; then fail_publish "$PUBLISH_ERROR"; fi
-      clear_pending
-      write_status ok 0 "Served data file aligned with the current stand (same content)."
-      log "ok: served data file aligned with the current stand (same content)"
-    fi
-  else
-    [ -s "$STAGING" ] && grep -q 'window.WT_TREES' "$STAGING" \
-      || fail_update 4 "staged grind-data.js is missing or has no window.WT_TREES"
-    if ! $PY "$SYNC" sync \
-        --staged "$STAGING" \
-        --served "$SERVED_FILE" \
-        --name-cache "$NAME_CACHE" \
-        --state "$STAGED_STATE"; then
-      fail_update 5 "preparing staged state.json failed"
-    fi
-    if publish_all; then
-      clear_pending
-      write_status ok 0 "New datamine commit published."
-      log "ok: new datamine commit published ($(wc -c < "$SERVED_FILE" 2>/dev/null || echo '?') bytes)"
-    else
-      fail_publish "${PUBLISH_ERROR:-unknown publish error}"
-    fi
-  fi
+      ;;
+    *)
+      fail_update 5 "missing or unknown publish status action: '${action:-none}'"
+      ;;
+  esac
   exit 0
 fi
 
@@ -398,33 +425,40 @@ if [ ! -s "$STAGING" ] || ! grep -q 'window.WT_TREES' "$STAGING"; then
   keep_complete_state
   fail_update 4 "staged grind-data.js is missing or has no window.WT_TREES"
 fi
-if grep -q 'Keine Änderungen (Commit unverändert' "$LOG_FILE"; then
-  # A volume that already held exactly this stand (e.g. a volume copy of the
-  # same commit): nothing to rewrite, only the data file is published.
-  log "volume already holds this datamine stand; publishing the data file only"
-  if ! publish_data; then fail_update 5 "${PUBLISH_ERROR:-publishing grind-data.js failed}"; fi
-  if [ -s "$STAGED_STATE" ] && ! publish_state; then fail_update 5 "${PUBLISH_ERROR:-publishing state.json failed}"; fi
-  if ! publish_summary; then fail_update 5 "${PUBLISH_ERROR:-publishing site-summary.js failed}"; fi
-  clear_pending
-  write_status ok 0 "First run: volume was current, data stand published."
-  log "ok: first start published $SERVED_FILE (volume was current)"
-else
-  # The updater wrote the catalogue to the volume and staged data, summary and
-  # state. Publish in the order data -> state -> summary; a failure leaves a
-  # pending marker so the next run repeats only this publication.
-  if ! $PY "$SYNC" sync \
-      --staged "$STAGING" \
-      --served "$SERVED_FILE" \
-      --name-cache "$NAME_CACHE" \
-      --state "$STAGED_STATE"; then
-    fail_update 5 "preparing staged state.json failed"
-  fi
-  if publish_all; then
+action="$(publish_action)"
+case "$action" in
+  noop)
+    # A volume that already held exactly this stand (e.g. a volume copy of the
+    # same commit): nothing to rewrite, only the data file is published.
+    log "volume already holds this datamine stand; publishing the data file only"
+    if ! publish_data; then fail_update 5 "${PUBLISH_ERROR:-publishing grind-data.js failed}"; fi
+    if [ -s "$STAGED_STATE" ] && ! publish_state; then fail_update 5 "${PUBLISH_ERROR:-publishing state.json failed}"; fi
+    if ! publish_summary; then fail_update 5 "${PUBLISH_ERROR:-publishing site-summary.js failed}"; fi
     clear_pending
-    write_status ok 0 "First start: complete datamine stand built and published."
-    log "ok: first start published $SERVED_FILE ($(wc -c < "$SERVED_FILE" 2>/dev/null || echo '?') bytes) and $NAME_CACHE"
-  else
-    fail_publish "${PUBLISH_ERROR:-unknown publish error}"
-  fi
-fi
+    write_status ok 0 "First run: volume was current, data stand published."
+    log "ok: first start published $SERVED_FILE (volume was current)"
+    ;;
+  align|publish)
+    # The updater wrote the catalogue to the volume and staged data, summary and
+    # state. Publish in the order data -> state -> summary; a failure leaves a
+    # pending marker so the next run repeats only this publication.
+    if ! $PY "$SYNC" sync \
+        --staged "$STAGING" \
+        --served "$SERVED_FILE" \
+        --name-cache "$NAME_CACHE" \
+        --state "$STAGED_STATE"; then
+      fail_update 5 "preparing staged state.json failed"
+    fi
+    if publish_all; then
+      clear_pending
+      write_status ok 0 "First start: complete datamine stand built and published."
+      log "ok: first start published $SERVED_FILE ($(wc -c < "$SERVED_FILE" 2>/dev/null || echo '?') bytes) and $NAME_CACHE"
+    else
+      fail_publish "${PUBLISH_ERROR:-unknown publish error}"
+    fi
+    ;;
+  *)
+    fail_update 5 "missing or unknown publish status action: '${action:-none}'"
+    ;;
+esac
 exit 0

@@ -477,6 +477,8 @@ class CliModesTest(unittest.TestCase):
         self.assertTrue(all(cache.valid_br(e["br"]) for e in document["units"].values()))
         publish = json.loads((self.tmp / "publish.json").read_text(encoding="utf-8"))
         self.assertEqual(publish["reason"], "first-seed")
+        self.assertEqual(publish["action"], "publish")
+        self.assertTrue(publish["written"]["data"])
         self.assertEqual(publish["names"]["after"]["vehicles"], len(document["units"]))
 
     def test_commit_check_is_a_noop_and_writes_nothing(self):
@@ -496,6 +498,10 @@ class CliModesTest(unittest.TestCase):
         self.assertEqual(self.output.stat().st_mtime_ns, mtime_before)
         publish = json.loads((self.tmp / "publish.json").read_text(encoding="utf-8"))
         self.assertEqual(publish["reason"], "unchanged")
+        self.assertEqual(publish["action"], "noop")
+        self.assertEqual(
+            publish["written"], {"data": False, "catalogue": False, "summary": False}
+        )
         self.assertIn("names updated: 0 added", publish["names"]["line"])
 
     def test_new_commit_rebuilds_and_keeps_known_values(self):
@@ -516,6 +522,7 @@ class CliModesTest(unittest.TestCase):
         self.assertEqual(second["units"]["veh_b"]["name"], "Veh B")  # kept
         publish = json.loads((self.tmp / "publish.json").read_text(encoding="utf-8"))
         self.assertEqual(publish["reason"], "new-commit")
+        self.assertEqual(publish["action"], "publish")
         self.assertEqual(publish["names"]["added"], 1)
         self.assertEqual(publish["names"]["before"]["vehicles"], len(first["units"]))
         self.assertEqual(publish["names"]["after"]["vehicles"], len(first["units"]) + 1)
@@ -529,9 +536,15 @@ class CliModesTest(unittest.TestCase):
         self.assertEqual(self.run_main("--apply", source=source), 0)
         document = cache.load_document(str(self.catalogue))
         self.assertTrue({"veh_a", "veh_b", TARGET} <= set(document["units"]))
+        publish = json.loads((self.tmp / "publish.json").read_text(encoding="utf-8"))
+        self.assertEqual(publish["reason"], "unchanged")
+        self.assertEqual(publish["action"], "align")
+        self.assertFalse(publish["written"]["data"])
+        self.assertTrue(publish["written"]["catalogue"])
         self.assertEqual(self.run_main("--apply", source=source), 0)  # idempotent again
         publish = json.loads((self.tmp / "publish.json").read_text(encoding="utf-8"))
         self.assertEqual(publish["reason"], "unchanged")
+        self.assertEqual(publish["action"], "noop")
 
     def test_mismatching_catalogue_commit_forces_a_rebuild(self):
         source = write_datamine(self.tmp)
@@ -600,6 +613,7 @@ class CliModesTest(unittest.TestCase):
         self.assertEqual((self.cache / "state.json").read_bytes(), state_before)
         publish = json.loads((self.tmp / "publish.json").read_text(encoding="utf-8"))
         self.assertEqual(publish["validation"], "failed")
+        self.assertEqual(publish["action"], "failed")
         self.assertIn("disk full", publish["reason"])
 
     def test_status_and_check_never_write(self):
@@ -824,6 +838,18 @@ class StatusFileTest(unittest.TestCase):
             self.assertEqual(second["lastChanged"], first["lastChanged"])
             self.assertEqual(second["vehiclesAfter"], 2)  # counters survive
             self.assertIsNotNone(second["nameCache"]["sha256"])
+            # an error keeps lastChanged/lastSuccess and records the error
+            publish.write_text(json.dumps({"reason": "boom", "action": "failed"}), encoding="utf-8")
+            argv[argv.index("--result") + 1] = "error"
+            argv[argv.index("--attempt") + 1] = "2026-12-10T12:00:00Z"
+            argv += ["--exit-code", "5"]
+            with mock.patch.object(sys, "argv", ["update_status.py"] + argv):
+                self.assertEqual(ustatus.main(), 0)
+            third = json.loads(status.read_text(encoding="utf-8"))
+            self.assertEqual(third["status"], "error")
+            self.assertEqual(third["lastChanged"], second["lastChanged"])
+            self.assertEqual(third["lastSuccess"], second["lastSuccess"])
+            self.assertEqual(third["lastError"], "Update failed (exit 5)")
 
 
 if __name__ == "__main__":
