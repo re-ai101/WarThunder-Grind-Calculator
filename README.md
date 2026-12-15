@@ -207,9 +207,11 @@ separates the premium column; the cards keep their kind badge, pin, price and
 status. Ranks without extras keep an empty cell (with the gate hint) so the
 rank order stays complete; extras without a rank in the datamine get one
 **No rank** row below the tiers and count for no gate. An extra whose rank lies
-above the highest researchable rank gets its own rank row (from the union of
-researchable and extra ranks) and never changes the solver's `maxRank`, gates or
-spent RP/SL totals. The **Extras** toggle
+above the highest researchable rank would get its own rank row (from the union
+of researchable and extra ranks) and never changes the solver's `maxRank`, gates
+or spent RP/SL totals; the UI/core still handle such synthetic payloads, while
+the builder validator rejects newly built extras above `maxRank` (see
+[Validation before publishing](#data-datamine-names-brs-and-ranks)). The **Extras** toggle
 in the board head folds the whole premium column (header + cells) away and
 gives the researchable columns the width back; its number is the tree total
 and stays unchanged when a filter hides the cards. On narrow screens (< 820
@@ -594,9 +596,10 @@ through the gate (fewer gate purchases).
 shop entry, else from `wpcost` (`rank`), else from the name cache. The
 resolved value is emitted as `rank`; the former per-node `rankSource` field is
 gone (FORMAT 13). If the rank is missing everywhere, `rank: null` stays (the
-vehicle is not dropped) and it appears separately under “No rank”. `rankPos`
-(from `rankPosXY`, else the position in the shop line) only orders the cards
-inside a rank cell.
+vehicle is not dropped) and it appears separately under “No rank”. Validation
+rejects a non-null extra rank above the tree's highest researchable rank
+(`maxRank`); `rank: null` remains allowed. `rankPos` (from `rankPosXY`, else the
+position in the shop line) only orders the cards inside a rank cell.
 
 ## Naval trees (Bluewater and Coastal)
 
@@ -901,7 +904,9 @@ same over `file://` and over static hosting.
   carried over.
 - **Validation before publishing:** BR only as `^[0-9]{1,2}\.[0-9]$` and
   between 1.0 and 18.0, rank only I–IX, names not empty, without control or
-  private-use characters and at most 48 characters. A name equal to the raw
+  private-use characters and at most 48 characters. Extra ranks are bounded by
+  their tree: `1..maxRank` (highest researchable rank) or `null`; a non-null
+  rank above `maxRank` is rejected. A name equal to the raw
   vehicle ID is **accepted as the documented last-resort fallback** when
   `units.csv` has no row for the vehicle (three pinned cases); other unusable
   names are rejected and logged. Implausible datamine values are rejected;
@@ -1056,9 +1061,10 @@ outside the publication path; it is not part of the repository.
   chains, plausible gates, matching `fullTree` sums and a valid
   `targetDefault` per tree. For `extras`: valid `kind`/`priceType`/`price` (no
   `rp`, no `parent`, no GE for squadron), no ID collision with researchable
-  nodes and `extraCounts` = actual count. Every tree keeps a target that
-  exists in it. The written file is parsed and validated once more
-  afterwards.
+  nodes, `extraCounts` = actual count and a non-null `rank` between 1 and the
+  tree's highest researchable rank (`maxRank`; `rank: null` stays allowed).
+  Every tree keeps a target that exists in it. The written file is parsed and
+  validated once more afterwards.
 - New ranks and lines are data-driven in `tree-core.js` and `tree.js`; the
   start rank (`startRank`) works with any rank count; unknown line labels fall
   back to `Line N`. An incompatible structure (e.g. missing `range`, missing
@@ -1089,6 +1095,18 @@ outside the publication path; it is not part of the repository.
   and rebuilds. The “written / unchanged” lines are decided from the
   prepared-file flags before the replacement, not by re-reading the target
   after it was replaced.
+- Publication decision (structured, not log text): with `--publish-status`
+  the updater writes JSON containing `action` (`noop` = commit unchanged and
+  nothing built or written, `align` = rebuilt with identical data bytes,
+  `publish` = new/changed data staged, `failed` = publication error) and the
+  `written.{data,catalogue,summary}` flags. `docker/update_once.sh` routes the
+  three success cases only from that JSON: (A) `noop` → nothing to do,
+  (B) `align` → align the served file if its bytes differ, (C) `publish` →
+  full publication including state and summary. Updater log lines remain for
+  humans only. A failed run writes `status: error` to `update-status.json`,
+  exits non-zero and keeps the previous files online; `docker/update_loop.sh`
+  logs `WARN: update_once.sh returned non-zero` and continues without stopping
+  the container.
 - Rollback: copy a backup from `data/backups/` to `grind-data.js`, e.g.
   `cp data/backups/grind-data-20261209T114340528848Z.js grind-data.js`. Then
   run `--check`; an older commit is recognised as a change but not written
@@ -1122,7 +1140,7 @@ outside the publication path; it is not part of the repository.
 ### Tests
 
 ```bash
-python3 tools/test_update_data.py   # 77 tests: parser, premium/event/squadron classification + extras, gates (incl. trailing trim), required/optional tree types, all 44 trees, catalogue from the datamine, FORMAT 13/WT_META/WT_SUMMARY, serialisation/diff, backup prefixes/retention/order, network mocks
+python3 tools/test_update_data.py   # 81 tests: parser, premium/event/squadron classification + extras (incl. rank <= maxRank or null), gates (incl. trailing trim), required/optional tree types, all 44 trees (live extra rank bound), catalogue from the datamine, FORMAT 13/WT_META/WT_SUMMARY, serialisation/diff, backup prefixes/retention/order, structured publish-status actions (noop/align/publish) and the log-free update_once.sh contract, network mocks
 python3 tools/test_name_cache.py    # 34 tests: BR/rank/name validation, economy-rank formula, carry/reject rules, first start, unchanged commit (no download/write), new commit, empty/broken volume, optional seed/error paths, update_sync.py, status file (no network)
 node tools/test-tree.js             # 2059 checks: 131 snapshot, 13 live, 1258 tree, 61 spending, 84 plan-card, 96 multi-target/share, 39 extras, 121 rank-gate/extras-rank, 27 start-rank, 20 solver/core, 41 global-search, 83 English-only i18n, 39 PWA/manifest/service-worker and 46 UI checks
 node tools/bench_perf.js            # reproducible Node benchmark (solver cache/cold + incremental + repeat, baseline, search, spent); no browser/network
@@ -1394,13 +1412,15 @@ with `file://`.
    rebuild completely, carry over existing names/BRs, publish with atomic
    per-file renames (order below), keep a backup.
 3. **Validation** (2,328 researchable for the repo pin, 2,330 live; 44 trees;
-   RB BR format; rank I–IX; usable names) runs before every publication. If a
-   step fails before the served-file rename, the old `grind-data.js` stays
-   online; a later summary failure keeps the previous summary. The exit code
-   is non-zero and log/`update-status.json` name the reason. If the volume is
-   empty or broken it is rebuilt on the next run; in an emergency (the first
-   download fails) the image file stays online and the page says “Data is
-   still loading” instead of showing half a tree or raw IDs.
+   RB BR format; rank I–IX; extra rank ≤ researchable `maxRank` or `null`;
+   usable names) runs before every publication. If a step fails before the
+   served-file rename, the old `grind-data.js` stays online; a later summary
+   failure keeps the previous summary. The updater and `update_once.sh` exit
+   non-zero, `update-status.json` and the logs name the reason, and the update
+   loop logs a `WARN` but keeps running. If the volume is empty or broken it
+   is rebuilt on the next run; in an emergency (the first download fails) the
+   image file stays online and the page says “Data is still loading” instead
+   of showing half a tree or raw IDs.
 
 Meanwhile nginx keeps serving the last valid file. The webroot must be
 writable for that (no `read_only`). `tools/`, proofs and the remaining raw
@@ -1506,7 +1526,9 @@ docker compose down
   warthunder-wiki`. Every run logs `[update] start`, whether it builds the
   first stand or checks the commit, the updater diff (incl. “Namen/RB/Rank: …
   mit RB X -> Y …”) and `[update] ok: first start` / `ok: new datamine commit
-  published` / `ok: datamine commit unchanged` or `[update] FAILED`.
+  published` / `ok: datamine commit unchanged` or `[update] FAILED`; after a
+  failed run the loop logs `WARN: update_once.sh returned non-zero` and
+  continues with the next interval.
 - **Network:** only HTTPS to `api.github.com` and `raw.githubusercontent.com`
   (GitHub API rate limit; `GITHUB_TOKEN` optional). A 24-hour check without a
   new commit costs two API requests. With transient 5xx/429 the requests
@@ -1634,8 +1656,12 @@ the real updater runs in the container, **without network**. Checked are:
   (`reason: unchanged`, `[update] … datamine commit unchanged`, identical
   hashes of `grind-data.js` and catalogue);
 - the **error path**: datamine file removed → status `error`, exit ≠ 0, the
-  old `grind-data.js` and old `site-summary.js` keep being served; after
+  update loop logs `WARN: update_once.sh returned non-zero` without stopping,
+  the old `grind-data.js` and old `site-summary.js` keep being served; after
   restoring, `ok` again;
+- the host-side `update_once.sh` flow: structured `noop` and `align`
+  (rebuilt identical data bytes) runs succeed, a failed mid-publish run exits
+  non-zero, and the next run retries only the pending publication;
 - an additional updater run with `--source-dir` in the container and the
   validation of its result (10 nations, 2,328 researchable, 1,056 extras,
   14 naval trees, 56 Sweden nodes — a solver/count pin);
@@ -1681,7 +1707,7 @@ docker-compose.yml  build, port 8080:80, restart, UPDATE_INTERVAL, cap_drop ALL 
 .dockerignore     keeps .git, most tools, caches, raw data, backups and proofs out of the build context
 docker/entrypoint.sh  starts nginx (PID 1) and the update loop as nginx via su-exec
 docker/update_loop.sh  first run immediately, then every UPDATE_INTERVAL seconds
-docker/update_once.sh  updater/fixture -> staging -> catalogue/state -> data -> summary, status/logs
+docker/update_once.sh  updater/fixture -> staging -> structured noop/align/publish -> catalogue/state -> data -> summary, status/logs
 docker/update_status.py  writes update-status.json atomically (mode, commit, name/BR counters)
 docker/update_sync.py  keeps data file, catalogue and state.json consistent (first start/repair/publish)
 tools/update_grind_data.py  GitHub download, commit check, first start, diff per tree, summary, backup/retention, atomic write
