@@ -1035,9 +1035,22 @@ async function main() {
           text: (el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 40),
         };
       };
-      const entries = ['.node-meta', '.node-cost', '.tree-rank small', '.plan-row .plan-costs', '.plan-badge.gate-flag', '.plan-badge.path', '.gate-plan', '.plan-gate-flag'].map((selector) =>
+      const entries = ['.node-meta', '.node-cost', '.tree-rank small', '.plan-row .plan-costs', '.plan-badge.gate-flag', '.plan-badge.path', '.gate-plan', '.plan-gate-flag', '.tree-extras-head b', '.reserve-tag', '.opt-tag', '.kind-tag'].map((selector) =>
         measure(selector, document.querySelector(selector))
       );
+      /* .target-flag only appears on an owned target card; exercise the same
+         stylesheet rule on a temporary node when it is not on screen. */
+      let targetFlag = document.querySelector('.target-flag');
+      let tempTargetFlag = null;
+      if (!targetFlag) {
+        tempTargetFlag = document.createElement('span');
+        tempTargetFlag.className = 'target-flag';
+        tempTargetFlag.textContent = 'Target';
+        (document.querySelector('#treeGrid .node-head') || document.body).appendChild(tempTargetFlag);
+        targetFlag = tempTargetFlag;
+      }
+      entries.push(measure('.target-flag', targetFlag));
+      if (tempTargetFlag) tempTargetFlag.remove();
       const j6b = [...document.querySelectorAll('#plan .plan-row')].find((row) => {
         const name = row.querySelector('.plan-name b');
         return name && name.textContent.trim() === 'J6B';

@@ -968,7 +968,7 @@
   border: 1px solid var(--line-strong);
   border-radius: 4px;
   color: var(--muted-strong);
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.3;
   white-space: nowrap;
@@ -986,7 +986,7 @@
 .target-flag {
   border-color: var(--accent-line);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-strong);
 }
 
 .kind-tag.kind-premium {
@@ -1758,7 +1758,7 @@
   align-items: center;
   gap: 0.2rem;
   min-height: 2.6rem;
-  padding: 0.5rem 0.4rem;
+  padding: 0.5rem 0.25rem;
   border-bottom: 1px solid var(--line-soft);
   border-left: 1px solid var(--line-strong);
   background: var(--surface-3);
@@ -1767,7 +1767,7 @@
 .tree-extras-head b {
   min-width: 0;
   color: var(--accent);
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   font-weight: 650;
   white-space: nowrap;
 }

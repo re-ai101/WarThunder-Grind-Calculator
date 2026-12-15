@@ -2185,6 +2185,32 @@ extraOk(
     totals.total.extras.premium === premiumIds.length && totals.total.extras.ge > 0,
     `${totals.total.extras.premium} Premium · ${num(totals.total.extras.ge)} GE`
   );
+  /* Synthetic SL-priced extra: stays out of the researchable RP/SL sums and
+     is reported separately in extras.sl. */
+  const slTree = {
+    segments: [{ line: 0, main: [{ id: "r1", name: "R1", rank: 1, br: "1.0", rp: 100, sl: 200, train: 0 }], optional: [] }],
+    extras: [
+      { id: "sl_extra", name: "SL Extra", kind: "premium", rank: 1, rankSource: "datamine", priceType: "sl", price: 5000 },
+      { id: "ge_extra", name: "GE Extra", kind: "premium", rank: 1, rankSource: "datamine", priceType: "ge", price: 100 },
+    ],
+  };
+  const slSpent = coreLib.computeSpent({ test: { aviation: slTree } }, ["r1", "sl_extra", "ge_extra"], []);
+  const slEntry = slSpent.perTree["test:aviation"];
+  extraOk(
+    "Ausgaben: SL-Extra bleibt aus researchable SL-Summe heraus",
+    slEntry.sl === 200 && slEntry.extras.sl === 5000 && slSpent.total.sl === 200,
+    `${slEntry.sl} researchable / ${slEntry.extras.sl} Extra-SL`
+  );
+  extraOk(
+    "Ausgaben: SL-Extra wird separat neben GE geführt",
+    slEntry.extras.owned === 2 &&
+      slEntry.extras.premium === 2 &&
+      slEntry.extras.ge === 100 &&
+      slEntry.extras.sl === 5000 &&
+      slSpent.total.extras.sl === 5000 &&
+      slSpent.total.extras.ge === 100,
+    JSON.stringify(slEntry.extras)
+  );
 }
 
 /* share links with extras */
@@ -2281,6 +2307,57 @@ const RANK1_EXTRAS = swedenExtras.filter((n) => n.rank === 1).map((n) => n.id);
   const unrankedOwned = unrankedCore.applyStatus({}, "prem_none", 2).status;
   gateEq("Ohne-Rank-Extra im Besitz zählt für kein Gate", sum(unrankedCore.stats(unrankedOwned).gateCountByRank), 0);
   gateEq("Ohne-Rank-Extra im Besitz wird gezählt", unrankedCore.stats(unrankedOwned).extraWithoutRank, 1);
+  /* A rank above the highest researchable rank stays in the column/grid and
+     never corrupts the 1..maxRank gate arrays. */
+  const aboveCore = coreLib.create({
+    segments: [
+      {
+        line: 0,
+        main: [
+          { id: "a1", name: "A1", rank: 1, br: "1.0", rp: 0, sl: 100, train: 0 },
+          { id: "a3", name: "A3", rank: 3, br: "2.0", rp: 1000, sl: 1000, train: 0 },
+        ],
+        optional: [],
+      },
+    ],
+    rankRequirements: [1],
+    extras: [
+      { id: "prem_above", name: "P Above", kind: "premium", rank: 5, rankSource: "datamine", priceType: "ge", price: 700 },
+      { id: "prem_mid", name: "P Mid", kind: "premium", rank: 2, rankSource: "datamine", priceType: "ge", price: 500 },
+    ],
+  });
+  const aboveColumn = aboveCore.extrasByRankColumn();
+  gateEq(
+    "Extra oberhalb des höchsten researchable Rangs bleibt in der Rang-Spalte",
+    aboveColumn.ranks.map((entry) => entry.rank).join(","),
+    "1,2,3,5"
+  );
+  gateEq(
+    "Extra oberhalb zeigt seinen eigenen Bucket",
+    (aboveColumn.ranks.find((entry) => entry.rank === 5) || { extras: [] }).extras.map((n) => n.id).join(","),
+    "prem_above"
+  );
+  const aboveOwned = aboveCore.applyStatus({}, "prem_above", 2).status;
+  const aboveStats = aboveCore.stats(aboveOwned);
+  gateOk(
+    "Extra oberhalb: Gate-Arrays bleiben auf maxRank begrenzt und finit",
+    aboveStats.ownedByRank.length === aboveCore.maxRank &&
+      aboveStats.extrasByRank.length === aboveCore.maxRank &&
+      aboveStats.ownedByRank.every(Number.isFinite) &&
+      aboveStats.extrasByRank.every(Number.isFinite),
+    JSON.stringify({ maxRank: aboveCore.maxRank, owned: aboveStats.ownedByRank, extras: aboveStats.extrasByRank })
+  );
+  gateEq("Extra oberhalb: wird als besessen gezählt", aboveStats.extraOwned, 1);
+  gateOk(
+    "Extra oberhalb: zählt für kein Gate",
+    sum(aboveStats.gateCountByRank) === 0 && sum(aboveStats.extraGateByRank) === 0,
+    JSON.stringify({ gate: aboveStats.gateCountByRank, extra: aboveStats.extraGateByRank })
+  );
+  gateOk(
+    "Extra oberhalb: kein NaN in ownedByRank",
+    !aboveStats.ownedByRank.some(Number.isNaN),
+    JSON.stringify(aboveStats.ownedByRank)
+  );
 }
 
 /* without ownership the invariant stays exact */
@@ -3844,6 +3921,20 @@ const I18N_KEYS = {
       pageDescriptions.every(([, value]) => !/[ÄÖÜäöüß]/.test(value)),
     pageDescriptions.map(([file, value]) => `${file}: ${value.length}`).join(", ")
   );
+  const treeHtmlSource = htmlSources.find(([file]) => file === "tree.html")[1];
+  const treeStaticTitle = (treeHtmlSource.match(/<title[^>]*>([^<]*)<\/title>/) || [])[1] || "";
+  const treeStaticDesc = (/<meta name="description" content="([^"]*)"/.exec(treeHtmlSource) || [])[1] || "";
+  const treeStaticSubtitle = (/id="pageSubtitle"[^>]*>([^<]*)</.exec(treeHtmlSource) || [])[1] || "";
+  const singleNationWord = /\b(USA|Germany|USSR|Great Britain|Japan|China|Italy|France|Sweden|Israel)\b/;
+  i18nOk(
+    "tree.html: statischer Titel/Description/Untertitel neutral (keine Nation, kein 44, kein Ground (Army))",
+    !/\b44\b/.test(treeStaticDesc) &&
+      !/Ground \(Army\)/.test(`${treeStaticTitle} ${treeStaticDesc} ${treeStaticSubtitle}`) &&
+      !singleNationWord.test(`${treeStaticTitle} ${treeStaticDesc} ${treeStaticSubtitle}`) &&
+      /Research Tree/.test(treeStaticTitle) &&
+      treeStaticSubtitle.length > 10,
+    `${treeStaticTitle} | ${treeStaticDesc.slice(0, 48)}… | ${treeStaticSubtitle}`
+  );
 
   /* No German plain text or attributes left on any page; the UI is English. */
   const GERMAN_HTML =
@@ -4855,6 +4946,33 @@ let uiFailures = 0;
     ),
     "node-meta/node-cost/tree-rank small/plan-costs"
   );
+  const allFontSizes = [...`${styleCss}\n${treeCss}`.matchAll(/font-size:\s*([0-9]*\.?[0-9]+)(rem|em|px)/g)].map(
+    (match) => ({ raw: match[0], value: Number(match[1]), unit: match[2] })
+  );
+  const tooSmall = allFontSizes.filter((entry) =>
+    entry.unit === "px" ? entry.value < 12 : entry.unit === "rem" ? entry.value < 0.75 : entry.value < 0.75
+  );
+  uiOk(
+    "Schriftgrößen: keine sichtbare UI-Schrift unter 0.75rem (12px)",
+    allFontSizes.length > 0 && tooSmall.length === 0,
+    tooSmall.map((entry) => entry.raw).join(", ") || `${allFontSizes.length} font-size-Regeln`
+  );
+  const tagRule = treeCss.match(/\.reserve-tag,\s*\.opt-tag,\s*\.kind-tag,\s*\.target-flag\s*\{([^}]*)\}/);
+  uiOk(
+    "Tag-Badges: Reserve/Optional/Kind/Target >= 0.75rem",
+    !!tagRule && /font-size:\s*0\.75rem/.test(tagRule[1]),
+    tagRule ? tagRule[1].replace(/\s+/g, " ").trim().slice(0, 80) : "Regel fehlt"
+  );
+  const applySearchBody = (treeJs.match(/function applySearch\(\) \{[\s\S]*?\n  \}/) || [""])[0];
+  uiOk(
+    "Lokale Suche: englische Status-/Linienbegriffe, keine deutschen Reste",
+    !/const STATUS\s*=\s*\["offen"/.test(treeJs) &&
+      !/linie/.test(treeJs) &&
+      /statusText\(lvl\)/.test(applySearchBody) &&
+      /t\("tree\.line", \{ n: n\._line \+ 1 \}\)/.test(applySearchBody) &&
+      /\} line \$\{kindText\}/.test(applySearchBody),
+    "statusText + tree.line + line, kein linie/STATUS"
+  );
   uiOk(
     "Mobil: Board vor der Sidebar, kompakte Typwahl und eingeklappte Zusatzfelder",
     /@media \(max-width: 1180px\)[\s\S]*?\.tree-board\s*\{[\s\S]*?order:\s*1;/.test(treeCss) &&
@@ -4899,10 +5017,18 @@ let uiFailures = 0;
   uiOk(
     "Extras-Kopf: voller Titel, Zaehler im Tooltip statt abgeschnitten",
     /\.tree-extras-head\s*\{[\s\S]*?gap:\s*0\.2rem/.test(treeCss) &&
-      /\.tree-extras-head b\s*\{[\s\S]*?font-size:\s*0\.7rem/.test(treeCss) &&
+      /\.tree-extras-head b\s*\{[\s\S]*?font-size:\s*0\.75rem/.test(treeCss) &&
       /title="\$\{esc\(meta\)\}"/.test(treeJs) &&
       /extras\.columnMeta/.test(treeJs),
-    "0.7rem title, 0.2rem gap, columnMeta tooltip"
+    "0.75rem title, 0.2rem gap, columnMeta tooltip"
+  );
+  uiOk(
+    "Extras oberhalb des hoechsten researchable Rangs: renderTree nutzt die Rang-Vereinigung",
+    /for \(const entry of column\.ranks\) \{[\s\S]{0,1400}?extrasCellHTML\(core, rank, visibleByRank\.get\(rank\) \|\| \[\], planInfo\)/.test(
+      treeJs
+    ) &&
+      /displayRanks = core\.extrasByRankColumn\(\)\.ranks\.map/.test(treeJs),
+    "column.ranks als Rang-Zeilen + Board-Spanne"
   );
   uiOk(
     "Tree-Breiten: 5 Linien + Extras passen, Grid fuellt das Board, Karten pro Rang-Zeile gleich hoch",
