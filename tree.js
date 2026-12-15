@@ -231,9 +231,12 @@
     profileBusy: false,
   };
   const FILTERS = ["all", "researchable", "premium", "event", "squadron"];
-  /* Global search: one flat index over WT_TREES, built at boot. The list is
-     capped; the UI reports the full match count so a visitor can refine. */
+  /* Global search: one flat index over WT_TREES, built lazily on the first
+     open (button, Ctrl/Cmd+K or "/"), never at boot. Input is debounced by
+     100 ms; the list is capped and the UI reports the full match count. */
   const GLOBAL_SEARCH_LIMIT = 24;
+  const GLOBAL_SEARCH_DEBOUNCE_MS = 100;
+  let globalSearchTimer = null;
   const globalSearch = {
     index: null,
     items: [],
@@ -442,11 +445,11 @@
   }
 
   function encodePayload() {
-    return window.WTTreeCore.encodeShare(payload());
+    return window.WTTreeCore.encodeShare(payload(), { trees: TREES });
   }
 
   function decodePayload(str) {
-    return window.WTTreeCore.decodeShare(str);
+    return window.WTTreeCore.decodeShare(str, { trees: TREES });
   }
 
   /* The share link is language-neutral: only #s=/#state= payloads are read.
@@ -468,7 +471,34 @@
   }
 
   function applyPayload(loaded) {
-    if (!loaded || typeof loaded !== "object") return false;
+    if (!loaded || typeof loaded !== "object" || Array.isArray(loaded)) return false;
+
+    const source =
+      loaded.trees && typeof loaded.trees === "object" && !Array.isArray(loaded.trees)
+        ? loaded.trees
+        : loaded.targets && typeof loaded.targets === "object" && !Array.isArray(loaded.targets)
+          ? loaded.targets
+          : {};
+    const extracted = window.WTTreeCore.payloadTargets(loaded);
+    const validKeys = Object.keys(extracted).filter((key) => splitKey(key) && dataFor(key));
+    const statusSource =
+      loaded.s && typeof loaded.s === "object" && !Array.isArray(loaded.s) ? loaded.s : null;
+    const hasKnownStatus =
+      !!statusSource &&
+      Object.keys(statusSource).some((id) => {
+        if (!allNodeIds.has(id)) return false;
+        return (Math.max(0, Math.min(2, Number(statusSource[id]) | 0)) > 0);
+      });
+    const hasLegacyTarget =
+      typeof loaded.t === "string" &&
+      nodeIds.get(DEFAULT_TREE) &&
+      nodeIds.get(DEFAULT_TREE).has(loaded.t);
+    const hasLoadedTree =
+      typeof loaded.tree === "string" && splitKey(loaded.tree) && dataFor(loaded.tree);
+    /* A formally valid JSON hash without any usable tree, target or status
+     * must not wipe/block the local profile: report failure so boot falls
+     * back to the local profile. */
+    if (!validKeys.length && !hasKnownStatus && !hasLegacyTarget && !hasLoadedTree) return false;
 
     ui.status = {};
     ui.targets = {};
@@ -476,15 +506,8 @@
     ui.startRank = 1;
     ui.crew = false;
 
-    const source =
-      loaded.trees && typeof loaded.trees === "object"
-        ? loaded.trees
-        : loaded.targets && typeof loaded.targets === "object"
-          ? loaded.targets
-          : {};
-    const extracted = window.WTTreeCore.payloadTargets(loaded);
-    for (const [key, value] of Object.entries(extracted)) {
-      if (!splitKey(key) || !dataFor(key)) continue;
+    for (const key of validKeys) {
+      const value = extracted[key];
       const rawIds = window.WTTreeCore.targetIdsFromValue(source[key]);
       let ids = normalizeTargetIds(value.ids, key);
       if (!ids.length && rawIds.length) {
@@ -509,7 +532,7 @@
     }
 
     let initial = DEFAULT_TREE;
-    if (typeof loaded.tree === "string" && splitKey(loaded.tree) && dataFor(loaded.tree)) {
+    if (hasLoadedTree) {
       initial = loaded.tree;
     } else if (ui.targets[DEFAULT_TREE]) {
       initial = DEFAULT_TREE;
@@ -522,9 +545,22 @@
     ui.type = parts.type;
     ensureTarget(activeKey());
 
-    if (loaded.s && typeof loaded.s === "object") {
+    /* Enforce the global target budget when loading a payload too (per-tree
+     * lists are already capped to MAX_TARGETS_PER_TREE by normalizeTargetIds).
+     * The active tree comes first so its targets survive truncation. */
+    const cappedKeys = [activeKey(), ...Object.keys(ui.targets).filter((key) => key !== activeKey())];
+    let targetTotal = 0;
+    for (const key of cappedKeys) {
+      const entry = ui.targets[key];
+      if (!entry || !Array.isArray(entry.ids)) continue;
+      const room = Math.max(0, MAX_TOTAL_TARGETS - targetTotal);
+      if (entry.ids.length > room) entry.ids = entry.ids.slice(0, room);
+      targetTotal += entry.ids.length;
+    }
+
+    if (statusSource) {
       const before = {};
-      for (const [id, v] of Object.entries(loaded.s)) {
+      for (const [id, v] of Object.entries(statusSource)) {
         if (!allNodeIds.has(id)) continue;
         const lvl = Math.max(0, Math.min(2, Number(v) | 0));
         if (lvl > 0) before[id] = lvl;
@@ -1932,7 +1968,9 @@
   }
 
   function buildGlobalSearchChrome() {
-    const index = ensureSearchIndex();
+    /* The scope counter comes from the loaded payload (allTreeIds), not from
+       the search index: building the index is deferred until the dialog opens. */
+    const vehicleCount = allNodeIds.size;
     const setText = (selector, value) => {
       const el = $(selector);
       if (el) el.textContent = value;
@@ -1944,7 +1982,7 @@
     setText("#globalSearchKeys", t("search.keys"));
     setText("#globalSearchScope", t("search.scope", {
       trees: fmt(treeData.size),
-      vehicles: fmt(index.length),
+      vehicles: fmt(vehicleCount),
     }));
     setText("#globalSearchMeta", t("search.hint"));
     const open = $("#globalSearchOpen");
@@ -2048,6 +2086,30 @@
     else if (rect.bottom > box.bottom) list.scrollTop += rect.bottom - box.bottom;
   }
 
+  function clearGlobalSearchTimer() {
+    if (globalSearchTimer !== null) {
+      window.clearTimeout(globalSearchTimer);
+      globalSearchTimer = null;
+    }
+  }
+
+  function scheduleGlobalSearchResults(value) {
+    clearGlobalSearchTimer();
+    const query = String(value == null ? "" : value);
+    globalSearchTimer = window.setTimeout(() => {
+      globalSearchTimer = null;
+      const input = $("#globalSearchInput");
+      renderGlobalSearchResults(input ? input.value : query);
+    }, GLOBAL_SEARCH_DEBOUNCE_MS);
+  }
+
+  function flushGlobalSearchResults() {
+    if (globalSearchTimer === null) return;
+    clearGlobalSearchTimer();
+    const input = $("#globalSearchInput");
+    renderGlobalSearchResults(input ? input.value : "");
+  }
+
   function openGlobalSearch(opener) {
     const dialog = $("#globalSearchModal");
     const input = $("#globalSearchInput");
@@ -2057,6 +2119,7 @@
       input.select();
       return;
     }
+    clearGlobalSearchTimer();
     ensureSearchIndex();
     globalSearch.opener = opener || document.activeElement;
     globalSearch.pending = null;
@@ -2069,11 +2132,13 @@
   }
 
   function closeGlobalSearch() {
+    clearGlobalSearchTimer();
     const dialog = $("#globalSearchModal");
     if (dialog && dialog.open) dialog.close();
   }
 
   function handleGlobalSearchClose() {
+    clearGlobalSearchTimer();
     const input = $("#globalSearchInput");
     const opener = globalSearch.opener;
     const pending = globalSearch.pending;
@@ -2190,8 +2255,14 @@
       close.addEventListener("click", closeGlobalSearch);
     }
     if (input) {
-      input.addEventListener("input", () => renderGlobalSearchResults(input.value));
+      input.addEventListener("input", () => scheduleGlobalSearchResults(input.value));
       input.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeGlobalSearch();
+          return;
+        }
+        flushGlobalSearchResults();
         if (e.key === "ArrowDown") {
           e.preventDefault();
           if (globalSearch.items.length) {
@@ -2215,9 +2286,6 @@
             e.preventDefault();
             chooseGlobalSearchResult(globalSearch.active < 0 ? 0 : globalSearch.active);
           }
-        } else if (e.key === "Escape") {
-          e.preventDefault();
-          closeGlobalSearch();
         }
       });
     }
@@ -2402,9 +2470,9 @@
       res.total.ge > 0 ? `${slNote}${t("summary.geSuffix", { ge: fmt(res.total.ge) })}` : slNote;
     $("#sumCount").textContent = fmt(res.plan.length);
     const parts = [];
-    const saved = savedAgainstBaseline(core, res, activeObjective());
     if (pathCount) parts.push(t("summary.partPath", { n: fmt(pathCount), raw: pathCount }));
     if (gateCount) {
+      const saved = savedAgainstBaseline(core, res, activeObjective());
       const covered = gatesCoveredByExtras(core, res.gates).reduce((sum, entry) => sum + entry.count, 0);
       parts.push(
         t("summary.partGates", {
@@ -2465,20 +2533,34 @@
       </div>`;
   }
 
-  function spentData() {
+  function spentIdLists() {
     const owned = [];
     const researched = [];
     for (const [id, level] of Object.entries(ui.status)) {
       if (level === 2) owned.push(id);
       else if (level === 1) researched.push(id);
     }
+    return { owned, researched };
+  }
+
+  /* The spending modal lists all 44 trees; the compact line above the tree
+   * only shows the active tree, so it computes one tree instead of all 44. */
+  function spentData() {
+    const { owned, researched } = spentIdLists();
     return window.WTTreeCore.computeSpent(TREES, owned, researched);
+  }
+
+  function spentActiveData() {
+    const data = activeData();
+    if (!data) return { perTree: {}, total: { trees: 0 } };
+    const { owned, researched } = spentIdLists();
+    return window.WTTreeCore.computeSpent([data], owned, researched);
   }
 
   function renderSpentLine() {
     const label = $("#spentLabel");
     if (!label) return;
-    const data = spentData();
+    const data = spentActiveData();
     const entry = data.perTree[activeKey()];
     label.innerHTML = t("spent.label", {
       rp: fmt(entry ? entry.rp : 0),
@@ -3126,11 +3208,18 @@
   }
 
   /* Rest cost of the same targets without any owned extras, for the summary
-   * ("… RP saved"). Cached per tree/status/targets/objective key; one extra
-   * solve only when an extra is owned. */
+   * ("… RP saved"). Only scheduled when an extra is actually owned and the
+   * main render does not wait for it: the baseline solve runs in a following
+   * task and updates the summary note when ready. Cached per tree/status,
+   * targets, objective and start rank; the full status is part of the key so
+   * changing owned extras invalidates the saved value as well. */
   const baselineCache = new Map();
+  const baselinePending = new Set();
+  let baselineTimer = null;
+  let baselineTimerKey = null;
   function savedAgainstBaseline(core, res, objective) {
     if (!res || res.error || res.alreadyOwned) return null;
+    const startRank = activeStartRank();
     const status = treeStatus(core);
     const targetIds = activeTargetIds();
     const baseStatus = {};
@@ -3141,20 +3230,46 @@
     }
     const researchOpen = targetIds.some((id) => !core.isExtra(id) && (status[id] || 0) < 2);
     if (!extrasOwned || !researchOpen) return null;
-    const startRank = activeStartRank();
-    const key = `${activeKey()}|${objective}|${startRank}|${targetIds.join(",")}|${JSON.stringify(baseStatus)}`;
+    const statusJson = JSON.stringify(status);
+    const key = `${activeKey()}|${objective}|${startRank}|${targetIds.join(",")}|${statusJson}`;
     if (baselineCache.has(key)) return baselineCache.get(key);
-    const base = core.solveMany(baseStatus, targetIds, objective, { startRank });
-    const out =
-      base && !base.error
-        ? {
-            rp: Math.max(0, base.total.rp - res.total.rp),
-            sl: Math.max(0, base.total.sl - res.total.sl),
-          }
-        : null;
-    if (baselineCache.size > 80) baselineCache.clear();
-    baselineCache.set(key, out);
-    return out;
+    if (!baselinePending.has(key)) {
+      if (baselineTimer !== null) {
+        window.clearTimeout(baselineTimer);
+        if (baselineTimerKey) baselinePending.delete(baselineTimerKey);
+        baselineTimer = null;
+        baselineTimerKey = null;
+      }
+      baselinePending.add(key);
+      baselineTimerKey = key;
+      const contextKey = activeKey();
+      const plannedRes = res;
+      const plannedTargets = targetIds.slice();
+      baselineTimer = window.setTimeout(() => {
+        baselineTimer = null;
+        baselineTimerKey = null;
+        baselinePending.delete(key);
+        const base = core.solveMany(baseStatus, plannedTargets, objective, { startRank });
+        const out =
+          base && !base.error
+            ? {
+                rp: Math.max(0, base.total.rp - plannedRes.total.rp),
+                sl: Math.max(0, base.total.sl - plannedRes.total.sl),
+              }
+            : null;
+        if (baselineCache.size > 80) baselineCache.clear();
+        baselineCache.set(key, out);
+        if (activeKey() !== contextKey || !ui.lastResult || ui.lastResult.error) return;
+        const sameState =
+          ui.lastResult === plannedRes ||
+          (activeObjective() === objective &&
+            activeStartRank() === startRank &&
+            activeTargetIds().join(",") === plannedTargets.join(",") &&
+            JSON.stringify(treeStatus(core)) === statusJson);
+        if (sameState) renderSummary(ui.lastResult, ui.lastPlanInfo);
+      }, 0);
+    }
+    return null;
   }
 
   /* Ranks where owned extras cover part of the gate. The number is the gate
@@ -3181,6 +3296,7 @@
     const res = core.solveMany(status, targetIds, activeObjective(), { startRank: activeStartRank() });
     const planInfo = window.WTTreeCore.planCardInfo(res, targetIds, status, core.byId);
     ui.lastResult = res;
+    ui.lastPlanInfo = planInfo;
     renderTree(res, planInfo);
     const searchCount = $("#searchCount");
     if (searchCount && !ui.search.trim()) {
@@ -4418,7 +4534,11 @@
         }
         bootNote = callMessage("msg.shareLoaded");
       }
-    } else if (loaded.payload) {
+    }
+    /* An unusable or corrupt hash payload must never block the local profile:
+     * when the share payload was not applied, continue with the local one
+     * (the hash stays a non-destructive view in the URL). */
+    if (!applied && loaded.payload) {
       applied = applyPayload(loaded.payload);
       if (applied) {
         pushLog(callMessage("msg.stateLoaded"), "info");
@@ -4482,7 +4602,7 @@
       window.WTTreeCore.searchVehicles(ensureSearchIndex(), query, {
         limit: GLOBAL_SEARCH_LIMIT,
       }),
-    searchIndexSize: () => ensureSearchIndex().length,
+    searchIndexSize: () => (globalSearch.index ? globalSearch.index.length : 0),
     payload,
     renderAll,
     ui,
