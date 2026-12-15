@@ -4,7 +4,8 @@
  *   - install: precache the app shell, the last published data files and the
  *     PWA icons into one versioned cache.
  *   - navigation and data files (grind-data.js, site-summary.js,
- *     update-status.json): network first, cache only as the offline fallback.
+ *     update-status.json): network first, cache only as the offline/error
+ *     fallback (offline, 5xx proxy/server errors and missing data files).
  *     An online visit therefore always sees the current daily data stand.
  *   - other same-origin assets: stale-while-revalidate, so a deployment is
  *     picked up in the background and the next reload uses the new files.
@@ -99,26 +100,46 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+async function cachedNavigation(cache, request, allowIndexFallback) {
+  const cached = await cache.match(request, { ignoreSearch: true });
+  if (cached) return cached;
+  if (!allowIndexFallback) return null;
+
+  /* "/" and unknown deep links fall back to the landing page; the tree and
+   * the redirect are precached under their own paths. */
+  return cache.match(new URL("./index.html", SCOPE_URL).href);
+}
+
 async function networkFirstNavigation(request) {
   const cache = await caches.open(CACHE_NAME);
   try {
     const response = await fetch(request, { cache: "no-cache" });
-    if (response && response.ok) await cache.put(request, response.clone());
-    return response;
+    if (response && response.ok) {
+      await cache.put(request, response.clone());
+      return response;
+    }
+    if (response) {
+      /* Never show a proxy/nginx error page while the cached shell exists.
+       * The landing-page fallback covers 5xx for "/" and deep links; a 404
+       * for an unknown path stays a 404 unless that exact navigation is
+       * cached. */
+      const cached = await cachedNavigation(cache, request, response.status >= 500);
+      if (cached) return cached;
+      return response;
+    }
   } catch (error) {
-    const cached = await cache.match(request, { ignoreSearch: true });
-    if (cached) return cached;
-
-    /* "/" and unknown deep links fall back to the landing page; the tree and
-     * the redirect are precached under their own paths. */
-    const fallback = await cache.match(new URL("./index.html", SCOPE_URL).href);
-    if (fallback) return fallback;
-
-    return new Response("Offline\n", {
-      status: 503,
-      headers: { "Content-Type": "text/plain; charset=utf-8" }
-    });
+    /* offline: fall through to the cached shell */
   }
+  const cached = await cachedNavigation(cache, request, true);
+  if (cached) return cached;
+  return new Response("Offline\n", {
+    status: 503,
+    headers: { "Content-Type": "text/plain; charset=utf-8" }
+  });
+}
+
+async function cachedData(cache, key, request) {
+  return (await cache.match(key)) || (await cache.match(request, { ignoreSearch: true }));
 }
 
 async function networkFirstData(request, url) {
@@ -126,14 +147,24 @@ async function networkFirstData(request, url) {
   const key = cacheKey(url);
   try {
     const response = await fetch(request, { cache: "no-store" });
-    if (response && response.ok) await cache.put(key, response.clone());
-    return response;
+    if (response && response.ok) {
+      await cache.put(key, response.clone());
+      return response;
+    }
+    /* Proxy/nginx errors (5xx) and a temporarily missing data file (404) use
+     * the last cached stand; other client errors and a missing cache entry
+     * pass the network response through unchanged. */
+    if (response && (response.status >= 500 || response.status === 404)) {
+      const cached = await cachedData(cache, key, request);
+      if (cached) return cached;
+    }
+    if (response) return response;
   } catch (error) {
-    const cached =
-      (await cache.match(key)) || (await cache.match(request, { ignoreSearch: true }));
+    const cached = await cachedData(cache, key, request);
     if (cached) return cached;
     throw error;
   }
+  throw new Error("Data request failed without a response");
 }
 
 async function staleWhileRevalidate(event) {

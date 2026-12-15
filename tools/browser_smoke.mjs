@@ -13,6 +13,7 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import { createServer } from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -38,6 +39,74 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function fail(message) {
   throw new Error(message);
+}
+
+/* Local reverse proxy for the PWA HTTP-error fallback check. It forwards GET
+ * requests to the preview server, stubs update-status.json, and can answer
+ * grind-data.js with a real HTTP 503. A service worker fetch to the network
+ * cannot be intercepted reliably from the page CDP session, so this test
+ * server provides the HTTP error response. */
+function startErrorProxy(targetBase) {
+  const state = { failGrindData: false, failHits: 0 };
+  const server = createServer(async (req, res) => {
+    let incoming;
+    try {
+      incoming = new URL(req.url || "/", `${targetBase}/`);
+    } catch {
+      res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Bad Request\n");
+      return;
+    }
+    if (state.failGrindData && incoming.pathname === "/grind-data.js") {
+      state.failHits += 1;
+      res.writeHead(503, {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+      });
+      res.end("Service Unavailable\n");
+      return;
+    }
+    if (incoming.pathname === "/update-status.json") {
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+      });
+      res.end(
+        JSON.stringify({
+          status: "ok",
+          lastAttempt: new Date().toISOString(),
+          lastSuccess: new Date().toISOString(),
+          interval: 0,
+          dataDate: "2026-12-09",
+          sourceCommit: "local-preview",
+        })
+      );
+      return;
+    }
+    try {
+      const response = await fetch(incoming.href, { cache: "no-store" });
+      const headers = {};
+      for (const [key, value] of response.headers) {
+        if (/^(content-type|cache-control|etag|last-modified)$/i.test(key)) headers[key] = value;
+      }
+      res.writeHead(response.status, headers);
+      res.end(Buffer.from(await response.arrayBuffer()));
+    } catch {
+      res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Bad Gateway\n");
+    }
+  });
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      resolve({
+        state,
+        baseUrl: `http://127.0.0.1:${address.port}`,
+        close: () => new Promise((done) => server.close(() => done())),
+      });
+    });
+  });
 }
 
 /* SMOKE_LIVE=1: the summary must describe the payload the tree page loads,
@@ -415,6 +484,8 @@ async function main() {
       if (suppressStatusMisses && /update-status\.json/.test(entry.text || "")) return;
       // Offline phase: the status file has no cache entry on a static host.
       if (offlineStatusMiss && /update-status\.json/.test(entry.text || "")) return;
+      // The forced 503 is expected and handled by the service worker cache.
+      if (expectedHttpError && new RegExp(`\\b${expectedHttpError.status}\\b`).test(entry.text || "")) return;
       issues.push(`[${phase}] ${entry.source || "log"}: ${entry.text || ""}`);
     });
     const requestUrls = new Map();
@@ -430,6 +501,8 @@ async function main() {
     });
     let suppressStatusMisses = false;
     let offlineStatusMiss = false;
+    let expectedHttpError = null;
+    let allowedOrigin = null;
 
     cdp.on("Network.responseReceived", (params) => {
       const response = params.response;
@@ -440,12 +513,19 @@ async function main() {
       } catch {
         return;
       }
-      if (url.origin !== baseOrigin) externalRequests.push(response.url);
+      if (url.origin !== baseOrigin && url.origin !== allowedOrigin) {
+        externalRequests.push(response.url);
+      }
       if (url.pathname === "/api" || url.pathname.startsWith("/api/")) apiRequests.push(response.url);
       // Standalone preview: a missing update-status.json is the documented
       // static-hosting case (the page shows "Statischer Stand").
       const statusMiss = standaloneStatus && url.pathname === "/update-status.json" && response.status === 404;
-      if (response.status >= 400 && !ignoredPath.test(url.pathname) && !statusMiss) {
+      // The PWA phase deliberately answers one data request with HTTP 503.
+      const expectedMiss =
+        !!expectedHttpError &&
+        response.status === expectedHttpError.status &&
+        url.pathname.includes(expectedHttpError.path);
+      if (response.status >= 400 && !ignoredPath.test(url.pathname) && !statusMiss && !expectedMiss) {
         badResponses.push(`${response.status} ${url.pathname}`);
       }
     });
@@ -4501,9 +4581,95 @@ async function main() {
       `online hint after refresh: ${JSON.stringify(refreshed)}`
     );
     shots.push(await screenshot("pwa-online", "window.scrollTo(0, 0)"));
+
+    /* HTTP error fallback: serve the app through a local reverse proxy that
+     * answers grind-data.js with a real HTTP 503. A dedicated origin gets its
+     * own worker and cache; mark its cached stand with a recognizable valid
+     * data date so the reload proves the cache (not the network) produced the
+     * rendered tree. */
+    const errorProxy = await startErrorProxy(baseUrl);
+    allowedOrigin = new URL(errorProxy.baseUrl).origin;
+    try {
+      await navigate(`${errorProxy.baseUrl}/tree.html`);
+      await waitFor(treeReadyI18n, "tree on HTTP-error test origin");
+      await waitFor(
+        `!!navigator.serviceWorker && !!navigator.serviceWorker.ready`,
+        "service worker ready on HTTP-error test origin",
+        30000
+      );
+      await delay(400);
+      let proxyState = await evaluate(`(async () => {
+        const registration = await navigator.serviceWorker.ready;
+        return {
+          controller: !!navigator.serviceWorker.controller,
+          scope: registration.scope,
+          active: registration.active ? registration.active.state : null
+        };
+      })()`);
+      if (!proxyState.controller) {
+        // A fresh origin is claimed by clients.claim(); a reload/navigation
+        // guarantees the page is controlled even if claim finished late.
+        await navigate(`${errorProxy.baseUrl}/tree.html`);
+        await waitFor(treeReadyI18n, "tree on HTTP-error test origin after claim");
+        proxyState = await evaluate(`(async () => {
+          const registration = await navigator.serviceWorker.ready;
+          return {
+            controller: !!navigator.serviceWorker.controller,
+            scope: registration.scope,
+            active: registration.active ? registration.active.state : null
+          };
+        })()`);
+      }
+      check(
+        proxyState.controller && proxyState.active === "activated",
+        `HTTP-error test origin has no active service-worker controller: ${JSON.stringify(proxyState)}`
+      );
+
+      const httpFallbackDate = "1998-12-31";
+      const httpFallbackCache = await evaluate(`(async () => {
+        const name = (await caches.keys()).find((key) => key.startsWith('wt-pwa-'));
+        const cache = await caches.open(name);
+        const key = new URL('grind-data.js', location.href).href;
+        const hit = await cache.match(key);
+        if (!hit) return { ok: false };
+        const source = await hit.text();
+        const marked = source.replace(/"dataDate":"[^"]*"/g, '"dataDate":"${httpFallbackDate}"');
+        await cache.put(
+          new Request(key),
+          new Response(marked, { headers: { 'Content-Type': 'application/javascript' } })
+        );
+        const check = await cache.match(key);
+        return {
+          ok: !!check && /${httpFallbackDate}/.test(await check.text()),
+          length: marked.length
+        };
+      })()`);
+      check(httpFallbackCache.ok, `cache marker for HTTP fallback failed: ${JSON.stringify(httpFallbackCache)}`);
+      errorProxy.state.failGrindData = true;
+      expectedHttpError = { path: "grind-data.js", status: 503 };
+      await navigate(`${errorProxy.baseUrl}/tree.html`);
+      await waitFor(treeReadyI18n, "tree with cached data after HTTP 503");
+      const httpFallback = await evaluate(`(() => ({
+        cards: document.querySelectorAll('#treeGrid .node-wrap').length,
+        dataDate: window.WT_META ? window.WT_META.dataDate : null,
+        controller: !!navigator.serviceWorker.controller,
+        loading: document.body.textContent.includes('Data is still loading')
+      }))()`);
+      check(
+        errorProxy.state.failHits > 0 && httpFallback.controller &&
+          httpFallback.cards > 0 && httpFallback.dataDate === httpFallbackDate &&
+          !httpFallback.loading,
+        `HTTP 503 fallback did not show the cached stand: ${JSON.stringify({ ...httpFallback, failHits: errorProxy.state.failHits })}`
+      );
+    } finally {
+      await errorProxy.close().catch(() => {});
+      expectedHttpError = null;
+      allowedOrigin = null;
+    }
+
     assertClean("pwa");
     console.log(
-      `PASS  pwa          manifest 192/512+maskable · SW activated · ${cacheState.entries.length} cached entries · offline tree+search · network-first data refresh`
+      `PASS  pwa          manifest 192/512+maskable · SW activated · ${cacheState.entries.length} cached entries · offline tree+search · network-first data refresh · HTTP 503 cache fallback`
     );
 
     /* file:// stays supported: no registration attempt, no console errors,

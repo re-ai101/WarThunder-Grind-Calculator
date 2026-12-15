@@ -4575,6 +4575,211 @@ function pngSize(file) {
     "nicht ignoriert"
   );
 
+  /* Functional service-worker probe: load sw.js in a sandbox with a fake
+     CacheStorage and a scripted fetch(), then drive the real fetch listener.
+     This pins network-first with HTTP-error cache fallback (5xx and 404 for
+     data, 5xx for navigation) without needing a browser or a server. */
+  const swProbeScript = String.raw`
+const fs = require("fs");
+const vm = require("vm");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const SCOPE = "https://planner.test/";
+function rawKey(req) {
+  if (typeof req === "string") return req;
+  return req.url || String(req);
+}
+function keyOf(req) {
+  const url = new URL(rawKey(req));
+  url.search = "";
+  url.hash = "";
+  return url.href;
+}
+function createSandbox() {
+  const entries = new Map();
+  const cache = {
+    async match(request, options) {
+      const raw = rawKey(request);
+      if (entries.has(keyOf(raw))) return entries.get(keyOf(raw)).clone();
+      if (options && options.ignoreSearch) {
+        for (const [key, value] of entries) {
+          if (new URL(key).pathname === new URL(raw).pathname) return value.clone();
+        }
+      }
+      return undefined;
+    },
+    async put(request, response) {
+      entries.set(keyOf(rawKey(request)), response.clone());
+    }
+  };
+  const listeners = {};
+  const fetchCalls = [];
+  let fetchImpl = async () => new Response("no-fetch-mock");
+  const sandbox = {
+    URL, Request, Response, Headers, Set, Promise, console,
+    caches: {
+      async open() { return cache; },
+      async keys() { return []; },
+      async delete() { return true; }
+    },
+    fetch: async (request, init) => {
+      fetchCalls.push({ url: rawKey(request), init });
+      return fetchImpl(request, init);
+    },
+    self: {
+      registration: { scope: SCOPE },
+      location: { origin: new URL(SCOPE).origin },
+      addEventListener(type, fn) { listeners[type] = fn; },
+      async skipWaiting() {},
+      clients: { async claim() {} }
+    }
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(source, sandbox, { filename: "sw.js" });
+  return {
+    cache, fetchCalls,
+    setFetch(fn) { fetchImpl = fn; },
+    put(path, body) {
+      entries.set(new URL(path, SCOPE).href, new Response(body, { status: 200 }));
+    },
+    dispatch(request) {
+      let promise = null;
+      listeners.fetch({
+        request,
+        respondWith(value) { promise = value; },
+        waitUntil() {}
+      });
+      if (!promise) throw new Error("fetch listener did not call respondWith");
+      return promise;
+    }
+  };
+}
+function reply(status, body) {
+  return new Response(body, { status, headers: { "Content-Type": "text/plain" } });
+}
+(async () => {
+  const results = [];
+  const add = (name, ok, detail) => results.push({ name, ok: !!ok, detail: detail || "" });
+  const dataRequest = (file) => ({ method: "GET", mode: "cors", url: SCOPE + file });
+  const navRequest = (file) => ({ method: "GET", mode: "navigate", url: new URL(file, SCOPE).href });
+
+  {
+    const s = createSandbox();
+    s.put("grind-data.js", "old-stand");
+    s.setFetch(async () => reply(200, "new-stand"));
+    const response = await s.dispatch(dataRequest("grind-data.js"));
+    const body = await response.text();
+    const cached = await (await s.cache.match(SCOPE + "grind-data.js")).text();
+    add("data_ok", body === "new-stand" && cached === "new-stand" &&
+      s.fetchCalls.length === 1 && s.fetchCalls[0].init.cache === "no-store",
+      JSON.stringify({ body, cached }));
+  }
+  {
+    const s = createSandbox();
+    s.put("grind-data.js", "cached-stand");
+    s.setFetch(async () => reply(503, "proxy error"));
+    const response = await s.dispatch(dataRequest("grind-data.js"));
+    const body = await response.text();
+    const cached = await (await s.cache.match(SCOPE + "grind-data.js")).text();
+    add("data_503_cached", body === "cached-stand" && cached === "cached-stand" && response.status === 200,
+      JSON.stringify({ body, status: response.status, cached }));
+  }
+  {
+    const s = createSandbox();
+    s.put("site-summary.js", "cached-summary");
+    s.setFetch(async () => reply(404, "not found"));
+    const response = await s.dispatch(dataRequest("site-summary.js"));
+    add("data_404_cached", (await response.text()) === "cached-summary", "Fallback auf gecachten Datenstand");
+  }
+  {
+    const s = createSandbox();
+    s.setFetch(async () => reply(500, "network-500"));
+    const response = await s.dispatch(dataRequest("grind-data.js"));
+    add("data_500_miss", (await response.text()) === "network-500" && response.status === 500,
+      "ohne Cache wird die Netzwerkantwort durchgereicht");
+  }
+  {
+    const s = createSandbox();
+    s.setFetch(async () => reply(404, "network-404"));
+    const response = await s.dispatch(dataRequest("update-status.json"));
+    add("data_404_miss", (await response.text()) === "network-404" && response.status === 404,
+      "ohne Cache bleibt 404 erhalten");
+  }
+  {
+    const s = createSandbox();
+    s.put("tree.html", "cached-tree");
+    s.put("index.html", "cached-index");
+    s.setFetch(async () => reply(503, "bad gateway"));
+    const response = await s.dispatch(navRequest("tree.html"));
+    add("nav_503_tree", (await response.text()) === "cached-tree", "Navigation nutzt gecachtes tree.html");
+  }
+  {
+    const s = createSandbox();
+    s.put("index.html", "cached-index");
+    s.setFetch(async () => reply(502, "bad gateway"));
+    const response = await s.dispatch(navRequest("/"));
+    add("nav_503_root_index", (await response.text()) === "cached-index",
+      "5xx auf / nutzt gecachtes index.html");
+  }
+  {
+    const s = createSandbox();
+    s.put("index.html", "cached-index");
+    s.setFetch(async () => reply(404, "not found"));
+    const response = await s.dispatch(navRequest("missing.html"));
+    add("nav_404_unknown", (await response.text()) === "not found" && response.status === 404,
+      "unbekannter Pfad bleibt 404");
+  }
+  {
+    const s = createSandbox();
+    s.put("tree.html", "old-tree");
+    s.setFetch(async () => reply(200, "new-tree"));
+    const response = await s.dispatch(navRequest("tree.html"));
+    const body = await response.text();
+    const cached = await (await s.cache.match(SCOPE + "tree.html")).text();
+    add("nav_ok_refresh", body === "new-tree" && cached === "new-tree",
+      JSON.stringify({ body, cached }));
+  }
+  {
+    const s = createSandbox();
+    s.put("tree.html", "cached-tree");
+    s.put("grind-data.js", "cached-data");
+    s.setFetch(async () => { throw new TypeError("offline"); });
+    const nav = await s.dispatch(navRequest("tree.html"));
+    const data = await s.dispatch(dataRequest("grind-data.js"));
+    const navBody = await nav.text();
+    const dataBody = await data.text();
+    add("offline_fallback", navBody === "cached-tree" && dataBody === "cached-data",
+      JSON.stringify({ navBody, dataBody }));
+  }
+  console.log(JSON.stringify({ results }));
+})();
+`;
+  let swProbe = { results: [] };
+  try {
+    const out = require("child_process").execFileSync(
+      process.execPath,
+      ["-e", swProbeScript, swPath],
+      { encoding: "utf8", timeout: 15000 }
+    );
+    swProbe = JSON.parse(out.trim());
+  } catch (error) {
+    swProbe = { results: [], error: error.message };
+  }
+  const swResult = new Map((swProbe.results || []).map((entry) => [entry.name, entry]));
+  const swOk = (key, name) => {
+    const entry = swResult.get(key);
+    pwaOk(name, !!entry && entry.ok, entry ? entry.detail : (swProbe.error || "Probe fehlgeschlagen"));
+  };
+  swOk("data_ok", "Worker: Daten network-first, Erfolg aktualisiert den Cache");
+  swOk("data_503_cached", "Worker: Daten 503 nutzt den gecachten Stand");
+  swOk("data_404_cached", "Worker: Daten 404 nutzt den gecachten Stand");
+  swOk("data_500_miss", "Worker: Daten 500 ohne Cache reicht die Netzwerkantwort durch");
+  swOk("data_404_miss", "Worker: Daten 404 ohne Cache reicht die Netzwerkantwort durch");
+  swOk("nav_503_tree", "Worker: Navigation 503 nutzt die gecachte Seite");
+  swOk("nav_503_root_index", "Worker: Navigation 502 auf / nutzt die gecachte index.html");
+  swOk("nav_404_unknown", "Worker: Navigation 404 für unbekannten Pfad bleibt 404");
+  swOk("nav_ok_refresh", "Worker: Navigation network-first aktualisiert den Cache");
+  swOk("offline_fallback", "Worker: Offline-Fallback für Navigation und Daten bleibt erhalten");
+
   console.log(`\n${pwaChecks} PWA-Checks · ${pwaFailures} Fehler`);
 }
 
