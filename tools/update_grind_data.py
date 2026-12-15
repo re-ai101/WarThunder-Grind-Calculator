@@ -1406,6 +1406,7 @@ def _state_for(
     file_state: dict[str, dict],
     output_info: dict | None,
     catalogue_info: dict[str, Any] | None,
+    summary_info: dict | None = None,
 ) -> dict:
     state = {
         "repo": source["repo"],
@@ -1421,7 +1422,31 @@ def _state_for(
         state["output"] = output_info
     if catalogue_info is not None:
         state["catalogue"] = catalogue_info
+    if summary_info is not None:
+        state["summary"] = summary_info
     return state
+
+
+def _summary_state_info(summary_output: str | None, summary_text: str) -> dict | None:
+    if not summary_output:
+        return None
+    data = summary_text.encode("utf-8")
+    return {
+        "path": os.path.basename(summary_output),
+        "sha256": sha256_bytes(data),
+        "size": len(data),
+    }
+
+
+def _summary_file_matches(path: str | None, info: Any) -> bool:
+    if not path:
+        return True
+    if not os.path.isfile(path):
+        return False
+    if not isinstance(info, dict) or not isinstance(info.get("sha256"), str):
+        # Legacy state without a summary hash: only the existence is known.
+        return True
+    return cache.file_sha256(path) == info.get("sha256")
 
 
 def _publish_status(report: dict) -> dict:
@@ -1640,6 +1665,9 @@ def run(args: argparse.Namespace) -> int:
     name_cache_path = os.path.abspath(args.name_cache)
     seed_path = os.path.abspath(args.seed_cache) if getattr(args, "seed_cache", None) else ""
     state_path = os.path.join(cache_dir, "state.json")
+    state_out_path = (
+        os.path.abspath(args.state_output) if getattr(args, "state_output", None) else state_path
+    )
     publish_status_path = (
         os.path.abspath(args.publish_status) if getattr(args, "publish_status", None) else None
     )
@@ -1701,10 +1729,11 @@ def run(args: argparse.Namespace) -> int:
                 and os.path.isfile(name_cache_path)
                 and catalogue_info.get("sha256") == cache.file_sha256(name_cache_path)
             )
-            # A missing landing-page summary is repaired by a real build, not
-            # by the unchanged fast path (the summary is derived from the
-            # trees, so the next full build writes it).
-            summary_current = not summary_output or os.path.isfile(summary_output)
+            # A missing or stale landing-page summary is repaired by a real
+            # build, not by the unchanged fast path; a summary-only failure
+            # keeps the data/state pair and republishes the summary on the
+            # next run.
+            summary_current = _summary_file_matches(summary_output, state.get("summary"))
             if data_ok and names_current and summary_current:
                 print(f"Quelle: {probe['repo']} (Branch {probe['branch']})")
                 print(f"Commit: {probe['commit']}")
@@ -1732,7 +1761,8 @@ def run(args: argparse.Namespace) -> int:
                 print("Commit unverändert, aber die Startseiten-Summary fehlt; wird neu aufgebaut.")
             else:
                 print("Commit unverändert, aber die veröffentlichte Datei weicht ab; wird neu gebaut.")
-            state = {}  # force a real build below
+            if not (data_ok and names_current) or not summary_output:
+                state = {}  # force a real build (and fresh cache files) below
         elif mode == "check" and same_commit and not first_seed:
             # --check stays read-only; the commit is the only question it
             # answers (whether the volume is complete is the apply run's job).
@@ -1796,6 +1826,7 @@ def run(args: argparse.Namespace) -> int:
         "units": len(units),
         "withBr": report["after"]["br"],
     }
+    summary_info = _summary_state_info(summary_output, summary_text)
     pending_catalogue = not _same_file(name_cache_path, catalogue["text"])
     pending_summary = bool(summary_output) and not _same_file(summary_output, summary_text)
 
@@ -1867,12 +1898,12 @@ def run(args: argparse.Namespace) -> int:
                 backup = cache.backup_file(name_cache_path, backup_dir, prefix="name-cache")
                 if backup:
                     backed_up.append(backup)
-            # Publication order: catalogue -> state -> served data -> summary.
-            # A served file must never go live without the catalogue that
-            # knows it (direct --apply included). The state describes the
-            # prepared data bytes before they are renamed into place; a crash
-            # between state and data leaves an old served file that the next
-            # volume check rebuilds, not new data with an old catalogue.
+            # Publication order: catalogue -> served data -> state -> summary.
+            # The state must never describe a served file before that file
+            # was renamed into place. If the data replace fails, the old
+            # served file and the old state stay consistent; if the summary
+            # replace fails, data and state are already the new consistent
+            # stand and only the summary is published again on the next run.
             prepared_output_info = {
                 "sha256": sha256_bytes(output_bytes),
                 "semanticHash": semantic_hash_trees(trees),
@@ -1884,15 +1915,21 @@ def run(args: argparse.Namespace) -> int:
                     os.replace(*prepared_catalogue)
                     prepared_catalogue = None
                     cache.fsync_dir(os.path.dirname(os.path.abspath(name_cache_path)))
-                if remote is not None:
-                    _save_state(
-                        state_path,
-                        _state_for(remote, file_state, prepared_output_info, catalogue_info),
-                    )
                 if prepared_data is not None:
                     os.replace(*prepared_data)
                     prepared_data = None
                     _fsync_dir(os.path.dirname(os.path.abspath(output)))
+                if remote is not None:
+                    _save_state(
+                        state_out_path,
+                        _state_for(
+                            remote,
+                            file_state,
+                            prepared_output_info,
+                            catalogue_info,
+                            summary_info,
+                        ),
+                    )
                 if prepared_summary is not None:
                     os.replace(*prepared_summary)
                     prepared_summary = None
@@ -1900,7 +1937,7 @@ def run(args: argparse.Namespace) -> int:
             except WriteError:
                 raise
             except OSError as exc:
-                raise WriteError(f"Atomisches Ersetzen fehlgeschlagen: {exc}") from exc
+                raise WriteError(f"Atomic replace failed: {exc}") from exc
             _prune_backups(backup_dir, args.backup_retention, prefix="grind-data")
             _prune_backups(backup_dir, args.backup_retention, prefix="site-summary")
             cache.prune_backups(backup_dir, args.backup_retention, prefix="name-cache")
@@ -1932,7 +1969,10 @@ def run(args: argparse.Namespace) -> int:
             # The per-publication state write above is authoritative for a
             # changed file; this keeps an unchanged run's state current too.
             if not (wrote_data or wrote_summary or wrote_catalogue):
-                _save_state(state_path, _state_for(remote, file_state, output_info, catalogue_info))
+                _save_state(
+                    state_out_path,
+                    _state_for(remote, file_state, output_info, catalogue_info, summary_info),
+                )
     except (WriteError, cache.CacheError) as exc:
         message = one_line(exc.message)
         warn(f"{message}; der vorherige Stand bleibt online")
@@ -2094,6 +2134,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--staging",
         default=None,
         help="Arbeitskopie neben der Ausgabe, die nach dem Schreiben auf den veröffentlichten Inhalt gebracht wird",
+    )
+    parser.add_argument(
+        "--state-output",
+        default=None,
+        help="state.json schreiben (Standard: <cache-dir>/state.json); Container: Staging-Datei, die erst nach der served Datei veröffentlicht wird",
     )
     parser.add_argument(
         "--publish-status",

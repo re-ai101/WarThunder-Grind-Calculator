@@ -1442,8 +1442,8 @@ class CliTest(unittest.TestCase):
                 seen,
                 [
                     os.path.abspath(tmp / "name_cache.json"),
-                    os.path.abspath(tmp / "cache" / "state.json"),
                     os.path.abspath(output),
+                    os.path.abspath(tmp / "cache" / "state.json"),
                     os.path.abspath(summary_path),
                 ],
                 seen,
@@ -1582,6 +1582,7 @@ class SummaryPublicationTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             source = multi_source(tmp)
+            output = tmp / "grind-data.js"
             summary_path = tmp / "site-summary.js"
             summary_path.write_text("/* old summary */\n", encoding="utf-8")
             before = summary_path.read_bytes()
@@ -1603,6 +1604,88 @@ class SummaryPublicationTest(unittest.TestCase):
             self.assertEqual(code, 5)
             self.assertEqual(summary_path.read_bytes(), before)
             self.assertFalse(list(tmp.glob(".grind-data-*.tmp")))
+            # The served data file and state.json are already the new,
+            # consistent stand; only the summary is still the old file.
+            state = json.loads((tmp / "cache" / "state.json").read_text(encoding="utf-8"))
+            self.assertEqual(state["output"]["sha256"], updater.sha256_bytes(output.read_bytes()))
+            expected_summary = gb.serialize_summary(gb.summary_from_meta(gb.parse_meta_text(output.read_text(encoding="utf-8"))))
+            self.assertEqual(state["summary"]["sha256"], updater.sha256_bytes(expected_summary.encode("utf-8")))
+            self.assertNotEqual(state["summary"]["sha256"], updater.sha256_bytes(before))
+            # The next run publishes the pending summary without rewriting the
+            # matching data file.
+            before_mtime = output.stat().st_mtime_ns
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                code = run_cli(
+                    tmp,
+                    source,
+                    "--apply",
+                    extra=["--summary-output", str(summary_path)],
+                )
+            self.assertEqual(code, 0)
+            self.assertEqual(output.stat().st_mtime_ns, before_mtime)
+            meta = gb.parse_meta_text(output.read_text(encoding="utf-8"))
+            summary = gb.validate_summary_text(summary_path.read_text(encoding="utf-8"), meta)
+            self.assertEqual(summary["sourceCommit"], meta["sourceCommit"])
+            state = json.loads((tmp / "cache" / "state.json").read_text(encoding="utf-8"))
+            self.assertEqual(state["summary"]["sha256"], updater.sha256_bytes(summary_path.read_bytes()))
+
+    def test_data_replace_failure_keeps_data_and_state_consistent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source = multi_source(tmp)
+            output = tmp / "grind-data.js"
+            summary_path = tmp / "site-summary.js"
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    run_cli(tmp, source, "--apply", extra=["--summary-output", str(summary_path)]),
+                    0,
+                )
+            old_data = output.read_bytes()
+            old_state = (tmp / "cache" / "state.json").read_bytes()
+            old_summary = summary_path.read_bytes()
+            real_replace = updater.os.replace
+            failed = {"data": False}
+
+            def replace(source_path, target_path):
+                if not failed["data"] and os.path.abspath(target_path) == os.path.abspath(output):
+                    failed["data"] = True
+                    raise OSError("data boom")
+                return real_replace(source_path, target_path)
+
+            with mock.patch.object(updater.os, "replace", side_effect=replace):
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    code = run_cli(
+                        tmp,
+                        source,
+                        "--apply",
+                        extra=["--force", "--summary-output", str(summary_path)],
+                    )
+            self.assertTrue(failed["data"])
+            self.assertEqual(code, 5)
+            # Served data, state and summary all stayed on the old consistent
+            # stand; state.json was not written before the served data file.
+            self.assertEqual(output.read_bytes(), old_data)
+            self.assertEqual((tmp / "cache" / "state.json").read_bytes(), old_state)
+            self.assertEqual(summary_path.read_bytes(), old_summary)
+            state = json.loads(old_state)
+            self.assertEqual(state["output"]["sha256"], updater.sha256_bytes(old_data))
+            self.assertFalse(list(tmp.glob(".grind-data-*.tmp")))
+            # The next run repeats the publication and succeeds.
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                code = run_cli(
+                    tmp,
+                    source,
+                    "--apply",
+                    extra=["--force", "--summary-output", str(summary_path)],
+                )
+            self.assertEqual(code, 0)
+            state = json.loads((tmp / "cache" / "state.json").read_text(encoding="utf-8"))
+            self.assertEqual(state["output"]["sha256"], updater.sha256_bytes(output.read_bytes()))
+            meta = gb.parse_meta_text(output.read_text(encoding="utf-8"))
+            self.assertEqual(state["commit"], meta["sourceCommit"])
+            self.assertEqual(
+                state["summary"]["sha256"], updater.sha256_bytes(summary_path.read_bytes())
+            )
 
     def test_summary_preparation_failure_removes_the_data_temp_file(self):
         with tempfile.TemporaryDirectory() as tmp:

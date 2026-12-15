@@ -115,7 +115,7 @@ if ! python3 "$BASE_DIR/update_status.py" \
   --result starting \
   --exit-code 0 \
   --mode first-seed \
-  --message "Erster Update-Lauf läuft."; then
+  --message "First update run is in progress."; then
   echo "[entrypoint] ERROR: could not write $STATUS_FILE" >&2
   exit 1
 fi

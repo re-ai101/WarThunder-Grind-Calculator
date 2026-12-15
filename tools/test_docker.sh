@@ -299,6 +299,82 @@ PY
 fi
 
 # ---------------------------------------------------------------------------
+# Host-side mid-publish failure: the publication lives in update_once.sh (shell);
+# a failing summary replace must leave data + state consistent, report an
+# error honestly and make the next run retry only the publication.
+# ---------------------------------------------------------------------------
+if [[ "$DATAMINE_SOURCE" == "1" ]]; then
+  log "Mid-publish failure + pending publication retry (host update_once.sh)"
+  MP="$TMP/midpub"
+  mkdir -p "$MP/base/tools" "$MP/webroot" "$MP/source" "$MP/bin" "$MP/tmp"
+  cp "$ROOT/docker/update_once.sh" "$ROOT/docker/update_sync.py" "$ROOT/docker/update_status.py" "$MP/base/"
+  cp "$ROOT/tools/update_grind_data.py" "$ROOT/tools/grind_build.py" "$ROOT/tools/name_cache.py" "$MP/base/tools/"
+  cp "$FIXTURE_DIR/source/"* "$MP/source/"
+  mp_env=(TEST_ROOT="$MP/base" WEBROOT="$MP/webroot" UPDATE_FIXTURE_FILE="$MP/source/grind-data.js"
+          UPDATE_FIXTURE_DIR="$MP/source" NAME_CACHE_FILE="$MP/base/data/cache/name_cache.json" TMPDIR="$MP/tmp")
+  if ! env "${mp_env[@]}" sh "$MP/base/update_once.sh" > "$MP/first.log" 2>&1; then
+    cat "$MP/first.log" >&2 || true
+    fail "host first start failed"
+  fi
+  python3 - "$MP/webroot/update-status.json" "$MP/webroot/grind-data.js" "$MP/base/data/datamine/state.json" <<'PY' || fail "host first start state mismatch"
+import hashlib, json, sys
+status = json.load(open(sys.argv[1], encoding="utf-8"))
+state = json.load(open(sys.argv[3], encoding="utf-8"))
+data = open(sys.argv[2], "rb").read()
+assert status["status"] == "ok" and status["reason"] == "first-seed", status
+assert b"window.WT_TREES" in data, "served data missing"
+assert state["output"]["sha256"] == hashlib.sha256(data).hexdigest(), state
+PY
+  # A new commit publication whose summary replace fails once.
+  python3 - "$MP/source/rank.blkx" <<'PY'
+import json, sys
+path = sys.argv[1]
+rank = json.load(open(path, encoding="utf-8"))
+rank["_midpub"] = "fail-summary-once"
+json.dump(rank, open(path, "w", encoding="utf-8"))
+PY
+  cp "$MP/webroot/grind-data.js" "$MP/before-data.js"
+  cp "$MP/webroot/site-summary.js" "$MP/before-summary.js"
+  cat > "$MP/bin/mv" <<MVEOF
+#!/bin/sh
+for last do :; done
+if [ "\$last" = "$MP/webroot/site-summary.js" ] && [ ! -f "$MP/mv-failed" ]; then
+  : > "$MP/mv-failed"
+  exit 1
+fi
+exec /usr/bin/mv "\$@"
+MVEOF
+  chmod +x "$MP/bin/mv"
+  env "${mp_env[@]}" PATH="$MP/bin:$PATH" sh "$MP/base/update_once.sh" > "$MP/fail.log" 2>&1
+  python3 - "$MP/webroot/update-status.json" "$MP/before-data.js" "$MP/webroot/grind-data.js" "$MP/webroot/site-summary.js" "$MP/before-summary.js" "$MP/base/data/datamine/state.json" <<'PY' || fail "mid-publish failure left an inconsistent stand"
+import hashlib, json, sys
+status = json.load(open(sys.argv[1], encoding="utf-8"))
+state = json.load(open(sys.argv[6], encoding="utf-8"))
+data = open(sys.argv[3], "rb").read()
+assert status["status"] == "error" and status["exitCode"] == 5, status
+assert "publication incomplete" in status["lastError"], status
+assert hashlib.sha256(data).hexdigest() == state["output"]["sha256"], "data/state mismatch"
+assert open(sys.argv[2], "rb").read() != data, "data file was not published"
+assert open(sys.argv[4], "rb").read() == open(sys.argv[5], "rb").read(), "summary changed despite failure"
+PY
+  # The next run must retry only the publication (no updater run/build) and
+  # finish the pending summary.
+  if ! env "${mp_env[@]}" sh "$MP/base/update_once.sh" > "$MP/retry.log" 2>&1; then
+    cat "$MP/retry.log" >&2 || true
+    fail "pending publication retry failed"
+  fi
+  grep -q 'pending publication found; retrying publication only' "$MP/retry.log"     || fail "retry did not skip the updater"
+  grep -q 'pending publication completed' "$MP/retry.log"     || fail "retry did not complete the publication"
+  python3 - "$MP/webroot/update-status.json" "$MP/webroot/grind-data.js" "$MP/webroot/site-summary.js" <<'PY' || fail "pending publication retry status/summary wrong"
+import json, sys
+status = json.load(open(sys.argv[1], encoding="utf-8"))
+assert status["status"] == "ok" and status["reason"] == "new-commit", status
+assert b"window.WT_SUMMARY" in open(sys.argv[3], "rb").read(), "summary not published"
+PY
+  pass "Mid-publish failure: error status, data+state consistent, next run retries only publication"
+fi
+
+# ---------------------------------------------------------------------------
 # Run on a free localhost port
 # ---------------------------------------------------------------------------
 PORT="${PORT:-}"
