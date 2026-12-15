@@ -131,7 +131,9 @@ switch:
   `aria-label`, `title` and `placeholder` values directly; there are no
   `data-i18n*` annotations and no `boot-i18n.js` any more. Every page declares
   `<html lang="en">`, and `<title>`/`meta description` are English for
-  no-script/SEO readers.
+  no-script/SEO readers. `tree.html` starts with a neutral title, meta
+  description and subtitle (no single nation, no hard-coded `44`, no
+  `Ground (Army)`); `tree.js` sets the active tree's title/subtitle at boot.
 - **Dynamic text** (plan, summaries, gates, badges, modals, toasts, the
   activity log, profile messages) goes through `i18n.js` (`window.WT_I18N`),
   which holds the single English dictionary. Log/toast entries store keys +
@@ -161,7 +163,7 @@ switch:
 - **Fallback rule:** a missing key makes `t()` return the key and records it in
   `WT_I18N.missingKeys()`. The browser proof fails when anything is listed
   there.
-- **The keys are tested:** `node tools/test-tree.js` runs 82 English-only i18n
+- **The keys are tested:** `node tools/test-tree.js` runs 83 English-only i18n
   checks: the 488-key dictionary has no German values, its static HTML mirror
   copy matches the normalized page text and markup, no page carries
   `data-i18n*` attributes or a language switch, `boot-i18n.js` is gone, every
@@ -198,7 +200,10 @@ rows stay aligned without a second panel or a height sync. A vertical divider
 separates the premium column; the cards keep their kind badge, pin, price and
 status. Ranks without extras keep an empty cell (with the gate hint) so the
 rank order stays complete; extras without a rank in the datamine get one
-**No rank** row below the tiers and count for no gate. The **Extras** toggle
+**No rank** row below the tiers and count for no gate. An extra whose rank lies
+above the highest researchable rank gets its own rank row (from the union of
+researchable and extra ranks) and never changes the solver's `maxRank`, gates or
+spent RP/SL totals. The **Extras** toggle
 in the board head folds the whole premium column (header + cells) away and
 gives the researchable columns the width back; its number is the tree total
 and stays unchanged when a filter hides the cards. On narrow screens (< 820
@@ -574,8 +579,9 @@ The solver works with exactly this number (`stats().gateCountByRank` =
 `bought` + `extraGateByRank`); plan, remaining RP/SL, gate tiles and reasons
 use the same source. `core.stats().bought` stays the pure researchable count;
 `extraGateByRank`/`ownedByRank` report the extra share separately. The
-spending overview separates extras (count + known GE) from the RP/SL values;
-extras have no RP/SL themselves but lower the researchable remaining plan
+spending overview separates extras (count + known GE/SL, the latter under
+`extras.sl`) from the researchable RP/SL values; extras have no researchable
+RP/SL themselves but lower the researchable remaining plan
 through the gate (fewer gate purchases).
 
 **Rank source:** the rank comes from the datamine: first from the vehicle's
@@ -1112,12 +1118,12 @@ outside the publication path; it is not part of the repository.
 ```bash
 python3 tools/test_update_data.py   # 77 tests: parser, premium/event/squadron classification + extras, gates (incl. trailing trim), required/optional tree types, all 44 trees, catalogue from the datamine, FORMAT 13/WT_META/WT_SUMMARY, serialisation/diff, backup prefixes/retention/order, network mocks
 python3 tools/test_name_cache.py    # 34 tests: BR/rank/name validation, economy-rank formula, carry/reject rules, first start, unchanged commit (no download/write), new commit, empty/broken volume, optional seed/error paths, update_sync.py, status file (no network)
-node tools/test-tree.js             # 2036 checks: 131 snapshot, 13 live, 1258 tree, 61 spending, 84 plan-card, 96 multi-target/share, 37 extras, 115 rank-gate/extras-rank, 27 start-rank, 20 solver/core, 41 global-search, 82 English-only i18n, 29 PWA/manifest/service-worker and 42 UI checks
+node tools/test-tree.js             # 2049 checks: 131 snapshot, 13 live, 1258 tree, 61 spending, 84 plan-card, 96 multi-target/share, 39 extras, 121 rank-gate/extras-rank, 27 start-rank, 20 solver/core, 41 global-search, 83 English-only i18n, 29 PWA/manifest/service-worker and 46 UI checks
 node tools/bench_perf.js            # reproducible Node benchmark (solver cache/cold + incremental + repeat, baseline, search, spent); no browser/network
 tools/test_docker.sh                # container: build, HTTP, /api 404, headers, gzip, healthcheck, PWA manifest/icons/SW headers, first start (datamine fixture -> webroot + volume), no-op run, error path, summary/CSP/dotfile checks, browser smoke incl. offline PWA
 ```
 
-The 2,036 tree checks include the frozen snapshot, live `grind-data.js`
+The 2,049 tree checks include the frozen snapshot, live `grind-data.js`
 invariants, all 44 trees (14 naval and 10 helicopter pins, cross-line
 prerequisites, minimum rank V), solver/plans, re-solve after deviations,
 off-plan markers, spent overview, share links (old v1/v2/v3 plus compact
@@ -1128,6 +1134,10 @@ start-rank checks (rank II = 3,628,300 RP / 10,832,000 SL / 33 vehicles / 7/7,
 rank III = the same plan with 6/6 gates, rank IV–VI = 3,576,200 / 10,654,000 /
 29 vehicles, rank VII = 3,280,100 / 9,826,000 / 23, rank VIII = 2,248,100 /
 6,598,000 / 14, monotonicity, ignored ranks, start rank in reload/share/export),
+39 extras checks including the synthetic SL-priced extra staying out of the
+researchable spent sums, 121 rank-gate/extras-rank checks including a synthetic
+extra above the highest researchable rank (own rank column bucket, finite
+gate arrays, no gate influence),
 20 solver/core checks (including result-cache hits,
 single-target reuse when adding/removing targets, clone safety and status/
 objective/start-rank invalidation), 41 global-search checks (lazy boot index,
@@ -1138,7 +1148,7 @@ dimensions (192/512/maskable/Apple 180), the versioned cache and precache
 list, network-first data/navigation, stale-while-revalidate assets, cache
 cleanup, `skipWaiting`/`clients.claim` without a reload loop, the http(s)
 registration guard, the offline banner, the nginx MIME/cache/CSP rules and the
-Dockerfile runtime files. The 42 UI checks cover the plain-CSS system: the
+Dockerfile runtime files. The 46 UI checks cover the plain-CSS system: the
 removed Tailwind/DaisyUI/pnpm sources, no utility or DaisyUI classes in
 HTML/JS, the dark palette and semantic components, local-only assets, visible
 focus, the Dockerfile without a Node stage, the service-worker precache,
@@ -1160,7 +1170,7 @@ column, a `width: 100%` grid with a 760 px lower bound and equal card heights
 per rank row (`equalizeRowCardHeights()` measures the tallest natural card in
 the row; long names clamp to two lines with the full name in `title`/the card
 `aria-label`). The extras header keeps
-its full title at 0.7rem with a 0.2rem gap; the shown/total counter moved into
+its full title at 0.75rem with a 0.2rem gap; the shown/total counter moved into
 the header tooltip/accessible name, so it cannot clip the title.
 
 For a local browser check without a container (static preview) there is a
@@ -1187,7 +1197,8 @@ and the short footer. Its accessibility phases check the roving tabindex
 (USA Aviation: 218 cards = 134 researchable + 84 extras, 2 tab stops), Arrow/Home/End/Enter/P/Escape and
 focus restoration, a simulated storage quota/security failure (**Not saved**
 toast, then recovery to **Saved locally**), contrast/size (>= 4.5:1 and
->= 12 px for node meta/cost, rank labels and plan costs) and the layout:
+>= 12 px for node meta/cost, rank labels, plan costs, tag badges and the extras
+header) and the layout:
 desktop first card <= 420 px with all six summary tiles above it, 390x844
 first card at 485 px (previously 776 px) with the overview/board before the
 control sidebar, stacked rank cells (rank → researchable cells → premium cell
