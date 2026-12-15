@@ -71,10 +71,16 @@ banner appears while `navigator.onLine` is false; progress stays in
 
 Cache strategy:
 
-- **Navigation and data:** network first, cache only as the offline fallback.
-  This applies to `grind-data.js`, `site-summary.js` and
+- **Navigation and data:** network first, cache only as the offline/error
+  fallback. This applies to `grind-data.js`, `site-summary.js` and
   `update-status.json`, so an online visit always sees the current daily data
-  stand and never freezes it permanently.
+  stand and never freezes it permanently. If the network is offline, a
+  navigation request gets HTTP 5xx (for example 502/503 from a proxy), or a
+  data request gets HTTP 5xx or 404, the worker answers with the matching
+  cached entry (navigation may fall back to the cached landing page on 5xx)
+  instead of an error page; without a cached entry the network response (or
+  the offline notice) passes through unchanged. Successful 200 responses still
+  update the cache.
 - **Static assets:** stale-while-revalidate. The cached file is returned
   immediately and refreshed in the background, so a deployment is picked up
   on the next reload without blocking the page.
@@ -1118,12 +1124,12 @@ outside the publication path; it is not part of the repository.
 ```bash
 python3 tools/test_update_data.py   # 77 tests: parser, premium/event/squadron classification + extras, gates (incl. trailing trim), required/optional tree types, all 44 trees, catalogue from the datamine, FORMAT 13/WT_META/WT_SUMMARY, serialisation/diff, backup prefixes/retention/order, network mocks
 python3 tools/test_name_cache.py    # 34 tests: BR/rank/name validation, economy-rank formula, carry/reject rules, first start, unchanged commit (no download/write), new commit, empty/broken volume, optional seed/error paths, update_sync.py, status file (no network)
-node tools/test-tree.js             # 2049 checks: 131 snapshot, 13 live, 1258 tree, 61 spending, 84 plan-card, 96 multi-target/share, 39 extras, 121 rank-gate/extras-rank, 27 start-rank, 20 solver/core, 41 global-search, 83 English-only i18n, 29 PWA/manifest/service-worker and 46 UI checks
+node tools/test-tree.js             # 2059 checks: 131 snapshot, 13 live, 1258 tree, 61 spending, 84 plan-card, 96 multi-target/share, 39 extras, 121 rank-gate/extras-rank, 27 start-rank, 20 solver/core, 41 global-search, 83 English-only i18n, 39 PWA/manifest/service-worker and 46 UI checks
 node tools/bench_perf.js            # reproducible Node benchmark (solver cache/cold + incremental + repeat, baseline, search, spent); no browser/network
-tools/test_docker.sh                # container: build, HTTP, /api 404, headers, gzip, healthcheck, PWA manifest/icons/SW headers, first start (datamine fixture -> webroot + volume), no-op run, error path, summary/CSP/dotfile checks, browser smoke incl. offline PWA
+tools/test_docker.sh                # container: build, HTTP, /api 404, headers, gzip, healthcheck, PWA manifest/icons/SW headers, first start (datamine fixture -> webroot + volume), no-op run, error path, summary/CSP/dotfile checks, browser smoke incl. offline/HTTP-error PWA
 ```
 
-The 2,049 tree checks include the frozen snapshot, live `grind-data.js`
+The 2,059 tree checks include the frozen snapshot, live `grind-data.js`
 invariants, all 44 trees (14 naval and 10 helicopter pins, cross-line
 prerequisites, minimum rank V), solver/plans, re-solve after deviations,
 off-plan markers, spent overview, share links (old v1/v2/v3 plus compact
@@ -1143,12 +1149,16 @@ single-target reuse when adding/removing targets, clone safety and status/
 objective/start-rank invalidation), 41 global-search checks (lazy boot index,
 100 ms debounce/cancel/flush wiring), the 488-key English dictionary, the short
 footer and the
-redirect. The 29 PWA checks cover the manifest fields, real PNG icon
+redirect. The 39 PWA checks cover the manifest fields, real PNG icon
 dimensions (192/512/maskable/Apple 180), the versioned cache and precache
-list, network-first data/navigation, stale-while-revalidate assets, cache
-cleanup, `skipWaiting`/`clients.claim` without a reload loop, the http(s)
-registration guard, the offline banner, the nginx MIME/cache/CSP rules and the
-Dockerfile runtime files. The 46 UI checks cover the plain-CSS system: the
+list, network-first data/navigation, a functional sandbox probe of `sw.js`
+for HTTP-error cache fallback (data 503/404 with cache, network response
+pass-through without cache, navigation 503/502 cached page and landing-page
+fallback, unknown 404 pass-through, network-first cache refresh and offline
+fallback), stale-while-revalidate assets, cache cleanup,
+`skipWaiting`/`clients.claim` without a reload loop, the http(s) registration
+guard, the offline banner, the nginx MIME/cache/CSP rules and the Dockerfile
+runtime files. The 46 UI checks cover the plain-CSS system: the
 removed Tailwind/DaisyUI/pnpm sources, no utility or DaisyUI classes in
 HTML/JS, the dark palette and semantic components, local-only assets, visible
 focus, the Dockerfile without a Node stage, the service-worker precache,
@@ -1286,8 +1296,10 @@ maskable icon dimensions), `Page.getAppManifest`/installability, the active
 service worker and its root scope, the versioned cache entries (shell + data),
 the offline banner, an offline reload with tree, local search and global
 search, a tampered cached data copy that is replaced by network-first data on
-the next online reload, and a `file://` reload without a worker or console
-errors. It takes `data/proof/docker-pwa-offline.png`,
+the next online reload, a local reverse-proxy test server answering
+`grind-data.js` with HTTP 503 for which the marked cached stand renders
+instead of a loading/error page, and a `file://` reload without a worker or
+console errors. It takes `data/proof/docker-pwa-offline.png`,
 `data/proof/docker-pwa-offline-mobile.png` and
 `data/proof/docker-pwa-online.png`.
 For the update test the container runs with a local `grind-data.js` fixture
@@ -1583,8 +1595,9 @@ In the container the scheduler updates `grind-data.js`, `site-summary.js`
 **and** the name/BR catalogue itself; **no rebuild** is needed for that. The
 browser loads the new files after a reload (no-cache/ETag), local progress
 stays. The service worker serves navigation and data network-first, so the
-next online reload uses the new stand; the offline cache keeps the last loaded
-stand until then. The old stand stays online when the run fails before the
+next online reload uses the new stand; the offline/error cache keeps the last
+loaded stand when offline or when the server answers 5xx (or a data file
+answers 404). The old stand stays online when the run fails before the
 served-file rename; a summary-only failure keeps the previous summary.
 
 An image rebuild is only needed when code or runtime files change. Names/BRs/
@@ -1650,7 +1663,7 @@ grind.html        redirect (meta refresh + link + external grind-redirect.js); n
 tree.html         research trees of all nations (loads grind-data.js, tree-core.js, tree.js)
 i18n.js           the English dictionary (488 keys), t()/n(), en-US numbers/timestamps; no language switch
 pwa.js            PWA bootstrap: http(s)-only service-worker registration, offline banner, file:// guard
-sw.js             service worker: versioned cache, shell/data precache, network-first data, SWR assets
+sw.js             service worker: versioned cache, shell/data precache, network-first data with HTTP-error cache fallback, SWR assets
 manifest.webmanifest  installable PWA manifest (standalone, dark theme, 192/512 + maskable icons)
 icons/             local PNG icons: 192, 512, maskable 512, Apple touch 180 (+ SVG sources)
 site-summary.js   generated window.WT_SUMMARY for the landing page (~253 B)
