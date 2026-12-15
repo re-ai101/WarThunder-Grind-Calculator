@@ -1326,9 +1326,6 @@ def _build(
             previous_units=previous_units or {},
             buildable=buildable,
         )
-        for unit_id, entry in buildable.items():
-            if unit_id in units and units[unit_id]["source"] == cache.SOURCE_DATAMINE:
-                continue
         # Identified but previously unknown and without an economic rank (e.g.
         # a datamine sample): the name is real, the BR is unknown — not a
         # rejected value.
@@ -1566,7 +1563,6 @@ def _existing_data_info(path: str) -> tuple[str | None, str | None]:
 
 def _catalogue_is_current(
     *,
-    units: dict[str, dict],
     catalogue_info: dict[str, Any] | None,
     commit: str,
     path: str,
@@ -1714,7 +1710,6 @@ def run(args: argparse.Namespace) -> int:
             and same_commit
             and isinstance(state.get("catalogue"), dict)
             and _catalogue_is_current(
-                units={},
                 catalogue_info=state.get("catalogue"),
                 commit=probe["commit"],
                 path=name_cache_path,

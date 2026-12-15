@@ -418,6 +418,26 @@ class ExtrasClassificationTest(unittest.TestCase):
         self.assertEqual(payload["extraCounts"], {"premium": 1, "event": 1, "squadron": 1})
         gb.validate_payload(payload, expected_target=None)
 
+    def test_extra_rank_may_equal_max_rank_but_not_exceed_it(self):
+        payload, _ = build_fixture()
+        max_rank = max(
+            node["rank"]
+            for segment in payload["segments"]
+            for node in segment["main"] + segment["optional"]
+        )
+        self.assertEqual(max_rank, 3)
+        at_limit = json.loads(json.dumps(payload))
+        at_limit["extras"][0]["rank"] = max_rank
+        gb.validate_payload(at_limit, expected_target=None)
+        unranked = json.loads(json.dumps(payload))
+        unranked["extras"][0]["rank"] = None
+        gb.validate_payload(unranked, expected_target=None)
+        over = json.loads(json.dumps(payload))
+        over["extras"][0]["rank"] = max_rank + 1
+        with self.assertRaises(gb.ValidationError) as ctx:
+            gb.validate_payload(over, expected_target=None)
+        self.assertIn("höchsten researchable Rang", str(ctx.exception))
+
     def test_extras_do_not_carry_rank_source_or_zero_costs(self):
         """The removed build detail must not come back into the payload."""
         payload, _ = build_fixture()
@@ -1050,6 +1070,19 @@ class LiveExtrasRankTest(unittest.TestCase):
         unknown_prices = [n for n in all_extras if n.get("priceType") == "unknown"]
         self.assertEqual(len(unknown_prices), 247)
         self.assertTrue(all("price" not in n for n in unknown_prices))
+
+    def test_live_trees_validate_extra_ranks_within_max_rank(self):
+        trees = gb.validate_trees_text((ROOT / "grind-data.js").read_text(encoding="utf-8"))
+        self.assertEqual(len(trees), 10)
+        extra_total = 0
+        for types in trees.values():
+            for tree in types.values():
+                max_rank = max(node["rank"] for node in gb._iter_nodes(tree))
+                for extra in tree.get("extras") or []:
+                    extra_total += 1
+                    if extra.get("rank") is not None:
+                        self.assertLessEqual(extra["rank"], max_rank)
+        self.assertEqual(extra_total, 1056)
 
     def test_naval_trees_br_formula_and_submarines(self):
         trees = gb.parse_trees_text((ROOT / "grind-data.js").read_text(encoding="utf-8"))

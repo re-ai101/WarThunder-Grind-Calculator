@@ -1401,7 +1401,7 @@ def validate_payload(payload: Any, *, expected_target: str | None = TARGET_ID) -
     if full_tree["sl"] != sum(n["sl"] for n in _iter_nodes(payload)):
         raise ValidationError("fullTree.sl passt nicht zur Summe der Fahrzeuge")
 
-    _validate_extras(payload, ids)
+    _validate_extras(payload, ids, max_rank)
 
 def _validate_node(
     node: Any, label: str, ids: set[str], rank_counts: Counter[int]
@@ -1429,7 +1429,7 @@ def _iter_nodes(payload: dict):
         yield from segment["optional"]
 
 
-def _validate_extra_node(node: Any, label: str, ids: set[str]) -> str:
+def _validate_extra_node(node: Any, label: str, ids: set[str], max_rank: int) -> str:
     """Validate one premium/event/squadron node and return its kind."""
     if not isinstance(node, dict):
         raise ValidationError(f"{label} ist kein Objekt")
@@ -1448,14 +1448,18 @@ def _validate_extra_node(node: Any, label: str, ids: set[str]) -> str:
     if "prereq" in node:
         raise ValidationError(f"{label}.prereq: Extras haben keine Voraussetzung")
     _require_str(node.get("name"), f"{label}.name")
-    # Rank 1..N, or null for an extra that the datamine cannot place. Only
-    # extras may have no rank; the UI lists them separately and they never
-    # count for a gate.
+    # Rank 1..maxRank, or null for an extra that the datamine cannot place.
+    # Only extras may have no rank; the UI lists them separately and they
+    # never count for a gate.
     rank = node.get("rank")
     if rank is None:
         pass
     else:
-        _require_int(rank, f"{label}.rank", 1)
+        rank = _require_int(rank, f"{label}.rank", 1)
+        if rank > max_rank:
+            raise ValidationError(
+                f"{label}.rank={rank} liegt über dem höchsten researchable Rang {max_rank}"
+            )
     _require_str(node.get("br"), f"{label}.br")
     # No RP research path and no purchase SL from the RP tree. The keys are
     # omitted instead of carrying 0 for every extra; a present key must be 0.
@@ -1492,7 +1496,7 @@ def _validate_extra_node(node: Any, label: str, ids: set[str]) -> str:
     return kind
 
 
-def _validate_extras(payload: dict, ids: set[str]) -> None:
+def _validate_extras(payload: dict, ids: set[str], max_rank: int) -> None:
     """Validate ``extras``/``extraCounts``; must not change researchable ids."""
     extras = payload.get("extras")
     if extras is None:
@@ -1501,7 +1505,7 @@ def _validate_extras(payload: dict, ids: set[str]) -> None:
         raise ValidationError("extras muss eine Liste sein")
     counts = {kind: 0 for kind in EXTRA_KINDS}
     for index, node in enumerate(extras):
-        kind = _validate_extra_node(node, f"extras[{index}]", ids)
+        kind = _validate_extra_node(node, f"extras[{index}]", ids, max_rank)
         counts[kind] += 1
     declared = payload.get("extraCounts")
     if declared is not None:
