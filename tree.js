@@ -1603,13 +1603,6 @@
     renderAll();
   }
 
-  function lineName(line) {
-    const data = activeData();
-    const names = data && data.lineNames;
-    if (Array.isArray(names) && names[line]) return names[line];
-    return "";
-  }
-
   function cardHTML(n, core, planInfo) {
     const lvl = ui.status[n.id] || 0;
     const targetIds = activeTargetIds();
@@ -1998,9 +1991,8 @@
 
     const parts = [`<div class="tree-corner">${t("tree.rankCorner")}</div>`];
     for (const line of lines) {
-      const name = lineName(line);
       parts.push(
-        `<div class="tree-line-head" data-line="${line}"><span class="line-dot l${line % 6}"></span><b>${t("tree.line", { n: fmt(line + 1) })}</b>${name ? `<small>${esc(name)}</small>` : ""}</div>`
+        `<div class="tree-line-head" data-line="${line}"><span class="line-dot l${line % 6}"></span><b>${t("tree.line", { n: fmt(line + 1) })}</b></div>`
       );
     }
     parts.push(extrasHeadHTML(core, shown));
@@ -2018,11 +2010,9 @@
       );
       for (const line of lines) {
         const list = cellMap.get(`${line}:${rank}`) || [];
-        const name = lineName(line);
-        const label = name || t("tree.line", { n: fmt(line + 1) });
         parts.push(
           `<div class="tree-cell${list.length ? " has-cards" : ""}" data-line="${line}" data-rank="${rank}" data-line-name="${esc(
-            label
+            t("tree.line", { n: fmt(line + 1) })
           )}">${
             list.map((n) => cardHTML(n, core, planInfo)).join("") ||
             '<span class="cell-empty" aria-hidden="true">·</span>'
@@ -2223,8 +2213,6 @@
       parsed.types.length ||
       parsed.kinds.length;
     const normalize = window.WTTreeCore.normalizeSearchText;
-    const data = activeData();
-    const lineNames = data && Array.isArray(data.lineNames) ? data.lineNames : [];
     let hits = 0;
     for (const wrap of wraps) {
       const n = core.byId.get(wrap.dataset.id);
@@ -2246,11 +2234,9 @@
       if (hit && parsed.nations.length) hit = parsed.nations.includes(ui.nation);
       if (hit && parsed.types.length) hit = parsed.types.includes(ui.type);
       if (hit && parsed.terms.length) {
-        const lineNameText =
-          n._line != null && typeof lineNames[n._line] === "string" ? lineNames[n._line] : "";
         const hay = normalize(
           `${n.name} ${n.id} ${roman(n.rank)} ${n.rank == null ? "" : n.rank} ${n.br} ${statusText(lvl)} ` +
-            `line ${n._line == null ? "" : n._line + 1} ${lineNameText} ` +
+            `line ${n._line == null ? "" : n._line + 1} ` +
             (n._extra
               ? `${kindLabel(n.kind)} ${n.kind} ${priceText(n)} extra extras`
               : `${t("extras.researchable")} researchable`)
@@ -2332,7 +2318,6 @@
       </span>
       <span class="gsr-side">
         <span class="result-kind kind-${esc(item.kind)}">${esc(kind)}</span>
-        ${item.lineName ? `<span class="gsr-line">${esc(item.lineName)}</span>` : ""}
       </span>
     </li>`;
   }
@@ -3459,11 +3444,9 @@
             .join("")}</div>`;
         })
         .join("");
-      const name = lineName(line);
       groups.push(`<div class="plan-line">
         <div class="plan-line-head"><span>${t("plan.lineHead", {
           n: fmt(line + 1),
-          name: name ? ` · ${esc(name)}` : "",
         })}</span><span>${t("plan.lineSum", {
           count: fmt(entries.length),
           rp: fmt(lineRp),

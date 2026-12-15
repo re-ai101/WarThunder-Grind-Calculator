@@ -311,8 +311,6 @@
       kind: meta.kind,
       extra: !!meta.extra,
       line: meta.line,
-      lineName: meta.lineName || "",
-      lineNorm: meta.lineNorm || "",
       kindNorm: normalizeSearchText(`${meta.kind} ${SEARCH_KIND_ALIASES[meta.kind] || ""}`),
       idNorm: normalizeSearchText(node.id),
     };
@@ -325,13 +323,9 @@
     for (const { data, nationKey, typeKey } of treeEntries(trees)) {
       const nationNorm = searchAliasText(nationKey, SEARCH_NATION_ALIASES);
       const typeNorm = searchAliasText(typeKey, SEARCH_TYPE_ALIASES);
-      const lineNames = Array.isArray(data.lineNames) ? data.lineNames : [];
       for (const segment of data.segments) {
         const rawLine = Number(segment.line);
         const line = Number.isFinite(rawLine) ? Math.trunc(rawLine) : null;
-        const lineName =
-          line != null && typeof lineNames[line] === "string" ? lineNames[line] : "";
-        const lineNorm = normalizeSearchText(lineName);
         for (const node of [
           ...(Array.isArray(segment.main) ? segment.main : []),
           ...(Array.isArray(segment.optional) ? segment.optional : []),
@@ -346,8 +340,6 @@
               kind: KIND.researchable,
               extra: false,
               line,
-              lineName,
-              lineNorm,
             })
           );
         }
@@ -362,8 +354,6 @@
             kind: node.kind,
             extra: true,
             line: null,
-            lineName: "",
-            lineNorm: "",
           })
         );
       }
@@ -514,7 +504,6 @@
           nameMatchScore(entry.nameNorm, term),
           fieldMatchScore(entry.nationNorm, term),
           fieldMatchScore(entry.typeNorm, term),
-          fieldMatchScore(entry.lineNorm, term),
           fieldMatchScore(entry.kindNorm, term),
           idScore
         );

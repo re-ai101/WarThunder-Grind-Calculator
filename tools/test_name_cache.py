@@ -315,7 +315,7 @@ class LiveDatamineTest(unittest.TestCase):
         self.assertEqual(sum(len(tree.get("extras") or []) for types in trees.values() for tree in types.values()), 1056)
         self.assertEqual(catalogue["report"]["after"]["br"], 3384)
         meta = catalogue["meta"]
-        self.assertEqual(meta["formatVersion"], 13)
+        self.assertEqual(meta["formatVersion"], 14)
         self.assertEqual(
             (meta["trees"], meta["nations"], meta["researchable"], meta["extras"]),
             (44, 10, 2328, 1056),

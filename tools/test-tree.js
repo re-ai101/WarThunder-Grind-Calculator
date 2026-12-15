@@ -612,10 +612,6 @@ function checkTree(key, tree) {
       )
     )
   );
-  if (tree.lineNames) {
-    const maxLine = Math.max(...tree.segments.map((s) => s.line));
-    allOk(`${key}: lineNames`, tree.lineNames.length >= maxLine + 1, tree.lineNames.join(", "));
-  }
   for (const objective of ["rp", "sl"]) {
     const result = treeCore.solve({}, tree.targetDefault, objective);
     allOk(`${key}: Solve ${objective}`, !result.error, result.error || "");
@@ -3475,20 +3471,12 @@ function searchOk(name, condition, detail) {
     br47.total > 0 && br47.items.every((entry) => entry.br === "4.7"),
     `${br47.total} Treffer`
   );
-  const lineName = searchLib.searchVehicles(index, "Finland", { limit: 100 });
+  const lineLabel = searchLib.searchVehicles(index, "Finland", { limit: 100 });
   searchOk(
-    "Linie: Finland findet die schwedische Linie",
-    lineName.total === 13 &&
-      lineName.items.every(
-        (entry) =>
-          entry.nationKey === "sweden" &&
-          entry.typeKey === "aviation" &&
-          entry.lineName === "Finland"
-      ) &&
-      !searchLib.searchVehicles(index, "Finnland", { limit: 1 }).items.some(
-        (entry) => entry.lineName === "Finnland"
-      ),
-    `${lineName.total} Treffer`
+    "Linie: keine Liniennamen im Suchindex (Finland trifft nichts)",
+    lineLabel.total === 0 &&
+      !index.some((entry) => "lineName" in entry || "lineNorm" in entry),
+    `${lineLabel.total} Treffer`
   );
   const lineNumber = searchLib.searchVehicles(index, "line 4", { limit: 100 });
   searchOk(
@@ -3561,7 +3549,6 @@ function searchOk(name, condition, detail) {
       aviation: {
         nationKey: "testland",
         typeKey: "aviation",
-        lineNames: ["Alpha"],
         segments: [
           {
             line: 0,
@@ -3644,14 +3631,14 @@ function searchOk(name, condition, detail) {
     diacritic.total === 1 && diacritic.items[0].id === "umlaut",
     `${diacritic.total}`
   );
-  const parsed = searchLib.parseSearchQuery("USA Bluewater rank 7 BR 4.7 Finland");
+  const parsed = searchLib.parseSearchQuery("USA Bluewater rank 7 BR 4.7 Fletcher");
   searchOk(
-    "Parser: Nation/Typ/Rang/BR als Filter, Finland als Freitext",
+    "Parser: Nation/Typ/Rang/BR als Filter, Fletcher als Freitext",
     parsed.nations.join(",") === "usa" &&
       parsed.types.join(",") === "ships" &&
       parsed.ranks.join(",") === "7" &&
       parsed.brs.join(",") === "4.7" &&
-      parsed.terms.join(",") === "finland",
+      parsed.terms.join(",") === "fletcher",
     JSON.stringify(parsed)
   );
 
@@ -4186,12 +4173,19 @@ const I18N_KEYS = {
       !deadBrandKeys.some((key) => I18N_STATIC_HTML.includes(key) || I18N_KEYS.dynamic.includes(key)),
     deadBrandKeys.join(", ") + " fehlen"
   );
+  const grindDataText = fs.readFileSync(path.join(ROOT, "grind-data.js"), "utf8");
+  const treeCoreScript = fs.readFileSync(path.join(ROOT, "tree-core.js"), "utf8");
   i18nOk(
-    "Daten: schwedische Linie heißt Finland (kein Finnland im Payload/UI)",
-    TREES.sweden.aviation.lineNames[3] === "Finland" &&
-      !/"Finnland"/.test(fs.readFileSync(path.join(ROOT, "grind-data.js"), "utf8")) &&
+    "Daten: keine Liniennamen im Payload/UI (einheitlich Line N)",
+    Object.values(TREES).every((types) =>
+      Object.values(types).every((tree) => !("lineNames" in tree))
+    ) &&
+      !/lineNames|Finnland/.test(grindDataText) &&
+      !/lineName|Finnland/.test(treeScript) &&
+      !/lineName|Finnland/.test(treeCoreScript) &&
+      EN["plan.lineHead"] === "<b>Line {n}</b>" &&
       !/Finnland/.test(String(EN["notes.dataSource"]) + JSON.stringify(EN)),
-    TREES.sweden.aviation.lineNames.join(", ")
+    EN["plan.lineHead"]
   );
   const grindLeftovers = enKeys.filter((key) => /(^|\.)grind\.|^nav\.grind$|^brand\.grindTagline$|Grind Calculator|grind calculator/i.test(key + " " + EN[key]));
   i18nOk("keine Keys des entfernten Grind-Rechners mehr", grindLeftovers.length === 0, grindLeftovers.join(", ") || "ok");
@@ -4554,11 +4548,11 @@ function pngSize(file) {
     "isCodeAsset -> networkFirstCode vor SWR"
   );
   pwaOk(
-    "HTML: versionierte Asset-Queries ?v=2026-12-15",
+    "HTML: versionierte Asset-Queries ?v=2026-12-15.2",
     ["index.html", "tree.html", "grind.html"].every((file) =>
-      /\?v=2026-12-15/.test(fs.readFileSync(path.join(ROOT, file), "utf8"))
+      /\?v=2026-12-15\.2/.test(fs.readFileSync(path.join(ROOT, file), "utf8"))
     ),
-    "?v=2026-12-15"
+    "?v=2026-12-15.2"
   );
   pwaOk(
     "Worker: alte Caches werden gelöscht",
@@ -5052,8 +5046,8 @@ let uiFailures = 0;
     /"\.\/style\.css"/.test(swSource) &&
       /"\.\/tree\.css"/.test(swSource) &&
       !/assets\/app\.css/.test(swSource) &&
-      /const CACHE_VERSION = "2026-12-15\.1"/.test(swSource),
-    "CACHE_VERSION 2026-12-15.1"
+      /const CACHE_VERSION = "2026-12-15\.2"/.test(swSource),
+    "CACHE_VERSION 2026-12-15.2"
   );
 
   /* Small landing-page summary: index.html must not load the full data file. */
@@ -5078,7 +5072,7 @@ let uiFailures = 0;
       summary.nations === 10 &&
       summary.researchable === 2328 &&
       summary.extras === 1056 &&
-      summary.formatVersion === 13 &&
+      summary.formatVersion === 14 &&
       /^\d{4}-\d{2}-\d{2}$/.test(summary.dataDate || "") &&
       !/\/home\/|\/Users\/|[A-Za-z]:\\/.test(summaryText),
     summary ? `${summary.trees}/${summary.nations}/${summary.researchable}/${summary.extras}` : "fehlt"

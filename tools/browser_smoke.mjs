@@ -3843,13 +3843,10 @@ async function main() {
       line4.hits > 0 && line4.lines.every((line) => line === "3"),
       `local search line 4 hit lines ${JSON.stringify([...new Set(line4.lines)])}`
     );
-    const finland = await setSearch("Finland");
+    const lineLabelGone = await setSearch("Jakt");
     check(
-      finland.hits > 0 &&
-        finland.hitIds.includes("f_35a_finland") &&
-        finland.lines.includes("3") &&
-        finland.lines.includes("extra"),
-      `local search Finland hit ${finland.hits} cards in lines ${JSON.stringify([...new Set(finland.lines)])}`
+      lineLabelGone.hits === 0 && lineLabelGone.dim === lineLabelGone.total,
+      `local search Jakt should not match line labels: ${lineLabelGone.hits}/${lineLabelGone.total} hits`
     );
     const premiumLocal = await setSearch("premium");
     check(
@@ -3884,7 +3881,7 @@ async function main() {
     );
     await setSearch("");
     assertClean("local search");
-    console.log(`PASS  local search · idle '#searchCount' · rank/BR/line/kind syntax · Finland · diacritics · aria-live · dim focus`);
+    console.log(`PASS  local search · idle '#searchCount' · rank/BR/line/kind syntax · no line names · diacritics · aria-live · dim focus`);
 
     // Start-rank limits: ignored ranks are not offered, r=9 is reset, and the
     // UI explains why. A lower target rank limits the selectable choices too.
@@ -5672,7 +5669,7 @@ async function main() {
         hasApp: typeof window.WT_TREE_APP !== "undefined",
         cards: document.querySelectorAll('#treeGrid .node-wrap').length,
         script,
-        versioned: script.includes("tree.js?v=2026-12-15"),
+        versioned: script.includes("tree.js?v=2026-12-15.2"),
       };
     })()`);
     check(

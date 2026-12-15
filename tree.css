@@ -709,11 +709,6 @@
   font-weight: 650;
 }
 
-.tree-line-head small {
-  color: var(--muted);
-  font-size: 0.75rem;
-}
-
 .line-dot {
   width: 7px;
   height: 7px;
@@ -2240,14 +2235,6 @@ html.global-search-open body {
   gap: 0.2rem;
 }
 
-.gsr-line {
-  overflow-wrap: anywhere;
-  color: var(--muted);
-  font-size: 0.75rem;
-  line-height: 1.2;
-  text-align: right;
-}
-
 .result-kind {
   display: inline-flex;
   padding: 0.05rem 0.35rem;
@@ -2701,10 +2688,6 @@ html.global-search-open body {
     flex-wrap: wrap;
     align-items: center;
     justify-content: flex-start;
-  }
-
-  .gsr-line {
-    text-align: left;
   }
 
   .global-search-foot {

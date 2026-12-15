@@ -168,7 +168,8 @@ EXIT_WRITE = 5
 #      wpcost economicRankHistorical), not from the previously served file.
 # 11 = Bluewater/Coastal trees (ships/boats), optional per nation.
 # 12 = Helicopter trees (all 10 nations), cross-line prereq field.
-FORMAT_VERSION = 13
+# 14 = uniform Line N labels; the optional lineNames field is gone.
+FORMAT_VERSION = 14
 CATALOGUE_FORMAT_VERSION = cache.FORMAT_VERSION
 ONE_LINE_LIMIT = 400
 

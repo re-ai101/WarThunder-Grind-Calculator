@@ -91,8 +91,6 @@ VOLATILE_KEYS = ("source", "sourceCommit", "sourceHashes", "dataDate", "generate
 # Keys inside a folder/group object that are metadata, not child vehicles.
 FOLDER_META_KEYS = {"image", "reqAir", "rank", "rankPosXY", "slaveUnit"}
 
-SWEDEN_AVIATION_LINES = ["Jakt", "Attack", "Bomber", "Finland"]
-
 
 class GrindError(Exception):
     """Base class for errors that the CLI reports without a traceback."""
@@ -848,7 +846,6 @@ def build_payload(
     gate_prefix: str = "Aircraft",
     casefold_units: bool = False,
     loc_names: dict[str, str] | None = None,
-    line_names: list[str] | None = None,
 ) -> tuple[dict, list[str]]:
     """Build one research tree payload from the datamine objects.
 
@@ -1147,8 +1144,6 @@ def build_payload(
     # commit and hashes live once in WT_META.
     if data_date is not None:
         payload["dataDate"] = data_date
-    if line_names is not None:
-        payload["lineNames"] = line_names
     if extras:
         warnings.append(
             f"{len(extras)} Premium-/Event-/Staffel-Fahrzeuge als Extras "
@@ -1185,9 +1180,6 @@ def build_trees(
                 if not isinstance(block, dict):
                     continue
             tree_catalog = catalog if type_key == "aviation" else catalog_lower
-            line_names = None
-            if nation_slug == "sweden" and type_key == "aviation":
-                line_names = list(SWEDEN_AVIATION_LINES)
             payload, tree_warnings = build_payload(
                 shop,
                 costs,
@@ -1202,7 +1194,6 @@ def build_trees(
                 gate_prefix=gate_prefix,
                 casefold_units=type_key != "aviation",
                 loc_names=loc_names,
-                line_names=line_names,
             )
             payload["nationKey"] = nation_slug
             payload["key"] = tree_key
@@ -1258,13 +1249,11 @@ def validate_payload(payload: Any, *, expected_target: str | None = TARGET_ID) -
 
     ids: set[str] = set()
     max_rank = 0
-    max_line = -1
     rank_counts: Counter[int] = Counter()
     for si, segment in enumerate(segments):
         if not isinstance(segment, dict):
             raise ValidationError(f"segments[{si}] ist kein Objekt")
-        line = _require_int(segment.get("line"), f"segments[{si}].line")
-        max_line = max(max_line, line)
+        _require_int(segment.get("line"), f"segments[{si}].line")
         main = segment.get("main")
         optional = segment.get("optional")
         if not isinstance(main, list) or not main:
@@ -1356,17 +1345,6 @@ def validate_payload(payload: Any, *, expected_target: str | None = TARGET_ID) -
     _require_str(target_default, "targetDefault")
     if target_default not in ids:
         raise ValidationError(f"targetDefault {target_default!r} fehlt im Baum")
-
-    line_names = payload.get("lineNames")
-    if line_names is not None:
-        if not isinstance(line_names, list) or not all(
-            isinstance(name, str) for name in line_names
-        ):
-            raise ValidationError("lineNames muss eine Liste von Strings sein")
-        if len(line_names) < max_line + 1:
-            raise ValidationError(
-                f"lineNames hat {len(line_names)} Einträge, aber Linie {max_line} existiert"
-            )
 
     requirements = payload.get("rankRequirements")
     if not isinstance(requirements, list):

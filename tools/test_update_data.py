@@ -711,7 +711,7 @@ class SerializationAndDiffTest(unittest.TestCase):
             source_commit="local-test",
             source_hashes={name: "0" * 64 for name in gb.REQUIRED_FILES},
             data_date="2026-12-09",
-            format_version=13,
+            format_version=14,
         )
         gb.validate_metadata(meta, trees)
         self.assertEqual(
@@ -740,7 +740,7 @@ class SerializationAndDiffTest(unittest.TestCase):
             source_commit="local-test",
             source_hashes={name: "0" * 64 for name in gb.REQUIRED_FILES},
             data_date="2026-12-09",
-            format_version=13,
+            format_version=14,
         )
         with self.assertRaises(gb.ValidationError) as ctx:
             gb.validate_metadata(meta, trees)
@@ -1243,7 +1243,7 @@ class LiveNameCacheTest(unittest.TestCase):
         extras = {n["id"] for types in trees.values() for tree in types.values() for n in tree.get("extras") or []}
         self.assertEqual(len(researchable), 2328)
         self.assertEqual(len(extras), 1056)
-        self.assertEqual(trees["sweden"]["aviation"]["lineNames"][-1], "Finland")
+        self.assertNotIn("lineNames", json.dumps(trees, ensure_ascii=False))
         self.assertNotIn("Finnland", json.dumps(trees, ensure_ascii=False))
         self.assertTrue(researchable.issubset(set(units)), "alle researchable IDs im Katalog")
         self.assertTrue(extras.issubset(set(units)), "alle Extras im Katalog")
@@ -1623,7 +1623,7 @@ class SummaryPublicationTest(unittest.TestCase):
             meta = gb.parse_meta_text(text)
             self.assertIsNotNone(meta)
             trees = gb.validate_trees_text(text)
-            self.assertEqual(meta["formatVersion"], 13)
+            self.assertEqual(meta["formatVersion"], 14)
             self.assertEqual(meta["source"], gb.SOURCE_PREFIX)
             self.assertNotIn("/home/", text)
             self.assertEqual(trees["sweden"]["aviation"]["dataDate"], meta["dataDate"])

@@ -427,7 +427,7 @@
   "plan.targetOne": "1 target",
   "plan.targetMany": (p) => (Number(p.n) === 1 ? "1 target" : `${p.n} targets`),
   "plan.offPlan": (p) => (Number(p.n) === 1 ? " · 1 outside the plan" : ` · ${p.n} outside the plan`),
-  "plan.lineHead": "<b>Line {n}</b>{name}",
+  "plan.lineHead": "<b>Line {n}</b>",
   "plan.lineSum": (p) =>
     `${p.count} ${Number(p.count) === 1 ? "vehicle" : "vehicles"} · ${p.rp} RP · ${p.sl} SL`,
   "plan.rankLabel": "Rank {rank} <span>{n}</span>",
