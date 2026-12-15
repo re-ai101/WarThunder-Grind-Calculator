@@ -242,7 +242,12 @@ name.
   ranks that exist (V–VII).
 - **Global search:** **Search all trees** in the header (or `Ctrl`/`Cmd`+`K`,
   or `/` outside a text field) opens one search across all **44 trees** and
-  all 3,384 vehicles, researchable and premium/event/squadron. The fields are
+  all 3,384 vehicles, researchable and premium/event/squadron. The flat index
+  is built lazily on the first open (button, shortcut or `/`) instead of at
+  boot; the scope counter in the dialog comes from the loaded data, not the
+  index. Input is debounced by 100 ms, the timer is cancelled on close/Escape
+  or reopen and flushed before Arrow keys/Enter so a quick first keystroke is
+  not lost. The fields are
   name, nation, type, rank, BR and line; `rank 7`/`rank VII`, `BR 4.7` and
   `line 4` are filters, and nation/type/kind words such as `USA`, `Bluewater`
   or `premium` are filters too. The result row shows name, nation · type,
@@ -365,7 +370,8 @@ name.
   reload and `file://` in `localStorage` (`wt-tree-estimate-v1`), are not part
   of the profile payload or the share link, and are not cleared by reset.
 - **Spending:** the summary shows, compactly, the active tree's “Spent: X RP
-  / Y SL”. The button **Spending** opens an overview of all 44 trees with
+  / Y SL”. The compact line computes only the active tree; the button
+  **Spending** opens an overview of all 44 trees with
   nation, type, owned, researched, **extras (GE)** and spent RP and SL, a
   total row and the highlighted active tree. Nations without a naval tree have
   no naval row (no empty rows). The table scrolls on narrow
@@ -376,15 +382,29 @@ name.
 - **Reset:** empties only the active tree (status, **target list**,
   optimisation, start rank, crew, search), not the other nations.
 - **Share link:** the hash contains the active tree, all target lists (IDs,
-  optimisation, start rank) and the global status. New links store
-  `trees[key].ids`; old v1/v2 links with a `t`/`targetId` are still read and
-  taken over as a single target. Opening a link loads it into a separate
+  optimisation, start rank) and the global status. New links use compact wire
+  format `4.` (`#s=4.…`, base64url of a binary payload against the loaded tree
+  structure): researchable status is stored as the prefix-closed line counts
+  (bought/researched), optional nodes and extras as 2-bit levels, tree keys
+  by dataset index and target IDs stay complete canonical strings. 400 status
+  IDs shrink from 9,140 to 341 characters, all 3,384 statuses plus 44 default
+  targets take 3,252 characters, and 128 targets plus the full status stay at
+  4,653 characters — all below 8 KiB. Old v1/v2/v3 links (base64url JSON) are
+  still decoded (`decodeShare` accepts both; `{ trees }` is only needed for
+  `4.` links); a payload that cannot use the compact form falls back to the
+  old JSON codec. New links store `trees[key].ids`; old v1/v2 links with a
+  `t`/`targetId` are still read and taken over as a single target. Loading
+  enforces the 128-target global budget (active tree first, 16 per tree) and
+  rejects null/non-object/empty unusable hashes so the local profile loads
+  instead. Opening a link loads it into a separate
   **Shared link** scratch profile; the active local profile and its progress
   are **never overwritten** (a link without `s`, including old v1/v2 links,
   only shows the shared targets and leaves the local status alone), and the
   next ordinary visit returns to the local profile. The profile selector
   switches back at any time. Old `grind.html#s=…` bookmarks keep the hash
-  through the redirect.
+  through the redirect. The container raises nginx
+  `large_client_header_buffers` to `4 128k` only for already-shared legacy
+  links (worst measured old payload ~92 KiB); compact links stay under 8 KiB.
 - **Profiles:** the profile selector in the header and the **Profiles…**
   modal manage several saves. Creating, renaming, deleting and switching
   isolate ownership, research, target lists and optimisation. The active
@@ -731,8 +751,9 @@ F-15EX) the 2026-12-11 review measured:
 The result hash over 396 solver cases was identical before and after the
 rewrite, so the faster path does not change plans or costs. The test suite
 keeps the guarantee with an isolated child process: the solver buffer for USA
-Aviation must stay below 50 MiB (it reports `0.0 MiB`), plus 14 solver/core
-checks for exact costs, determinism and `stats().researchable`.
+Aviation must stay below 50 MiB (it reports `0.0 MiB`), plus 20 solver/core
+checks for exact costs, determinism, `stats().researchable` and result-cache
+invalidation/clone safety.
 
 The 2026-12-12 UI pass additionally removes boot-time waste: status
 normalization creates cores only for trees that actually contain stored ids
@@ -742,6 +763,43 @@ the extras table is built only when its `<details>` is opened (Sweden 8 rows /
 three runs of USA Aviation after the switch: first-card boot median 491.3 ->
 334.0 ms and a five-click render median 308.6 -> 281.4 ms with the table
 closed in both runs.
+
+The 2026-12-15 performance & share pass adds a per-tree result cache in
+`tree-core.js` keyed by normalized status signature, target, objective and
+start rank (results are cloned, 192 entries max). `solveMany()` normalizes the
+status and computes its stats once for all targets; adding/removing targets
+reuses the cached single-target solutions, and changing status/objective/start
+rank selects fresh cache entries. The owned-extras baseline solve for the
+summary's “RP saved” note only runs when an extra is owned and gate vehicles
+are shown, is scheduled in a following `setTimeout(0)` task instead of the
+critical render, cancels pending timers on state changes, keys its cache with
+the full status (so changing extras invalidates the saved value) and patches
+the summary note when it finishes. The compact spending line computes only the
+active tree (`computeSpent([activeData()], …)`); the modal still computes all
+44 trees. Reproducible benchmark (`node tools/bench_perf.js`, medians of three
+cold runs where applicable; before values from the start of this round):
+
+| Case | Before | After |
+| --- | ---: | ---: |
+| USA Aviation add 16 targets one by one | 9,113.0 ms | 667.6 ms |
+| USSR Army add 16 targets one by one | 5,961.0 ms | 799.2 ms |
+| USA Aviation 16 targets, repeated render | 818.44 ms | 0.23 ms |
+| USSR Army 16 targets, repeated render | 637.54 ms | 0.17 ms |
+| USA Aviation cold 1 / 4 / 8 / 16 targets | 286.0 / 336.2 / 334.7 / 927.1 ms | 285.3 / 303.9 / 379.2 / 759.7 ms |
+| USSR Army cold 16 targets | 722.4 ms | 587.2 ms |
+| Search index build (`buildSearchIndex`) | 25.3 ms | 17.8 ms |
+| `computeSpent` all 44 trees / 1 tree | 1.24 ms / — | 1.84 ms / 0.064 ms |
+
+Cold single-pass DP solves keep their asymptotic cost (noise in the small
+cases); the interaction and repeated-render paths are the measurable win. For
+owned extras the main solve and the baseline solve remain two different status
+states on their first calculation (USA Aviation 16 targets: main 1,007.6 ms +
+baseline 643.7 ms), but the baseline no longer blocks the render; subsequent
+renders reuse the result cache. Global search builds its index only on first
+open and debounces typing by 100 ms (a “f” query measured 14.2 ms in the
+benchmark; the timer avoids one search per keypress). Sharing is covered by the
+compact codec above; `applyPayload` validation and target capping were checked
+in the browser smoke.
 
 Data source: War Thunder Datamine (`shop.blkx`, `wpcost.blkx`, `rank.blkx`,
 `units.csv`). The data is updated with
@@ -1052,27 +1110,35 @@ outside the publication path; it is not part of the repository.
 ### Tests
 
 ```bash
-python3 tools/test_update_data.py   # 76 tests: parser, premium/event/squadron classification + extras, gates (incl. trailing trim), required/optional tree types, all 44 trees, catalogue from the datamine, FORMAT 13/WT_META/WT_SUMMARY, serialisation/diff, backup prefixes/retention/order, network mocks
+python3 tools/test_update_data.py   # 77 tests: parser, premium/event/squadron classification + extras, gates (incl. trailing trim), required/optional tree types, all 44 trees, catalogue from the datamine, FORMAT 13/WT_META/WT_SUMMARY, serialisation/diff, backup prefixes/retention/order, network mocks
 python3 tools/test_name_cache.py    # 34 tests: BR/rank/name validation, economy-rank formula, carry/reject rules, first start, unchanged commit (no download/write), new commit, empty/broken volume, optional seed/error paths, update_sync.py, status file (no network)
-node tools/test-tree.js             # 2012 checks: 131 snapshot, 13 live, 1258 tree, 61 spending, 84 plan-card, 83 multi-target/share, 37 extras, 115 rank-gate/extras-rank, 27 start-rank, 14 solver/core, 38 global-search, 82 English-only i18n, 29 PWA/manifest/service-worker and 40 UI checks
+node tools/test-tree.js             # 2036 checks: 131 snapshot, 13 live, 1258 tree, 61 spending, 84 plan-card, 96 multi-target/share, 37 extras, 115 rank-gate/extras-rank, 27 start-rank, 20 solver/core, 41 global-search, 82 English-only i18n, 29 PWA/manifest/service-worker and 42 UI checks
+node tools/bench_perf.js            # reproducible Node benchmark (solver cache/cold + incremental + repeat, baseline, search, spent); no browser/network
 tools/test_docker.sh                # container: build, HTTP, /api 404, headers, gzip, healthcheck, PWA manifest/icons/SW headers, first start (datamine fixture -> webroot + volume), no-op run, error path, summary/CSP/dotfile checks, browser smoke incl. offline PWA
 ```
 
-The 2,012 tree checks include the frozen snapshot, live `grind-data.js`
+The 2,036 tree checks include the frozen snapshot, live `grind-data.js`
 invariants, all 44 trees (14 naval and 10 helicopter pins, cross-line
 prerequisites, minimum rank V), solver/plans, re-solve after deviations,
-off-plan markers, spent overview, share links, extras/direct targets, 27
+off-plan markers, spent overview, share links (old v1/v2/v3 plus compact
+`4.`/legacy roundtrips, 400-ID and full-status 8 KiB bounds, malformed payload
+rejection, validation/fallback/cap wiring and nginx header buffer), extras/direct
+targets, 27
 start-rank checks (rank II = 3,628,300 RP / 10,832,000 SL / 33 vehicles / 7/7,
 rank III = the same plan with 6/6 gates, rank IV–VI = 3,576,200 / 10,654,000 /
 29 vehicles, rank VII = 3,280,100 / 9,826,000 / 23, rank VIII = 2,248,100 /
 6,598,000 / 14, monotonicity, ignored ranks, start rank in reload/share/export),
-the 488-key English dictionary, the short footer and the
+20 solver/core checks (including result-cache hits,
+single-target reuse when adding/removing targets, clone safety and status/
+objective/start-rank invalidation), 41 global-search checks (lazy boot index,
+100 ms debounce/cancel/flush wiring), the 488-key English dictionary, the short
+footer and the
 redirect. The 29 PWA checks cover the manifest fields, real PNG icon
 dimensions (192/512/maskable/Apple 180), the versioned cache and precache
 list, network-first data/navigation, stale-while-revalidate assets, cache
 cleanup, `skipWaiting`/`clients.claim` without a reload loop, the http(s)
 registration guard, the offline banner, the nginx MIME/cache/CSP rules and the
-Dockerfile runtime files. The 40 UI checks cover the plain-CSS system: the
+Dockerfile runtime files. The 42 UI checks cover the plain-CSS system: the
 removed Tailwind/DaisyUI/pnpm sources, no utility or DaisyUI classes in
 HTML/JS, the dark palette and semantic components, local-only assets, visible
 focus, the Dockerfile without a Node stage, the service-worker precache,
@@ -1083,8 +1149,9 @@ unranked row, two roving groups). They also pin the control rail as a normal
 `aria-pressed` button group with focus retention after nation/type/filter
 switches, the lazy extras table (`dirty` flag + `<details>` toggle), the
 atomic import with control-character names and rollback, the start rank in the
-baseline-cache key, the hash-preserving grind redirect and the per-tree status
-normalization. They also pin the target-path styling (info outline and tint,
+baseline-cache key, the asynchronous baseline solve (only with owned extras and
+gate cards), the active-tree-only spending line, the hash-preserving grind
+redirect and the per-tree status normalization. They also pin the target-path styling (info outline and tint,
 filled PATH pill, green status wash on researched/purchased path cards) and
 its **Target path** legend. The responsive tree widths:
 a `clamp(220px, 17vw, 250px)` control sidebar, a 58 px rank column,
@@ -1134,13 +1201,21 @@ that 1280x800 keeps the page still and scrolls only `.tree-scroll` until the
 premium column is reachable, that the Extras count stays 84 under the
 researchable filter, that collapsing widens the lines, and that all cards in
 each rank row are equally high (the tallest content of the row, not the full
-row height) with names clamped to two lines. The global-search phase opens
-the dialog with Ctrl/Cmd+K, checks the Fletcher → USA Bluewater and JAS39E →
+row height) with names clamped to two lines. The global-search phase first
+checks that the index is not built at boot (size 0) and that the scope counter
+still names all 3,384 vehicles, then opens
+the dialog with Ctrl/Cmd+K, checks the lazily built index, the 100 ms debounce
+(no options synchronously after the input event), timer cancellation when
+closing with a pending input, the Fletcher → USA Bluewater and JAS39E →
 Sweden Aviation navigation, focus/highlight, an extras result with a reset
 kind filter after the premium column was collapsed first (the toggle reopens
 the column, its `aria-expanded` returns to true, and the card is visible and
 focused), no-match state, 0 result tab stops and the full-width scrollable
-390 px dialog.
+390 px dialog. The share phase checks that null/non-object/array/empty hashes
+fall back to the local profile, that loading a 160-target payload is capped at
+128 targets (16 per tree, active tree kept), that the share button emits a
+`4.` link, and that a compact link with all 3,384 statuses under 8 KiB decodes
+and renders in the browser.
 
 The exact solver regression figures (3,641,000 RP / 10,836,200 SL / 39
 vehicles) live in the frozen snapshot
@@ -1162,7 +1237,10 @@ link, reset persistence and migration of the old `wt-tree-v1` single state to
 keyboard focus, that the extras table is built only when opened, that a
 multi-profile import with a bad item creates nothing, that a blocked storage
 write reports failure, that the start-rank baseline saving updates, that a
-share link with its own status/rank leaves the local profile untouched, and
+share link with its own status/rank leaves the local profile untouched, that
+invalid hashes fall back to the local profile and a 160-target share is capped
+at 128, that compact full-status links stay under 8 KiB, that global search
+builds lazily/debounces/cancels pending timers, and
 that `grind.html#s=…` keeps its payload. Screenshots are in `data/proof/`; the
 folder is gitignored and does not belong in the public repo.
 
@@ -1459,6 +1537,11 @@ docker compose down
   even though `.secret.js` would also match the `.js` extension rule. Normal
   assets and `/README.md` still return 200; `AGENTS.md` is not in the image
   and returns 404.
+- **Legacy share links in the request line:** `large_client_header_buffers
+  4 128k` is set at server level for old v1–v3 base64url share links (worst
+  measured historical payload ~92 KiB, URL still below 128 KiB); new compact
+  `4.` links stay under 8 KiB and remain limited by chat/URL clients, not by
+  nginx.
 - The nginx **master** runs as root (port 80, worker setuid, one-time volume
   handover); workers and the updater run as `nginx` (uid 101). The container
   has `no-new-privileges`, drops all capabilities and adds back only the
@@ -1569,7 +1652,7 @@ tree-core.js      sparse-DP solver (single and multi-target union, start rank), 
 grind-data.js     generated FORMAT 13 payload: window.WT_META + window.WT_TREES + window.WT_GRIND alias (383,822 bytes)
 data/datamine/    local datamine cache (gitignored): units.csv, shop/wpcost/rank.blkx, state.json. The only name/BR/rank source; no catalogue is versioned
 Dockerfile        nginx:1.30.8-alpine with python3/ca-certificates/su-exec, plain CSS/JS runtime files, updater, EXPOSE 80, HEALTHCHECK
-nginx.conf        gzip, no-cache for HTML/JS/JSON/CSS/manifest/sw.js, 30d icons, security headers/CSP (worker-src/manifest-src), dotfile deny, /healthz, /update-status.json, /api -> 404
+nginx.conf        gzip, large_client_header_buffers 4 128k for legacy share links, no-cache for HTML/JS/JSON/CSS/manifest/sw.js, 30d icons, security headers/CSP (worker-src/manifest-src), dotfile deny, /healthz, /update-status.json, /api -> 404
 docker-compose.yml  build, port 8080:80, restart, UPDATE_INTERVAL, cap_drop ALL + 7 caps, no-new-privileges, volumes, healthcheck
 .dockerignore     keeps .git, most tools, caches, raw data, backups and proofs out of the build context
 docker/entrypoint.sh  starts nginx (PID 1) and the update loop as nginx via su-exec
@@ -1582,6 +1665,7 @@ tools/grind_build.py        parser/filter/validation for all 44 trees, WT_META/W
 tools/name_cache.py         name/BR/rank catalogue from datamine files (validation, carry-over, writing)
 tools/build_name_cache.py   optional catalogue build outside the publication path (inspection, --seed-cache)
 tools/test_name_cache.py    tests for the catalogue, first start/commit check, error paths, update_sync.py
+tools/bench_perf.js         reproducible Node benchmark for solver cache, baseline, search and spent timings
 tools/fixtures/grind-data-snapshot.js  frozen 55-node regression
 tools/test_docker.sh        container build, HTTP/header/healthcheck/PWA/update/summary/CSP/dotfile/browser test
 tools/browser_smoke.mjs     headless Chromium smoke without npm dependencies
