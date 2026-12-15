@@ -171,7 +171,7 @@ async function readServedSummary() {
  * (Germany, USSR, Great Britain, Sweden), so only the old German spellings
  * and German-only UI words are listed here. */
 const GERMAN_TEXT =
-  /Forschungsbaum|Forschung|Fahrzeug|Fahrzeuge|Zielpfad|Rang-Gate|nicht im Plan|erforscht|gekauft|offen\b|Besitz|Datenstand|Spiele?n?\b|Staffel|Schließen|Schnellstart|Optimierung|Ausgaben|Fortschritt|nötig|Preis unbekannt|Schweden|Deutschland|UdSSR|Großbritannien|\bLinie\b|\bSuche\b|Anzeige|Hinweise|Profil\b|nur in diesem Browser|einem anderen Gerät/;
+  /Forschungsbaum|Forschung|Fahrzeug|Fahrzeuge|Zielpfad|Rang-Gate|nicht im Plan|erforscht|gekauft|offen\b|Besitz|Datenstand|Spiele?n?\b|Staffel|Schließen|Schnellstart|Optimierung|Ausgaben|Fortschritt|nötig|Preis unbekannt|Schweden|Deutschland|UdSSR|Großbritannien|Finnland|\bLinie\b|\bSuche\b|Anzeige|Hinweise|Profil\b|nur in diesem Browser|einem anderen Gerät/;
 /* The data's own nation labels (Germany, USSR, Great Britain, Sweden) are
  * proper names and stay; everything else from the list must be gone. */
 const GERMAN_ALLOWED = new Set(["Profil"]);
@@ -426,6 +426,7 @@ async function main() {
       deviceScaleFactor: 1,
       mobile: false,
     });
+    await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
 
     let phase = "startup";
     let issues = [];
@@ -440,6 +441,17 @@ async function main() {
      * pages. Interception is disabled for the reload phase, where it could
      * disturb the page-created fetch. */
     cdp.on("Fetch.requestPaused", (params) => {
+      if (syntheticDataBody && /\/grind-data\.js(?:\?|$)/.test(params.request.url || "")) {
+        cdp
+          .send("Fetch.fulfillRequest", {
+            requestId: params.requestId,
+            responseCode: 200,
+            responseHeaders: [{ name: "Content-Type", value: "application/javascript" }],
+            body: Buffer.from(syntheticDataBody, "utf8").toString("base64"),
+          })
+          .catch(() => {});
+        return;
+      }
       cdp
         .send("Fetch.fulfillRequest", {
           requestId: params.requestId,
@@ -501,6 +513,7 @@ async function main() {
     });
     let suppressStatusMisses = false;
     let offlineStatusMiss = false;
+    let syntheticDataBody = null;
     let expectedHttpError = null;
     let allowedOrigin = null;
 
@@ -1203,7 +1216,7 @@ async function main() {
         gates: document.querySelectorAll('#gateGrid .gate').length,
         expectedGates: core.gateRanks,
         startOptions: document.querySelectorAll('#startRank option').length,
-        expectedStartOptions: core.ranks.length,
+        expectedStartOptions: core.ranks.filter((r, i) => i === 0 || r < core.byId.get(tree.targetDefault).rank).length,
         startFirst: (document.querySelector('#startRank option') || {}).textContent || '',
         iowa: !!document.querySelector('#treeGrid [data-id="us_battleship_iowa_class_iowa"]'),
         body: document.querySelector('#treeGrid').innerText,
@@ -1244,7 +1257,7 @@ async function main() {
         gates: document.querySelectorAll('#gateGrid .gate').length,
         expectedGates: core.gateRanks,
         startOptions: document.querySelectorAll('#startRank option').length,
-        expectedStartOptions: core.ranks.length,
+        expectedStartOptions: core.ranks.filter((r, i) => i === 0 || r < core.byId.get(tree.targetDefault).rank).length,
         node: !!document.querySelector('#treeGrid [data-id="us_pt6"]'),
         body: document.querySelector('#treeGrid').innerText,
         targetName: target ? target.name : '',
@@ -1286,7 +1299,7 @@ async function main() {
         gates: document.querySelectorAll('#gateGrid .gate').length,
         expectedGates: core.ranks.filter((rank) => rank <= core.gateRanks).length,
         startOptions: document.querySelectorAll('#startRank option').length,
-        expectedStartOptions: core.ranks.length,
+        expectedStartOptions: core.ranks.filter((r, i) => i === 0 || r < core.byId.get(tree.targetDefault).rank).length,
         startFirst: (document.querySelector('#startRank option') || {}).textContent || '',
         preset1: (document.querySelector('[data-preset="rank1"]') || {}).textContent || '',
         preset2: (document.querySelector('[data-preset="rank2"]') || {}).textContent || '',
@@ -1309,7 +1322,7 @@ async function main() {
     check(heli.rp === "1,809,000" && heli.sl === "5,300,000", `AH-64E plan is ${heli.rp} RP / ${heli.sl} SL, expected 1,809,000 / 5,300,000`);
     check(heli.count === heli.expectedCount && heli.count === "7", `Helicopter target plan has ${heli.count} vehicles instead of ${heli.expectedCount}`);
     check(heli.gates === heli.expectedGates && heli.gates === 2, `Helicopter renders ${heli.gates} gates instead of ${heli.expectedGates}`);
-    check(heli.startOptions === heli.expectedStartOptions && heli.expectedStartOptions === 3, `Helicopter start options are ${heli.startOptions} instead of ${heli.expectedStartOptions}`);
+    check(heli.startOptions === heli.expectedStartOptions && heli.expectedStartOptions === 2, `Helicopter start options are ${heli.startOptions} instead of ${heli.expectedStartOptions}`);
     check(heli.startFirst === "From rank V (lower ranks done)", `Helicopter first start option is '${heli.startFirst}'`);
     check(heli.preset1 === "From rank V" && heli.preset2 === "From rank VI", `Helicopter quick starts are '${heli.preset1}'/'${heli.preset2}' (expected V/VI)`);
     check(heli.rankRows.join(",") === "5,6,7", `Helicopter rank rows are ${heli.rankRows.join(",")} (expected 5,6,7, no empty I–IV)`);
@@ -1339,15 +1352,19 @@ async function main() {
     check(china.shipsDisabled && china.boatsDisabled, "China naval type buttons are not disabled");
     check(china.researchable === china.expectedResearchable, `China fallback tree has ${china.researchable} cards instead of ${china.expectedResearchable}`);
 
-    // A tree without rank I: Israel starts at IV, so the start select must
-    // offer IV–IX only (no blank or meaningless I–III options).
+    // A tree without rank I: Israel starts at IV, so the start select offers
+    // only existing ranks below the rank-IX target (IV–VIII; no I–III, no IX).
     await evaluate(`document.querySelector('[data-nation="israel"]').click()`);
     await waitFor(`document.querySelector('#boardTitle').textContent.includes('Israel')`, "Israel tree");
     const israelUi = await evaluate(`(() => ({
       options: [...document.querySelectorAll('#startRank option')].map((o) => o.textContent.trim()),
       value: document.querySelector('#startRank').value,
       meta: document.querySelector('#treeBoardMeta').textContent.trim(),
-      expectedOptions: window.WTTreeCore.create(window.WT_TREES.israel.aviation).ranks.length,
+      expectedOptions: (() => {
+        const core = window.WTTreeCore.create(window.WT_TREES.israel.aviation);
+        const rank = core.byId.get(window.WT_TREES.israel.aviation.targetDefault).rank;
+        return core.ranks.filter((r, i) => i === 0 || r < rank).length;
+      })(),
     }))()`);
     check(israelUi.options.length === israelUi.expectedOptions, `Israel start options are ${israelUi.options.length} instead of ${israelUi.expectedOptions}`);
     check(israelUi.options[0] === "From rank IV (lower ranks done)", `Israel first start option is '${israelUi.options[0]}'`);
@@ -1697,8 +1714,27 @@ async function main() {
        JAS39A and Fokker bought) and put the JAS39E target back. */
     await evaluate(`document.querySelector('#reset').click()`);
     await waitFor(
-      `document.querySelector('#sumRp').textContent.trim() === '–' && document.querySelectorAll('#treeGrid .node.bought').length === 0`,
+      `document.querySelector('#sumRp').textContent.trim() === '6,142,000' && document.querySelector('#sumSl').textContent.trim() === '18,507,700' && document.querySelector('#sumCount').textContent.trim() === '56' && document.querySelectorAll('#treeGrid .node.bought').length === 0`,
       "reset before extras"
+    );
+    const fullTreeReset = await evaluate(`(() => ({
+      rp: document.querySelector('#sumRp').textContent.trim(),
+      rpNote: document.querySelector('#sumRpNote').textContent.trim(),
+      sl: document.querySelector('#sumSl').textContent.trim(),
+      slNote: document.querySelector('#sumSlNote').textContent.trim(),
+      count: document.querySelector('#sumCount').textContent.trim(),
+      planEmpty: !!document.querySelector('#plan .plan-empty'),
+      gates: document.querySelectorAll('#gateGrid .gate').length,
+    }))()`);
+    check(
+      fullTreeReset.rp === "6,142,000" &&
+        fullTreeReset.sl === "18,507,700" &&
+        fullTreeReset.count === "56" &&
+        fullTreeReset.rpNote === "Full tree, list prices, no crew" &&
+        fullTreeReset.slNote === "Full tree, list prices, no crew" &&
+        fullTreeReset.planEmpty &&
+        fullTreeReset.gates === 0,
+      `full tree summary without target is ${JSON.stringify(fullTreeReset)}`
     );
     await evaluate(`document.querySelector('[data-pin="saab_jas39e"]').click()`);
     await waitFor(
@@ -2466,7 +2502,7 @@ async function main() {
         gates: text('#sumGates'),
       };
     })()`);
-    check(quick.startOptions === "1,2,3,4,5,6,7,8,9", `start-rank options are '${quick.startOptions}'`);
+    check(quick.startOptions === "1,2,3,4,5,6,7,8", `start-rank options are '${quick.startOptions}'`);
     check(quick.start === "1", `tree start rank is '${quick.start}', expected 1`);
     check(quick.presets === "rank1,rank2,sl,off", `tree presets are '${quick.presets}'`);
     check(quick.gridLinks === 0, "tree header still links to the removed grind calculator");
@@ -2628,12 +2664,33 @@ async function main() {
     check(shareState.status.gladiator_j8a === 2, `share status is ${JSON.stringify(shareState.status)}`);
     check(shareState.targets.includes('gladiator_j8a'), `share targets are ${JSON.stringify(shareState.targets)}`);
 
-    /* The share button writes the current payload as #s=… (copied to the
-     * clipboard when the browser allows it); read the hash the page itself
-     * produced. */
+    /* The share button copies #s=… to the clipboard and restores the tab URL
+     * (a reload must stay on the local profile, not switch into the scratch
+     * share view). Capture the copied URL through the clipboard API. */
+    await evaluate(`(() => {
+      window.__wtCopied = null;
+      try {
+        Object.defineProperty(navigator, "clipboard", {
+          configurable: true,
+          value: { writeText: async (text) => { window.__wtCopied = text; } },
+        });
+      } catch (err) {
+        window.__wtClipboardError = String(err);
+      }
+    })()`);
     await evaluate(`document.querySelector('#share').click()`);
-    await delay(400);
-    const hashAfterShare = await evaluate(`location.hash`);
+    await waitFor(`typeof window.__wtCopied === "string"`, "share link clipboard copy");
+    await delay(300);
+    const shareCopy = await evaluate(`(() => ({ copied: window.__wtCopied, hash: location.hash, href: location.href }))()`);
+    check(
+      typeof shareCopy.copied === "string" && /#s=/.test(shareCopy.copied),
+      `share link URL is '${shareCopy.copied}'`
+    );
+    check(
+      shareCopy.hash === "",
+      `copyShareLink left a share hash in the tab: '${shareCopy.hash}'`
+    );
+    const hashAfterShare = shareCopy.copied.slice(shareCopy.copied.indexOf("#"));
     check(/^#s=/.test(hashAfterShare), `share link hash is '${hashAfterShare}'`);
     check(!/lang/.test(hashAfterShare), `share hash contains a language: '${hashAfterShare}'`);
     const sharedTree = await evaluate(`document.querySelector('#startRank').value`);
@@ -2642,6 +2699,30 @@ async function main() {
     check(
       sharedEncoded.startsWith("4.") && sharedEncoded.length < 2048,
       `share hash does not use the compact codec: '${sharedEncoded.slice(0, 32)}…' (${sharedEncoded.length})`
+    );
+    /* Copy -> reload stays the local default profile. */
+    const copyReloaded = waitEvent("Page.loadEventFired");
+    await cdp.send("Page.reload", { ignoreCache: true });
+    await copyReloaded;
+    await waitFor(treeReadyI18n, "tree after copy reload");
+    const copyReloadView = await evaluate(`(() => {
+      const store = JSON.parse(localStorage.getItem('wt-tree-profiles-v1'));
+      const selected = document.querySelector('#profileSelect option:checked');
+      return {
+        profile: document.querySelector('#profileSelect').value,
+        profileName: selected ? selected.textContent.trim() : '',
+        hash: location.hash,
+        status: window.WT_TREE_APP.status().gladiator_j8a || 0,
+        scratchIds: Object.keys(store.profiles).filter((id) => id.startsWith("shared:")),
+      };
+    })()`);
+    check(
+      copyReloadView.profile === "default" &&
+        copyReloadView.profileName === "default" &&
+        copyReloadView.hash === "" &&
+        copyReloadView.status === 2 &&
+        copyReloadView.scratchIds.length === 0,
+      `copy -> reload did not stay on default: ${JSON.stringify(copyReloadView)}`
     );
 
     /* Every accepted hash form: the leading #s=/#state= and the same payload
@@ -2755,6 +2836,34 @@ async function main() {
     await navigate("about:blank");
     await navigate(`${baseUrl}/tree.html`);
     await waitFor(treeReadyI18n, "tree before local-progress share");
+    /* A user profile may have the display name "Shared link"; it must never
+     * be mistaken for the scratch share view or overwritten by a share link. */
+    await evaluate(`document.querySelector('#profileManage').click()`);
+    await waitFor(`!!document.querySelector('#profileModal').open`, "profile modal for Shared link");
+    await evaluate(`(() => {
+      const input = document.querySelector('#profileNameInput');
+      input.value = 'Shared link';
+      document.querySelector('#profileCreate').click();
+      return true;
+    })()`);
+    await waitFor(
+      `document.querySelector('#profileSelect').value !== 'default' && document.querySelector('#profileSelect option:checked') && document.querySelector('#profileSelect option:checked').textContent.trim() === 'Shared link'`,
+      "user profile named Shared link created"
+    );
+    await evaluate(`document.querySelector('#profileClose').click()`);
+    const userId = await evaluate(`document.querySelector('#profileSelect').value`);
+    await evaluate(`document.querySelector('.node[data-id="saab_b17bs"]').click()`);
+    await waitFor(`(window.WT_TREE_APP.status().saab_b17bs || 0) > 0`, "user Shared link profile progress");
+    const userProfileBefore = await evaluate(`(() => {
+      const store = JSON.parse(localStorage.getItem('wt-tree-profiles-v1'));
+      const id = document.querySelector('#profileSelect').value;
+      return { id, name: store.profiles[id].name, payload: store.profiles[id].payload };
+    })()`);
+    await evaluate(`document.querySelector('#profileManage').click()`);
+    await waitFor(`!!document.querySelector('#profileModal').open`, "profile modal to switch back");
+    await evaluate(`document.querySelector('[data-profile-switch="default"]').click()`);
+    await waitFor(`document.querySelector('#profileSelect').value === 'default'`, "default profile after user Shared link");
+    await evaluate(`document.querySelector('#profileClose').click()`);
     await evaluate(`document.querySelector('.node[data-id="gladiator_j8a"]').click()`);
     await evaluate(`document.querySelector('.node[data-id="gladiator_j8a"]').click()`);
     await waitFor(`window.WT_TREE_APP.status().gladiator_j8a === 2`, "local J8A bought before share");
@@ -2778,23 +2887,47 @@ async function main() {
     await navigate("about:blank");
     await navigate(`${baseUrl}/tree.html#s=${emptyShare}`);
     await waitFor(treeReadyI18n, "tree from non-empty share link");
+    const expectedUserId = JSON.stringify(userId || "");
+    const expectedUser = JSON.stringify(userProfileBefore);
     const sharedView = await evaluate(`(() => {
       const store = JSON.parse(localStorage.getItem('wt-tree-profiles-v1'));
       const selected = document.querySelector('#profileSelect option:checked');
+      const profileId = document.querySelector('#profileSelect').value;
+      const userBefore = ${expectedUser};
+      const userId = ${expectedUserId};
+      const userEntry = store.profiles[userId];
+      const scratchEntry = store.profiles[profileId];
       return {
         status: window.WT_TREE_APP.status().gladiator_j8a || 0,
         sharedStatus: window.WT_TREE_APP.status().saab_j35d || 0,
         startRank: document.querySelector('#startRank').value,
         targets: window.WT_TREE_APP.targetIds(),
-        profileId: document.querySelector('#profileSelect').value,
+        profileId,
         profileName: selected ? selected.textContent.trim() : '',
         active: store.active,
         defaultStatus: store.profiles.default.payload.s.gladiator_j8a,
+        userId,
+        scratch: !!(scratchEntry && scratchEntry.scratch === true),
+        sameScratchId: profileId === userId,
+        userUnchanged:
+          !!userEntry &&
+          userEntry.name === userBefore.name &&
+          userEntry.name === "Shared link" &&
+          JSON.stringify(userEntry.payload) === JSON.stringify(userBefore.payload),
       };
     })()`);
     check(
-      sharedView.status === 0 && sharedView.profileId !== "default" && /Shared link/.test(sharedView.profileName),
-      `share link did not open a separate profile: ${JSON.stringify(sharedView)}`
+      sharedView.status === 0 &&
+        sharedView.profileId !== "default" &&
+        sharedView.profileId !== sharedView.userId &&
+        /Shared link/.test(sharedView.profileName) &&
+        sharedView.scratch &&
+        !sharedView.sameScratchId,
+      `share link did not open a separate scratch profile: ${JSON.stringify(sharedView)}`
+    );
+    check(
+      sharedView.userUnchanged,
+      `share link overwrote the user profile named Shared link: ${JSON.stringify(sharedView)}`
     );
     check(
       sharedView.sharedStatus === 2 && sharedView.startRank === "2" && sharedView.targets.includes("saab_j35d"),
@@ -3005,11 +3138,14 @@ async function main() {
         s,
       };
       const enc = window.WTTreeCore.encodeShare(payload, { trees: window.WT_TREES });
-      return { enc, count };
+      const meta = window.WT_META || {};
+      const expectedCount =
+        (Number(meta.researchable) || 0) + (Number(meta.extras) || 0) || count;
+      return { enc, count, expectedCount };
     })()`);
     check(
-      fullShare.count === 3384 && fullShare.enc.startsWith("4.") && fullShare.enc.length < 8192,
-      `full share link is ${fullShare.enc.length} chars for ${fullShare.count} vehicles`
+      fullShare.count === fullShare.expectedCount && fullShare.enc.startsWith("4.") && fullShare.enc.length < 8192,
+      `full share link is ${fullShare.enc.length} chars for ${fullShare.count} vehicles (expected ${fullShare.expectedCount})`
     );
     await navigate("about:blank");
     await navigate(`${baseUrl}/tree.html#s=${fullShare.enc}`);
@@ -3040,7 +3176,106 @@ async function main() {
     await navigate("about:blank");
     await navigate(`${baseUrl}/tree.html`);
     await waitFor(treeReadyI18n, "clean tree after local-progress share");
-    console.log("PASS  share local progress · separate Shared link profile · default profile unchanged · invalid hash falls back · 128-target cap · compact 3,384-status link < 8 KiB");
+    /* A second share link in the same tab (hashchange) applies the new view
+       without a reload and without touching the local profile. */
+    resetPhase("share hashchange");
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "tree before hashchange share");
+    await evaluate(`document.querySelector('.node[data-id="gladiator_j8a"]').click()`);
+    await waitFor(`window.WT_TREE_APP.status().gladiator_j8a === 1`, "local status before hashchange");
+    const hashB = await evaluate(`window.WTTreeCore.encodeShare({
+      v: 3,
+      tree: "usa:aviation",
+      trees: { "usa:aviation": { ids: ["f_15ex"], o: "rp", r: 1 } },
+      s: {}
+    }, { trees: window.WT_TREES })`);
+    await evaluate(`location.hash = "#s=" + ${JSON.stringify(hashB)}`);
+    await waitFor(
+      `document.querySelector('#boardTitle').textContent.includes('USA') && window.WT_TREE_APP.ui.type === 'aviation'`,
+      "hashchange switched to the second share tree"
+    );
+    const hashView = await evaluate(`(() => {
+      const store = JSON.parse(localStorage.getItem('wt-tree-profiles-v1'));
+      const selected = document.querySelector('#profileSelect option:checked');
+      return {
+        active: window.WT_TREE_APP.ui.nation + ":" + window.WT_TREE_APP.ui.type,
+        targets: window.WT_TREE_APP.targetIds(),
+        profileId: document.querySelector('#profileSelect').value,
+        profileName: selected ? selected.textContent.trim() : '',
+        storeActive: store.active,
+        defaultStatus: store.profiles.default.payload.s.gladiator_j8a,
+        payloadTree: window.WT_TREE_APP.payload().tree,
+      };
+    })()`);
+    check(
+      hashView.active === "usa:aviation" &&
+        hashView.payloadTree === "usa:aviation" &&
+        hashView.targets.includes("f_15ex") &&
+        /Shared link/.test(hashView.profileName) &&
+        hashView.storeActive === "default" &&
+        hashView.defaultStatus === 1,
+      `hashchange share view is ${JSON.stringify(hashView)}`
+    );
+    assertClean("share hashchange");
+
+    /* Boot normalization must not create cores for every target tree: a share
+       link with targets in all 44 trees (and r=9 on the Sweden rank-IX target)
+       creates only the active core and resets the ignored start rank. */
+    resetPhase("boot core normalization");
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "tree before boot-core share");
+    const allTargetsHash = await evaluate(`(() => {
+      const trees = {};
+      for (const [nation, types] of Object.entries(window.WT_TREES)) {
+        for (const [type, data] of Object.entries(types)) {
+          trees[nation + ":" + type] = {
+            ids: [data.targetDefault],
+            o: "rp",
+            r: nation === "sweden" && type === "aviation" ? 9 : 1,
+          };
+        }
+      }
+      return window.WTTreeCore.encodeShare(
+        { v: 3, tree: "sweden:aviation", trees, s: {} },
+        { trees: window.WT_TREES }
+      );
+    })()`);
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html#s=${allTargetsHash}`);
+    await waitFor(treeReadyI18n, "tree from all-targets share");
+    const bootCoreView = await evaluate(`(() => {
+      const p = window.WT_TREE_APP.payload();
+      return {
+        cores: window.WT_TREE_APP.coreCount(),
+        trees: Object.keys(p.trees).length,
+        swedenR: p.trees["sweden:aviation"].r,
+        active: p.tree,
+        missing: window.WT_TREE_APP.missingKeys(),
+      };
+    })()`);
+    check(
+      bootCoreView.cores === 1 &&
+        bootCoreView.trees === 44 &&
+        bootCoreView.swedenR === 1 &&
+        bootCoreView.active === "sweden:aviation" &&
+        bootCoreView.missing.length === 0,
+      `boot target normalization created extra cores or kept r=9: ${JSON.stringify(bootCoreView)}`
+    );
+    assertClean("boot core normalization");
+    await evaluate(`(() => {
+      localStorage.removeItem("wt-tree-profiles-v1");
+      localStorage.removeItem("wt-tree-profile-v1");
+      localStorage.removeItem("wt-tree-v1");
+      localStorage.removeItem("wt-tree-estimate-v1");
+      localStorage.removeItem("wt-lang-v1");
+    })()`);
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "clean tree after hashchange and boot-core checks");
+
+    console.log(`PASS  share local progress · separate Shared link profile · default profile unchanged · invalid hash falls back · 128-target cap · compact ${fullShare.count}-status link < 8 KiB`);
 
     // the tree offers the start-rank control and the quick starts in English
     resetPhase("tree start");
@@ -3252,6 +3487,8 @@ async function main() {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const before = document.querySelectorAll('#profileSelect option').length;
       window.__wtOrigSetItem = Storage.prototype.setItem;
+      window.__wtOrigConfirm = window.confirm;
+      window.confirm = () => true;
       Storage.prototype.setItem = function () { throw new DOMException('quota', 'QuotaExceededError'); };
       const transfer = new DataTransfer();
       transfer.items.add(new File([${JSON.stringify(goodBackup)}], "quota.json", { type: "application/json" }));
@@ -3267,7 +3504,9 @@ async function main() {
       const message = document.querySelector('#profileMessage').textContent;
       const stored = JSON.parse(localStorage.getItem('wt-tree-profiles-v1')).profiles;
       Storage.prototype.setItem = window.__wtOrigSetItem;
+      window.confirm = window.__wtOrigConfirm;
       delete window.__wtOrigSetItem;
+      delete window.__wtOrigConfirm;
       input.value = '';
       return { before, after, message, stored: Object.keys(stored).length };
     })()`);
@@ -3290,6 +3529,705 @@ async function main() {
     await navigate(`${baseUrl}/tree.html`);
     await waitFor(treeReadyI18n, "clean tree after profile import checks");
     console.log("PASS  profile import · one bad item creates nothing · blocked storage reports failure");
+
+    // Full backup restore: 18 and 50 full profiles, file > 1 MiB (raised from 1 MiB
+    // to 16 MiB), restore replaces the store after confirmation, export-all on a
+    // fresh install imports again.
+    resetPhase("full backup roundtrip");
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "tree before full backup roundtrip");
+    const installBackupHelpers = `(() => {
+      window.__wtFullBackup = (count) => {
+        const owned = [];
+        for (const types of Object.values(window.WT_TREES)) {
+          for (const data of Object.values(types)) {
+            for (const segment of data.segments || []) {
+              for (const node of [...(segment.main || []), ...(segment.optional || [])]) {
+                if (node && node.id) owned.push(node.id);
+              }
+            }
+            for (const extra of data.extras || []) if (extra && extra.id) owned.push(extra.id);
+          }
+        }
+        owned.sort();
+        const profiles = [];
+        for (let i = 0; i < count; i++) {
+          const item = {
+            format: "wt-tree-profile",
+            version: 1,
+            exportedAt: new Date().toISOString(),
+            name: i === 0 ? "default" : "Full " + i,
+            owned,
+            researched: [],
+            targets: {},
+            objective: "rp",
+            crew: false,
+            avgRp: null,
+            avgSl: null,
+          };
+          if (i === 0) item.id = "default";
+          else item.id = "full-" + i;
+          profiles.push(item);
+        }
+        return JSON.stringify({ format: "wt-tree-profiles", version: 1, exportedAt: new Date().toISOString(), profiles });
+      };
+      window.__wtDoImport = async (text) => {
+        window.__wtConfirmCalls = 0;
+        const originalConfirm = window.confirm;
+        window.confirm = () => { window.__wtConfirmCalls += 1; return true; };
+        document.querySelector('#profileMessage').textContent = '';
+        try {
+          const transfer = new DataTransfer();
+          transfer.items.add(new File([text], 'backup.json', { type: 'application/json' }));
+          const input = document.querySelector('#profileImport');
+          input.files = transfer.files;
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+          for (let i = 0; i < 400; i++) {
+            const msg = document.querySelector('#profileMessage').textContent;
+            if (/^Imported:/i.test(msg) || /Profile import|larger|too many|storage is full/i.test(msg)) break;
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+          const store = JSON.parse(localStorage.getItem('wt-tree-profiles-v1') || 'null');
+          const message = document.querySelector('#profileMessage').textContent;
+          const defaultEntry = store && store.profiles ? store.profiles.default : null;
+          return {
+            message: message.slice(0, 160),
+            imported: /^Imported:/i.test(message),
+            confirmCalls: window.__wtConfirmCalls,
+            options: document.querySelectorAll('#profileSelect option').length,
+            stored: store && store.profiles ? Object.keys(store.profiles).filter((id) => !(store.profiles[id] && store.profiles[id].scratch)).length : 0,
+            active: store ? store.active : null,
+            selected: document.querySelector('#profileSelect').value,
+            defaultStatusCount: defaultEntry && defaultEntry.payload && defaultEntry.payload.s ? Object.keys(defaultEntry.payload.s).length : 0,
+            expectedStatusCount: (Number((window.WT_META || {}).researchable) || 0) + (Number((window.WT_META || {}).extras) || 0),
+            missing: window.WT_TREE_APP.missingKeys(),
+          };
+        } finally {
+          window.confirm = originalConfirm;
+          const input = document.querySelector('#profileImport');
+          if (input) input.value = '';
+        }
+      };
+    })()`;
+    await evaluate(installBackupHelpers);
+    const backup18Meta = await evaluate(`(() => { window.__wtBackup18 = window.__wtFullBackup(18); return window.__wtBackup18.length; })()`);
+    const import18 = await evaluate(`window.__wtDoImport(window.__wtBackup18)`);
+    check(
+      backup18Meta > 0 && import18.imported &&
+        import18.confirmCalls === 1 &&
+        import18.options === 18 &&
+        import18.stored === 18 &&
+        import18.defaultStatusCount === import18.expectedStatusCount &&
+        import18.expectedStatusCount > 0 &&
+        import18.active === "default" &&
+        import18.selected === "default" &&
+        import18.missing.length === 0,
+      `18-profile full restore failed: ${JSON.stringify({ backup18Meta, ...import18 })}`
+    );
+    await evaluate(`(() => {
+      localStorage.removeItem("wt-tree-profiles-v1");
+      localStorage.removeItem("wt-tree-profile-v1");
+      localStorage.removeItem("wt-tree-v1");
+      localStorage.removeItem("wt-tree-estimate-v1");
+      localStorage.removeItem("wt-lang-v1");
+    })()`);
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "tree before 50-profile restore");
+    await evaluate(installBackupHelpers);
+    const backup50Meta = await evaluate(`(() => { window.__wtBackup50 = window.__wtFullBackup(50); return window.__wtBackup50.length; })()`);
+    check(backup50Meta > 1024 * 1024, `50-profile backup is only ${backup50Meta} bytes, expected > 1 MiB`);
+    const import50 = await evaluate(`window.__wtDoImport(window.__wtBackup50)`);
+    check(
+      import50.imported &&
+        import50.confirmCalls === 1 &&
+        import50.options === 50 &&
+        import50.stored === 50 &&
+        import50.defaultStatusCount === import50.expectedStatusCount &&
+        import50.expectedStatusCount > 0 &&
+        import50.active === "default",
+      `50-profile full restore failed: ${JSON.stringify(import50)}`
+    );
+    const exported50 = await evaluate(`(async () => {
+      window.__wtExportBlob = null;
+      const original = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (blob) => { window.__wtExportBlob = blob; return original(blob); };
+      try {
+        document.querySelector('#profileExportAll').click();
+        for (let i = 0; i < 200 && !window.__wtExportBlob; i++) await new Promise((r) => setTimeout(r, 50));
+        if (!window.__wtExportBlob) return { error: 'no export blob' };
+        const text = await window.__wtExportBlob.text();
+        window.__wtExportedText = text;
+        const parsed = JSON.parse(text);
+        return {
+          size: window.__wtExportBlob.size,
+          textLength: text.length,
+          format: parsed.format,
+          profiles: Array.isArray(parsed.profiles) ? parsed.profiles.length : -1,
+          firstId: parsed.profiles && parsed.profiles[0] ? parsed.profiles[0].id : null,
+          hasScratch: (parsed.profiles || []).some((p) => p.scratch === true),
+        };
+      } finally {
+        URL.createObjectURL = original;
+      }
+    })()`);
+    check(
+      exported50.format === "wt-tree-profiles" &&
+        exported50.profiles === 50 &&
+        exported50.firstId === "default" &&
+        !exported50.hasScratch &&
+        exported50.size > 1024 * 1024,
+      `export all for 50 full profiles is ${JSON.stringify(exported50)}`
+    );
+    await evaluate(`(() => {
+      window.name = window.__wtExportedText;
+      window.__wtExportedText = null;
+      localStorage.removeItem("wt-tree-profiles-v1");
+      localStorage.removeItem("wt-tree-profile-v1");
+      localStorage.removeItem("wt-tree-v1");
+      localStorage.removeItem("wt-tree-estimate-v1");
+      localStorage.removeItem("wt-lang-v1");
+    })()`);
+    // Same-origin reload: navigating via about:blank would clear window.name
+    // because the container serves Cross-Origin-Opener-Policy: same-origin.
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "fresh tree after export all");
+    const reimport50 = await evaluate(`(async () => {
+      const text = window.name;
+      window.name = "";
+      ${installBackupHelpers};
+      return await window.__wtDoImport(text);
+    })()`);
+    check(
+      reimport50.imported &&
+        reimport50.confirmCalls === 1 &&
+        reimport50.options === 50 &&
+        reimport50.stored === 50 &&
+        reimport50.defaultStatusCount === reimport50.expectedStatusCount &&
+        reimport50.expectedStatusCount > 0 &&
+        reimport50.active === "default",
+      `export-all 50 profiles did not import on a fresh install: ${JSON.stringify(reimport50)}`
+    );
+    assertClean("full backup roundtrip");
+    await evaluate(`(() => {
+      localStorage.removeItem("wt-tree-profiles-v1");
+      localStorage.removeItem("wt-tree-profile-v1");
+      localStorage.removeItem("wt-tree-v1");
+      localStorage.removeItem("wt-tree-estimate-v1");
+      localStorage.removeItem("wt-lang-v1");
+    })()`);
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "clean tree after full backup roundtrip");
+    console.log(`PASS  full backup · 18 profiles (${backup18Meta} B) · 50 profiles (${backup50Meta} B) · export-all ${exported50.size} B · restore on fresh install`);
+
+    // Undo: buy the target path, open a predecessor, then Undo restores it.
+    resetPhase("undo");
+    await evaluate(`document.querySelector('#treeGrid .node[data-id="saab_jas39e"]').click()`);
+    await evaluate(`document.querySelector('#treeGrid .node[data-id="saab_jas39e"]').click()`);
+    await waitFor(`window.WT_TREE_APP.status().saab_jas39e === 2`, "target path bought for undo");
+    const beforeUndo = await evaluate(`({ status: window.WT_TREE_APP.status(), depth: window.WT_TREE_APP.undoDepth() })`);
+    await evaluate(`document.querySelector('#treeGrid .node[data-id="saab_jas39a"]').click()`);
+    await waitFor(
+      `!(window.WT_TREE_APP.status().saab_jas39a > 0) && !(window.WT_TREE_APP.status().saab_jas39e === 2)`,
+      "predecessor opened before undo"
+    );
+    check(beforeUndo.status.saab_jas39a === 2 && beforeUndo.status.saab_jas39e === 2, "undo setup did not buy the path");
+    await evaluate(`document.querySelector('#undoBtn').click()`);
+    await waitFor(
+      `JSON.stringify(window.WT_TREE_APP.status()) === ${JSON.stringify(JSON.stringify(beforeUndo.status))}`,
+      "undo restored the bought target path"
+    );
+    const afterUndo = await evaluate(`({ status: window.WT_TREE_APP.status(), depth: window.WT_TREE_APP.undoDepth() })`);
+    check(
+      JSON.stringify(afterUndo.status) === JSON.stringify(beforeUndo.status) &&
+        afterUndo.depth === beforeUndo.depth,
+      `undo did not restore the predecessor/target path: ${JSON.stringify({ beforeUndo, afterUndo })}`
+    );
+    /* Ctrl/Cmd+Z must not fire inside an input field, and works elsewhere. */
+    const inputGuard = await evaluate(`(async () => {
+      const search = document.querySelector('#search');
+      search.focus();
+      const beforeStatus = JSON.stringify(window.WT_TREE_APP.status());
+      const beforeDepth = window.WT_TREE_APP.undoDepth();
+      search.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 80));
+      const unchanged = JSON.stringify(window.WT_TREE_APP.status()) === beforeStatus && window.WT_TREE_APP.undoDepth() === beforeDepth;
+      search.blur();
+      const card = document.querySelector('#treeGrid .node[data-id="saab_ja37d"]');
+      const beforeClick = JSON.stringify(window.WT_TREE_APP.status());
+      card.click();
+      await new Promise((r) => setTimeout(r, 120));
+      const changed = JSON.stringify(window.WT_TREE_APP.status()) !== beforeClick;
+      document.querySelector('#boardTitle').focus();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 220));
+      const restored = JSON.stringify(window.WT_TREE_APP.status()) === beforeClick;
+      return { unchanged, changed, restored, depth: window.WT_TREE_APP.undoDepth() };
+    })()`);
+    check(
+      inputGuard.unchanged && inputGuard.changed && inputGuard.restored,
+      `undo keyboard handling failed: ${JSON.stringify(inputGuard)}`
+    );
+    /* Start rank is part of the snapshot (objective/startRank live in targets). */
+    await evaluate(`(() => {
+      const sel = document.querySelector('#startRank');
+      sel.value = '2';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitFor(`document.querySelector('#startRank').value === '2'`, "start rank set before undo");
+    await evaluate(`document.querySelector('#undoBtn').click()`);
+    await waitFor(`document.querySelector('#startRank').value === '1'`, "start rank restored by undo");
+    assertClean("undo");
+    console.log("PASS  undo · target path bought → predecessor opened → Undo restores status · Ctrl/Cmd+Z · input guard · start rank");
+
+    // Local search syntax, idle count, aria-live and dim-focus visibility.
+    resetPhase("local search");
+    const idleSearch = await evaluate(`(() => ({
+      text: document.querySelector('#searchCount').textContent.trim(),
+      role: document.querySelector('#searchCount').getAttribute('role'),
+      live: document.querySelector('#searchCount').getAttribute('aria-live'),
+    }))()`);
+    check(
+      idleSearch.text === "56 researchable · 21 extras" &&
+        idleSearch.role === "status" &&
+        idleSearch.live === "polite",
+      `idle search count is ${JSON.stringify(idleSearch)}`
+    );
+    const setSearch = async (query) => {
+      await evaluate(`(() => {
+        const input = document.querySelector('#search');
+        input.value = ${JSON.stringify(query)};
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await delay(80);
+      return evaluate(`(() => {
+        const wraps = [...document.querySelectorAll('#treeGrid .node-wrap')];
+        const hits = wraps.filter((el) => el.classList.contains('hit'));
+        return {
+          count: document.querySelector('#searchCount').textContent.trim(),
+          hits: hits.length,
+          dim: wraps.filter((el) => el.classList.contains('dim')).length,
+          total: wraps.length,
+          hitIds: hits.map((el) => el.dataset.id),
+          metaAll: hits.map((el) => (el.querySelector('.node-meta') || {}).textContent || ''),
+          ariaAll: hits.map((el) => (el.querySelector('.node') || {}).getAttribute('aria-label') || ''),
+          lines: hits.map((el) => {
+            const cell = el.closest('.tree-cell');
+            return cell ? cell.dataset.line : 'extra';
+          }),
+          names: hits.map((el) => (el.querySelector('.node-name') || {}).textContent || ''),
+          extrasKinds: hits.map((el) => {
+            const card = el.querySelector('.node');
+            return card && card.classList.contains('extra') ? card.className : '';
+          }),
+        };
+      })()`);
+    };
+    const rank7 = await setSearch("rank 7");
+    check(
+      rank7.hits > 0 &&
+        rank7.count === `${rank7.hits}/${rank7.total} matches` &&
+        rank7.dim + rank7.hits === rank7.total &&
+        rank7.ariaAll.every((label) => /Rank VII/.test(label)),
+      `local search rank 7 is ${JSON.stringify({ count: rank7.count, hits: rank7.hits, total: rank7.total })}`
+    );
+    const br47 = await setSearch("BR 4.7");
+    check(
+      br47.hits > 0 && br47.metaAll.every((text) => /BR 4\.7/.test(text)),
+      `local search BR 4.7 hit ${br47.hits} cards with wrong BR: ${JSON.stringify(br47.metaAll.slice(0, 3))}`
+    );
+    const line4 = await setSearch("line 4");
+    check(
+      line4.hits > 0 && line4.lines.every((line) => line === "3"),
+      `local search line 4 hit lines ${JSON.stringify([...new Set(line4.lines)])}`
+    );
+    const finland = await setSearch("Finland");
+    check(
+      finland.hits > 0 &&
+        finland.hitIds.includes("f_35a_finland") &&
+        finland.lines.includes("3") &&
+        finland.lines.includes("extra"),
+      `local search Finland hit ${finland.hits} cards in lines ${JSON.stringify([...new Set(finland.lines)])}`
+    );
+    const premiumLocal = await setSearch("premium");
+    check(
+      premiumLocal.hits > 0 && premiumLocal.extrasKinds.every((cls) => /kind-premium/.test(cls)),
+      `local search premium hit ${premiumLocal.hits} cards, kinds ${JSON.stringify([...new Set(premiumLocal.extrasKinds)])}`
+    );
+    const dimFocus = await setSearch("rank 7");
+    const dimOpacity = await evaluate(`(() => {
+      const wrap = document.querySelector('#treeGrid .node-wrap.dim');
+      const card = wrap && wrap.querySelector('.node');
+      if (!card) return "missing";
+      card.focus();
+      return getComputedStyle(wrap).opacity;
+    })()`);
+    check(dimFocus.dim > 0 && dimOpacity === "1", `dimmed focused card opacity is ${dimOpacity}`);
+    const cleared = await setSearch("");
+    check(
+      cleared.count === "56 researchable · 21 extras" && cleared.dim === 0 && cleared.hits === 0,
+      `clearing local search did not restore idle state: ${JSON.stringify(cleared)}`
+    );
+    /* Diacritics normalize in the local tree as well (Germany Ground). */
+    await evaluate(`document.querySelector('#nationTabs [data-nation="germany"]').click()`);
+    await evaluate(`document.querySelector('#typeButtons [data-type="army"]').click()`);
+    await waitFor(
+      `document.querySelector('#boardTitle').textContent.includes('Germany') && window.WT_TREE_APP.ui.type === 'army'`,
+      "Germany ground tree for local diacritics search"
+    );
+    const diacriticLocal = await setSearch("zerstorer");
+    check(
+      diacriticLocal.hits > 0 && diacriticLocal.names.some((name) => /Zerstörer 45/.test(name)),
+      `local diacritics search missed Zerstörer 45: ${JSON.stringify(diacriticLocal.names.slice(0, 5))}`
+    );
+    await setSearch("");
+    assertClean("local search");
+    console.log(`PASS  local search · idle '#searchCount' · rank/BR/line/kind syntax · Finland · diacritics · aria-live · dim focus`);
+
+    // Start-rank limits: ignored ranks are not offered, r=9 is reset, and the
+    // UI explains why. A lower target rank limits the selectable choices too.
+    resetPhase("start rank limits");
+    await evaluate(`(() => {
+      localStorage.removeItem("wt-tree-profiles-v1");
+      localStorage.removeItem("wt-tree-profile-v1");
+      localStorage.removeItem("wt-tree-v1");
+      localStorage.removeItem("wt-tree-estimate-v1");
+      localStorage.removeItem("wt-lang-v1");
+    })()`);
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "tree before start-rank limits");
+    const rankChoices = await evaluate(`(() => ({
+      values: [...document.querySelectorAll('#startRank option')].map((o) => o.value),
+      note: document.querySelector('#startRankNote').textContent.trim(),
+      title: document.querySelector('#startRank').title,
+    }))()`);
+    check(
+      rankChoices.values.join(",") === "1,2,3,4,5,6,7,8" &&
+        /rank IX/.test(rankChoices.note) &&
+        /rank IX/.test(rankChoices.title),
+      `default Sweden start rank choices are ${JSON.stringify(rankChoices)}`
+    );
+    const rank9Share = await evaluate(`window.WTTreeCore.encodeShare({
+      v: 3,
+      tree: "sweden:aviation",
+      trees: { "sweden:aviation": { ids: ["saab_jas39e"], o: "rp", r: 9 } },
+      s: {}
+    }, { trees: window.WT_TREES })`);
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html#s=${rank9Share}`);
+    await waitFor(treeReadyI18n, "tree from r=9 share");
+    const rank9View = await evaluate(`(() => {
+      const p = window.WT_TREE_APP.payload();
+      return {
+        value: document.querySelector('#startRank').value,
+        values: [...document.querySelectorAll('#startRank option')].map((o) => o.value),
+        stored: p.trees["sweden:aviation"].r,
+        note: document.querySelector('#startRankNote').textContent.trim(),
+      };
+    })()`);
+    check(
+      rank9View.value === "1" &&
+        rank9View.stored === 1 &&
+        !rank9View.values.includes("9") &&
+        rank9View.values.join(",") === "1,2,3,4,5,6,7,8" &&
+        /rank IX/.test(rank9View.note),
+      `r=9 start rank was not reset/explained: ${JSON.stringify(rank9View)}`
+    );
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "tree before rank II import");
+    await evaluate(`(() => {
+      const data = JSON.stringify({
+        format: "wt-tree-profile",
+        version: 1,
+        name: "rank-limit",
+        owned: [],
+        researched: [],
+        targets: { "sweden:aviation": { targetIds: ["re_2000_j20"], objective: "rp", startRank: 4 } },
+      });
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([data], "rank-limit.json", { type: "application/json" }));
+      const input = document.querySelector("#profileImport");
+      input.files = transfer.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+    await waitFor(`document.querySelector('#startRank').value === '1'`, "ignored start rank reset for rank-II target");
+    const rankLimitView = await evaluate(`(() => ({
+      value: document.querySelector('#startRank').value,
+      values: [...document.querySelectorAll('#startRank option')].map((o) => o.value),
+      note: document.querySelector('#startRankNote').textContent.trim(),
+      target: document.querySelector('#sumTarget').textContent.trim(),
+    }))()`);
+    check(
+      rankLimitView.value === "1" &&
+        rankLimitView.values.join(",") === "1" &&
+        /rank II/.test(rankLimitView.note) &&
+        rankLimitView.target === "J20",
+      `rank-II target start limit is ${JSON.stringify(rankLimitView)}`
+    );
+    assertClean("start rank limits");
+    await evaluate(`(() => {
+      localStorage.removeItem("wt-tree-profiles-v1");
+      localStorage.removeItem("wt-tree-profile-v1");
+      localStorage.removeItem("wt-tree-v1");
+      localStorage.removeItem("wt-tree-estimate-v1");
+      localStorage.removeItem("wt-lang-v1");
+    })()`);
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "clean tree after start-rank limits");
+    console.log("PASS  start rank limits · ignored ranks not offered · r=9 reset · explanation note · lower target rank");
+
+    // Full-tree summary for helicopters too.
+    resetPhase("full tree helicopters");
+    await evaluate(`document.querySelector('#nationTabs [data-nation="usa"]').click()`);
+    await evaluate(`document.querySelector('#typeButtons [data-type="helicopters"]').click()`);
+    await waitFor(`document.querySelector('#boardTitle').textContent.includes('Helicopters')`, "USA helicopters for full tree");
+    await evaluate(`document.querySelector('#reset').click()`);
+    await waitFor(
+      `document.querySelector('#sumRp').textContent.trim() === '3,739,000' && document.querySelector('#sumSl').textContent.trim() === '10,330,000' && document.querySelector('#sumCount').textContent.trim() === '12'`,
+      "helicopter full tree summary"
+    );
+    const heliFullTree = await evaluate(`(() => ({
+      rp: document.querySelector('#sumRp').textContent.trim(),
+      sl: document.querySelector('#sumSl').textContent.trim(),
+      count: document.querySelector('#sumCount').textContent.trim(),
+      note: document.querySelector('#sumRpNote').textContent.trim(),
+      gates: document.querySelectorAll('#gateGrid .gate').length,
+      planEmpty: !!document.querySelector('#plan .plan-empty'),
+    }))()`);
+    check(
+      heliFullTree.rp === "3,739,000" &&
+        heliFullTree.sl === "10,330,000" &&
+        heliFullTree.count === "12" &&
+        heliFullTree.note === "Full tree, list prices, no crew" &&
+        heliFullTree.gates === 0 &&
+        heliFullTree.planEmpty,
+      `helicopter full tree summary is ${JSON.stringify(heliFullTree)}`
+    );
+    assertClean("full tree helicopters");
+    await evaluate(`(() => {
+      localStorage.removeItem("wt-tree-profiles-v1");
+      localStorage.removeItem("wt-tree-profile-v1");
+      localStorage.removeItem("wt-tree-v1");
+      localStorage.removeItem("wt-tree-estimate-v1");
+      localStorage.removeItem("wt-lang-v1");
+    })()`);
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "clean tree after full tree helicopters");
+    console.log("PASS  full-tree summary · Sweden 6,142,000/18,507,700/56 · USA helicopters 3,739,000/10,330,000/12 · plan/gates empty");
+
+    // Synthetic tree: rank:null extras and an extra rank without researchables.
+    resetPhase("synthetic rank null and extra rank");
+    const originalDataText = await (await fetch(`${baseUrl}/grind-data.js`)).text();
+    const dataSandbox = { window: {} };
+    vm.runInNewContext(originalDataText, dataSandbox, { filename: "grind-data.js" });
+    const syntheticMeta = JSON.parse(JSON.stringify(dataSandbox.window.WT_META));
+    const syntheticTrees = JSON.parse(JSON.stringify(dataSandbox.window.WT_TREES));
+    const syntheticIsrael = syntheticTrees.israel.aviation;
+    syntheticIsrael.extras.push({
+      id: "synth_ext_null",
+      name: "Synthetic Unranked Extra",
+      rank: null,
+      br: "10.0",
+      kind: "premium",
+      priceType: "ge",
+      price: 500,
+    });
+    syntheticIsrael.extras.push({
+      id: "synth_ext_rank2",
+      name: "Synthetic Rank II Extra",
+      rank: 2,
+      br: "9.7",
+      kind: "premium",
+      priceType: "ge",
+      price: 600,
+    });
+    syntheticIsrael.extraCounts.premium += 2;
+    syntheticMeta.extras += 2;
+    syntheticDataBody = `/* synthetic data for the rank-null / extra-rank UI test */\nwindow.WT_META = ${JSON.stringify(syntheticMeta)};\nwindow.WT_TREES = ${JSON.stringify(syntheticTrees)};\nwindow.WT_GRIND = window.WT_TREES.sweden.aviation;\n`;
+    await cdp.send("Network.setBypassServiceWorker", { bypass: true }).catch(() => {});
+    await cdp.send("Network.setCacheDisabled", { cacheDisabled: true }).catch(() => {});
+    await cdp.send("Fetch.enable", {
+      patterns: [
+        { urlPattern: "*grind-data.js*", requestStage: "Request" },
+        { urlPattern: "*update-status.json*", requestStage: "Request" },
+      ],
+    });
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html?synth=1`);
+    await waitFor(treeReadyI18n, "synthetic tree with rank-null extra");
+    await evaluate(`document.querySelector('#nationTabs [data-nation="israel"]').click()`);
+    await waitFor(`document.querySelector('#boardTitle').textContent.includes('Israel')`, "Israel synthetic tree");
+    const syntheticGrid = await evaluate(`(() => {
+      const row2 = document.querySelector('#treeGrid .tree-rank[data-rank="2"]');
+      const cell2 = document.querySelector('#treeGrid .tree-extras-cell[data-extra-block="2"]');
+      const card2 = cell2 ? cell2.querySelector('[data-id="synth_ext_rank2"]') : null;
+      const nullCard = document.querySelector('#treeGrid .tree-extras-cell.tree-extras-none [data-id="synth_ext_null"]');
+      const options = [...document.querySelectorAll('#targetSelect option')]
+        .filter((o) => /^synth_ext_/.test(o.value))
+        .map((o) => ({ value: o.value, text: o.textContent }));
+      return {
+        row2: !!row2,
+        card2: !!card2,
+        nullCard: !!nullCard,
+        options,
+        rankRows: [...document.querySelectorAll('#treeGrid .tree-rank')].map((el) => el.dataset.rank),
+      };
+    })()`);
+    check(
+      syntheticGrid.row2 &&
+        syntheticGrid.card2 &&
+        syntheticGrid.nullCard &&
+        syntheticGrid.rankRows.includes("2") &&
+        syntheticGrid.options.length === 2 &&
+        syntheticGrid.options.every((entry) => !/\bnull\b/i.test(entry.text) && !/Rank\s*·/.test(entry.text) && !/·\s*rank\s*·/i.test(entry.text)),
+      `synthetic grid/options for rank-null/extra-rank failed: ${JSON.stringify(syntheticGrid)}`
+    );
+    await evaluate(`(() => {
+      const sel = document.querySelector('#targetSelect');
+      sel.value = 'synth_ext_null';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitFor(`window.WT_TREE_APP.targetIds().includes('synth_ext_null')`, "rank-null extra target");
+    const syntheticSingle = await evaluate(`(() => {
+      const chip = document.querySelector('#targetBar .target-chip');
+      return {
+        sumTitle: document.querySelector('#sumTarget').title,
+        sumNote: document.querySelector('#sumTargetNote').textContent.trim(),
+        chipTitle: chip ? chip.title : '',
+        chipText: chip ? chip.textContent.trim().replace(/\\s+/g, ' ') : '',
+        missing: window.WT_TREE_APP.missingKeys(),
+      };
+    })()`);
+    check(
+      /Synthetic Unranked Extra/.test(syntheticSingle.sumTitle) &&
+        !/null/i.test(syntheticSingle.sumTitle) &&
+        !/rank\s*·|rank\s{2,}|\bnull\b/i.test(syntheticSingle.sumTitle) &&
+        !/\bnull\b|rank\s*·/i.test(syntheticSingle.sumNote) &&
+        !/\bnull\b|rank\s*·/i.test(syntheticSingle.chipTitle) &&
+        !/\bnull\b|rank\s*·/i.test(syntheticSingle.chipText) &&
+        syntheticSingle.missing.length === 0,
+      `rank-null target chip/summary is ${JSON.stringify(syntheticSingle)}`
+    );
+    await evaluate(`(() => {
+      const sel = document.querySelector('#targetSelect');
+      sel.value = 'synth_ext_rank2';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitFor(`window.WT_TREE_APP.targetIds().includes('synth_ext_rank2')`, "extra-only rank target");
+    const syntheticMulti = await evaluate(`(() => ({
+      sumTitle: document.querySelector('#sumTarget').title,
+      chips: document.querySelectorAll('#targetBar .target-chip').length,
+      card2: !!document.querySelector('#treeGrid .tree-extras-cell[data-extra-block="2"] [data-id="synth_ext_rank2"]'),
+      missing: window.WT_TREE_APP.missingKeys(),
+    }))()`);
+    check(
+      syntheticMulti.chips === 3 &&
+        syntheticMulti.card2 &&
+        !/\bnull\b|rank\s*·|\bundefined\b/i.test(syntheticMulti.sumTitle) &&
+        /Synthetic Rank II Extra/.test(syntheticMulti.sumTitle) &&
+        syntheticMulti.missing.length === 0,
+      `rank-null/extra-rank multi summary is ${JSON.stringify(syntheticMulti)}`
+    );
+    assertClean("synthetic rank null and extra rank");
+    syntheticDataBody = null;
+    await cdp.send("Network.setCacheDisabled", { cacheDisabled: false }).catch(() => {});
+    await cdp.send("Network.setBypassServiceWorker", { bypass: false }).catch(() => {});
+    await cdp.send("Fetch.enable", {
+      patterns: [{ urlPattern: "*update-status.json*", requestStage: "Request" }],
+    });
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "clean tree after synthetic UI test");
+    console.log("PASS  rank-null extras + extra-only rank · grid row · target option/chip/summary without empty rank");
+
+    // 16-target performance: cold solve and incremental target adds stay below
+    // a one-second main-thread budget in the largest tree.
+    resetPhase("16 targets performance");
+    await evaluate(`document.querySelector('#nationTabs [data-nation="usa"]').click()`);
+    await evaluate(`document.querySelector('#typeButtons [data-type="aviation"]').click()`);
+    await waitFor(`document.querySelector('#boardTitle').textContent.includes('USA') && window.WT_TREE_APP.ui.type === 'aviation'`, "USA aviation for 16-target performance");
+    const perf16 = await evaluate(`(() => {
+      const tree = window.WT_TREES.usa.aviation;
+      const core = window.WTTreeCore.create(tree);
+      const researchable = core.nodes.filter((n) => !n._extra);
+      /* Same 16-target selection as tools/bench_perf.js: the tree target
+         default followed by the first researchable nodes across segments. */
+      const top = [];
+      const addTop = (id) => {
+        if (id && !top.includes(id) && top.length < 16) top.push(id);
+      };
+      addTop(tree.targetDefault);
+      for (const node of researchable) {
+        addTop(node.id);
+        if (top.length >= 16) break;
+      }
+      const bench = window.WTTreeCore.create(tree);
+      const t0 = performance.now();
+      const cold = bench.solveMany({}, top, "rp", { startRank: 1 });
+      const coldMs = performance.now() - t0;
+      const selected = new Set(window.WT_TREE_APP.targetIds());
+      const addIds = top.filter((id) => !selected.has(id)).slice(0, 16 - selected.size);
+      const sel = document.querySelector('#targetSelect');
+      let maxStep = 0;
+      let totalMs = 0;
+      for (const id of addIds) {
+        sel.value = id;
+        const s = performance.now();
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+        const dt = performance.now() - s;
+        maxStep = Math.max(maxStep, dt);
+        totalMs += dt;
+      }
+      return {
+        coldMs,
+        maxStep,
+        totalMs,
+        added: addIds.length,
+        plan: cold.plan.length,
+        gatesMet: cold.gatesMet,
+        gatesRequired: cold.gatesRequired,
+        solvedTargets: cold.plan.filter((e) => e.isTarget).length,
+        uiTargets: window.WT_TREE_APP.targetIds().length,
+        sumRp: document.querySelector('#sumRp').textContent.trim(),
+        sumCount: document.querySelector('#sumCount').textContent.trim(),
+        missing: window.WT_TREE_APP.missingKeys(),
+      };
+    })()`);
+    check(
+      !perf16.error &&
+        perf16.plan > 0 &&
+        perf16.gatesMet === perf16.gatesRequired &&
+        perf16.solvedTargets === 16 &&
+        perf16.uiTargets === 16 &&
+        perf16.added > 0 &&
+        perf16.sumRp !== "–" &&
+        perf16.missing.length === 0,
+      `16-target plan is wrong: ${JSON.stringify(perf16)}`
+    );
+    check(
+      perf16.coldMs < 1000 && perf16.maxStep < 1000,
+      `16-target performance budget exceeded: cold ${perf16.coldMs.toFixed(0)} ms · max step ${perf16.maxStep.toFixed(0)} ms · total ${perf16.totalMs.toFixed(0)} ms`
+    );
+    assertClean("16 targets performance");
+    await evaluate(`(() => {
+      localStorage.removeItem("wt-tree-profiles-v1");
+      localStorage.removeItem("wt-tree-profile-v1");
+      localStorage.removeItem("wt-tree-v1");
+      localStorage.removeItem("wt-tree-estimate-v1");
+      localStorage.removeItem("wt-lang-v1");
+    })()`);
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "clean tree after 16-target performance");
+    console.log(`PASS  16 targets · cold ${perf16.coldMs.toFixed(0)} ms · max UI step ${perf16.maxStep.toFixed(0)} ms · plan ${perf16.plan} · gates ${perf16.gatesMet}/${perf16.gatesRequired}`);
+
+
 
     // landing page: English text, English numbers, no language choice
     resetPhase("landing page");
@@ -3508,6 +4446,118 @@ async function main() {
         "document.querySelector('#treeGrid .tree-extras-cell[data-extra-block=\"1\"]').scrollIntoView({ block: 'start' })"
       )
     );
+    /* Mobile accessibility: skip link first in DOM and focus order, compact
+       nation/type selects in the board head keep focus, touch targets >= 24px,
+       and the hidden file input shows focus on its label. */
+    const mobileA11y = await evaluate(`(async () => {
+      const skip = document.querySelector('.skip-link');
+      const isFirst = document.body.firstElementChild === skip;
+      window.scrollTo(0, 0);
+      skip.focus();
+      const focusedStyle = getComputedStyle(skip);
+      const focusedRect = skip.getBoundingClientRect();
+      const focusDebug = {
+        active: document.activeElement === skip,
+        pos: focusedStyle.position,
+        top: focusedRect.top,
+        cssTop: focusedStyle.top,
+        scrollY: window.scrollY,
+        outline: focusedStyle.outlineStyle + " " + focusedStyle.outlineWidth,
+        cls: skip.className,
+        matchesFocus: skip.matches(":focus"),
+        matchesClass: skip.matches(".skip-link.is-focused"),
+        sheets: [...document.styleSheets].map((sheet) => sheet.href || "inline"),
+      };
+      const visibleOnFocus = focusedStyle.position === "absolute" && focusedRect.top >= 0 && focusedRect.top < 40;
+      skip.click();
+      await new Promise((r) => setTimeout(r, 80));
+      const skipTarget = document.activeElement ? document.activeElement.id : "";
+      const boardNation = document.querySelector('#boardNationSelect');
+      const boardType = document.querySelector('#boardTypeSelect');
+      const controls = boardNation && boardType ? boardNation.closest('.board-mobile-controls') : null;
+      const controlsRect = controls ? controls.getBoundingClientRect() : null;
+      const board = document.querySelector('.tree-board').getBoundingClientRect();
+      const controlFocus = async (el, value) => {
+        el.focus();
+        el.value = value;
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 120));
+        return document.activeElement === el;
+      };
+      const nationFocus = await controlFocus(boardNation, "usa");
+      const nationSwitched = window.WT_TREE_APP.ui.nation === "usa";
+      await controlFocus(boardNation, "sweden");
+      const typeFocus = await controlFocus(boardType, "army");
+      const typeSwitched = window.WT_TREE_APP.ui.type === "army" && window.WT_TREE_APP.ui.nation === "sweden";
+      await controlFocus(boardType, "aviation");
+      const restored = window.WT_TREE_APP.ui.nation === "sweden" && window.WT_TREE_APP.ui.type === "aviation";
+      const interactive = [...document.querySelectorAll('button, select, summary, .pinbtn, .chip-remove')]
+        .filter((el) => {
+          if (el.closest('dialog') || el.classList.contains('skip-link')) return false;
+          const st = getComputedStyle(el);
+          const rect = el.getBoundingClientRect();
+          return st.display !== "none" && st.visibility !== "hidden" && rect.width > 0 && rect.height > 0;
+        });
+      const smallTargets = interactive
+        .map((el) => {
+          const rect = el.getBoundingClientRect();
+          return {
+            tag: el.tagName.toLowerCase(),
+            id: el.id || "",
+            cls: typeof el.className === "string" ? el.className.split(" ").slice(0, 2).join(".") : "",
+            w: Math.round(rect.width * 10) / 10,
+            h: Math.round(rect.height * 10) / 10,
+          };
+        })
+        .filter((entry) => entry.w < 23.5 || entry.h < 23.5);
+      /* .file-btn:focus-within shows a focus ring on the label. */
+      document.querySelector('#profileManage').click();
+      await new Promise((r) => setTimeout(r, 100));
+      const importInput = document.querySelector('#profileImport');
+      importInput.focus();
+      const fileLabel = importInput.closest('.file-btn');
+      const fileOutline = getComputedStyle(fileLabel);
+      const fileFocusShown = document.activeElement === importInput &&
+        fileOutline.outlineStyle !== "none" && parseFloat(fileOutline.outlineWidth) >= 2;
+      document.querySelector('#profileClose').click();
+      await new Promise((r) => setTimeout(r, 80));
+      return {
+        isFirst,
+        visibleOnFocus,
+        focusDebug,
+        skipTarget,
+        controlsDisplay: controls ? getComputedStyle(controls).display : "missing",
+        controlsInBoard: !!controlsRect && controlsRect.top >= board.top - 1 && controlsRect.bottom <= board.bottom + 1,
+        nationFocus,
+        nationSwitched,
+        typeFocus,
+        typeSwitched,
+        restored,
+        interactive: interactive.length,
+        smallTargets,
+        fileFocusShown,
+        fileOutline: fileOutline.outlineStyle + " " + fileOutline.outlineWidth,
+      };
+    })()`);
+    check(
+      mobileA11y.isFirst && mobileA11y.visibleOnFocus && mobileA11y.skipTarget === "boardTitle",
+      `mobile skip link failed: ${JSON.stringify(mobileA11y)}`
+    );
+    check(
+      mobileA11y.controlsDisplay !== "none" &&
+        mobileA11y.controlsInBoard &&
+        mobileA11y.nationFocus &&
+        mobileA11y.nationSwitched &&
+        mobileA11y.typeFocus &&
+        mobileA11y.typeSwitched &&
+        mobileA11y.restored,
+      `mobile board nation/type controls lost focus or did not switch: ${JSON.stringify(mobileA11y)}`
+    );
+    check(
+      mobileA11y.interactive > 0 && mobileA11y.smallTargets.length === 0,
+      `mobile touch targets below 24px: ${JSON.stringify(mobileA11y.smallTargets.slice(0, 8))}`
+    );
+    check(mobileA11y.fileFocusShown, `file button focus-within ring is ${mobileA11y.fileOutline}`);
     await evaluate(`document.querySelector('#toast').style.display = "none"`);
     await cdp.send("Emulation.setDeviceMetricsOverride", {
       width: 1440,
@@ -3521,7 +4571,7 @@ async function main() {
     shots.push(await screenshot("tree-extras-column"));
     assertClean("extras mobile");
     console.log(
-      `PASS  mobile       390px · board before sidebar · first card at ${mobile.firstCardTop}px · summary above the tree · type select · options/extras collapse`
+      `PASS  mobile       390px · board before sidebar · first card at ${mobile.firstCardTop}px · summary above the tree · type select · options/extras collapse · skip link + touch targets`
     );
 
     /* Five-line trees are the width worst case: USA Aviation with the premium
@@ -4271,6 +5321,9 @@ async function main() {
      * network-first data refresh and the file:// boundary.
      * ------------------------------------------------------------------ */
     resetPhase("pwa");
+    await cdp.send("Fetch.disable").catch(() => {});
+    await cdp.send("Network.setBypassServiceWorker", { bypass: false }).catch(() => {});
+    await cdp.send("Network.setCacheDisabled", { cacheDisabled: false }).catch(() => {});
     await navigate(`${baseUrl}/tree.html`);
     await waitFor(treeReadyI18n, "tree before PWA checks");
     await delay(250);
@@ -4545,9 +5598,10 @@ async function main() {
       return { key, body: hit ? (await hit.text()).slice(0, 48) : null };
     })()`);
     check(/1900-01-01/.test(tampered.body || ""), `cache tamper failed: ${JSON.stringify(tampered)}`);
-
+    await cdp.send("Network.setCacheDisabled", { cacheDisabled: true }).catch(() => {});
     await navigate(`${baseUrl}/tree.html`);
     await waitFor(treeReadyI18n, "online tree after offline");
+    await cdp.send("Network.setCacheDisabled", { cacheDisabled: false }).catch(() => {});
     const refreshed = await evaluate(`(async () => {
       const name = (await caches.keys()).find((key) => key.startsWith('wt-pwa-'));
       const cache = await caches.open(name);
@@ -4556,6 +5610,9 @@ async function main() {
       return {
         dataDate: window.WT_META ? window.WT_META.dataDate : null,
         cached: hit ? (await hit.text()).slice(0, 48) : null,
+        names: await caches.keys(),
+        cacheName: name,
+        entryKeys: (await cache.keys()).map((r) => new URL(r.url).pathname).slice(0, 25),
         connection: document.documentElement.getAttribute('data-connection'),
         hint: getComputedStyle(document.querySelector('.offline-hint')).display,
         controller: !!navigator.serviceWorker.controller
@@ -4574,11 +5631,54 @@ async function main() {
     }
     check(
       refreshed.cached && !/1900-01-01/.test(refreshed.cached),
-      `network-first did not replace cached data: ${JSON.stringify(refreshed.cached)}`
+      `network-first did not replace cached data: ${JSON.stringify(refreshed)}`
     );
     check(
       refreshed.connection === "online" && refreshed.hint === "none",
       `online hint after refresh: ${JSON.stringify(refreshed)}`
+    );
+
+    /* JS/CSS requests carry ?v=; a tampered cached script must be replaced by
+       the network copy on the next online reload (network-first code assets,
+       not stale-while-revalidate). */
+    const tamperedCode = await evaluate(`(async () => {
+      const name = (await caches.keys()).find((key) => key.startsWith('wt-pwa-'));
+      const cache = await caches.open(name);
+      const key = new URL('tree.js', location.href).href;
+      await cache.put(
+        new Request(key),
+        new Response('throw new Error("stale cached tree.js");', {
+          headers: { 'Content-Type': 'application/javascript' }
+        })
+      );
+      const hit = await cache.match(key);
+      return { body: hit ? (await hit.text()).slice(0, 40) : null };
+    })()`);
+    check(/stale cached tree\.js/.test(tamperedCode.body || ""), `code cache tamper failed: ${JSON.stringify(tamperedCode)}`);
+    await cdp.send("Network.setCacheDisabled", { cacheDisabled: true }).catch(() => {});
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "online tree after code cache tamper");
+    await cdp.send("Network.setCacheDisabled", { cacheDisabled: false }).catch(() => {});
+    const codeRefresh = await evaluate(`(async () => {
+      const name = (await caches.keys()).find((key) => key.startsWith('wt-pwa-'));
+      const cache = await caches.open(name);
+      const key = new URL('tree.js', location.href).href;
+      const hit = await cache.match(key);
+      const body = hit ? await hit.text() : "";
+      const script = [...document.querySelectorAll('script[src]')].map((el) => el.getAttribute('src')).find((src) => /tree\.js/.test(src || "")) || "";
+      return {
+        cached: body.slice(0, 48),
+        stale: /stale cached tree\.js/.test(body),
+        hasApp: typeof window.WT_TREE_APP !== "undefined",
+        cards: document.querySelectorAll('#treeGrid .node-wrap').length,
+        script,
+        versioned: script.includes("tree.js?v=2026-12-15"),
+      };
+    })()`);
+    check(
+      codeRefresh.hasApp && codeRefresh.cards > 0 && !codeRefresh.stale && codeRefresh.versioned &&
+        !/stale cached tree\.js/.test(codeRefresh.cached),
+      `network-first code assets did not refresh the tampered tree.js: ${JSON.stringify(codeRefresh)}`
     );
     shots.push(await screenshot("pwa-online", "window.scrollTo(0, 0)"));
 
@@ -4647,8 +5747,10 @@ async function main() {
       check(httpFallbackCache.ok, `cache marker for HTTP fallback failed: ${JSON.stringify(httpFallbackCache)}`);
       errorProxy.state.failGrindData = true;
       expectedHttpError = { path: "grind-data.js", status: 503 };
+      await cdp.send("Network.setCacheDisabled", { cacheDisabled: true }).catch(() => {});
       await navigate(`${errorProxy.baseUrl}/tree.html`);
       await waitFor(treeReadyI18n, "tree with cached data after HTTP 503");
+      await cdp.send("Network.setCacheDisabled", { cacheDisabled: false }).catch(() => {});
       const httpFallback = await evaluate(`(() => ({
         cards: document.querySelectorAll('#treeGrid .node-wrap').length,
         dataDate: window.WT_META ? window.WT_META.dataDate : null,
@@ -4661,6 +5763,10 @@ async function main() {
           !httpFallback.loading,
         `HTTP 503 fallback did not show the cached stand: ${JSON.stringify({ ...httpFallback, failHits: errorProxy.state.failHits })}`
       );
+      // Leave the proxy origin while it is still allowed, so a late manifest
+      // or worker response from that page cannot leak into the file:// phase.
+      await navigate("about:blank");
+      await delay(200);
     } finally {
       await errorProxy.close().catch(() => {});
       expectedHttpError = null;

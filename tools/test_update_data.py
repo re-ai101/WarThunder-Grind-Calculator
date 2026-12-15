@@ -1243,6 +1243,8 @@ class LiveNameCacheTest(unittest.TestCase):
         extras = {n["id"] for types in trees.values() for tree in types.values() for n in tree.get("extras") or []}
         self.assertEqual(len(researchable), 2328)
         self.assertEqual(len(extras), 1056)
+        self.assertEqual(trees["sweden"]["aviation"]["lineNames"][-1], "Finland")
+        self.assertNotIn("Finnland", json.dumps(trees, ensure_ascii=False))
         self.assertTrue(researchable.issubset(set(units)), "alle researchable IDs im Katalog")
         self.assertTrue(extras.issubset(set(units)), "alle Extras im Katalog")
         # only a vehicle without any units.csv row keeps its raw id

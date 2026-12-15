@@ -91,7 +91,7 @@ VOLATILE_KEYS = ("source", "sourceCommit", "sourceHashes", "dataDate", "generate
 # Keys inside a folder/group object that are metadata, not child vehicles.
 FOLDER_META_KEYS = {"image", "reqAir", "rank", "rankPosXY", "slaveUnit"}
 
-SWEDEN_AVIATION_LINES = ["Jakt", "Attack", "Bomber", "Finnland"]
+SWEDEN_AVIATION_LINES = ["Jakt", "Attack", "Bomber", "Finland"]
 
 
 class GrindError(Exception):

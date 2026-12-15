@@ -2020,6 +2020,37 @@ extraOk(
   extraOk("JAS39E offen lässt Extra-Besitz stehen", removeJas[J35XS] === 2);
 }
 
+/* synthetic extras column: an extra rank without any researchable vehicle
+   still gets its own column, and rank:null extras stay in withoutRank. */
+{
+  const synthColumn = coreLib.create({
+    segments: [
+      {
+        line: 0,
+        main: [{ id: "col_r1", name: "Column R1", rank: 1, br: "1.0", rp: 0, sl: 0, train: 0 }],
+        optional: [],
+      },
+    ],
+    rankRequirements: [1],
+    extras: [
+      { id: "col_extra_r4", name: "Column Extra R4", kind: "premium", rank: 4, priceType: "ge", price: 500 },
+      { id: "col_extra_null", name: "Column Extra Null", kind: "premium", rank: null, priceType: "unknown" },
+    ],
+  });
+  const column = synthColumn.extrasByRankColumn();
+  extraOk(
+    "Extras-Spalte: Extra-Rang ohne Researchable erhält eine Spalte",
+    column.ranks.map((entry) => entry.rank).join(",") === "1,4" &&
+      column.ranks.find((entry) => entry.rank === 4).extras.map((n) => n.id).join(",") === "col_extra_r4",
+    column.ranks.map((entry) => `${entry.rank}:${entry.extras.length}`).join(",")
+  );
+  extraOk(
+    "Extras-Spalte: rank:null bleibt im withoutRank-Bucket",
+    column.withoutRank.map((n) => n.id).join(",") === "col_extra_null",
+    column.withoutRank.map((n) => n.id).join(",")
+  );
+}
+
 /* direct target */
 {
   const direct = liveCore.solve({}, J35XS, "rp");
@@ -3218,6 +3249,37 @@ let stressFailures = 0;
     );
   }
 
+  /* 16-target budget: a fresh cold solve of 16 targets in the largest tree
+     must stay within the main-thread budget; repeating uses the result cache. */
+  {
+    const data = TREES.usa.aviation;
+    const all = [];
+    for (const segment of data.segments) {
+      for (const node of [...(segment.main || []), ...(segment.optional || [])]) {
+        if (node && node.id && !all.includes(node.id)) all.push(node.id);
+      }
+    }
+    const targetIds = [data.targetDefault, ...all.filter((id) => id !== data.targetDefault)].slice(0, 16);
+    const budgetCore = coreLib.create(data);
+    const before = process.hrtime.bigint();
+    const result = budgetCore.solveMany({}, targetIds, "rp", { startRank: 1 });
+    const coldMs = Number(process.hrtime.bigint() - before) / 1e6;
+    const beforeWarm = process.hrtime.bigint();
+    const again = budgetCore.solveMany({}, targetIds, "rp", { startRank: 1 });
+    const warmMs = Number(process.hrtime.bigint() - beforeWarm) / 1e6;
+    stressOk(
+      "16-Ziel-Budget: cold < 1500 ms, warm < 50 ms, Plan korrekt",
+      !result.error &&
+        result.plan.filter((entry) => entry.isTarget).length === 16 &&
+        result.gatesMet === result.gatesRequired &&
+        coldMs < 1500 &&
+        warmMs < 50 &&
+        again.plan.length === result.plan.length &&
+        again.total.rp === result.total.rp,
+      `cold ${coldMs.toFixed(0)} ms · warm ${warmMs.toFixed(2)} ms · ${result.plan.length} vehicles · ${result.gatesMet}/${result.gatesRequired}`
+    );
+  }
+
   /* Start rank above the target is ignored, never an empty plan. */
   const aboveBase = usaAviation.solveMany({}, ["f_15ex"], "rp");
   const above = usaAviation.solveMany({}, ["f_15ex"], "rp", { startRank: 9 });
@@ -3413,15 +3475,18 @@ function searchOk(name, condition, detail) {
     br47.total > 0 && br47.items.every((entry) => entry.br === "4.7"),
     `${br47.total} Treffer`
   );
-  const lineName = searchLib.searchVehicles(index, "Finnland", { limit: 100 });
+  const lineName = searchLib.searchVehicles(index, "Finland", { limit: 100 });
   searchOk(
-    "Linie: Finnland findet die schwedische Linie",
+    "Linie: Finland findet die schwedische Linie",
     lineName.total === 13 &&
       lineName.items.every(
         (entry) =>
           entry.nationKey === "sweden" &&
           entry.typeKey === "aviation" &&
-          entry.lineName === "Finnland"
+          entry.lineName === "Finland"
+      ) &&
+      !searchLib.searchVehicles(index, "Finnland", { limit: 1 }).items.some(
+        (entry) => entry.lineName === "Finnland"
       ),
     `${lineName.total} Treffer`
   );
@@ -3579,14 +3644,14 @@ function searchOk(name, condition, detail) {
     diacritic.total === 1 && diacritic.items[0].id === "umlaut",
     `${diacritic.total}`
   );
-  const parsed = searchLib.parseSearchQuery("USA Bluewater rank 7 BR 4.7 Finnland");
+  const parsed = searchLib.parseSearchQuery("USA Bluewater rank 7 BR 4.7 Finland");
   searchOk(
-    "Parser: Nation/Typ/Rang/BR als Filter, Finnland als Freitext",
+    "Parser: Nation/Typ/Rang/BR als Filter, Finland als Freitext",
     parsed.nations.join(",") === "usa" &&
       parsed.types.join(",") === "ships" &&
       parsed.ranks.join(",") === "7" &&
       parsed.brs.join(",") === "4.7" &&
-      parsed.terms.join(",") === "finnland",
+      parsed.terms.join(",") === "finland",
     JSON.stringify(parsed)
   );
 
@@ -3675,7 +3740,6 @@ const I18N_OWN_REFS = ["price.ge", "price.sl", "price.unknown"];
  * (tree.hint, old extras group labels, …) is removed instead of covered by a
  * broad "tree." / "extras." prefix. */
 const I18N_STATIC_HTML = [
-  "brand.planer",
   "estimate.aria",
   "estimate.avgRp",
   "estimate.avgSl",
@@ -3703,12 +3767,9 @@ const I18N_STATIC_HTML = [
   "legend.researched",
   "legend.squadron",
   "legend.target",
-  "meta.header.title",
   "meta.index.desc",
   "meta.index.title",
   "meta.tree.titleFallback",
-  "nav.home",
-  "nav.tree",
   "notes.data",
   "notes.dataSource",
   "notes.legal",
@@ -3772,7 +3833,7 @@ const I18N_STATIC_HTML = [
 const I18N_KEYS = {
   errors: [
     "err.maxProfiles", "err.profileNotFound", "err.defaultDelete", "err.nameRequired", "err.nameTooLong",
-    "err.nameControl", "err.createFailed", "err.renameFailed", "err.deleteFailed", "err.exportFailed",
+    "err.nameControl", "err.nameReserved", "err.createFailed", "err.renameFailed", "err.deleteFailed", "err.exportFailed",
     "imp.objectExpected", "imp.ownedArray", "imp.researchedArray", "imp.idStrings",
     "imp.targetsObject", "imp.targetNotObject", "imp.targetsNonString", "imp.fieldArray",
     "imp.fieldNonString", "imp.targetIdString", "imp.targetIdsArray", "imp.tooManyTargets",
@@ -3797,8 +3858,7 @@ const I18N_KEYS = {
     "node.badgeGate",
     "toast.depRemoved", "toast.depRemovedOne", "toast.raised", "toast.raisedOne",
     "toast.shareCopied", "toast.shareManual",
-    "msg.shareLoaded", "brand.tagline", "brand.groundTagline", "brand.helicopterTagline", "brand.navalTagline",
-    "toast.reopen",
+    "msg.shareLoaded", "toast.reopen",
   ],
 };
 
@@ -4115,6 +4175,24 @@ const I18N_KEYS = {
   const removedKeys = ["lang.switch", "lang.switched", "lang.de", "lang.en", "node.badgeGateLong"];
   const stillThere = removedKeys.filter((key) => key in EN);
   i18nOk("Sprawechsel-Keys restlos entfernt", stillThere.length === 0, stillThere.join(", ") || removedKeys.join(", ") + " fehlen");
+  const deadBrandKeys = [
+    "brand.planer", "meta.header.title", "nav.home", "nav.tree",
+    "brand.tagline", "brand.groundTagline", "brand.helicopterTagline", "brand.navalTagline",
+  ];
+  i18nOk(
+    "tote brand/meta/nav-Keys und #brandTagline-Zweig entfernt",
+    deadBrandKeys.every((key) => !(key in EN)) &&
+      !/brandTagline|brand\.tagline|brand\.groundTagline|brand\.helicopterTagline|brand\.navalTagline/.test(treeScript) &&
+      !deadBrandKeys.some((key) => I18N_STATIC_HTML.includes(key) || I18N_KEYS.dynamic.includes(key)),
+    deadBrandKeys.join(", ") + " fehlen"
+  );
+  i18nOk(
+    "Daten: schwedische Linie heißt Finland (kein Finnland im Payload/UI)",
+    TREES.sweden.aviation.lineNames[3] === "Finland" &&
+      !/"Finnland"/.test(fs.readFileSync(path.join(ROOT, "grind-data.js"), "utf8")) &&
+      !/Finnland/.test(String(EN["notes.dataSource"]) + JSON.stringify(EN)),
+    TREES.sweden.aviation.lineNames.join(", ")
+  );
   const grindLeftovers = enKeys.filter((key) => /(^|\.)grind\.|^nav\.grind$|^brand\.grindTagline$|Grind Calculator|grind calculator/i.test(key + " " + EN[key]));
   i18nOk("keine Keys des entfernten Grind-Rechners mehr", grindLeftovers.length === 0, grindLeftovers.join(", ") || "ok");
 
@@ -4457,11 +4535,30 @@ function pngSize(file) {
     "Navigation"
   );
   pwaOk(
-    "Worker: statische Assets stale-while-revalidate",
+    "Worker: statische Assets stale-while-revalidate (Icons)",
     /function staleWhileRevalidate/.test(swSource) &&
       /event\.waitUntil\(network\)/.test(swSource) &&
       /isStaticAsset\(url\)/.test(swSource),
     "SWR"
+  );
+  pwaOk(
+    "Worker: JS/CSS mit ?v=-Query network-first (kein veralteter Code-Cache)",
+    /function isCodeAsset/.test(swSource) &&
+      /function networkFirstCode/.test(swSource) &&
+      /isCodeAsset[\s\S]{0,200}css\|js\|mjs\|webmanifest/.test(swSource) &&
+      swSource.indexOf("if (isCodeAsset(url))") >= 0 &&
+      swSource.indexOf("if (isCodeAsset(url))") < swSource.indexOf("if (isStaticAsset(url))") &&
+      /networkFirstCode\(request, url\)/.test(swSource) &&
+      /cache\.put\(key, response\.clone\(\)\)/.test(swSource) &&
+      /ignoreSearch: true/.test(swSource),
+    "isCodeAsset -> networkFirstCode vor SWR"
+  );
+  pwaOk(
+    "HTML: versionierte Asset-Queries ?v=2026-12-15",
+    ["index.html", "tree.html", "grind.html"].every((file) =>
+      /\?v=2026-12-15/.test(fs.readFileSync(path.join(ROOT, file), "utf8"))
+    ),
+    "?v=2026-12-15"
   );
   pwaOk(
     "Worker: alte Caches werden gelöscht",
@@ -4955,8 +5052,8 @@ let uiFailures = 0;
     /"\.\/style\.css"/.test(swSource) &&
       /"\.\/tree\.css"/.test(swSource) &&
       !/assets\/app\.css/.test(swSource) &&
-      /const CACHE_VERSION = "2026-12-11\.4"/.test(swSource),
-    "CACHE_VERSION 2026-12-11.4"
+      /const CACHE_VERSION = "2026-12-15\.1"/.test(swSource),
+    "CACHE_VERSION 2026-12-15.1"
   );
 
   /* Small landing-page summary: index.html must not load the full data file. */
@@ -5043,14 +5140,16 @@ let uiFailures = 0;
     "info-line + info-soft-strong + PATH-Pille + Legende"
   );
   uiOk(
-    "Import: Vorvalidierung, Rollback und ehrlicher Speicherfehler",
-    /const prepared = \[\]/.test(treeJs) &&
-      /for \(const profile of created\.reverse\(\)\)/.test(treeJs) &&
+    "Import: Vorvalidierung, atomarer Store-Import und ehrlicher Speicherfehler",
+    /const validated = \[\]/.test(treeJs) &&
+      /ProgressStore\.importProfiles\(prepared, \{ restore \}\)/.test(treeJs) &&
+      /updateLocalStore\(mutator\)/.test(treeJs) &&
+      /this\.memoryStore = previousMemory/.test(treeJs) &&
       /imp\.storageFailed/.test(treeJs) &&
       /function validateProfileName/.test(treeJs) &&
       /\\u0000-\\u001f/.test(treeJs) &&
       /return this\.writeStore\(store\)/.test(treeJs),
-    "prepared + rollback + name control chars + writeLocal result"
+    "pre-validation + single writeStore + restore on failure + name control chars"
   );
   uiOk(
     "Baseline-Cache enthaelt den Startrang",
@@ -5174,9 +5273,10 @@ let uiFailures = 0;
     !/const STATUS\s*=\s*\["offen"/.test(treeJs) &&
       !/linie/.test(treeJs) &&
       /statusText\(lvl\)/.test(applySearchBody) &&
-      /t\("tree\.line", \{ n: n\._line \+ 1 \}\)/.test(applySearchBody) &&
-      /\} line \$\{kindText\}/.test(applySearchBody),
-    "statusText + tree.line + line, kein linie/STATUS"
+      /normalize\(/.test(applySearchBody) &&
+      /line \$\{n\._line == null \? "" : n\._line \+ 1\}/.test(applySearchBody) &&
+      /parseSearchQuery\(raw\)/.test(applySearchBody),
+    "statusText + tree.line/line + parseSearchQuery, kein linie/STATUS"
   );
   uiOk(
     "Mobil: Board vor der Sidebar, kompakte Typwahl und eingeklappte Zusatzfelder",
@@ -5270,6 +5370,108 @@ let uiFailures = 0;
       /\.tree-rank-none\s*\{[\s\S]*?grid-column:\s*1 \/ -2/.test(treeCss) &&
       /\.tree-extras-none\s*\{[\s\S]*?grid-column:\s*-2 \/ -1/.test(treeCss),
     "tree-rank-none + tree-extras-none"
+  );
+  uiOk(
+    "Skip-Link: erstes Element, Ziel #boardTitle, Fokus-Handler",
+    /<body>\s*<a class="skip-link" href="#boardTitle">Skip to tree<\/a>/.test(treePage) &&
+      /\.skip-link:focus\s*\{[\s\S]*?top:\s*0\.5rem/.test(styleCss) &&
+      /const skip = \$\("\.skip-link"\)/.test(treeJs) &&
+      /target\.focus\(\)/.test(treeJs),
+    "skip-link + #boardTitle"
+  );
+  uiOk(
+    "Mobile Board-Kopf: kompakte Nation/Type-Auswahl, Fokus bleibt erhalten",
+    /id="boardNationSelect"/.test(treePage) &&
+      /id="boardTypeSelect"/.test(treePage) &&
+      /\.board-mobile-controls\s*\{[\s\S]*?display:\s*none/.test(treeCss) &&
+      /@media \(max-width: 820px\)[\s\S]*?\.board-mobile-controls\s*\{[\s\S]*?display:\s*flex/.test(treeCss) &&
+      /function rebuildSelectOptions/.test(treeJs) &&
+      /document\.activeElement === sel/.test(treeJs) &&
+      /sel\.focus\(\{ preventScroll: true \}\)/.test(treeJs),
+    "boardNationSelect/boardTypeSelect + rebuildSelectOptions"
+  );
+  uiOk(
+    "Touch-Ziele >= 24px und Fokus-Sichtbarkeit (dim, file-btn)",
+    /\.pinbtn\s*\{[\s\S]*?width:\s*1\.5rem;[\s\S]*?height:\s*1\.5rem/.test(treeCss) &&
+      /\.chip-remove\s*\{[\s\S]*?width:\s*1\.5rem;[\s\S]*?height:\s*1\.5rem/.test(styleCss) &&
+      /\.file-btn:focus-within\s*\{[\s\S]*?outline:\s*2px solid var\(--accent\)/.test(styleCss) &&
+      /\.node-wrap\.dim:focus-within\s*\{[\s\S]*?opacity:\s*1/.test(treeCss),
+    "1.5rem pin/chip + focus-within Regeln"
+  );
+  uiOk(
+    "Undo: Snapshot (Status/Ziele/Crew), Stack 20, Ctrl/Cmd+Z, Eingabefeld-Guard, Profil-/Share-Wechsel",
+    /id="undoBtn"/.test(treePage) &&
+      /const UNDO_LIMIT = 20;/.test(treeJs) &&
+      /undoStack\.length > UNDO_LIMIT/.test(treeJs) &&
+      /function snapshotForUndo/.test(treeJs) &&
+      /status: \{ \.\.\.ui\.status \}/.test(treeJs) &&
+      /targets: JSON\.parse\(JSON\.stringify\(ui\.targets\)\)/.test(treeJs) &&
+      /crew: !!ui\.crew/.test(treeJs) &&
+      (treeJs.match(/pushUndo\(\);/g) || []).length >= 8 &&
+      /if \(isTypingTarget\(e\.target\)\) return;/.test(treeJs) &&
+      /clearUndo\(\)/.test(treeJs) &&
+      /function undoLastChange/.test(treeJs),
+    "Snapshot + Stack + Tastatur + Clear"
+  );
+  uiOk(
+    "Full-Tree-Summe ohne Ziel: activeData().fullTree + Hinweis, Gates/Plan leer",
+    /summary\.fullTreeNote/.test(treeJs) &&
+      /activeData\(\)/.test(treeJs) &&
+      /const full = data && data\.fullTree/.test(treeJs) &&
+      /if \(!targetIds\.length\) \{[\s\S]{0,220}gateGrid/.test(treeJs) &&
+      /"summary.fullTreeNote": "Full tree, list prices, no crew"/.test(fs.readFileSync(path.join(ROOT, "i18n.js"), "utf8")),
+    "fullTree + summary.fullTreeNote + leere Gates"
+  );
+  uiOk(
+    "Lokale Suche: Parser/Diakritika, Idle-Text in applySearch, aria-live",
+    /id="searchCount" role="status" aria-live="polite"/.test(treePage) &&
+      /function idleSearchText/.test(treeJs) &&
+      /function applySearch\(\)/.test(treeJs) &&
+      /window\.WTTreeCore\.parseSearchQuery\(raw\)/.test(treeJs) &&
+      /window\.WTTreeCore\.normalizeSearchText/.test(treeJs) &&
+      /if \(!raw\) \{[\s\S]{0,200}idleSearchText/.test(treeJs) &&
+      !/linie line/.test(treeJs) &&
+      !/const STATUS = \[/.test(treeJs),
+    "parseSearchQuery + normalizeSearchText + idleSearchText + aria-live"
+  );
+  uiOk(
+    "Startrang: ignorierte Ränge nicht angeboten, zurückgesetzt, erklärt, ohne core.create",
+    /const nodeRanks = new Map\(\)/.test(treeJs) &&
+      /const treeRankSets = new Map\(\)/.test(treeJs) &&
+      /function maxOpenTargetRank/.test(treeJs) &&
+      /function startRankChoices/.test(treeJs) &&
+      /function normalizeStartRank\(value, key, targetIds\)/.test(treeJs) &&
+      !/function normalizeStartRank[\s\S]{0,600}coreForKey/.test(treeJs) &&
+      /id="startRankNote"/.test(treePage) &&
+      /tree\.start\.limited/.test(treeJs) &&
+      /tree\.start\.noOpen/.test(treeJs),
+    "treeRankSets/nodeRanks + maxOpenTargetRank + startRankChoices + Note"
+  );
+  uiOk(
+    "Profil/Share: reservierte Scratch-ID + Metadaten, Shared-link-Nutzerprofil sicher, default reserviert",
+    /const SHARED_PROFILE_ID = "shared:link";/.test(treeJs) &&
+      /const MAX_IMPORT_BYTES = 16 \* 1024 \* 1024;/.test(treeJs) &&
+      /isScratchEntry\(id, entry\)/.test(treeJs) &&
+      /ensureScratchProfile/.test(treeJs) &&
+      /scratch: true/.test(treeJs) &&
+      /cleanName\.toLowerCase\(\) === DEFAULT_PROFILE_ID/.test(treeJs) &&
+      "err.nameReserved" in EN &&
+      /return slug \|\| "profile";/.test(treeJs) &&
+      /copyShareLink[\s\S]{0,1800}history\.replaceState\(null, "", base\)/.test(treeJs) &&
+      /hashchange/.test(treeJs) &&
+      /applyHashChange/.test(treeJs),
+    "Scratch-Metadaten + 16MiB + default reserve + URL restore + hashchange"
+  );
+  uiOk(
+    "Import-Restore: Bestätigung, ein Store-Write, Roundtrip-fähige Größe",
+    /imp\.confirmRestore/.test(treeJs) &&
+      /ProgressStore\.importProfiles\(prepared, \{ restore \}\)/.test(treeJs) &&
+      /if \(restore\) \{[\s\S]{0,200}store\.profiles = \{/.test(treeJs) &&
+      /this\.writeStore\(next\)/.test(treeJs) &&
+      /prepared\.length > 50/.test(treeJs) &&
+      "imp.tooLarge" in EN &&
+      /16 MiB/.test(EN["imp.tooLarge"]),
+    "restore + single write + 16MiB"
   );
   console.log(`\n${uiChecks} UI-Checks · ${uiFailures} Fehler`);
 }

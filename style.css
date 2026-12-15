@@ -277,6 +277,28 @@ button {
  * Buttons
  * ---------------------------------------------------------------------- */
 
+.skip-link {
+  position: absolute;
+  top: -100px;
+  left: 0.5rem;
+  z-index: 200;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--accent);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.skip-link:focus {
+  top: 0.5rem;
+}
+
+.skip-link.is-focused {
+  top: 0.5rem;
+}
+
 .button {
   display: inline-flex;
   align-items: center;
@@ -813,6 +835,11 @@ html[data-connection="offline"] .offline-hint {
   pointer-events: none;
 }
 
+.file-btn:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .target-chip {
   display: inline-flex;
   align-items: center;
@@ -848,8 +875,10 @@ html[data-connection="offline"] .offline-hint {
 
 .chip-remove {
   display: grid;
-  width: 19px;
-  height: 19px;
+  width: 1.5rem;
+  height: 1.5rem;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
   place-items: center;
   padding: 0;
   border: 0;

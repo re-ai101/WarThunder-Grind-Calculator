@@ -1047,6 +1047,15 @@
       for (const n of nodes) visit(n.id, []);
     }
 
+    for (const seg of segments) {
+      seg._cross = seg.nodes.some((n) =>
+        n.prereq.some((p) => {
+          const parent = byId.get(p);
+          return parent && parent._seg !== seg.index;
+        })
+      );
+    }
+
     /* Premium/event/squadron vehicles: no prerequisites, no RP. They sit in
      * the right-hand column on their rank row; owning is counted separately
      * for the rank gates (extras never enter the RP plan). */
@@ -1697,7 +1706,7 @@
             sl += it.sl;
             train += it.train;
           }
-          if (!optionClosed(items, seg, constraints, status)) continue;
+          if (seg._cross && !optionClosed(items, seg, constraints, status)) continue;
           options.push({
             segIndex: seg.index,
             L,
@@ -1740,11 +1749,26 @@
       fixed,
       extraCover,
       targetPath,
-      constraints
+      constraints,
+      optionsCache
     ) {
       const optionsBySegment = segments.map((seg) => {
         const isTargetSeg = target && target._seg === seg.index;
-        let options = segmentOptions(seg, target, req, status, objective, constraints);
+        const cacheable = !isTargetSeg && optionsCache && !seg._cross;
+        if (cacheable) {
+          const cached = optionsCache.get(seg.index);
+          if (cached) return cached;
+        }
+        let options = segmentOptions(
+          seg,
+          isTargetSeg ? target : cacheable ? null : target,
+          req,
+          status,
+          objective,
+          cacheable
+            ? { minPrefix: new Map(), forcedOptional: new Set(), anchorPrefix: new Map(), guaranteed: new Set() }
+            : constraints
+        );
         if (!isTargetSeg) {
           const empty = options.filter((o) => o.counts.every((c) => c === 0));
           if (empty.length) {
@@ -1753,12 +1777,17 @@
             options.push(best);
           }
         }
-        return pruneOptions(options, objective);
+        const pruned = pruneOptions(options, objective);
+        if (cacheable) optionsCache.set(seg.index, pruned);
+        return pruned;
       });
 
       const order = optionsBySegment
         .map((options, index) => ({ index, size: options.length }))
-        .sort((a, b) => a.size - b.size || a.index - b.index)
+        /* Larger option sets first: the reachable state space stays much
+           smaller and the same DP finishes several times faster (checked
+           against the reference results in the test suite). */
+        .sort((a, b) => b.size - a.size || a.index - b.index)
         .map((item) => item.index);
       /* Sparse layered DP: only reachable rank-count states are stored.  The
        * previous dense version allocated two buffers of req[0..7]+1 states
@@ -1788,18 +1817,28 @@
       let curCount = [0];
       const layers = [];
       const counts = new Uint8Array(gateRanks);
+      const nextIndex = new Int32Array(maxStates);
+      nextIndex.fill(-1);
 
+      const radices = new Int32Array(gateRanks);
+      for (let i = 0; i < gateRanks; i++) radices[i] = req[i] + 1;
       for (let step = 0; step < order.length; step++) {
         const si = order[step];
         const options = optionsBySegment[si];
+        const optCount = options.length;
+        const optActive = options.map((o) => o.active);
+        const optRp = options.map((o) => o.rp);
+        const optSl = options.map((o) => o.sl);
+        const optTrain = options.map((o) => o.train);
+        const optCountV = options.map((o) => o.count);
         const nextStates = [];
         const nextRp = [];
         const nextSl = [];
         const nextTrain = [];
         const nextCount = [];
-        const nextIndex = new Map();
         const parentIdx = [];
         const parentOpt = [];
+        const touched = [];
         for (let ci = 0; ci < curStates.length; ci++) {
           const state = curStates[ci];
           const baseRp = curRp[ci];
@@ -1808,14 +1847,14 @@
           const baseCount = curCount[ci];
           let rem = state;
           for (let i = 0; i < gateRanks; i++) {
-            const radix = req[i] + 1;
-            counts[i] = rem % radix;
-            rem = (rem - counts[i]) / radix;
+            const radix = radices[i];
+            const c = rem % radix;
+            counts[i] = c;
+            rem = (rem - c) / radix;
           }
-          for (let oi = 0; oi < options.length; oi++) {
-            const opt = options[oi];
+          for (let oi = 0; oi < optCount; oi++) {
             let ns = state;
-            const active = opt.active;
+            const active = optActive[oi];
             for (let ai = 0; ai < active.length; ai += 2) {
               const i = active[ai];
               const before = counts[i];
@@ -1823,13 +1862,14 @@
               if (c > req[i]) c = req[i];
               ns += (c - before) * mult[i];
             }
-            const nrp = baseRp + opt.rp;
-            const nsl = baseSl + opt.sl;
-            const ntrain = baseTrain + opt.train;
-            const ncount = baseCount + opt.count;
-            const existing = nextIndex.get(ns);
-            if (existing === undefined) {
-              nextIndex.set(ns, nextStates.length);
+            const nrp = baseRp + optRp[oi];
+            const nsl = baseSl + optSl[oi];
+            const ntrain = baseTrain + optTrain[oi];
+            const ncount = baseCount + optCountV[oi];
+            const existing = nextIndex[ns];
+            if (existing === -1) {
+              nextIndex[ns] = nextStates.length;
+              touched.push(ns);
               nextStates.push(ns);
               nextRp.push(nrp);
               nextSl.push(nsl);
@@ -1860,6 +1900,7 @@
           }
         }
         layers.push({ parentIdx, parentOpt });
+        for (const ns of touched) nextIndex[ns] = -1;
         curStates = nextStates;
         curRp = nextRp;
         curSl = nextSl;
@@ -2001,7 +2042,7 @@
       solveCache.set(key, result);
     }
 
-    function solveNormalized(status, target, objective, startRank, nowStats) {
+    function solveNormalized(status, target, objective, startRank, nowStats, optionsCache) {
       if (!target) {
         return { error: "unknown-target", target: null, status };
       }
@@ -2120,7 +2161,8 @@
           fixed,
           extraCover,
           targetPath,
-          constraints
+          constraints,
+          optionsCache
         );
         if (result.error) continue;
         const key = {
@@ -2242,11 +2284,22 @@
 
       const statusSig = statusSignature(status);
       const nowStats = computeStatsFromNormalized(status);
+      /* For trees without cross-line prerequisites the non-target segments
+         have identical option sets across all targets of this call; cache
+         them for the duration of the multi-target solve. */
+      const optionsCache = crossEdges.length === 0 ? new Map() : null;
       const results = targets.map((target) => {
         const key = `${statusSig}|${objective}|${startRank}|${target.id}`;
         const cached = cacheSolveGet(key);
         if (cached) return cached;
-        const result = solveNormalized(status, target, objective, startRank, nowStats);
+        const result = solveNormalized(
+          status,
+          target,
+          objective,
+          startRank,
+          nowStats,
+          optionsCache
+        );
         cacheSolveSet(key, result);
         return cloneSolveResult(result);
       });

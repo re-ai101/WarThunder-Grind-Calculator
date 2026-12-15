@@ -107,7 +107,9 @@
   const DEFAULT_PROFILE_ID = "default";
   const MAX_TARGETS_PER_TREE = 16;
   const MAX_TOTAL_TARGETS = 128;
-  const MAX_IMPORT_BYTES = 1024 * 1024;
+  const MAX_IMPORT_BYTES = 16 * 1024 * 1024;
+  const SHARED_PROFILE_ID = "shared:link";
+  const UNDO_LIMIT = 20;
   const STATUS_CLASS = ["open", "researched", "bought"];
   const STATUS_KEYS = ["status.open", "status.researched", "status.bought"];
   const PIN_SVG =
@@ -141,9 +143,13 @@
   /* Every id belongs to exactly one tree group; used to avoid creating all
      44 cores just to normalize a payload's status. */
   const idToTreeKey = new Map();
+  /* Lightweight rank lookup per researchable node and per tree: start-rank
+     normalization works from the tree payload directly and never creates a
+     core for a tree that is not active. */
+  const nodeRanks = new Map();
+  const treeRankSets = new Map();
   /* Premium/event/squadron vehicles are kept apart from the researchable
      nodes so chains, rank gates and the solver never see them. */
-  const extraNodes = new Map();
   const extraIds = new Map();
   for (const [nation] of NATIONS) {
     const types = TREES[nation];
@@ -154,16 +160,23 @@
       const key = treeKey(nation, type);
       treeData.set(key, data);
       const ids = new Set();
+      const ranks = new Set();
       for (const segment of data.segments) {
         for (const node of [...(segment.main || []), ...(segment.optional || [])]) {
           if (node && typeof node.id === "string") {
             ids.add(node.id);
             allNodeIds.add(node.id);
             idToTreeKey.set(node.id, key);
+            const rank = Number(node.rank);
+            if (Number.isFinite(rank) && rank >= 1) {
+              nodeRanks.set(node.id, Math.trunc(rank));
+              ranks.add(Math.trunc(rank));
+            }
           }
         }
       }
       nodeIds.set(key, ids);
+      treeRankSets.set(key, [...ranks].sort((a, b) => a - b));
       const extras = window.WTTreeCore.normalizeExtras(data);
       const extraSet = new Set();
       for (const node of extras) {
@@ -171,7 +184,6 @@
         allNodeIds.add(node.id);
         idToTreeKey.set(node.id, key);
       }
-      extraNodes.set(key, extras);
       extraIds.set(key, extraSet);
     }
   }
@@ -213,8 +225,6 @@
     type: "aviation",
     status: {},
     targets: {},
-    objective: "rp",
-    startRank: 1,
     crew: false,
     search: "",
     /* "all" | "researchable" | "premium" | "event" | "squadron" */
@@ -313,22 +323,66 @@
     if (!entry) return;
     entry.ids = normalizeTargetIds(entry.ids, key);
     if (entry.o !== "sl") entry.o = "rp";
-    entry.r = normalizeStartRank(entry.r, key);
+    entry.r = normalizeStartRank(entry.r, key, entry.ids);
   }
 
   /* Start rank of a target list: one of the ranks that actually contain
    * researchable vehicles (1..maxRank). A tree may start above rank I (the
    * Israeli trees start at IV), so an unavailable rank snaps up to the next
    * one that exists instead of producing a blank select. Normalize against
-   * the target tree, not the active one: a payload may carry several trees. */
-  function normalizeStartRank(value, key) {
-    const core = key ? coreForKey(key) : activeCore();
-    const ranks = core && Array.isArray(core.ranks) && core.ranks.length
-      ? core.ranks
-      : [1];
+   * the target tree, not the active one: a payload may carry several trees.
+   * Ranks at or above the highest open researchable target are ignored by the
+   * solver (they never change the plan); they are not offered and an ignored
+   * stored value is reset to the tree's first rank instead of being persisted
+   * (e.g. never keep r=9 for a rank-IX target). This reads ranks/target
+   * ranks from the tree payload, never from core.create(). */
+  function treeRanksFor(key) {
+    const ranks = key ? treeRankSets.get(key) : null;
+    if (ranks && ranks.length) return ranks;
+    return [1];
+  }
+
+  function maxOpenTargetRank(targetIds) {
+    let highest = 0;
+    for (const id of targetIds || []) {
+      const rank = nodeRanks.get(id);
+      if (rank == null) continue;
+      if ((ui.status[id] || 0) < 2) highest = Math.max(highest, rank);
+    }
+    return highest;
+  }
+
+  function startRankChoices(key, targetIds) {
+    const ranks = treeRanksFor(key);
+    const first = ranks[0];
+    const highestOpen = maxOpenTargetRank(
+      targetIds !== undefined
+        ? targetIds
+        : key && ui.targets[key]
+          ? ui.targets[key].ids
+          : []
+    );
+    const choices =
+      highestOpen > 0 ? ranks.filter((rank) => rank === first || rank < highestOpen) : ranks;
+    return { ranks, first, highestOpen, choices: choices.length ? choices : [first] };
+  }
+
+  function normalizeStartRank(value, key, targetIds) {
+    const { first, highestOpen, choices } = startRankChoices(key, targetIds);
     const rank = Number(value);
-    const wanted = Number.isFinite(rank) ? Math.max(1, Math.trunc(rank)) : ranks[0];
-    return ranks.find((candidate) => candidate >= wanted) || ranks[ranks.length - 1];
+    const wanted = Number.isFinite(rank) ? Math.max(1, Math.trunc(rank)) : first;
+    if (highestOpen > 0) {
+      if (wanted <= first) return first;
+      if (choices.includes(wanted)) return wanted;
+      /* A start rank at or above the highest open target is ignored by the
+       * solver: reset to the classic full-tree rank instead of persisting it. */
+      if (wanted >= highestOpen) return first;
+      return choices.find((candidate) => candidate >= wanted) || first;
+    }
+    /* No open researchable target: preserve a stored existing rank (imported
+     * share/profile round-trips) but still snap it to a rank that exists. */
+    const existing = treeRanksFor(key);
+    return existing.find((candidate) => candidate >= wanted) || existing[existing.length - 1];
   }
 
   function activeStartRank() {
@@ -427,7 +481,7 @@
         ids,
         t: ids[0] || "",
         o: value.o === "sl" ? "sl" : "rp",
-        r: normalizeStartRank(value.r, treeKeyValue),
+        r: normalizeStartRank(value.r, treeKeyValue, ids),
       };
     }
     const active = trees[key] || { ids: [], t: "", o: "rp", r: 1 };
@@ -471,6 +525,7 @@
 
   function applyPayload(loaded) {
     if (!loaded || typeof loaded !== "object" || Array.isArray(loaded)) return false;
+    clearUndo();
 
     const source =
       loaded.trees && typeof loaded.trees === "object" && !Array.isArray(loaded.trees)
@@ -501,9 +556,25 @@
 
     ui.status = {};
     ui.targets = {};
-    ui.objective = "rp";
-    ui.startRank = 1;
     ui.crew = false;
+
+    /* Normalize the loaded status first: the start-rank normalization needs
+     * to know which targets are still open (an already owned target no longer
+     * limits the selectable start ranks). */
+    if (statusSource) {
+      const before = {};
+      for (const [id, v] of Object.entries(statusSource)) {
+        if (!allNodeIds.has(id)) continue;
+        const lvl = Math.max(0, Math.min(2, Number(v) | 0));
+        if (lvl > 0) before[id] = lvl;
+      }
+      const after = normalizeGlobalStatus(before);
+      const added = Object.keys(after).filter((id) => !before[id]);
+      ui.status = after;
+      if (added.length) {
+        pushLog(callMessage("msg.prefixLoad", { n: added.length }), "info");
+      }
+    }
 
     for (const key of validKeys) {
       const value = extracted[key];
@@ -515,7 +586,11 @@
         const fallback = defaultTarget(dataFor(key), key);
         ids = fallback ? [fallback] : [];
       }
-      ui.targets[key] = { ids, o: value.objective, r: normalizeStartRank(value.startRank, key) };
+      ui.targets[key] = {
+        ids,
+        o: value.objective,
+        r: normalizeStartRank(value.startRank, key, ids),
+      };
     }
 
     // v1 share/local payloads only knew the Swedish aviation tree.
@@ -525,7 +600,11 @@
         ui.targets[DEFAULT_TREE] = {
           ids: [loaded.t],
           o: loaded.o === "sl" ? "sl" : "rp",
-          r: normalizeStartRank(loaded.r != null ? loaded.r : loaded.startRank, DEFAULT_TREE),
+          r: normalizeStartRank(
+            loaded.r != null ? loaded.r : loaded.startRank,
+            DEFAULT_TREE,
+            [loaded.t]
+          ),
         };
       }
     }
@@ -557,24 +636,7 @@
       targetTotal += entry.ids.length;
     }
 
-    if (statusSource) {
-      const before = {};
-      for (const [id, v] of Object.entries(statusSource)) {
-        if (!allNodeIds.has(id)) continue;
-        const lvl = Math.max(0, Math.min(2, Number(v) | 0));
-        if (lvl > 0) before[id] = lvl;
-      }
-      const after = normalizeGlobalStatus(before);
-      const added = Object.keys(after).filter((id) => !before[id]);
-      ui.status = after;
-      if (added.length) {
-        pushLog(callMessage("msg.prefixLoad", { n: added.length }), "info");
-      }
-    }
-
     ui.crew = !!loaded.c;
-    ui.objective = activeObjective();
-    ui.startRank = activeStartRank();
     return true;
   }
 
@@ -652,7 +714,7 @@
       .replace(/[^a-z0-9._-]+/g, "-")
       .replace(/^[._-]+|[._-]+$/g, "")
       .slice(0, 48);
-    return slug || "profil";
+    return slug || "profile";
   }
 
   /* Errors carry a dictionary key + params so a late catch resolves the
@@ -689,6 +751,10 @@
   const ProgressStore = {
     memoryStore: null,
 
+    isScratchEntry(id, entry) {
+      return id === SHARED_PROFILE_ID || !!(entry && entry.scratch === true);
+    },
+
     normalizeStore(store) {
       if (!store.profiles || typeof store.profiles !== "object") store.profiles = {};
       if (!store.profiles[DEFAULT_PROFILE_ID]) {
@@ -703,11 +769,16 @@
         if (entry.payload != null && (typeof entry.payload !== "object" || Array.isArray(entry.payload))) {
           entry.payload = null;
         }
+        if (id === SHARED_PROFILE_ID) entry.scratch = true;
       }
       if (typeof store.active !== "string" || !store.profiles[store.active]) {
         store.active = DEFAULT_PROFILE_ID;
       }
       return store;
+    },
+
+    cloneStore(store) {
+      return JSON.parse(JSON.stringify(store));
     },
 
     readStore() {
@@ -748,14 +819,17 @@
     },
 
     writeStore(store) {
+      const previous = this.memoryStore;
       this.memoryStore = store;
       try {
         localStorage.setItem(STORE_KEY, JSON.stringify(store));
         noteStorageResult(true);
         return true;
       } catch (err) {
-        /* The in-memory store keeps the current session usable, but the
-           visitor must see that the progress is not being persisted. */
+        /* Keep the previous store (in memory and in localStorage): a failed
+           write never persists a partial profile list or a half-imported
+           batch. The visitor sees that the progress is not saved. */
+        this.memoryStore = previous;
         noteStorageResult(false, err);
         return false;
       }
@@ -773,7 +847,7 @@
     },
 
     setActiveProfile(id) {
-      const store = this.readStore();
+      const store = this.cloneStore(this.readStore());
       if (!store.profiles[id]) store.profiles[id] = { name: id, payload: null };
       store.active = id;
       this.writeStore(store);
@@ -794,6 +868,7 @@
           createdAt: null,
           updatedAt: null,
           isDefault: id === DEFAULT_PROFILE_ID,
+          scratch: this.isScratchEntry(id, entry),
         }))
         .sort(
           (a, b) =>
@@ -802,13 +877,20 @@
         );
     },
 
-    uniqueLocalId(name) {
-      const store = this.readStore();
+    profileCount(store) {
+      return Object.entries(store.profiles).filter(
+        ([id, entry]) => !this.isScratchEntry(id, entry)
+      ).length;
+    },
+
+    uniqueIdInStore(store, name) {
       const base = profileSlug(name);
       let candidate = base;
       let suffix = 2;
       while (
         candidate === DEFAULT_PROFILE_ID ||
+        candidate === SHARED_PROFILE_ID ||
+        candidate.startsWith(SHARED_PROFILE_ID) ||
         Object.prototype.hasOwnProperty.call(store.profiles, candidate)
       ) {
         candidate = `${base}-${suffix}`.slice(0, 64);
@@ -817,25 +899,30 @@
       return candidate;
     },
 
+    uniqueLocalId(name) {
+      return this.uniqueIdInStore(this.readStore(), name);
+    },
+
     createLocalProfile(name) {
-      const store = this.readStore();
-      if (Object.keys(store.profiles).length >= 50) {
+      const cleanName = validateProfileName(name);
+      if (cleanName.toLowerCase() === DEFAULT_PROFILE_ID) throw i18nError("err.nameReserved");
+      const store = this.cloneStore(this.readStore());
+      if (this.profileCount(store) >= 50) {
         throw i18nError("err.maxProfiles");
       }
-      const cleanName = validateProfileName(name);
-      const id = this.uniqueLocalId(cleanName);
+      const id = this.uniqueIdInStore(store, cleanName);
       store.profiles[id] = { name: cleanName, payload: null };
-      if (!this.writeStore(store)) {
-        delete store.profiles[id];
-        return false;
-      }
+      if (!this.writeStore(store)) return false;
       return { id, name: cleanName, createdAt: null, updatedAt: null, isDefault: false };
     },
 
     renameLocalProfile(id, name) {
-      const store = this.readStore();
+      const store = this.cloneStore(this.readStore());
       if (!store.profiles[id]) throw i18nError("err.profileNotFound");
       const cleanName = validateProfileName(name);
+      if (id !== DEFAULT_PROFILE_ID && cleanName.toLowerCase() === DEFAULT_PROFILE_ID) {
+        throw i18nError("err.nameReserved");
+      }
       store.profiles[id].name = cleanName;
       if (!this.writeStore(store)) return false;
       return { id, name: cleanName, createdAt: null, updatedAt: null, isDefault: id === DEFAULT_PROFILE_ID };
@@ -843,18 +930,113 @@
 
     deleteLocalProfile(id) {
       if (id === DEFAULT_PROFILE_ID) throw i18nError("err.defaultDelete");
-      const store = this.readStore();
+      const store = this.cloneStore(this.readStore());
       if (!store.profiles[id]) return;
       delete store.profiles[id];
       if (store.active === id) store.active = DEFAULT_PROFILE_ID;
       this.writeStore(store);
       try {
         if (localStorage.getItem(PROFILE_KEY) === id) {
-          localStorage.setItem(PROFILE_KEY, DEFAULT_PROFILE_ID);
+          localStorage.removeItem(PROFILE_KEY);
         }
       } catch (err) {
         noteStorageResult(false, err);
       }
+    },
+
+    ensureScratchProfile(name) {
+      const store = this.cloneStore(this.readStore());
+      const cleanName = String(name || "Shared link").slice(0, 64);
+      let existingId = null;
+      for (const [id, entry] of Object.entries(store.profiles)) {
+        if (this.isScratchEntry(id, entry)) {
+          existingId = id;
+          break;
+        }
+      }
+      if (existingId) {
+        const entry = store.profiles[existingId];
+        if (!entry.scratch) entry.scratch = true;
+        return { id: existingId, name: entry.name || cleanName, scratch: true, created: false };
+      }
+      let id = SHARED_PROFILE_ID;
+      let suffix = 2;
+      while (Object.prototype.hasOwnProperty.call(store.profiles, id)) {
+        id = `${SHARED_PROFILE_ID}:${suffix}`;
+        suffix += 1;
+      }
+      store.profiles[id] = { name: cleanName, payload: null, scratch: true };
+      if (!this.writeStore(store)) return null;
+      return { id, name: cleanName, scratch: true, created: true };
+    },
+
+    /* Atomically apply a store mutation in memory and write it exactly once.
+       Any throw or storage failure leaves the old store untouched. */
+    updateLocalStore(mutator) {
+      const previousMemory = this.memoryStore;
+      const current = this.readStore();
+      const next = this.cloneStore(current);
+      const result = mutator(next);
+      if (!this.writeStore(next)) {
+        this.memoryStore = previousMemory;
+        return { ok: false, result: null };
+      }
+      return { ok: true, result };
+    },
+
+    /* Import validated profiles with ONE store write. In additive mode every
+       item gets a fresh non-reserved id and the store keeps existing profiles;
+       restore mode replaces the whole profile store (full backup). */
+    importProfiles(prepared, options) {
+      const restore = !!(options && options.restore);
+      return this.updateLocalStore((store) => {
+        if (restore) {
+          store.profiles = {};
+          store.active = DEFAULT_PROFILE_ID;
+        } else if (this.profileCount(store) + prepared.length > 50) {
+          throw i18nError("imp.tooManyTotal");
+        }
+        const created = [];
+        const usedIds = new Set();
+        for (const item of prepared) {
+          let id;
+          if (restore && item.isDefault) {
+            id = DEFAULT_PROFILE_ID;
+            usedIds.add(DEFAULT_PROFILE_ID);
+          } else if (
+            restore &&
+            typeof item.preferredId === "string" &&
+            /^[A-Za-z0-9._-]{1,64}$/.test(item.preferredId) &&
+            item.preferredId !== DEFAULT_PROFILE_ID &&
+            item.preferredId !== SHARED_PROFILE_ID &&
+            !usedIds.has(item.preferredId) &&
+            !Object.prototype.hasOwnProperty.call(store.profiles, item.preferredId)
+          ) {
+            id = item.preferredId;
+            usedIds.add(id);
+          } else {
+            id = this.uniqueIdInStore(store, item.name);
+            usedIds.add(id);
+          }
+          store.profiles[id] = { name: item.name, payload: item.imported.payload };
+          created.push({
+            id,
+            name: item.name,
+            isDefault: id === DEFAULT_PROFILE_ID,
+            scratch: false,
+          });
+        }
+        if (restore && !store.profiles[DEFAULT_PROFILE_ID]) {
+          store.profiles[DEFAULT_PROFILE_ID] = { name: "default", payload: null };
+          created.unshift({ id: DEFAULT_PROFILE_ID, name: "default", isDefault: true, scratch: false });
+        }
+        if (restore) {
+          store.active = DEFAULT_PROFILE_ID;
+        } else if (created.length) {
+          store.active = created[created.length - 1].id;
+        }
+        return { created, active: store.active };
+      });
     },
 
     readLocal(profileId) {
@@ -871,7 +1053,7 @@
         profileId = profileIdOrPayload;
         p = maybePayload;
       }
-      const store = this.readStore();
+      const store = this.cloneStore(this.readStore());
       if (!store.profiles[profileId]) {
         store.profiles[profileId] = {
           name: profileId === DEFAULT_PROFILE_ID ? "default" : profileId,
@@ -935,6 +1117,62 @@
       } catch (err2) {
         /* ignore */
       }
+    }
+  }
+
+  /* Undo: before every progress/target/preset mutation a snapshot of the
+     whole relevant state is pushed (max 20 entries). Ctrl/Cmd+Z or the Undo
+     button restores it. The stack is cleared on profile/share changes. */
+  const undoStack = [];
+  let applyingUndo = false;
+
+  function snapshotForUndo() {
+    return {
+      status: { ...ui.status },
+      targets: JSON.parse(JSON.stringify(ui.targets)),
+      crew: !!ui.crew,
+    };
+  }
+
+  function updateUndoButton() {
+    const btn = $("#undoBtn");
+    if (!btn) return;
+    btn.disabled = undoStack.length === 0;
+    btn.setAttribute("aria-disabled", undoStack.length === 0 ? "true" : "false");
+  }
+
+  function pushUndo() {
+    if (applyingUndo) return;
+    undoStack.push(snapshotForUndo());
+    if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+    updateUndoButton();
+  }
+
+  function clearUndo() {
+    undoStack.length = 0;
+    updateUndoButton();
+  }
+
+  function undoLastChange() {
+    if (!undoStack.length) return;
+    const snapshot = undoStack.pop();
+    applyingUndo = true;
+    try {
+      ui.status = { ...snapshot.status };
+      ui.targets = JSON.parse(JSON.stringify(snapshot.targets));
+      ui.crew = !!snapshot.crew;
+      ensureTarget(activeKey());
+      const crew = $("#crew");
+      if (crew) crew.checked = ui.crew;
+      buildTargetSelect();
+      buildStartSelect();
+      updateObjectiveButtons();
+      saveState();
+      renderAll();
+      toast(callMessage("toast.undo"), "info");
+    } finally {
+      applyingUndo = false;
+      updateUndoButton();
     }
   }
 
@@ -1025,19 +1263,32 @@
   }
 
   /* Narrow screens move the board above the sidebar; the compact type select
-     in the toolbar keeps the type choice next to the nation tabs. */
-  function buildMobileTypeSelect() {
-    const sel = $("#typeSelectMobile");
+     in the toolbar and the board-head nation/type selects keep the choice
+     next to the tree. Rebuilding the options must not lose keyboard focus. */
+  function rebuildSelectOptions(sel, entries, value, labelFor) {
     if (!sel) return;
+    const focused = document.activeElement === sel;
     sel.innerHTML = "";
-    for (const [key] of TYPES) {
-      if (!dataFor(treeKey(ui.nation, key))) continue;
+    for (const [key] of entries) {
       const opt = document.createElement("option");
       opt.value = key;
-      opt.textContent = typeLabel(key);
+      opt.textContent = labelFor(key);
       sel.appendChild(opt);
     }
-    sel.value = ui.type;
+    sel.value = value;
+    if (focused) sel.focus({ preventScroll: true });
+  }
+
+  function buildMobileTypeSelect() {
+    const typeEntries = TYPES.filter(([key]) => !!dataFor(treeKey(ui.nation, key)));
+    rebuildSelectOptions($("#typeSelectMobile"), typeEntries, ui.type, typeLabel);
+    const boardType = $("#boardTypeSelect");
+    rebuildSelectOptions(boardType, typeEntries, ui.type, typeLabel);
+    const boardNation = $("#boardNationSelect");
+    const nations = NATIONS.filter(([key]) =>
+      TYPES.some(([type]) => !!dataFor(treeKey(key, type)))
+    );
+    rebuildSelectOptions(boardNation, nations, ui.nation, nationLabel);
   }
 
   /* The header badge only states the age of the data a visitor is looking at.
@@ -1165,18 +1416,6 @@
     const type = typeLabel(ui.type);
     const subtitle = $("#pageSubtitle");
     if (subtitle) subtitle.textContent = t("tree.subtitle", { nation, type });
-    const brand = $("#brandTagline");
-    if (brand) {
-      const brandKey =
-        ui.type === "army"
-          ? "brand.groundTagline"
-          : ui.type === "helicopters"
-            ? "brand.helicopterTagline"
-            : ui.type === "ships" || ui.type === "boats"
-              ? "brand.navalTagline"
-              : "brand.tagline";
-      brand.textContent = t(brandKey);
-    }
     const title = $("#boardTitle");
     if (title) title.textContent = t("tree.board.title", { nation, type });
     const board = $(".tree-board");
@@ -1249,16 +1488,22 @@
   }
 
   /* Start rank: every rank that actually contains researchable vehicles.
-   * Israeli trees start at IV, so the select must not offer I–III. */
+   * Israeli trees start at IV, so the select must not offer I–III. Ranks at
+   * or above the highest open researchable target are ignored by the solver:
+   * they are not offered and the hint below the select explains the limit. */
   function buildStartSelect() {
     const sel = $("#startRank");
     const core = activeCore();
     if (!sel || !core) return;
-    const current = activeStartRank();
-    const ranks = Array.isArray(core.ranks) && core.ranks.length ? core.ranks : [1];
-    const first = ranks[0];
+    const key = activeKey();
+    const focused = document.activeElement === sel;
+    ensureTarget(key);
+    const ids = activeTargetIds();
+    const { first, highestOpen, choices } = startRankChoices(key, ids);
+    const current = normalizeStartRank(activeStartRank(), key, ids);
+    if (ui.targets[key] && ui.targets[key].r !== current) ui.targets[key].r = current;
     sel.innerHTML = "";
-    for (const rank of ranks) {
+    for (const rank of choices) {
       const opt = document.createElement("option");
       opt.value = String(rank);
       opt.textContent =
@@ -1268,7 +1513,18 @@
       sel.appendChild(opt);
     }
     sel.value = String(current);
-    sel.title = current > first ? t("tree.startNote", { rank: roman(current) }) : t("tree.start.aria");
+    const note = $("#startRankNote");
+    const limitText =
+      highestOpen > 0
+        ? t("tree.start.limited", { rank: roman(highestOpen) })
+        : t("tree.start.noOpen");
+    if (note) note.textContent = limitText;
+    const titleParts = [];
+    if (current > first) titleParts.push(t("tree.startNote", { rank: roman(current) }));
+    if (highestOpen > 0 && !choices.includes(highestOpen)) titleParts.push(limitText);
+    if (highestOpen === 0) titleParts.push(limitText);
+    sel.title = titleParts.length ? titleParts.join(" ") : t("tree.start.aria");
+    if (focused) sel.focus({ preventScroll: true });
   }
 
   /* Quick starts follow the active tree's existing ranks: a helicopter tree
@@ -1297,8 +1553,8 @@
     ensureTarget(key);
     const next = normalizeStartRank(rank, key);
     if (!ui.targets[key] || ui.targets[key].r === next) return;
+    pushUndo();
     ui.targets[key].r = next;
-    ui.startRank = next;
     saveState();
     buildStartSelect();
     renderAll();
@@ -1754,7 +2010,7 @@
        visible without changing maxRank or the solver/gate semantics. */
     for (const entry of column.ranks) {
       const rank = entry.rank;
-      const req = rank <= core.gateRanks ? core.rankRequirements[rank - 1] : 0;
+      const req = rank <= core.gateRanks ? core.rankRequirements[rank - 1] || 0 : 0;
       parts.push(
         `<div class="tree-rank" data-rank="${rank}"><b>${roman(rank)}</b>${
           req ? `<small>${t("tree.rankNeeded", { n: fmt(req) })}</small>` : `<small class="rank-no-gate">${t("tree.rankNoGate")}</small>`
@@ -1933,32 +2189,80 @@
     });
   }
 
+  function idleSearchText(core) {
+    return core.extras.length
+      ? t("tree.meta.researchableSpecials", {
+          researchable: fmt(core.nodes.filter((n) => !n._extra).length),
+          count: fmt(core.extras.length),
+        })
+      : t("tree.meta.researchable", { count: fmt(core.nodes.filter((n) => !n._extra).length) });
+  }
+
+  /* Local tree search: same field syntax as the global search. Uses the pure
+     parser and diacritics normalization from tree-core.js (rank N/rank VII,
+     BR x.x, line N, nation/type/kind words and free terms); without a query
+     only the old highlight classes are cleared and the idle count is shown. */
   function applySearch() {
-    const q = ui.search.trim().toLowerCase();
     const core = activeCore();
     if (!core) return;
-    let hits = 0;
+    const count = $("#searchCount");
+    const raw = String(ui.search || "").trim();
     const wraps = document.querySelectorAll("#treeGrid .node-wrap");
+    if (!raw) {
+      for (const wrap of wraps) wrap.classList.remove("dim", "hit");
+      if (count) count.textContent = idleSearchText(core);
+      return;
+    }
+    const parsed = window.WTTreeCore.parseSearchQuery(raw);
+    const hasCriteria =
+      parsed.terms.length ||
+      parsed.ranks.length ||
+      parsed.brs.length ||
+      parsed.lines.length ||
+      parsed.nations.length ||
+      parsed.types.length ||
+      parsed.kinds.length;
+    const normalize = window.WTTreeCore.normalizeSearchText;
+    const data = activeData();
+    const lineNames = data && Array.isArray(data.lineNames) ? data.lineNames : [];
+    let hits = 0;
     for (const wrap of wraps) {
       const n = core.byId.get(wrap.dataset.id);
       if (!n) continue;
       const lvl = ui.status[n.id] || 0;
-      /* Searchable fields: name, id, rank, BR, English status word, line
-         (number and name) and the English kind/price vocabulary. */
-      const kindText = n._extra
-        ? `${kindLabel(n.kind)} ${n.kind} ${t(`kind.${n.kind}`)} ${priceText(n)} extra extras`
-        : `${t("extras.researchable")} researchable`;
-      const hay = `${n.name} ${n.id} ${roman(n.rank)} ${n.rank} ${n.br} ${statusText(lvl)} ${
-        t("tree.line", { n: n._line + 1 })
-      } line ${kindText}`.toLowerCase();
-      const hit = !q || hay.includes(q);
-      wrap.classList.toggle("dim", !!q && !hit);
-      wrap.classList.toggle("hit", !!q && hit);
+      let hit = hasCriteria;
+      if (hit && parsed.ranks.length) hit = n.rank != null && parsed.ranks.includes(Number(n.rank));
+      if (hit && parsed.brs.length) {
+        const br = Number(n.br);
+        hit = Number.isFinite(br) && parsed.brs.some((value) => Math.abs(value - br) < 1e-9);
+      }
+      if (hit && parsed.lines.length) {
+        const line = n._line == null ? null : Number(n._line) + 1;
+        hit = line != null && parsed.lines.includes(line);
+      }
+      if (hit && parsed.kinds.length) {
+        hit = parsed.kinds.includes(n._extra ? n.kind : "researchable");
+      }
+      if (hit && parsed.nations.length) hit = parsed.nations.includes(ui.nation);
+      if (hit && parsed.types.length) hit = parsed.types.includes(ui.type);
+      if (hit && parsed.terms.length) {
+        const lineNameText =
+          n._line != null && typeof lineNames[n._line] === "string" ? lineNames[n._line] : "";
+        const hay = normalize(
+          `${n.name} ${n.id} ${roman(n.rank)} ${n.rank == null ? "" : n.rank} ${n.br} ${statusText(lvl)} ` +
+            `line ${n._line == null ? "" : n._line + 1} ${lineNameText} ` +
+            (n._extra
+              ? `${kindLabel(n.kind)} ${n.kind} ${priceText(n)} extra extras`
+              : `${t("extras.researchable")} researchable`)
+        );
+        hit = parsed.terms.every((term) => hay.includes(term));
+      }
+      wrap.classList.toggle("dim", !hit);
+      wrap.classList.toggle("hit", hit);
       if (hit) hits += 1;
     }
     const total = core.nodes.length;
-    const count = $("#searchCount");
-    if (count) count.textContent = q ? t("tree.searchCount", { hits: fmt(hits), total: fmt(total) }) : "";
+    if (count) count.textContent = t("tree.searchCount", { hits: fmt(hits), total: fmt(total) });
   }
 
   /* ---- global search UI -------------------------------------------------
@@ -2366,24 +2670,35 @@
       const target = targets[0];
       const lvl = levels[0];
       $("#sumTarget").textContent = target.name;
-      $("#sumTarget").title = t("summary.targetTitle", {
-        name: target.name,
-        rank: roman(target.rank),
-        br: target.br,
-      });
-      $("#sumTargetNote").textContent = t("summary.targetNote", {
-        rank: roman(target.rank),
-        status: statusText(lvl),
-      });
+      $("#sumTarget").title =
+        target.rank == null
+          ? t("summary.targetTitleNoRank", { name: target.name, br: target.br })
+          : t("summary.targetTitle", {
+              name: target.name,
+              rank: roman(target.rank),
+              br: target.br,
+            });
+      $("#sumTargetNote").textContent =
+        target.rank == null
+          ? t("summary.targetNoteNoRank", { status: statusText(lvl) })
+          : t("summary.targetNote", {
+              rank: roman(target.rank),
+              status: statusText(lvl),
+            });
     } else {
       $("#sumTarget").textContent = t("summary.targetLabel", { count: fmt(targets.length) });
       $("#sumTarget").title = targets
         .map((target) =>
-          t("summary.targetTitleMulti", {
-            name: target.name,
-            rank: roman(target.rank),
-            status: statusText(ui.status[target.id] || 0),
-          })
+          target.rank == null
+            ? t("summary.targetTitleMultiNoRank", {
+                name: target.name,
+                status: statusText(ui.status[target.id] || 0),
+              })
+            : t("summary.targetTitleMulti", {
+                name: target.name,
+                rank: roman(target.rank),
+                status: statusText(ui.status[target.id] || 0),
+              })
         )
         .join("\n");
       const parts = [];
@@ -2394,14 +2709,25 @@
     }
 
     if (!targets.length) {
-      $("#sumRp").textContent = t("misc.dash");
-      $("#sumRpNote").textContent = t("summary.noTargets");
-      $("#sumSl").textContent = t("misc.dash");
-      $("#sumSlNote").textContent = "";
-      $("#sumCount").textContent = t("misc.dash");
-      $("#sumCountNote").textContent = "";
+      const data = activeData();
+      const full = data && data.fullTree && typeof data.fullTree === "object" ? data.fullTree : null;
+      if (full && Number.isFinite(Number(full.rp)) && Number.isFinite(Number(full.sl))) {
+        $("#sumRp").textContent = fmt(full.rp);
+        $("#sumRpNote").textContent = t("summary.fullTreeNote");
+        $("#sumSl").textContent = fmt(full.sl);
+        $("#sumSlNote").textContent = t("summary.fullTreeNote");
+        $("#sumCount").textContent = fmt(full.count || 0);
+        $("#sumCountNote").textContent = t("summary.fullTreeCount");
+      } else {
+        $("#sumRp").textContent = t("misc.dash");
+        $("#sumRpNote").textContent = t("summary.noTargets");
+        $("#sumSl").textContent = t("misc.dash");
+        $("#sumSlNote").textContent = "";
+        $("#sumCount").textContent = t("misc.dash");
+        $("#sumCountNote").textContent = "";
+      }
       $("#sumGates").textContent = t("misc.dash");
-      $("#sumGatesNote").textContent = "";
+      $("#sumGatesNote").textContent = t("summary.noTargets");
       return;
     }
 
@@ -2821,13 +3147,20 @@
           : "";
         const price = target._extra ? priceText(target) : "";
         return `<span class="target-chip${target._extra ? " is-extra" : ""}" title="${esc(
-          t("targets.chipTitle", {
-            name: target.name,
-            rank: roman(target.rank),
-            br: target.br,
-            price: price ? ` · ${price}` : "",
-            status: statusText(lvl),
-          })
+          target.rank == null
+            ? t("targets.chipTitleNoRank", {
+                name: target.name,
+                br: target.br,
+                price: price ? ` · ${price}` : "",
+                status: statusText(lvl),
+              })
+            : t("targets.chipTitle", {
+                name: target.name,
+                rank: roman(target.rank),
+                br: target.br,
+                price: price ? ` · ${price}` : "",
+                status: statusText(lvl),
+              })
         )}">
           ${kindChip}<span class="chip-name">${esc(target.name)}</span>
           <span class="chip-state ${lvl === 2 ? "is-owned" : lvl === 1 ? "is-researched" : ""}">${statusText(lvl)}</span>
@@ -2921,6 +3254,14 @@
   function renderGates(res) {
     const core = activeCore();
     if (!core) return;
+    const targetIds = activeTargetIds();
+    if (!targetIds.length) {
+      const grid = $("#gateGrid");
+      if (grid) grid.innerHTML = "";
+      const info = $("#gateInfo");
+      if (info) info.textContent = t("gates.noTargets");
+      return;
+    }
     const now = core.stats(treeStatus(core));
     const emptyReq = Array.isArray(res && res.req) && res.req.every((value) => !value);
     const rawGates =
@@ -2929,7 +3270,6 @@
      * that starts at rank V (helicopters) has no I–IV rows and no I–IV gate
      * tiles. */
     const gates = rawGates.filter((gate) => core.ranks.includes(gate.rank));
-    const targetIds = activeTargetIds();
     const targets = targetIds.map((id) => core.byId.get(id)).filter(Boolean);
     const targetOwned = !!(res && res.alreadyOwned) && targets.length > 0;
     const extrasOnly = targets.length > 0 && targets.every((target) => target._extra);
@@ -3238,8 +3578,7 @@
     }
     const researchOpen = targetIds.some((id) => !core.isExtra(id) && (status[id] || 0) < 2);
     if (!extrasOwned || !researchOpen) return null;
-    const statusJson = JSON.stringify(status);
-    const key = `${activeKey()}|${objective}|${startRank}|${targetIds.join(",")}|${statusJson}`;
+    const key = `${activeKey()}|${objective}|${startRank}|${targetIds.join(",")}|${JSON.stringify(status)}`;
     if (baselineCache.has(key)) return baselineCache.get(key);
     if (!baselinePending.has(key)) {
       if (baselineTimer !== null) {
@@ -3267,14 +3606,9 @@
             : null;
         if (baselineCache.size > 80) baselineCache.clear();
         baselineCache.set(key, out);
-        if (activeKey() !== contextKey || !ui.lastResult || ui.lastResult.error) return;
-        const sameState =
-          ui.lastResult === plannedRes ||
-          (activeObjective() === objective &&
-            activeStartRank() === startRank &&
-            activeTargetIds().join(",") === plannedTargets.join(",") &&
-            JSON.stringify(treeStatus(core)) === statusJson);
-        if (sameState) renderSummary(ui.lastResult, ui.lastPlanInfo);
+        if (ui.lastResult === plannedRes && activeKey() === contextKey) {
+          renderSummary(plannedRes, ui.lastPlanInfo);
+        }
       }, 0);
     }
     return null;
@@ -3306,15 +3640,6 @@
     ui.lastResult = res;
     ui.lastPlanInfo = planInfo;
     renderTree(res, planInfo);
-    const searchCount = $("#searchCount");
-    if (searchCount && !ui.search.trim()) {
-      searchCount.textContent = core.extras.length
-        ? t("tree.meta.researchableSpecials", {
-            researchable: fmt(core.nodes.filter((n) => !n._extra).length),
-            count: fmt(core.extras.length),
-          })
-        : t("tree.meta.researchable", { count: fmt(core.nodes.filter((n) => !n._extra).length) });
-    }
     renderSummary(res, planInfo);
     renderSidebarPlan(res);
     renderEstimate(res);
@@ -3325,8 +3650,7 @@
     updateObjectiveButtons();
     const crew = $("#crew");
     if (crew) crew.checked = ui.crew;
-    const startSel = $("#startRank");
-    if (startSel) startSel.value = String(activeStartRank());
+    buildStartSelect();
     const sel = $("#targetSelect");
     if (sel) sel.value = "";
     updateTreeChrome();
@@ -3371,8 +3695,6 @@
     const search = $("#search");
     if (search) search.value = "";
     ensureTarget(nextKey);
-    ui.objective = activeObjective();
-    ui.startRank = activeStartRank();
     buildNationTabs();
     buildTypeButtons();
     buildFilterButtons();
@@ -3389,8 +3711,10 @@
     if (!n) return;
     const cur = ui.status[id] || 0;
     const next = (cur + 1) % 3;
+    pushUndo();
     const res = core.applyStatus(treeStatus(core), id, next);
     replaceTreeStatus(core, res.status);
+    ensureTarget(activeKey());
 
     const dep = res.removed.filter((x) => x !== id);
     if (next === 0) {
@@ -3448,6 +3772,7 @@
     const index = entry.ids.indexOf(id);
     const name = core.byId.get(id).name;
     if (index >= 0) {
+      pushUndo();
       entry.ids.splice(index, 1);
       toast(
         callMessage("toast.targetRemoved", {
@@ -3467,12 +3792,14 @@
         toast(callMessage("toast.targetMaxTotal", { n: fmt(MAX_TOTAL_TARGETS) }), "warn");
         return;
       }
+      pushUndo();
       entry.ids.push(id);
       toast(
         callMessage("toast.targetAdded", { name, count: fmt(entry.ids.length) }),
         "info"
       );
     }
+    ensureTarget(key);
     saveState();
     renderAll();
     buildTargetSelect();
@@ -3483,8 +3810,8 @@
     const key = activeKey();
     ensureTarget(key);
     if (ui.targets[key].o === objective) return;
+    pushUndo();
     ui.targets[key].o = objective;
-    ui.objective = objective;
     updateObjectiveButtons();
     saveState();
     renderAll();
@@ -3500,17 +3827,17 @@
       const core = activeCore();
       const fallback = defaultTarget(activeData(), key);
       const firstRank = core && Array.isArray(core.ranks) && core.ranks.length ? core.ranks[0] : 1;
+      pushUndo();
       if (ui.targets[key]) {
         ui.targets[key] = { ids: fallback ? [fallback] : [], o: "rp", r: firstRank };
       }
-      ui.objective = "rp";
-      ui.startRank = firstRank;
       ui.crew = false;
       const crew = $("#crew");
       if (crew) crew.checked = false;
       saveState();
       updateObjectiveButtons();
       buildStartSelect();
+      buildTargetSelect();
       renderAll();
       toast(callMessage("toast.presetReset", { rank: roman(firstRank) }), "info");
       return;
@@ -3523,16 +3850,17 @@
       const core = activeCore();
       const fallback = defaultTarget(activeData(), key);
       const targetId = fallback && core && core.byId.has(fallback) ? fallback : null;
+      pushUndo();
       if (ui.targets[key]) {
         ui.targets[key].ids = targetId ? [targetId] : [];
         ui.targets[key].o = name === "sl" ? "sl" : "rp";
       }
-      ui.objective = name === "sl" ? "sl" : "rp";
       const firstRank = core && Array.isArray(core.ranks) && core.ranks.length ? core.ranks[0] : 1;
       const ranks = core && Array.isArray(core.ranks) && core.ranks.length ? core.ranks : [1];
       const rank = name === "rank2" ? ranks[1] || firstRank : firstRank;
-      if (ui.targets[key]) ui.targets[key].r = normalizeStartRank(rank, key);
-      ui.startRank = normalizeStartRank(rank, key);
+      if (ui.targets[key]) {
+        ui.targets[key].r = normalizeStartRank(rank, key, ui.targets[key].ids);
+      }
       updateObjectiveButtons();
       buildStartSelect();
       saveState();
@@ -3553,10 +3881,9 @@
     const core = activeCore();
     const key = activeKey();
     if (!core) return;
+    pushUndo();
     for (const id of [...core.byId.keys()]) delete ui.status[id];
-    ui.targets[key] = { ids: [], o: "rp", r: 1 };
-    ui.objective = "rp";
-    ui.startRank = 1;
+    ui.targets[key] = { ids: [], o: "rp", r: treeRanksFor(key)[0] || 1 };
     ui.crew = false;
     ui.search = "";
     const search = $("#search");
@@ -3572,15 +3899,14 @@
 
   async function copyShareLink() {
     const enc = encodePayload();
+    const base = location.pathname + location.search;
     const url = `${location.href.split("#")[0]}#s=${enc}`;
+    let changedUrl = false;
     try {
-      history.replaceState(null, "", `#s=${enc}`);
+      history.replaceState(null, "", `${base}#s=${enc}`);
+      changedUrl = true;
     } catch (err) {
-      try {
-        location.hash = `s=${enc}`;
-      } catch (err2) {
-        /* ignore */
-      }
+      /* The clipboard copy below still works without changing the URL. */
     }
     let ok = false;
     try {
@@ -3607,6 +3933,15 @@
       }
       ta.remove();
     }
+    /* Copying must not turn the current tab into a share view: restore the
+       base URL so a reload stays on the active local profile. */
+    if (changedUrl) {
+      try {
+        history.replaceState(null, "", base);
+      } catch (err) {
+        /* ignore */
+      }
+    }
     toast(callMessage(ok ? "toast.shareCopied" : "toast.shareManual"), ok ? "info" : "warn");
   }
 
@@ -3616,6 +3951,7 @@
         id,
         name: id === DEFAULT_PROFILE_ID ? "default" : id,
         isDefault: id === DEFAULT_PROFILE_ID,
+        scratch: false,
       }
     );
   }
@@ -3711,7 +4047,7 @@
     buildProfileChrome();
   }
 
-  function applyProfileLoaded(loaded, announce) {
+  function applyProfileLoaded(loaded, announce, persist) {
     let applied = false;
     if (loaded && loaded.payload) {
       applied = applyPayload(loaded.payload);
@@ -3720,10 +4056,9 @@
       }
     }
     if (!applied) {
+      clearUndo();
       ui.status = {};
       ui.targets = {};
-      ui.objective = "rp";
-      ui.startRank = 1;
       ui.crew = false;
       if (!dataFor(activeKey())) {
         const parts = splitKey(DEFAULT_TREE) || { nation: "sweden", type: "aviation" };
@@ -3731,8 +4066,6 @@
         ui.type = parts.type;
       }
       ensureTarget(activeKey());
-      ui.objective = activeObjective();
-      ui.startRank = activeStartRank();
     }
     buildNationTabs();
     buildTypeButtons();
@@ -3741,8 +4074,9 @@
     buildStartSelect();
     const crew = $("#crew");
     if (crew) crew.checked = ui.crew;
-    ProgressStore.writeLocal(ui.profileId, payload());
+    if (persist !== false) ProgressStore.writeLocal(ui.profileId, payload());
     renderAll();
+    updateUndoButton();
     return applied;
   }
 
@@ -3892,7 +4226,7 @@
       targets[key] = {
         targetIds: normalizeTargetIds(value.ids, key),
         objective: value.objective === "sl" ? "sl" : "rp",
-        startRank: normalizeStartRank(value.startRank, key),
+        startRank: normalizeStartRank(value.startRank, key, normalizeTargetIds(value.ids, key)),
       };
     }
     return { owned, researched, targets };
@@ -3939,7 +4273,7 @@
       const profiles = await ProgressStore.loadProfiles();
       ui.profiles = profiles;
       const items = [];
-      for (const profile of profiles) {
+      for (const profile of profiles.filter((entry) => !entry.scratch)) {
         const p =
           profile.id === ui.profileId ? payload() : await progressForExport(profile.id);
         if (!p) {
@@ -4063,10 +4397,11 @@
     const extracted = window.WTTreeCore.payloadTargets(source);
     for (const [key, value] of Object.entries(extracted)) {
       if (!splitKey(key) || !dataFor(key)) continue;
+      const ids = normalizeTargetIds(value.ids, key);
       targets[key] = {
-        ids: normalizeTargetIds(value.ids, key),
+        ids,
         o: value.objective === "sl" ? "sl" : "rp",
-        r: normalizeStartRank(value.startRank, key),
+        r: normalizeStartRank(value.startRank, key, ids),
       };
     }
     const importedTargetTotal = Object.values(targets).reduce(
@@ -4117,21 +4452,20 @@
   }
 
   async function importProfileData(data) {
+    const restore = !!(data && data.format === "wt-tree-profiles" && Array.isArray(data.profiles));
     const items =
-      data && data.format === "wt-tree-profiles" && Array.isArray(data.profiles)
+      data && Array.isArray(data.profiles)
         ? data.profiles
-        : Array.isArray(data && data.profiles)
-          ? data.profiles
-          : [data];
+        : [data];
     if (!items.length) throw i18nError("imp.noProfiles");
     if (items.length > 50) throw i18nError("imp.tooManyProfiles");
-    if (ui.profiles.length + items.length > 50) {
+    const userProfiles = ui.profiles.filter((profile) => !profile.scratch);
+    if (!restore && userProfiles.length + items.length > 50) {
       throw i18nError("imp.tooManyTotal");
     }
-    const takenNames = ui.profiles.map((profile) => profile.name);
-    /* Validate every item first: a bad second profile must not leave the
-     * first one behind. Only then create and fill the profiles. */
-    const prepared = [];
+    /* Validate every item first: a bad second profile must not leave anything
+     * behind and a full backup must never partially replace the store. */
+    const validated = [];
     for (const item of items) {
       const raw =
         item && item.progress && typeof item.progress === "object"
@@ -4142,48 +4476,112 @@
         (raw && typeof raw.name === "string" && raw.name) ||
         t("imp.importName");
       const imported = validateImportedProgress(raw, fallbackName);
-      const name = uniqueProfileName(imported.name, takenNames);
-      takenNames.push(name);
-      prepared.push({ name, imported });
+      validated.push({ item, raw, imported });
     }
-    let last = null;
-    const summaries = [];
-    const created = [];
-    try {
-      for (const item of prepared) {
-        const profile = await createProfile(item.name);
-        if (!profile) throw i18nError("imp.storageFailed");
-        created.push(profile);
-        if (!ProgressStore.writeLocal(profile.id, item.imported.payload)) {
-          throw i18nError("imp.storageFailed");
-        }
-        last = { profile, imported: item.imported };
-        summaries.push(
-          t("imp.summaryOne", {
-            name: item.name,
-            owned: fmt(item.imported.counts.owned),
-            researched: fmt(item.imported.counts.researched),
-            targets: fmt(item.imported.counts.targets),
-          })
-        );
+    let prepared = [];
+    let defaultEntry = null;
+    if (restore) {
+      const explicitDefault = validated.find(
+        (entry) => entry.item && entry.item.id === DEFAULT_PROFILE_ID
+      );
+      defaultEntry =
+        explicitDefault ||
+        validated.find((entry) => entry.imported.name.toLowerCase() === DEFAULT_PROFILE_ID) ||
+        null;
+      const rest = validated.filter((entry) => entry !== defaultEntry);
+      const usedNames = new Set(["default"]);
+      if (defaultEntry) {
+        const defaultName = defaultEntry.imported.name;
+        usedNames.add(defaultName.toLowerCase());
+        prepared.push({
+          name: defaultName,
+          imported: defaultEntry.imported,
+          isDefault: true,
+          preferredId: DEFAULT_PROFILE_ID,
+        });
+      } else {
+        const emptyDefault = validateImportedProgress({ name: "default" }, "default");
+        prepared.push({
+          name: "default",
+          imported: emptyDefault,
+          isDefault: true,
+          preferredId: DEFAULT_PROFILE_ID,
+        });
       }
+      for (const entry of rest) {
+        const name = uniqueProfileName(entry.imported.name, [...usedNames]);
+        usedNames.add(name.toLowerCase());
+        prepared.push({
+          name,
+          imported: entry.imported,
+          isDefault: false,
+          preferredId: entry.item && typeof entry.item.id === "string" ? entry.item.id : null,
+        });
+      }
+      if (prepared.length > 50) throw i18nError("imp.tooManyProfiles");
+    } else {
+      const takenNames = userProfiles.map((profile) => profile.name);
+      takenNames.push("default");
+      for (const entry of validated) {
+        const name = uniqueProfileName(entry.imported.name, takenNames);
+        takenNames.push(name);
+        prepared.push({ name, imported: entry.imported, isDefault: false, preferredId: null });
+      }
+    }
+    if (restore) {
+      const prompt = t("imp.confirmRestore", { count: fmt(prepared.length) });
+      if (typeof window.confirm === "function" && !window.confirm(prompt)) return;
+    }
+    let outcome;
+    try {
+      outcome = ProgressStore.importProfiles(prepared, { restore });
     } catch (err) {
-      for (const profile of created.reverse()) ProgressStore.deleteLocalProfile(profile.id);
-      await refreshProfiles();
       throw err;
     }
-    await refreshProfiles();
-    if (last) {
-      await switchProfile(last.profile.id, true);
-      ui.avgRp = last.imported.avgRp;
-      ui.avgSl = last.imported.avgSl;
-      ui.crew = last.imported.crew;
-      applyEstimateInputs();
-      saveEstimate();
-      renderAll();
+    if (!outcome || !outcome.ok) throw i18nError("imp.storageFailed");
+    const result = outcome.result;
+    const created = result.created || [];
+    const last =
+      created.find((profile) => profile.id === result.active) ||
+      created[created.length - 1] ||
+      null;
+    const summaries = prepared.map((entry) =>
+      t("imp.summaryOne", {
+        name: entry.name,
+        owned: fmt(entry.imported.counts.owned),
+        researched: fmt(entry.imported.counts.researched),
+        targets: fmt(entry.imported.counts.targets),
+      })
+    );
+    try {
+      localStorage.removeItem(PROFILE_KEY);
+    } catch (err) {
+      /* ignore unavailable storage */
     }
+    ui.profileId = result.active;
+    await refreshProfiles();
+    const loaded = await ProgressStore.load();
+    applyProfileLoaded(loaded, true, false);
+    if (last) {
+      const lastPrepared = prepared.find((entry) => entry.name === last.name);
+      if (lastPrepared) {
+        ui.avgRp = lastPrepared.imported.avgRp;
+        ui.avgSl = lastPrepared.imported.avgSl;
+        ui.crew = lastPrepared.imported.crew;
+        const crew = $("#crew");
+        if (crew) crew.checked = ui.crew;
+        applyEstimateInputs();
+        saveEstimate();
+        renderAll();
+      }
+    }
+    clearUndo();
     setProfileMessage(t("imp.done", { summary: summaries.join(" · ") }), "ok");
-    toast(callMessage("imp.toast", { name: last ? last.profile.name : t("misc.dash") }), "info");
+    if (restore) {
+      toast(callMessage("imp.restoreToast", { count: fmt(prepared.length) }), "info");
+    } else {
+      toast(callMessage("imp.toast", { name: last ? last.name : t("misc.dash") }), "info");
+    }
   }
 
   async function handleImportFile(file) {
@@ -4314,6 +4712,20 @@
   }
 
   function bind() {
+    const skip = $(".skip-link");
+    if (skip) {
+      const setSkipVisible = (visible) => skip.classList.toggle("is-focused", visible);
+      skip.addEventListener("focus", () => setSkipVisible(true));
+      skip.addEventListener("blur", () => setSkipVisible(false));
+      skip.addEventListener("click", (e) => {
+        const target = $("#boardTitle");
+        if (!target) return;
+        e.preventDefault();
+        target.focus();
+        target.scrollIntoView({ block: "start" });
+      });
+    }
+
     const nationTabs = $("#nationTabs");
     if (nationTabs) {
       nationTabs.addEventListener("click", (e) => {
@@ -4385,6 +4797,18 @@
     if (typeSelectMobile) {
       typeSelectMobile.addEventListener("change", () => switchTree(ui.nation, typeSelectMobile.value));
     }
+    const boardNationSelect = $("#boardNationSelect");
+    if (boardNationSelect) {
+      boardNationSelect.addEventListener("change", () =>
+        switchTree(boardNationSelect.value, ui.type)
+      );
+    }
+    const boardTypeSelect = $("#boardTypeSelect");
+    if (boardTypeSelect) {
+      boardTypeSelect.addEventListener("change", () =>
+        switchTree(ui.nation, boardTypeSelect.value)
+      );
+    }
 
     const kindFilter = $("#kindFilter");
     if (kindFilter) {
@@ -4434,6 +4858,7 @@
     const crew = $("#crew");
     if (crew) {
       crew.addEventListener("change", () => {
+        pushUndo();
         ui.crew = crew.checked;
         saveState();
         renderAll();
@@ -4464,6 +4889,17 @@
 
     const reset = $("#reset");
     if (reset) reset.addEventListener("click", resetActiveTree);
+
+    const undoBtn = $("#undoBtn");
+    if (undoBtn) undoBtn.addEventListener("click", undoLastChange);
+    document.addEventListener("keydown", (e) => {
+      const key = String(e.key || "").toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && key === "z") {
+        if (isTypingTarget(e.target)) return;
+        e.preventDefault();
+        undoLastChange();
+      }
+    });
 
     const share = $("#share");
     if (share) share.addEventListener("click", copyShareLink);
@@ -4503,6 +4939,12 @@
       ui.profileId = DEFAULT_PROFILE_ID;
       ProgressStore.setActiveProfile(DEFAULT_PROFILE_ID);
     }
+    /* A scratch share view is never the stored local profile: return to the
+       local default when the page is opened normally. */
+    if (profileMeta(ui.profileId).scratch) {
+      ui.profileId = DEFAULT_PROFILE_ID;
+      ProgressStore.setActiveProfile(DEFAULT_PROFILE_ID);
+    }
     ui.profileName = profileMeta(ui.profileId).name;
     buildProfileChrome();
     applyEstimateInputs();
@@ -4515,28 +4957,22 @@
       applied = applyPayload(hashPayload);
       if (applied) {
         /* A share link is a separate view, never an overwrite of the active
-         * local profile. Reuse one "Shared link" scratch profile if present;
-         * the visitor can switch back to their own profile unchanged. */
+         * local profile. Scratch profiles are identified by their reserved id
+         * and metadata, not by the display name: a user profile named
+         * "Shared link" stays untouched. */
         try {
           const sharedName = t("share.profile");
-          /* A share link is a view, not a profile switch: remember the
-           * active local profile so the next ordinary visit returns to it
-           * (also repair a scratch profile left active by an older build). */
-          if (profileMeta(ui.profileId).name === sharedName) {
-            ProgressStore.setActiveProfile(DEFAULT_PROFILE_ID);
-          }
           sharedProfile =
-            ui.profiles.find(
-              (profile) => profile.name === sharedName && profile.id !== DEFAULT_PROFILE_ID
-            ) || ProgressStore.createLocalProfile(sharedName);
+            ui.profiles.find((profile) => profile.scratch) ||
+            ProgressStore.ensureScratchProfile(sharedName);
           if (!sharedProfile) throw i18nError("msg.profileNotSaved");
           ui.profileId = sharedProfile.id;
           ui.profileName = sharedProfile.name;
           ui.profiles = ProgressStore.listLocalProfiles();
           ProgressStore.queueSave(payload());
         } catch (err) {
-          /* Max profiles or unavailable storage: keep the share in memory,
-           * but never write it into the active local profile below. */
+          /* Unavailable storage: keep the share in memory, but never write it
+           * into the active local profile below. */
           sharedProfile = null;
           shareViewUnsaved = true;
         }
@@ -4561,8 +4997,6 @@
       ui.nation = parts.nation;
       ui.type = parts.type;
       ensureTarget(activeKey());
-      ui.objective = activeObjective();
-      ui.startRank = activeStartRank();
     }
 
     buildNationTabs();
@@ -4596,9 +5030,50 @@
       );
     }
     if (bootNote) toast(bootNote, "info");
+    clearUndo();
+    updateUndoButton();
     ui.booted = true;
     renderLog();
   }
+
+  /* A second share link in the same tab (hash change) applies the new view
+     with the same boot logic; invalid hashes are ignored and never wipe the
+     local profile. */
+  async function applyHashChange() {
+    if (!hashPayloadParam()) return;
+    const next = readHashPayload();
+    if (!next) return;
+    if (!applyPayload(next)) return;
+    try {
+      const sharedProfile =
+        ui.profiles.find((profile) => profile.scratch) ||
+        ProgressStore.ensureScratchProfile(t("share.profile"));
+      if (!sharedProfile) throw new Error("scratch");
+      ui.profileId = sharedProfile.id;
+      ui.profileName = sharedProfile.name;
+      ui.profiles = ProgressStore.listLocalProfiles();
+      shareViewUnsaved = false;
+      ProgressStore.queueSave(payload());
+    } catch (err) {
+      shareViewUnsaved = true;
+    }
+    buildNationTabs();
+    buildTypeButtons();
+    buildFilterButtons();
+    buildTargetSelect();
+    buildStartSelect();
+    buildProfileChrome();
+    const crew = $("#crew");
+    if (crew) crew.checked = ui.crew;
+    renderAll();
+    updateUndoButton();
+    toast(callMessage("msg.shareLoaded"), "info");
+  }
+
+  window.addEventListener("hashchange", () => {
+    if (!ui.booted) return;
+    applyHashChange();
+  });
 
   /* A small runtime handle for debugging and the browser proof; it exposes
      read-only helpers and the text module, never setters for progress. */
@@ -4611,6 +5086,8 @@
         limit: GLOBAL_SEARCH_LIMIT,
       }),
     searchIndexSize: () => (globalSearch.index ? globalSearch.index.length : 0),
+    coreCount: () => cores.size,
+    undoDepth: () => undoStack.length,
     payload,
     renderAll,
     ui,

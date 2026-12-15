@@ -7,8 +7,12 @@
  *     update-status.json): network first, cache only as the offline/error
  *     fallback (offline, 5xx proxy/server errors and missing data files).
  *     An online visit therefore always sees the current daily data stand.
- *   - other same-origin assets: stale-while-revalidate, so a deployment is
- *     picked up in the background and the next reload uses the new files.
+ *   - JS/CSS/manifest code assets (requests carry a ?v= version query):
+ *     network first, cache only as the offline fallback. A version query
+ *     therefore never serves a stale script or stylesheet from the cache;
+ *     the stripped cache key still matches the precached shell offline.
+ *   - other same-origin assets (icons): stale-while-revalidate, so a
+ *     deployment is picked up in the background.
  *   - activate: delete old planner caches; skipWaiting/clients.claim are used
  *     without a forced page reload, so there is no reload loop.
  *
@@ -18,7 +22,7 @@
 "use strict";
 
 const CACHE_PREFIX = "wt-pwa-";
-const CACHE_VERSION = "2026-12-11.4";
+const CACHE_VERSION = "2026-12-15.1";
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 
 const APP_SHELL = [
@@ -57,6 +61,10 @@ function cacheKey(url) {
 
 function isDataRequest(url) {
   return DATA_PATHS.has(url.pathname);
+}
+
+function isCodeAsset(url) {
+  return /\.(?:css|js|mjs|webmanifest)$/i.test(url.pathname);
 }
 
 function isStaticAsset(url) {
@@ -167,6 +175,21 @@ async function networkFirstData(request, url) {
   throw new Error("Data request failed without a response");
 }
 
+async function networkFirstCode(request, url) {
+  const cache = await caches.open(CACHE_NAME);
+  const key = cacheKey(url);
+  try {
+    const response = await fetch(request, { cache: "no-cache" });
+    if (response && response.ok) await cache.put(key, response.clone());
+    return response;
+  } catch (error) {
+    const cached =
+      (await cache.match(key)) || (await cache.match(request, { ignoreSearch: true }));
+    if (cached) return cached;
+    throw error;
+  }
+}
+
 async function staleWhileRevalidate(event) {
   const request = event.request;
   const cache = await caches.open(CACHE_NAME);
@@ -226,6 +249,10 @@ self.addEventListener("fetch", (event) => {
   }
   if (isDataRequest(url)) {
     event.respondWith(networkFirstData(request, url));
+    return;
+  }
+  if (isCodeAsset(url)) {
+    event.respondWith(networkFirstCode(request, url));
     return;
   }
   if (isStaticAsset(url)) {

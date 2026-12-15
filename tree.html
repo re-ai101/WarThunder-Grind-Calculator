@@ -9,13 +9,14 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>Research Tree — All Nations | War Thunder</title>
 <meta name="description" content="All research trees with target plans, minimum RP or SL, start rank, rank gates and remaining costs; progress stays in your browser.">
-<link rel="stylesheet" href="style.css?v=2026-12-11">
-<link rel="stylesheet" href="tree.css?v=2026-12-11">
-<script src="i18n.js?v=2026-12-11"></script>
-<script src="grind-data.js?v=2026-12-11"></script>
-<script src="tree-core.js?v=2026-12-11"></script>
+<link rel="stylesheet" href="style.css?v=2026-12-15">
+<link rel="stylesheet" href="tree.css?v=2026-12-15">
+<script src="i18n.js?v=2026-12-15"></script>
+<script src="grind-data.js?v=2026-12-15"></script>
+<script src="tree-core.js?v=2026-12-15"></script>
 </head>
 <body>
+<a class="skip-link" href="#boardTitle">Skip to tree</a>
 <noscript>
   <div class="wrap noscript-wrap">
     <div class="noscript-card" role="alert">
@@ -103,6 +104,7 @@
             <select id="startRank" class="select-input" aria-label="Start rank">
               <option value="1">From rank I (full tree)</option>
             </select>
+            <small class="field-note" id="startRankNote"></small>
           </label>
         </div>
 
@@ -162,6 +164,7 @@
     <section class="panel tree-overview" aria-label="Summary">
       <div class="tree-overview-head">
         <div class="target-bar" id="targetBar"></div>
+        <button class="button button--ghost button--xs tree-undo" id="undoBtn" type="button" title="Undo last change (Ctrl+Z)" aria-keyshortcuts="Control+Z Meta+Z" disabled>Undo</button>
         <label class="field tree-target-field"><span class="field-label">Add target</span>
           <select id="targetSelect" class="select-input" aria-label="Add target"></select>
         </label>
@@ -188,6 +191,10 @@
             <h2 id="boardTitle" class="board-title" tabindex="-1">Research Tree</h2>
             <p class="board-meta" id="treeBoardMeta">Research trees by nation and type</p>
           </div>
+          <div class="board-mobile-controls" role="group" aria-label="Nation and type">
+            <select id="boardNationSelect" class="select-input" aria-label="Nation"></select>
+            <select id="boardTypeSelect" class="select-input" aria-label="Type"></select>
+          </div>
           <div class="board-head-actions">
             <button class="button button--outline button--xs tree-extras-toggle" id="extrasToggle" type="button" aria-expanded="true" aria-controls="treeGrid" title="Show or hide the premium, event and squadron column">Extras <span id="extrasToggleCount">0</span></button>
           </div>
@@ -199,7 +206,7 @@
           <summary>Card controls &amp; plan legend</summary>
           <div class="tree-board-foot-body">
             <span class="muted">Click: open → researched → purchased · right-click or pin: add/remove target · keyboard: arrows move, Enter/Space ownership, P target, Esc leaves the tree · plan: blue target, indigo path, amber gate · premium/event/squadron in the right column: no RP and no prerequisite, owning them counts for the rank gate</span>
-            <span class="muted" id="searchCount"></span>
+            <span class="muted" id="searchCount" role="status" aria-live="polite"></span>
           </div>
         </details>
       </section>
@@ -307,7 +314,7 @@
     <div class="dialog-head">
       <div>
         <h2 id="profileTitle" class="dialog-title">Profiles</h2>
-        <p class="dialog-subtitle">Each profile stores ownership, research, targets and optimisation separately. <b>default</b> is kept; import creates a new profile.</p>
+        <p class="dialog-subtitle">Each profile stores ownership, research, targets and optimisation separately. <b>default</b> is kept; a single-profile import creates a new profile and a full profiles file replaces all profiles after confirmation.</p>
       </div>
       <button class="button button--ghost button--sm button--icon dialog-close" id="profileClose" type="button" aria-label="Close profiles">×</button>
     </div>
@@ -332,7 +339,7 @@
       <p class="profile-message" id="profileMessage" role="status"></p>
     </div>
     <div class="dialog-foot">
-      <span class="muted">The JSON import is validated; no code is executed. Name conflicts get a suffix.</span>
+      <span class="muted">The JSON import is validated; no code is executed. Profile imports create new profiles and suffix name conflicts; full profiles files restore the saved profile list after confirmation.</span>
       <button class="button button--primary button--sm" id="profileClose2" type="button">Close</button>
     </div>
   </div>
@@ -366,7 +373,7 @@
 
 <div class="flash-stack" id="toast" role="status" aria-live="polite"><div id="toastBox" class="flash"></div></div>
 
-<script src="pwa.js?v=2026-12-11"></script>
-<script src="tree.js?v=2026-12-11"></script>
+<script src="pwa.js?v=2026-12-15"></script>
+<script src="tree.js?v=2026-12-15"></script>
 </body>
 </html>
