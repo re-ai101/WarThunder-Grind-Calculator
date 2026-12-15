@@ -557,13 +557,13 @@
    *           A vehicle that is listed in both sets counts once as owned.
    *           Unknown ids are ignored. All prices are list prices.
    *
-   * Extras (premium/event/squadron) keep the totals untouched because they
-   * have neither RP nor SL in the RP tree. They are reported separately:
-   * ``ge`` (Gold Eagle purchases counted from ``price``), ``unknownPrice``
-   * (owned extras whose purchase price the datamine does not state) and
-   * ``premium``/``event``/``squadron`` owned counters. An extra set to level 1
-   * ("researched" in the cycle) still counts as owned: these vehicles have no
-   * research of their own.
+   * Extras (premium/event/squadron) keep the researchable totals untouched
+   * because they have no RP and no RP-tree purchase SL. They are reported
+   * separately: ``ge`` (Gold Eagle purchases), ``sl`` (SL purchases) and
+   * ``unknownPrice`` (owned extras whose purchase price the datamine does not
+   * state) plus the ``premium``/``event``/``squadron`` owned counters. An
+   * extra set to level 1 ("researched" in the cycle) still counts as owned:
+   * these vehicles have no research of their own.
    *
    * trees: window.WT_TREES (nation -> type -> tree) or an array of trees.
    * owned/researched: array, Set, Map or object map of vehicle ids.
@@ -579,7 +579,7 @@
       owned: 0,
       researched: 0,
       trees: 0,
-      extras: { owned: 0, premium: 0, event: 0, squadron: 0, ge: 0, unknownPrice: 0 },
+      extras: { owned: 0, premium: 0, event: 0, squadron: 0, ge: 0, sl: 0, unknownPrice: 0 },
     };
 
     for (const { data, nationKey, typeKey } of treeEntries(trees)) {
@@ -597,7 +597,7 @@
         researched: 0,
         rp: 0,
         sl: 0,
-        extras: { owned: 0, premium: 0, event: 0, squadron: 0, ge: 0, unknownPrice: 0 },
+        extras: { owned: 0, premium: 0, event: 0, squadron: 0, ge: 0, sl: 0, unknownPrice: 0 },
       };
       for (const segment of data.segments) {
         const nodes = [
@@ -621,7 +621,7 @@
         entry.extras.owned += 1;
         entry.extras[node.kind] += 1;
         if (node.priceType === "ge") entry.extras.ge += cost(node.price);
-        else if (node.priceType === "sl") entry.sl += cost(node.price);
+        else if (node.priceType === "sl") entry.extras.sl += cost(node.price);
         else entry.extras.unknownPrice += 1;
       }
       perTree[key] = entry;
@@ -630,7 +630,7 @@
       total.owned += entry.owned;
       total.researched += entry.researched;
       total.trees += 1;
-      for (const field of ["owned", "premium", "event", "squadron", "ge", "unknownPrice"]) {
+      for (const field of ["owned", "premium", "event", "squadron", "ge", "sl", "unknownPrice"]) {
         total.extras[field] += entry.extras[field];
       }
     }
@@ -1067,8 +1067,9 @@
     const nodeById = (id) => byId.get(id) || extraById.get(id) || null;
 
     /* Group the extras for the right-hand column: one bucket per known rank
-     * (1..maxRank) plus a separate null-rank bucket that is never placed in a
-     * tier row. Sorted by shop rank position, then name. */
+     * (including ranks above the highest researchable rank) plus a separate
+     * null-rank bucket that is never placed in a tier row. Sorted by shop
+     * rank position, then name. */
     function extrasByRankColumn() {
       const collator = new Intl.Collator("en");
       const byRank = new Map();
@@ -1317,6 +1318,11 @@
           extraWithoutRank += 1;
           continue;
         }
+        /* Extras above the highest researchable rank have no gate and no
+         * entry in the 1..maxRank gate arrays; ownedByRank/extrasByRank stay
+         * bounded and the UI still renders the extra via
+         * extrasByRankColumn(). */
+        if (n.rank < 1 || n.rank > maxRank) continue;
         extrasByRank[n.rank - 1] += 1;
         ownedByRank[n.rank - 1] += 1;
       }
@@ -1384,16 +1390,15 @@
     function dominates(a, b, objective) {
       if (!a.counts.every((c, i) => c >= b.counts[i])) return false;
       if (a.count > b.count) return false;
+      /* Lexicographic objective order: for minimum SL a lower SL dominates
+       * regardless of RP (and vice versa for minimum RP); equal primary
+       * values are decided by the secondary resource, then crew cost. */
       if (objective === "sl") {
-        if (a.sl > b.sl) return false;
-        if (a.sl < b.sl) return a.rp <= b.rp || true;
-        if (a.rp > b.rp) return false;
-        if (a.rp < b.rp) return true;
+        if (a.sl !== b.sl) return a.sl < b.sl;
+        if (a.rp !== b.rp) return a.rp < b.rp;
       } else {
-        if (a.rp > b.rp) return false;
-        if (a.rp < b.rp) return a.sl <= b.sl || true;
-        if (a.sl > b.sl) return false;
-        if (a.sl < b.sl) return true;
+        if (a.rp !== b.rp) return a.rp < b.rp;
+        if (a.sl !== b.sl) return a.sl < b.sl;
       }
       return a.train <= b.train;
     }

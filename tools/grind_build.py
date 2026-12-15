@@ -850,7 +850,6 @@ def build_payload(
     loc_names: dict[str, str] | None = None,
     line_names: list[str] | None = None,
 ) -> tuple[dict, list[str]]:
-    loc_aliases = units_csv_aliases(shop)
     """Build one research tree payload from the datamine objects.
 
     ``catalog`` is the name/BR cache.  The defaults preserve the original
@@ -858,6 +857,7 @@ def build_payload(
     ``ValidationError`` for structural problems that would make the tree
     unusable.
     """
+    loc_aliases = units_csv_aliases(shop)
     if not isinstance(shop, dict):
         raise ValidationError("shop.blkx muss ein JSON-Objekt sein")
     country = shop.get(nation_key)
@@ -880,7 +880,6 @@ def build_payload(
     skipped_premium = 0
     skipped_lines = 0
     included_lines = 0
-    line_node_groups: dict[int, list[dict]] = {}
     # id -> (shop value, meta, kind, tag) for every premium/event/squadron
     # vehicle in this tree.  The shop order is kept so the extras group and
     # the UI stay deterministic.
@@ -930,8 +929,6 @@ def build_payload(
         line_index = included_lines
         included_lines += 1
         current: dict[str, Any] = {"line": line_index, "main": [], "optional": []}
-        line_nodes: list[dict] = []
-        line_node_groups[line_index] = line_nodes
 
         def flush() -> None:
             if current["main"] or current["optional"]:
@@ -983,7 +980,6 @@ def build_payload(
                 )
                 current["main"].append(main_node)
                 full_nodes.append(main_node)
-                line_nodes.append(main_node)
                 req_value = value.get("reqAir")
                 if isinstance(req_value, str) and req_value:
                     req_air[main_node["id"]] = req_value
@@ -1003,7 +999,6 @@ def build_payload(
                     child_node["parent"] = parent_index
                     current["optional"].append(child_node)
                     full_nodes.append(child_node)
-                    line_nodes.append(child_node)
             else:
                 cached = _lookup_unit(catalog, unit_id, casefold_units)
                 main_node = _make_node(
@@ -1018,7 +1013,6 @@ def build_payload(
                 )
                 current["main"].append(main_node)
                 full_nodes.append(main_node)
-                line_nodes.append(main_node)
                 req_value = value.get("reqAir")
                 if isinstance(req_value, str) and req_value:
                     req_air[main_node["id"]] = req_value

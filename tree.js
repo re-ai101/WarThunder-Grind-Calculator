@@ -53,7 +53,7 @@
   const fmt = (value) => I18N.n(value);
 
   /* Canonical tree keys and vehicle data stay English/IDs. Nation and type
-     labels are display names translated through the dictionaries. */
+     labels are resolved through the one English dictionary. */
   const NATIONS = [
     ["usa", "USA"],
     ["germany", "Germany"],
@@ -108,7 +108,6 @@
   const MAX_TARGETS_PER_TREE = 16;
   const MAX_TOTAL_TARGETS = 128;
   const MAX_IMPORT_BYTES = 1024 * 1024;
-  const STATUS = ["offen", "erforscht", "gekauft"];
   const STATUS_CLASS = ["open", "researched", "bought"];
   const STATUS_KEYS = ["status.open", "status.researched", "status.bought"];
   const PIN_SVG =
@@ -656,8 +655,8 @@
     return slug || "profil";
   }
 
-  /* Errors carry a dictionary key + params so a late catch after a language
-     switch still shows the current language. */
+  /* Errors carry a dictionary key + params so a late catch resolves the
+     message through the current dictionary. */
   function i18nError(key, params) {
     const err = new Error(t(key, params));
     err.key = key;
@@ -673,8 +672,8 @@
   function callMessage(key, params) {
     return { key, params: params || null };
   }
-  /* A toast/log entry is either one key or a sequence of key parts. It renders
-     in the current language, so switching language re-translates old lines. */
+  /* A toast/log entry is either one key or a sequence of key parts; each part
+     resolves through the English dictionary when rendered. */
   function messageText(entry) {
     if (!entry) return "";
     if (typeof entry === "string") return entry;
@@ -1188,10 +1187,13 @@
       const extras = core.extras.length
         ? t("tree.board.metaExtras", { count: fmt(core.extras.length) })
         : "";
+      const displayRanks = core.extrasByRankColumn().ranks.map((entry) => entry.rank);
+      const firstRank = displayRanks[0] || (core.ranks && core.ranks[0]) || 1;
+      const lastRank = displayRanks.length ? displayRanks[displayRanks.length - 1] : core.maxRank;
       boardMeta.textContent = t("tree.board.meta", {
         count: fmt(core.nodes.filter((n) => !n._extra).length),
-        first: roman((core.ranks && core.ranks[0]) || 1),
-        last: roman(core.maxRank),
+        first: roman(firstRank),
+        last: roman(lastRank),
         lines: fmt(lines.length),
         extras,
         key,
@@ -1747,7 +1749,11 @@
     }
     parts.push(extrasHeadHTML(core, shown));
 
-    for (const rank of core.ranks) {
+    /* Render every rank row that has researchable vehicles or extras. Extra
+       ranks above the highest researchable rank get their own row and stay
+       visible without changing maxRank or the solver/gate semantics. */
+    for (const entry of column.ranks) {
+      const rank = entry.rank;
       const req = rank <= core.gateRanks ? core.rankRequirements[rank - 1] : 0;
       parts.push(
         `<div class="tree-rank" data-rank="${rank}"><b>${roman(rank)}</b>${
@@ -1937,14 +1943,14 @@
       const n = core.byId.get(wrap.dataset.id);
       if (!n) continue;
       const lvl = ui.status[n.id] || 0;
-      /* Keep both search vocabularies so the search box finds "premium" in
-         either interface language, plus the localized status word. */
+      /* Searchable fields: name, id, rank, BR, English status word, line
+         (number and name) and the English kind/price vocabulary. */
       const kindText = n._extra
         ? `${kindLabel(n.kind)} ${n.kind} ${t(`kind.${n.kind}`)} ${priceText(n)} extra extras`
         : `${t("extras.researchable")} researchable`;
       const hay = `${n.name} ${n.id} ${roman(n.rank)} ${n.rank} ${n.br} ${statusText(lvl)} ${
-        STATUS[lvl]
-      } ${t("tree.line", { n: n._line + 1 })} linie line ${kindText}`.toLowerCase();
+        t("tree.line", { n: n._line + 1 })
+      } line ${kindText}`.toLowerCase();
       const hit = !q || hay.includes(q);
       wrap.classList.toggle("dim", !!q && !hit);
       wrap.classList.toggle("hit", !!q && hit);
@@ -2574,6 +2580,7 @@
           ? t("spent.noteExtras", {
               count: fmt(extras.owned),
               ge: extras.ge ? t("spent.noteGe", { ge: fmt(extras.ge) }) : "",
+              sl: extras.sl ? ` (${t("price.sl", { n: fmt(extras.sl) })})` : "",
               unknown: extras.unknownPrice ? t("spent.noteUnknown", { n: fmt(extras.unknownPrice) }) : "",
             })
           : "";
@@ -2589,8 +2596,8 @@
 
   function extrasCell(extras) {
     return `${fmt(extras.owned)}${extras.ge ? ` · ${fmt(extras.ge)} GE` : ""}${
-      extras.unknownPrice ? ` · ${t("spent.unknownShort", { n: fmt(extras.unknownPrice) })}` : ""
-    }`;
+      extras.sl ? ` · ${fmt(extras.sl)} SL` : ""
+    }${extras.unknownPrice ? ` · ${t("spent.unknownShort", { n: fmt(extras.unknownPrice) })}` : ""}`;
   }
 
   function renderSpentTable() {
@@ -2608,7 +2615,7 @@
            zeros would look like an existing, empty tree. */
         if (!dataFor(key) || !entry) continue;
         const isActive = key === active;
-        const extras = entry && entry.extras ? entry.extras : { owned: 0, ge: 0, unknownPrice: 0 };
+        const extras = entry && entry.extras ? entry.extras : { owned: 0, ge: 0, sl: 0, unknownPrice: 0 };
         rows.push(
           `<tr${isActive ? ' class="is-active" aria-current="true"' : ""}>
             <td>${esc(nationLabel(nation))}${
@@ -2625,7 +2632,7 @@
       }
     }
     body.innerHTML = rows.join("");
-    const totalExtras = data.total.extras || { owned: 0, ge: 0, unknownPrice: 0 };
+    const totalExtras = data.total.extras || { owned: 0, ge: 0, sl: 0, unknownPrice: 0 };
     foot.innerHTML = `<tr>
       <th scope="row" colspan="2">${t("spent.total", { n: fmt(data.total.trees) })}</th>
       <td class="num">${fmt(data.total.owned)}</td>
@@ -2642,6 +2649,7 @@
         researched: fmt(data.total.researched),
         extras: fmt(totalExtras.owned),
         ge: totalExtras.ge ? t("spent.metaGe", { ge: fmt(totalExtras.ge) }) : "",
+        sl: totalExtras.sl ? ` · ${t("price.sl", { n: fmt(totalExtras.sl) })}` : "",
         unknown: totalExtras.unknownPrice
           ? t("spent.metaUnknown", { n: fmt(totalExtras.unknownPrice) })
           : "",
