@@ -5326,11 +5326,11 @@ function pngSize(file) {
     "isCodeAsset -> networkFirstCode vor SWR + 5xx-Fallback"
   );
   pwaOk(
-    "HTML: versionierte Asset-Queries ?v=2026-12-16.5",
+    "HTML: versionierte Asset-Queries ?v=2026-12-16.4",
     ["index.html", "tree.html", "grind.html"].every((file) =>
-      /\?v=2026-12-16\.5/.test(fs.readFileSync(path.join(ROOT, file), "utf8"))
+      /\?v=2026-12-16\.4/.test(fs.readFileSync(path.join(ROOT, file), "utf8"))
     ),
-    "?v=2026-12-16.5"
+    "?v=2026-12-16.4"
   );
   pwaOk(
     "Worker: alte Caches werden gelöscht",
@@ -5612,7 +5612,7 @@ function reply(status, body) {
     const s = createSandbox();
     s.put("tree.js", "cached-code");
     s.setFetch(async () => reply(503, "proxy error"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.5"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.4"));
     add("code_503_cached", (await response.text()) === "cached-code" && response.status === 200,
       "5xx fuer JS/CSS nutzt den Cache");
   }
@@ -5620,14 +5620,14 @@ function reply(status, body) {
     const s = createSandbox();
     s.put("tree.js", "cached-code");
     s.setFetch(async () => reply(404, "not found"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.5"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.4"));
     add("code_404_passthrough", (await response.text()) === "not found" && response.status === 404,
       "4xx bleibt die Netzwerkantwort");
   }
   {
     const s = createSandbox();
     s.setFetch(async () => reply(503, "network-503"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.5"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.4"));
     add("code_503_miss", (await response.text()) === "network-503" && response.status === 503,
       "5xx ohne Cache wird durchgereicht");
   }
@@ -5635,7 +5635,7 @@ function reply(status, body) {
     const s = createSandbox();
     s.put("tree.js", "old-code");
     s.setFetch(async () => reply(200, "new-code"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.5"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.4"));
     const body = await response.text();
     const cached = await (await s.cache.match(SCOPE + "tree.js")).text();
     add("code_ok_refresh", body === "new-code" && cached === "new-code",
@@ -5645,7 +5645,7 @@ function reply(status, body) {
     const s = createSandbox();
     s.put("style.css", "cached-css");
     s.setFetch(async () => { throw new TypeError("offline"); });
-    const response = await s.dispatch(codeRequest("style.css?v=2026-12-16.5"));
+    const response = await s.dispatch(codeRequest("style.css?v=2026-12-16.4"));
     add("code_offline_cached", (await response.text()) === "cached-css" && response.status === 200,
       "Offline-Cache mit ?v=-Query");
   }
@@ -5881,8 +5881,8 @@ let uiFailures = 0;
     /"\.\/style\.css"/.test(swSource) &&
       /"\.\/tree\.css"/.test(swSource) &&
       !/assets\/app\.css/.test(swSource) &&
-      /const CACHE_VERSION = "2026-12-16\.5"/.test(swSource),
-    "CACHE_VERSION 2026-12-16.5"
+      /const CACHE_VERSION = "2026-12-16\.4"/.test(swSource),
+    "CACHE_VERSION 2026-12-16.4"
   );
 
   /* Small landing-page summary: index.html must not load the full data file. */
