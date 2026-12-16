@@ -387,14 +387,18 @@
 
   function activeStartRank() {
     const key = activeKey();
+    const entry = ui.targets[key];
+    if (!entry) return treeRanksFor(key)[0] || 1;
     ensureTarget(key);
-    return ui.targets[key] ? ui.targets[key].r : 1;
+    return entry.r;
   }
 
   function activeTargetIds() {
     const key = activeKey();
+    const entry = ui.targets[key];
+    if (!entry) return [];
     ensureTarget(key);
-    return ui.targets[key] ? ui.targets[key].ids.slice() : [];
+    return entry.ids.slice();
   }
 
   function totalTargetCount() {
@@ -407,8 +411,10 @@
 
   function activeObjective() {
     const key = activeKey();
+    const entry = ui.targets[key];
+    if (!entry) return "rp";
     ensureTarget(key);
-    return ui.targets[key] ? ui.targets[key].o : "rp";
+    return entry.o === "sl" ? "sl" : "rp";
   }
 
   function treeStatus(core) {
@@ -472,7 +478,6 @@
 
   function payload() {
     const key = activeKey();
-    ensureTarget(key);
     const trees = {};
     for (const [treeKeyValue, value] of Object.entries(ui.targets)) {
       if (!dataFor(treeKeyValue) || !value) continue;
@@ -523,6 +528,18 @@
     }
   }
 
+  /* Search text and the extras kind filter are view state. Loading another
+     payload/profile must reset them so the new tree is not left dimmed or
+     with its extras hidden by a filter from the previous view. */
+  function resetLocalViewState() {
+    ui.search = "";
+    ui.filter = "all";
+    const search = $("#search");
+    if (search) search.value = "";
+    const statusBar = $(".tree-search-status");
+    if (statusBar) statusBar.classList.remove("is-empty");
+  }
+
   function applyPayload(loaded) {
     if (!loaded || typeof loaded !== "object" || Array.isArray(loaded)) return false;
     clearUndo();
@@ -554,6 +571,7 @@
      * back to the local profile. */
     if (!validKeys.length && !hasKnownStatus && !hasLegacyTarget && !hasLoadedTree) return false;
 
+    resetLocalViewState();
     ui.status = {};
     ui.targets = {};
     ui.crew = false;
@@ -717,6 +735,23 @@
     return slug || "profile";
   }
 
+  /* Display names must stay distinguishable in the header select and the
+     profile list. A duplicate requested name gets a numeric suffix ("(2)",
+     "(3)", …) instead of exposing the internal id slug. */
+  function uniqueProfileDisplayName(base, taken) {
+    const fallback = String(base == null ? "" : base).trim().slice(0, 64);
+    const names = new Set((taken || []).map((name) => String(name || "").toLowerCase()));
+    if (!names.has(fallback.toLowerCase())) return fallback;
+    let suffix = 2;
+    while (true) {
+      const marker = t("profile.duplicateSuffix", { n: suffix });
+      const room = Math.max(0, 64 - marker.length);
+      const candidate = `${fallback.slice(0, room).trimEnd()}${marker}`;
+      if (!names.has(candidate.toLowerCase())) return candidate;
+      suffix += 1;
+    }
+  }
+
   /* Errors carry a dictionary key + params so a late catch resolves the
      message through the current dictionary. */
   function i18nError(key, params) {
@@ -858,10 +893,34 @@
       }
     },
 
+    /* The stored active local profile, never the scratch share view. Used
+       when the share hash disappears (Back) so edits return to a profile
+       that survives a reload. */
+    activeLocalProfileId() {
+      const store = this.readStore();
+      let id = store.active || DEFAULT_PROFILE_ID;
+      try {
+        const saved = localStorage.getItem(PROFILE_KEY);
+        if (saved && store.profiles[saved]) id = saved;
+      } catch (err) {
+        /* ignore unavailable storage */
+      }
+      if (!store.profiles[id] || this.isScratchEntry(id, store.profiles[id])) {
+        id = DEFAULT_PROFILE_ID;
+        for (const [candidate, entry] of Object.entries(store.profiles)) {
+          if (!this.isScratchEntry(candidate, entry)) {
+            id = candidate;
+            break;
+          }
+        }
+      }
+      return id;
+    },
+
     listLocalProfiles() {
       const store = this.readStore();
       const collator = new Intl.Collator(LOCALE);
-      return Object.entries(store.profiles)
+      const list = Object.entries(store.profiles)
         .map(([id, entry]) => ({
           id,
           name: entry.name || id,
@@ -875,6 +934,17 @@
             (a.id !== DEFAULT_PROFILE_ID) - (b.id !== DEFAULT_PROFILE_ID) ||
             collator.compare(a.name, b.name)
         );
+      /* Also disambiguate legacy duplicate names on display without rewriting
+         the store; new profiles and renames get their unique name stored. */
+      const taken = [];
+      for (const profile of list) {
+        profile.name = uniqueProfileDisplayName(
+          profile.name || (profile.id === DEFAULT_PROFILE_ID ? "default" : t("imp.importName")),
+          taken
+        );
+        taken.push(profile.name);
+      }
+      return list;
     },
 
     profileCount(store) {
@@ -910,10 +980,12 @@
       if (this.profileCount(store) >= 50) {
         throw i18nError("err.maxProfiles");
       }
+      const taken = Object.entries(store.profiles).map(([, entry]) => (entry && entry.name) || "");
+      const displayName = uniqueProfileDisplayName(cleanName, taken);
       const id = this.uniqueIdInStore(store, cleanName);
-      store.profiles[id] = { name: cleanName, payload: null };
+      store.profiles[id] = { name: displayName, payload: null };
       if (!this.writeStore(store)) return false;
-      return { id, name: cleanName, createdAt: null, updatedAt: null, isDefault: false };
+      return { id, name: displayName, createdAt: null, updatedAt: null, isDefault: false };
     },
 
     renameLocalProfile(id, name) {
@@ -923,9 +995,13 @@
       if (id !== DEFAULT_PROFILE_ID && cleanName.toLowerCase() === DEFAULT_PROFILE_ID) {
         throw i18nError("err.nameReserved");
       }
-      store.profiles[id].name = cleanName;
+      const taken = Object.entries(store.profiles)
+        .filter(([profileId]) => profileId !== id)
+        .map(([, entry]) => (entry && entry.name) || "");
+      const displayName = uniqueProfileDisplayName(cleanName, taken);
+      store.profiles[id].name = displayName;
       if (!this.writeStore(store)) return false;
-      return { id, name: cleanName, createdAt: null, updatedAt: null, isDefault: id === DEFAULT_PROFILE_ID };
+      return { id, name: displayName, createdAt: null, updatedAt: null, isDefault: id === DEFAULT_PROFILE_ID };
     },
 
     deleteLocalProfile(id) {
@@ -946,7 +1022,8 @@
 
     ensureScratchProfile(name) {
       const store = this.cloneStore(this.readStore());
-      const cleanName = String(name || "Shared link").slice(0, 64);
+      const baseName = String(name || "Shared link").slice(0, 64);
+      const taken = Object.entries(store.profiles).map(([, entry]) => (entry && entry.name) || "");
       let existingId = null;
       for (const [id, entry] of Object.entries(store.profiles)) {
         if (this.isScratchEntry(id, entry)) {
@@ -957,8 +1034,14 @@
       if (existingId) {
         const entry = store.profiles[existingId];
         if (!entry.scratch) entry.scratch = true;
-        return { id: existingId, name: entry.name || cleanName, scratch: true, created: false };
+        return {
+          id: existingId,
+          name: entry.name || uniqueProfileDisplayName(baseName, taken),
+          scratch: true,
+          created: false,
+        };
       }
+      const cleanName = uniqueProfileDisplayName(baseName, taken);
       let id = SHARED_PROFILE_ID;
       let suffix = 2;
       while (Object.prototype.hasOwnProperty.call(store.profiles, id)) {
@@ -1251,6 +1334,12 @@
         btn.dataset.type = key;
         btn.textContent = typeLabel(key);
         btn.disabled = !available;
+        if (!available) {
+          btn.title = t("tree.type.unavailable", {
+            nation: nationLabel(ui.nation),
+            type: typeLabel(key),
+          });
+        }
         btn.setAttribute("aria-pressed", key === ui.type ? "true" : "false");
         wrap.appendChild(btn);
       }
@@ -1305,12 +1394,12 @@
 
     if (!updateStatus) {
       badge.dataset.status = "unknown";
-      badge.title = t("tree.update.badgeTitle");
+      badge.title = t("tree.update.badgeTitle", { date: dataDate });
       return;
     }
 
     badge.dataset.status = updateStatus.status === "error" ? "error" : updateStatus.status === "ok" ? "ok" : "unknown";
-    badge.title = t("tree.update.badgeTitle");
+    badge.title = t("tree.update.badgeTitle", { date: dataDate });
     // A failed update keeps serving the previous stand; visitors only need
     // that the data shown is older than the last successful refresh.
     if (badge.dataset.status === "error") {
@@ -1407,7 +1496,6 @@
   }
 
   function updateTreeChrome() {
-    const key = activeKey();
     const data = activeData();
     const core = activeCore();
     if (!data || !core) return;
@@ -1435,7 +1523,6 @@
         last: roman(lastRank),
         lines: fmt(lines.length),
         extras,
-        key,
       });
     }
     renderUpdateStatus();
@@ -1497,11 +1584,12 @@
     if (!sel || !core) return;
     const key = activeKey();
     const focused = document.activeElement === sel;
-    ensureTarget(key);
-    const ids = activeTargetIds();
+    const entry = ui.targets[key] || null;
+    if (entry) ensureTarget(key);
+    const ids = entry ? entry.ids.slice() : [];
     const { first, highestOpen, choices } = startRankChoices(key, ids);
-    const current = normalizeStartRank(activeStartRank(), key, ids);
-    if (ui.targets[key] && ui.targets[key].r !== current) ui.targets[key].r = current;
+    const current = normalizeStartRank(entry ? entry.r : first, key, ids);
+    if (entry && entry.r !== current) entry.r = current;
     sel.innerHTML = "";
     for (const rank of choices) {
       const opt = document.createElement("option");
@@ -2196,10 +2284,12 @@
     const core = activeCore();
     if (!core) return;
     const count = $("#searchCount");
+    const statusBar = count ? count.closest(".tree-search-status") : null;
     const raw = String(ui.search || "").trim();
     const wraps = document.querySelectorAll("#treeGrid .node-wrap");
     if (!raw) {
       for (const wrap of wraps) wrap.classList.remove("dim", "hit");
+      if (statusBar) statusBar.classList.remove("is-empty");
       if (count) count.textContent = idleSearchText(core);
       return;
     }
@@ -2248,7 +2338,13 @@
       if (hit) hits += 1;
     }
     const total = core.nodes.length;
-    if (count) count.textContent = t("tree.searchCount", { hits: fmt(hits), total: fmt(total) });
+    if (statusBar) statusBar.classList.toggle("is-empty", hits === 0);
+    if (count) {
+      count.textContent =
+        hits === 0
+          ? t("tree.searchNoMatch", { query: raw, total: fmt(total) })
+          : t("tree.searchCount", { hits: fmt(hits), total: fmt(total) });
+    }
   }
 
   /* ---- global search UI -------------------------------------------------
@@ -2489,7 +2585,7 @@
       }
       if (rerender) renderAll();
     } else {
-      switchTree(item.nationKey, item.typeKey);
+      revealTreeView(item.nationKey, item.typeKey);
     }
     const group = isExtra ? "extras" : "grid";
     const find = () => groupCards(group).find((card) => card.dataset.id === item.id) || null;
@@ -2529,6 +2625,16 @@
       block: "center",
       inline: "center",
     });
+    if (!activeTargetIds().includes(item.id)) {
+      toast(
+        callMessage("toast.searchReveal", {
+          name: item.name,
+          nation: nationLabel(item.nationKey),
+          type: typeLabel(item.typeKey),
+        }),
+        "info"
+      );
+    }
   }
 
   function isTypingTarget(target) {
@@ -2835,9 +2941,8 @@
         : t("summary.targetLabel", { count: fmt(targets.length) });
     const ok = !!(res && !res.error);
     const owned = !!(res && res.alreadyOwned);
-    const directOnly = targets.length > 0 && targets.every((target) => target._extra);
     const dash = t("misc.dash");
-    const vehicles = ok ? fmt(owned || directOnly ? 0 : res.plan.length) : dash;
+    const vehicles = ok ? fmt(owned ? 0 : res.plan.length) : dash;
     const gates = ok ? `${fmt(res.gatesMet)}/${fmt(res.gatesRequired)}` : dash;
     const rp = ok ? fmt(owned ? 0 : res.total.rp) : dash;
     const sl = ok ? fmt(owned ? 0 : res.total.sl + (ui.crew ? res.total.train : 0)) : dash;
@@ -3688,6 +3793,30 @@
     saveState();
   }
 
+  /* Global-search reveal: show the result's tree without creating its default
+     target, writing progress or rewriting the share hash. A normal tree
+     switch (sidebar/navigation) keeps creating the per-tree default target;
+     only the search jump is a read-only view until the visitor edits. */
+  function revealTreeView(nation, type) {
+    const nextType = availableType(nation, type);
+    if (!nextType) return;
+    const nextKey = treeKey(nation, nextType);
+    if (nextKey === activeKey()) return;
+    roving.grid.id = null;
+    roving.extras.id = null;
+    ui.nation = nation;
+    ui.type = nextType;
+    ui.search = "";
+    const search = $("#search");
+    if (search) search.value = "";
+    buildNationTabs();
+    buildTypeButtons();
+    buildFilterButtons();
+    buildTargetSelect();
+    buildStartSelect();
+    renderAll();
+  }
+
   function cycleNode(id) {
     const core = activeCore();
     const n = core && core.byId.get(id);
@@ -3978,7 +4107,7 @@
           <button class="profile-switch" type="button" data-profile-switch="${esc(profile.id)}" title="${esc(
             t("profile.switchTitle", { name: profile.name })
           )}">
-            ${esc(profile.name)}<small>${esc(profile.id)}${isDefault ? t("profile.notDeletable") : ""}</small>
+            ${esc(profile.name)}${isDefault ? `<small>${t("profile.notDeletable")}</small>` : ""}
           </button>
           ${active ? `<span class="profile-active-tag">${t("profile.active")}</span>` : ""}
           <button class="profile-delete" type="button" data-profile-delete="${esc(
@@ -4032,6 +4161,7 @@
 
   function applyProfileLoaded(loaded, announce, persist) {
     let applied = false;
+    resetLocalViewState();
     if (loaded && loaded.payload) {
       applied = applyPayload(loaded.payload);
       if (applied && announce) {
@@ -4503,7 +4633,7 @@
       }
       if (prepared.length > 50) throw i18nError("imp.tooManyProfiles");
     } else {
-      const takenNames = userProfiles.map((profile) => profile.name);
+      const takenNames = ui.profiles.map((profile) => profile.name);
       takenNames.push("default");
       for (const entry of validated) {
         const name = uniqueProfileName(entry.imported.name, takenNames);
@@ -5021,36 +5151,53 @@
 
   /* A second share link in the same tab (hash change) applies the new view
      with the same boot logic; invalid hashes are ignored and never wipe the
-     local profile. */
+     local profile. When the hash disappears (browser Back) or turns invalid
+     while a scratch/share view is active, return to the stored active local
+     profile so further edits are saved there and survive a reload. */
   async function applyHashChange() {
-    if (!hashPayloadParam()) return;
-    const next = readHashPayload();
-    if (!next) return;
-    if (!applyPayload(next)) return;
-    try {
-      const sharedProfile =
-        ui.profiles.find((profile) => profile.scratch) ||
-        ProgressStore.ensureScratchProfile(t("share.profile"));
-      if (!sharedProfile) throw new Error("scratch");
-      ui.profileId = sharedProfile.id;
-      ui.profileName = sharedProfile.name;
-      ui.profiles = ProgressStore.listLocalProfiles();
-      shareViewUnsaved = false;
-      ProgressStore.queueSave(payload());
-    } catch (err) {
-      shareViewUnsaved = true;
+    const param = hashPayloadParam();
+    const next = param ? readHashPayload() : null;
+    if (param && next && applyPayload(next)) {
+      try {
+        const sharedProfile =
+          ui.profiles.find((profile) => profile.scratch) ||
+          ProgressStore.ensureScratchProfile(t("share.profile"));
+        if (!sharedProfile) throw new Error("scratch");
+        ui.profileId = sharedProfile.id;
+        ui.profileName = sharedProfile.name;
+        ui.profiles = ProgressStore.listLocalProfiles();
+        shareViewUnsaved = false;
+        ProgressStore.queueSave(payload());
+      } catch (err) {
+        shareViewUnsaved = true;
+      }
+      buildNationTabs();
+      buildTypeButtons();
+      buildFilterButtons();
+      buildTargetSelect();
+      buildStartSelect();
+      buildProfileChrome();
+      const crew = $("#crew");
+      if (crew) crew.checked = ui.crew;
+      renderAll();
+      updateUndoButton();
+      toast(callMessage("msg.shareLoaded"), "info");
+      return;
     }
-    buildNationTabs();
-    buildTypeButtons();
-    buildFilterButtons();
-    buildTargetSelect();
-    buildStartSelect();
+    if (!profileMeta(ui.profileId).scratch && !shareViewUnsaved) return;
+    const localId = ProgressStore.activeLocalProfileId();
+    shareViewUnsaved = false;
+    clearUndo();
+    if (param) clearHash();
+    ui.profileId = localId;
+    ProgressStore.setActiveProfile(localId);
+    const meta = profileMeta(localId);
+    ui.profileName = meta.name;
+    const loaded = await ProgressStore.load();
+    applyProfileLoaded(loaded, false, false);
     buildProfileChrome();
-    const crew = $("#crew");
-    if (crew) crew.checked = ui.crew;
-    renderAll();
-    updateUndoButton();
-    toast(callMessage("msg.shareLoaded"), "info");
+    renderProfileList();
+    toast(callMessage("msg.profileSwitched", { name: ui.profileName }), "info");
   }
 
   window.addEventListener("hashchange", () => {

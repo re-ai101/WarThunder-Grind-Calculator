@@ -69,9 +69,10 @@
   "tree.profile.manage": "Profiles…",
   "tree.profile.manageTitle": "Create, rename, delete, import and export profiles",
   "tree.profile.manageTitleActive": "Active profile: {name} · manage profiles",
-  "tree.update.badgeTitle": "Data date",
+  "tree.update.badgeTitle":
+    "Data date {date}: vehicle names, ranks, battle ratings and costs reflect the game data of that date.",
   "tree.update.badge": "<span class=\"status-prefix\">Data </span><b id=\"dataDateTop\">–</b>",
-  "tree.update.stale": "Data date {date}; the automatic refresh failed last time.",
+  "tree.update.stale": "Showing data from {date}; the automatic refresh failed last time.",
   "tree.store.title": "Progress stays in this browser; export regularly.",
   "tree.store.text": "Saved locally",
   "tree.store.checking": "Checking storage…",
@@ -124,7 +125,7 @@
   "tree.start": "Start",
   "tree.start.aria": "Start from rank",
   "tree.start.rank1": "From rank I (full tree)",
-  "tree.start.rankN": "From rank {rank} (lower ranks done)",
+  "tree.start.rankN": "From rank {rank} (lower done)",
   "tree.presets": "Quick start",
   "tree.preset.rank1": "From rank I",
   "tree.preset.rank2": "From rank II",
@@ -141,6 +142,7 @@
   /* ---- tree: sidebar ---- */
   "tree.sidebar.type": "Type",
   "tree.sidebar.naval": "Naval",
+  "tree.type.unavailable": "{type} is not available for {nation}.",
   "tree.sidebar.legend": "Legend",
   "tree.sidebar.plan": "Plan",
   "tree.sidebar.activity": "Activity",
@@ -158,7 +160,7 @@
   /* ---- tree: board ---- */
   "tree.board.aria": "Research tree {nation} {type}",
   "tree.board.title": "Research Tree · {nation} · {type}",
-  "tree.board.meta": "{count} researchable vehicles · ranks {first}–{last} · {lines} lines{extras} · {key}",
+  "tree.board.meta": "{count} researchable vehicles · ranks {first}–{last} · {lines} lines{extras}",
   "tree.board.metaExtras": " · {count} premium/event/squadron (no RP)",
   "tree.extras.aria": "Premium, event and squadron vehicles",
   "tree.meta.researchableSpecials": (p) =>
@@ -169,6 +171,8 @@
   "tree.rankNeeded": "{n} needed",
   "tree.rankNoGate": "no gate",
   "tree.searchCount": "{hits}/{total} matches",
+  "tree.searchNoMatch":
+    "No vehicles match “{query}” ({total} cards in this tree). Clear the search to show all cards.",
 
   /* ---- tree: cards ---- */
   "node.rank": "Rank {rank}",
@@ -489,7 +493,8 @@
   "profile.closeBtn": "Close",
   "profile.none": "No profiles loaded.",
   "profile.switchTitle": "Switch to {name}",
-  "profile.notDeletable": " · cannot be deleted",
+  "profile.notDeletable": "cannot be deleted",
+  "profile.duplicateSuffix": " ({n})",
   "profile.active": "active",
   "profile.delete": "Delete",
   "profile.defaultStays": "default is kept",
@@ -589,6 +594,8 @@
     "Progress is NOT saved: {reason}. Export your profile via Profiles…, free browser storage or allow local storage, then change a vehicle again.",
   "toast.storageRecovered": "Progress is saved in this browser again.",
   "toast.alreadyTarget": "{name} is already a target.",
+  "toast.searchReveal":
+    "Showing {name} in {nation} · {type} – not set as target. Press P or pin it to add it.",
   "toast.start": "Start: nothing owned, {targets}, min. RP.",
   "toast.preset": "Quick start: {name} from rank {start} · {objective}.",
   "toast.presetReset": "Default restored: the tree's target, min. RP, from rank {rank}.",

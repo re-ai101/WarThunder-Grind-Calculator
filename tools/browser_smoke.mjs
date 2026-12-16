@@ -47,7 +47,7 @@ function fail(message) {
  * cannot be intercepted reliably from the page CDP session, so this test
  * server provides the HTTP error response. */
 function startErrorProxy(targetBase) {
-  const state = { failGrindData: false, failHits: 0 };
+  const state = { failGrindData: false, failHits: 0, failCode: null, codeFailHits: 0 };
   const server = createServer(async (req, res) => {
     let incoming;
     try {
@@ -59,6 +59,15 @@ function startErrorProxy(targetBase) {
     }
     if (state.failGrindData && incoming.pathname === "/grind-data.js") {
       state.failHits += 1;
+      res.writeHead(503, {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+      });
+      res.end("Service Unavailable\n");
+      return;
+    }
+    if (state.failCode && incoming.pathname === state.failCode) {
+      state.codeFailHits += 1;
       res.writeHead(503, {
         "Content-Type": "text/plain; charset=utf-8",
         "Cache-Control": "no-store",
@@ -761,6 +770,7 @@ async function main() {
         dataDateTop: document.querySelector('#dataDateTop').textContent.trim(),
         updateTone: document.querySelector('#updateBadge').dataset.status,
         badge: document.querySelector('#updateBadge').textContent.trim().replace(/\s+/g, " "),
+        badgeTitle: document.querySelector('#updateBadge').title,
 
         theme: document.documentElement.getAttribute('data-theme'),
         ui: {
@@ -841,6 +851,11 @@ async function main() {
     // of the page (they live in /update-status.json).
     check(/^Data \d{4}-\d{2}-\d{2}$/.test(tree.badge), `data badge is '${tree.badge}', expected 'Data YYYY-MM-DD'`);
     check(!/Update|commit|Last update/i.test(tree.badge), `data badge still shows update details: '${tree.badge}'`);
+    check(
+      new RegExp(`Data date \\d{4}-\\d{2}-\\d{2}`).test(tree.badgeTitle) &&
+        /vehicle names, ranks, battle ratings and costs/.test(tree.badgeTitle),
+      `data badge tooltip is '${tree.badgeTitle}'`
+    );
     // The footer is a short visitor note: data date, one source link, the
     // local-storage reminder and the disclaimer - no updater, storage keys,
     // container or test-suite details.
@@ -1226,6 +1241,10 @@ async function main() {
       };
     })()`);
     check(/USA · Bluewater/.test(blue.title), `Bluewater board title is '${blue.title}'`);
+    check(
+      /researchable vehicles · ranks I–/.test(blue.meta) && /lines/.test(blue.meta) && !/[a-z]+:[a-z]+/.test(blue.meta),
+      `Bluewater board meta leaks a raw tree key: '${blue.meta}'`
+    );
     check(blue.researchable === blue.expectedResearchable, `Bluewater tree has ${blue.researchable} researchable cards instead of ${blue.expectedResearchable}`);
     check(blue.extras === blue.expectedExtras, `Bluewater extras column shows ${blue.extras} cards instead of ${blue.expectedExtras}`);
     check(blue.rp === blue.expectedRp && blue.sl === blue.expectedSl, `Bluewater target costs are ${blue.rp}/${blue.sl}, expected ${blue.expectedRp}/${blue.expectedSl}`);
@@ -1323,7 +1342,24 @@ async function main() {
     check(heli.count === heli.expectedCount && heli.count === "7", `Helicopter target plan has ${heli.count} vehicles instead of ${heli.expectedCount}`);
     check(heli.gates === heli.expectedGates && heli.gates === 2, `Helicopter renders ${heli.gates} gates instead of ${heli.expectedGates}`);
     check(heli.startOptions === heli.expectedStartOptions && heli.expectedStartOptions === 2, `Helicopter start options are ${heli.startOptions} instead of ${heli.expectedStartOptions}`);
-    check(heli.startFirst === "From rank V (lower ranks done)", `Helicopter first start option is '${heli.startFirst}'`);
+    check(heli.startFirst === "From rank V (lower done)", `Helicopter first start option is '${heli.startFirst}'`);
+    const startFit = await evaluate(`(() => {
+      const sel = document.querySelector('#startRank');
+      const cs = getComputedStyle(sel);
+      const ctx = document.createElement('canvas').getContext('2d');
+      ctx.font = cs.font || (cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily);
+      const text = sel.options[sel.selectedIndex].text;
+      const padding = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
+      return {
+        text,
+        textWidth: ctx.measureText(text).width,
+        available: sel.clientWidth - padding,
+      };
+    })()`);
+    check(
+      startFit.text === "From rank V (lower done)" && startFit.textWidth <= startFit.available - 16,
+      `shortened start option does not fit at 1440: ${JSON.stringify(startFit)}`
+    );
     check(heli.preset1 === "From rank V" && heli.preset2 === "From rank VI", `Helicopter quick starts are '${heli.preset1}'/'${heli.preset2}' (expected V/VI)`);
     check(heli.rankRows.join(",") === "5,6,7", `Helicopter rank rows are ${heli.rankRows.join(",")} (expected 5,6,7, no empty I–IV)`);
     check(heli.extraBlocks.join(",") === "5,6,7", `Helicopter extras blocks are ${heli.extraBlocks.join(",")} (expected 5,6,7)`);
@@ -1344,12 +1380,19 @@ async function main() {
         title: document.querySelector('#boardTitle').textContent.trim(),
         shipsDisabled: btn('ships') ? btn('ships').disabled : true,
         boatsDisabled: btn('boats') ? btn('boats').disabled : true,
+        shipsTitle: btn('ships') ? btn('ships').title : '',
+        boatsTitle: btn('boats') ? btn('boats').title : '',
         researchable: document.querySelectorAll('#treeGrid .node-wrap:not(.is-extra)').length,
         expectedResearchable: window.WT_TREES.china.aviation.fullTree.count,
       };
     })()`);
     check(/China · Aviation/.test(china.title), `China fallback title is '${china.title}'`);
     check(china.shipsDisabled && china.boatsDisabled, "China naval type buttons are not disabled");
+    check(
+      /Bluewater is not available for China\./.test(china.shipsTitle) &&
+        /Coastal is not available for China\./.test(china.boatsTitle),
+      `disabled naval buttons have no reason title: ${JSON.stringify({ ships: china.shipsTitle, boats: china.boatsTitle })}`
+    );
     check(china.researchable === china.expectedResearchable, `China fallback tree has ${china.researchable} cards instead of ${china.expectedResearchable}`);
 
     // A tree without rank I: Israel starts at IV, so the start select offers
@@ -1367,7 +1410,7 @@ async function main() {
       })(),
     }))()`);
     check(israelUi.options.length === israelUi.expectedOptions, `Israel start options are ${israelUi.options.length} instead of ${israelUi.expectedOptions}`);
-    check(israelUi.options[0] === "From rank IV (lower ranks done)", `Israel first start option is '${israelUi.options[0]}'`);
+    check(israelUi.options[0] === "From rank IV (lower done)", `Israel first start option is '${israelUi.options[0]}'`);
     check(israelUi.value === "4", `Israel start select value is '${israelUi.value}' instead of 4`);
     check(/ranks IV–IX/.test(israelUi.meta), `Israel board meta is '${israelUi.meta}'`);
 
@@ -1888,6 +1931,18 @@ async function main() {
       directTarget.targetChips.length === 1 && /Premium/.test(directTarget.targetChips[0]),
       `target chip is not marked as premium: ${JSON.stringify(directTarget.targetChips)}`
     );
+    const sideDirectPending = await evaluate(`(() => ({
+      values: [...document.querySelectorAll('#sidePlanBody .side-plan-grid b')].map((el) => el.textContent.trim()),
+      labels: [...document.querySelectorAll('#sidePlanBody .side-plan-grid small')].map((el) => el.textContent.trim()),
+      sumCount: document.querySelector('#sumCount').textContent.trim(),
+      planInfo: document.querySelector('#planInfo').textContent.trim(),
+    }))()`);
+    check(
+      sideDirectPending.values[0] === "1" &&
+        sideDirectPending.sumCount === "1" &&
+        /1 vehicle/.test(sideDirectPending.planInfo),
+      `sidebar plan shows 0 vehicles for a pending direct extra target: ${JSON.stringify(sideDirectPending)}`
+    );
 
     // filter: only event extras stay in the column
     await evaluate(`document.querySelector('[data-filter="event"]').click()`);
@@ -1936,6 +1991,8 @@ async function main() {
         ownedExtraTarget.targetChips === 1,
       `owned extra target plan panel is '${ownedExtraTarget.planSuccess}' (${ownedExtraTarget.targetChips} chips)`
     );
+    const sideOwnedExtra = await evaluate(`document.querySelector('#sidePlanBody .side-plan-grid b').textContent.trim()`);
+    check(sideOwnedExtra === "0", `sidebar plan shows ${sideOwnedExtra} vehicles for an already owned direct extra target`);
     // restore: remove the direct target and the bought extra
     await evaluate(`(() => { const chip = document.querySelector('#targetBar .chip-remove'); if (chip) chip.click(); })()`);
     await waitFor(`document.querySelectorAll('#targetBar .target-chip').length === 0`, "direct target removed");
@@ -3184,6 +3241,19 @@ async function main() {
     await waitFor(treeReadyI18n, "tree before hashchange share");
     await evaluate(`document.querySelector('.node[data-id="gladiator_j8a"]').click()`);
     await waitFor(`window.WT_TREE_APP.status().gladiator_j8a === 1`, "local status before hashchange");
+    /* Leave a stale local search and kind filter active: loading a share link
+       via hashchange must reset both so the new tree is neither dimmed nor
+       missing its extras. */
+    await evaluate(`(() => {
+      const input = document.querySelector('#search');
+      input.value = 'JAS39E';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#kindFilter [data-filter="researchable"]').click();
+    })()`);
+    await waitFor(
+      `window.WT_TREE_APP.ui.search === 'JAS39E' && window.WT_TREE_APP.ui.filter === 'researchable'`,
+      "stale local search/filter before hashchange"
+    );
     const hashB = await evaluate(`window.WTTreeCore.encodeShare({
       v: 3,
       tree: "usa:aviation",
@@ -3206,6 +3276,15 @@ async function main() {
         storeActive: store.active,
         defaultStatus: store.profiles.default.payload.s.gladiator_j8a,
         payloadTree: window.WT_TREE_APP.payload().tree,
+        search: document.querySelector('#search').value,
+        uiSearch: window.WT_TREE_APP.ui.search,
+        filter: window.WT_TREE_APP.ui.filter,
+        dim: document.querySelectorAll('#treeGrid .node-wrap.dim').length,
+        dimOpacity: (() => {
+          const wrap = document.querySelector('#treeGrid .node-wrap');
+          return wrap ? Number(getComputedStyle(wrap).opacity) : null;
+        })(),
+        extrasCards: document.querySelectorAll('#treeGrid .tree-extras-cell .node-wrap.is-extra').length,
       };
     })()`);
     check(
@@ -3216,6 +3295,150 @@ async function main() {
         hashView.storeActive === "default" &&
         hashView.defaultStatus === 1,
       `hashchange share view is ${JSON.stringify(hashView)}`
+    );
+    check(
+      hashView.search === "" &&
+        hashView.uiSearch === "" &&
+        hashView.filter === "all" &&
+        hashView.dim === 0 &&
+        hashView.dimOpacity === 1 &&
+        hashView.extrasCards > 0,
+      `hashchange kept stale search/filter state: ${JSON.stringify(hashView)}`
+    );
+
+    /* Global search inside a share view only changes the visible tree: the
+       share hash, scratch payload and target lists stay byte-for-byte equal. */
+    const shareBeforeNav = await evaluate(`(() => {
+      const store = JSON.parse(localStorage.getItem('wt-tree-profiles-v1'));
+      const profileId = document.querySelector('#profileSelect').value;
+      return {
+        hash: location.hash,
+        targets: JSON.parse(JSON.stringify(window.WT_TREE_APP.ui.targets)),
+        payload: JSON.stringify(store.profiles[profileId].payload),
+        profileId,
+      };
+    })()`);
+    await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))`);
+    await waitFor(`document.querySelector('#globalSearchModal').open`, "global search inside share view");
+    await evaluate(`(() => {
+      const input = document.querySelector('#globalSearchInput');
+      input.value = 'JAS39E';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitFor(
+      `document.querySelector('#globalSearchList [role="option"]') &&
+        document.querySelector('#globalSearchList [role="option"]').dataset.id === 'saab_jas39e'`,
+      "JAS39E result inside share view"
+    );
+    await evaluate(`document.querySelector('#globalSearchInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`);
+    await waitFor(
+      `!document.querySelector('#globalSearchModal').open && window.WT_TREE_APP.ui.nation === 'sweden' &&
+        window.WT_TREE_APP.ui.type === 'aviation' && document.activeElement &&
+        document.activeElement.dataset && document.activeElement.dataset.id === 'saab_jas39e'`,
+      "share-view search navigation"
+    );
+    const shareAfterNav = await evaluate(`(() => {
+      const store = JSON.parse(localStorage.getItem('wt-tree-profiles-v1'));
+      const profileId = ${JSON.stringify(shareBeforeNav.profileId)};
+      return {
+        hash: location.hash,
+        targets: JSON.parse(JSON.stringify(window.WT_TREE_APP.ui.targets)),
+        payload: JSON.stringify(store.profiles[profileId].payload),
+        targetChips: document.querySelectorAll('#targetBar .target-chip').length,
+        toast: document.querySelector('#toastBox').textContent.replace(/\\s+/g, ' ').trim(),
+      };
+    })()`);
+    check(
+      shareAfterNav.hash === shareBeforeNav.hash &&
+        JSON.stringify(shareAfterNav.targets) === JSON.stringify(shareBeforeNav.targets) &&
+        shareAfterNav.payload === shareBeforeNav.payload &&
+        shareAfterNav.targetChips === 0,
+      `global search mutated the share view/targets: before=${JSON.stringify(shareBeforeNav)} after=${JSON.stringify(shareAfterNav)}`
+    );
+    check(
+      /JAS39E/.test(shareAfterNav.toast) && /not set as target/.test(shareAfterNav.toast),
+      `search reveal hint in share view is '${shareAfterNav.toast}'`
+    );
+
+    /* Browser Back from the share hash returns to the stored local profile;
+       edits afterwards go to that profile and survive a reload. */
+    await evaluate(`history.back()`);
+    await waitFor(
+      `window.WT_TREE_APP.ui.profileId === 'default' && document.querySelector('#profileSelect').value === 'default' &&
+        location.hash === '' && window.WT_TREE_APP.status().gladiator_j8a === 1`,
+      "history back restores local profile"
+    );
+    const backView = await evaluate(`(() => {
+      const store = JSON.parse(localStorage.getItem('wt-tree-profiles-v1'));
+      const selected = document.querySelector('#profileSelect option:checked');
+      return {
+        profileId: document.querySelector('#profileSelect').value,
+        profileName: selected ? selected.textContent.trim() : '',
+        active: window.WT_TREE_APP.ui.nation + ":" + window.WT_TREE_APP.ui.type,
+        targets: window.WT_TREE_APP.targetIds(),
+        hash: location.hash,
+        storeActive: store.active,
+        status: window.WT_TREE_APP.status().gladiator_j8a,
+        scratchEntry: Object.values(store.profiles).some((entry) => entry && entry.scratch === true),
+      };
+    })()`);
+    check(
+      backView.profileId === "default" &&
+        backView.profileName === "default" &&
+        backView.active === "sweden:aviation" &&
+        backView.hash === "" &&
+        backView.storeActive === "default" &&
+        backView.status === 1 &&
+        backView.targets.includes("saab_jas39e") &&
+        backView.scratchEntry,
+      `Back from share did not restore the local profile: ${JSON.stringify(backView)}`
+    );
+    await evaluate(`document.querySelector('.node[data-id="gladiator_j8a"]').click()`);
+    await waitFor(`window.WT_TREE_APP.status().gladiator_j8a === 2`, "local edit after Back");
+    const backReload = waitEvent("Page.loadEventFired");
+    await cdp.send("Page.reload", { ignoreCache: true });
+    await backReload;
+    await waitFor(treeReadyI18n, "tree after Back edit reload");
+    const backReloadView = await evaluate(`(() => ({
+      profileId: document.querySelector('#profileSelect').value,
+      profileName: (document.querySelector('#profileSelect option:checked') || {}).textContent.trim(),
+      hash: location.hash,
+      status: window.WT_TREE_APP.status().gladiator_j8a || 0,
+    }))()`);
+    check(
+      backReloadView.profileId === "default" &&
+        backReloadView.profileName === "default" &&
+        backReloadView.hash === "" &&
+        backReloadView.status === 2,
+      `edit after Back did not survive reload: ${JSON.stringify(backReloadView)}`
+    );
+
+    /* An invalid hash arriving while the scratch share view is active also
+       returns to the local profile (and drops the unusable hash) instead of
+       keeping edits in the scratch view. */
+    await evaluate(`location.hash = "#s=" + ${JSON.stringify(hashB)}`);
+    await waitFor(
+      `document.querySelector('#profileSelect').value !== 'default' && window.WT_TREE_APP.ui.nation === 'usa'`,
+      "second share view for invalid hash"
+    );
+    await evaluate(`location.hash = "#s=not-a-valid-payload"`);
+    await waitFor(
+      `window.WT_TREE_APP.ui.profileId === 'default' && document.querySelector('#profileSelect').value === 'default' &&
+        location.hash === '' && window.WT_TREE_APP.status().gladiator_j8a === 2`,
+      "invalid hash restores local profile"
+    );
+    const invalidBack = await evaluate(`(() => ({
+      profileId: window.WT_TREE_APP.ui.profileId,
+      hash: location.hash,
+      active: window.WT_TREE_APP.ui.nation + ":" + window.WT_TREE_APP.ui.type,
+      status: window.WT_TREE_APP.status().gladiator_j8a || 0,
+    }))()`);
+    check(
+      invalidBack.profileId === "default" &&
+        invalidBack.hash === "" &&
+        invalidBack.active === "sweden:aviation" &&
+        invalidBack.status === 2,
+      `invalid hash left the scratch view active: ${JSON.stringify(invalidBack)}`
     );
     assertClean("share hashchange");
 
@@ -3443,6 +3666,101 @@ async function main() {
     await navigate("about:blank");
     await navigate(`${baseUrl}/tree.html`);
     await waitFor(treeReadyI18n, "tree before profile import checks");
+    /* Duplicate names are suffixed for display/storage; raw ids stay out of
+       the profile list. Validation (reserved default) still applies. */
+    await evaluate(`document.querySelector('#profileManage').click()`);
+    await waitFor(`!!document.querySelector('#profileModal').open`, "profile modal for duplicate names");
+    await evaluate(`(() => {
+      const input = document.querySelector('#profileNameInput');
+      input.value = 'default';
+      document.querySelector('#profileCreate').click();
+    })()`);
+    await waitFor(`/reserved/i.test(document.querySelector('#profileMessage').textContent)`, "reserved default profile name");
+    const createProfileThroughModal = async (name, expectedActive) => {
+      await evaluate(`(() => {
+        const input = document.querySelector('#profileNameInput');
+        input.value = ${JSON.stringify(name)};
+        document.querySelector('#profileCreate').click();
+      })()`);
+      await waitFor(
+        `(document.querySelector('#profileSelect option:checked') || {}).textContent.trim() === ${JSON.stringify(expectedActive)}`,
+        `profile created: ${expectedActive}`
+      );
+    };
+    await createProfileThroughModal("Main Account", "Main Account");
+    await createProfileThroughModal("Main Account", "Main Account (2)");
+    const profileNamesView = await evaluate(`(() => {
+      const store = JSON.parse(localStorage.getItem('wt-tree-profiles-v1'));
+      const rows = [...document.querySelectorAll('#profileList .profile-row')];
+      return {
+        options: [...document.querySelectorAll('#profileSelect option')].map((o) => o.textContent.trim()),
+        storedNames: Object.values(store.profiles).map((entry) => entry.name),
+        listText: document.querySelector('#profileList').innerText,
+        listRows: rows.map((row) => row.innerText.replace(/\\s+/g, ' ').trim()),
+        defaultSmall: (document.querySelector('#profileList .profile-row .profile-switch small') || {}).textContent || '',
+      };
+    })()`);
+    check(
+      profileNamesView.options.join("|") === "default|Main Account|Main Account (2)" &&
+        profileNamesView.storedNames.includes("Main Account (2)") &&
+        new Set(profileNamesView.options).size === profileNamesView.options.length,
+      `duplicate profile names were not suffixed: ${JSON.stringify(profileNamesView)}`
+    );
+    check(
+      !/main-account/.test(profileNamesView.listText) &&
+        profileNamesView.listRows.every((row) => !/[a-z0-9]+-[a-z0-9]+/.test(row)) &&
+        /cannot be deleted/.test(profileNamesView.defaultSmall),
+      `raw profile ids leaked into the list: ${JSON.stringify(profileNamesView)}`
+    );
+    /* Renaming to an existing name also resolves to a unique display name. */
+    await evaluate(`(() => {
+      const input = document.querySelector('#profileNameInput');
+      input.value = 'Main Account';
+      document.querySelector('#profileRename').click();
+    })()`);
+    await waitFor(
+      `/Profile renamed/i.test(document.querySelector('#profileMessage').textContent)`,
+      "duplicate rename resolved"
+    );
+    const renameDuplicate = await evaluate(`(() => ({
+      active: (document.querySelector('#profileSelect option:checked') || {}).textContent.trim(),
+      options: [...document.querySelectorAll('#profileSelect option')].map((o) => o.textContent.trim()),
+    }))()`);
+    check(
+      renameDuplicate.active === "Main Account (2)" &&
+        new Set(renameDuplicate.options).size === renameDuplicate.options.length,
+      `renaming to an existing name created a duplicate: ${JSON.stringify(renameDuplicate)}`
+    );
+    /* Profile switches reset local search/filter so the loaded tree is not
+       dimmed or missing extras. */
+    await evaluate(`(() => {
+      const input = document.querySelector('#search');
+      input.value = 'JAS39E';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#kindFilter [data-filter="researchable"]').click();
+    })()`);
+    await waitFor(
+      `window.WT_TREE_APP.ui.search === 'JAS39E' && window.WT_TREE_APP.ui.filter === 'researchable'`,
+      "stale search/filter before profile switch"
+    );
+    await evaluate(`document.querySelector('[data-profile-switch="default"]').click()`);
+    await waitFor(`document.querySelector('#profileSelect').value === 'default'`, "default profile after duplicate names");
+    await evaluate(`document.querySelector('#profileClose').click()`);
+    const profileSwitchReset = await evaluate(`(() => ({
+      search: document.querySelector('#search').value,
+      uiSearch: window.WT_TREE_APP.ui.search,
+      filter: window.WT_TREE_APP.ui.filter,
+      dim: document.querySelectorAll('#treeGrid .node-wrap.dim').length,
+      extrasCards: document.querySelectorAll('#treeGrid .tree-extras-cell .node-wrap.is-extra').length,
+    }))()`);
+    check(
+      profileSwitchReset.search === "" &&
+        profileSwitchReset.uiSearch === "" &&
+        profileSwitchReset.filter === "all" &&
+        profileSwitchReset.dim === 0 &&
+        profileSwitchReset.extrasCards > 0,
+      `profile switch kept stale search/filter state: ${JSON.stringify(profileSwitchReset)}`
+    );
     const profileCount = () => evaluate(`document.querySelectorAll('#profileSelect option').length`);
     const beforeImport = await profileCount();
     const badBackup = JSON.stringify({
@@ -3784,15 +4102,25 @@ async function main() {
 
     // Local search syntax, idle count, aria-live and dim-focus visibility.
     resetPhase("local search");
-    const idleSearch = await evaluate(`(() => ({
-      text: document.querySelector('#searchCount').textContent.trim(),
-      role: document.querySelector('#searchCount').getAttribute('role'),
-      live: document.querySelector('#searchCount').getAttribute('aria-live'),
-    }))()`);
+    const idleSearch = await evaluate(`(() => {
+      const el = document.querySelector('#searchCount');
+      const rect = el.getBoundingClientRect();
+      return {
+        text: el.textContent.trim(),
+        role: el.getAttribute('role'),
+        live: el.getAttribute('aria-live'),
+        visible: el.offsetParent !== null && rect.height > 0 && rect.width > 0,
+        inBoardHead: !!el.closest('.tree-board'),
+        insideDetails: !!el.closest('details'),
+      };
+    })()`);
     check(
       idleSearch.text === "56 researchable · 21 extras" &&
         idleSearch.role === "status" &&
-        idleSearch.live === "polite",
+        idleSearch.live === "polite" &&
+        idleSearch.visible &&
+        idleSearch.inBoardHead &&
+        !idleSearch.insideDetails,
       `idle search count is ${JSON.stringify(idleSearch)}`
     );
     const setSearch = async (query) => {
@@ -3805,8 +4133,13 @@ async function main() {
       return evaluate(`(() => {
         const wraps = [...document.querySelectorAll('#treeGrid .node-wrap')];
         const hits = wraps.filter((el) => el.classList.contains('hit'));
+        const countEl = document.querySelector('#searchCount');
+        const countRect = countEl.getBoundingClientRect();
+        const statusEl = countEl.closest('.tree-search-status');
         return {
-          count: document.querySelector('#searchCount').textContent.trim(),
+          count: countEl.textContent.trim(),
+          statusVisible: countEl.offsetParent !== null && countRect.height > 0 && countRect.width > 0,
+          statusEmpty: !!statusEl && statusEl.classList.contains('is-empty'),
           hits: hits.length,
           dim: wraps.filter((el) => el.classList.contains('dim')).length,
           total: wraps.length,
@@ -3829,9 +4162,21 @@ async function main() {
     check(
       rank7.hits > 0 &&
         rank7.count === `${rank7.hits}/${rank7.total} matches` &&
+        rank7.statusVisible &&
+        !rank7.statusEmpty &&
         rank7.dim + rank7.hits === rank7.total &&
         rank7.ariaAll.every((label) => /Rank VII/.test(label)),
-      `local search rank 7 is ${JSON.stringify({ count: rank7.count, hits: rank7.hits, total: rank7.total })}`
+      `local search rank 7 is ${JSON.stringify({ count: rank7.count, hits: rank7.hits, total: rank7.total, visible: rank7.statusVisible })}`
+    );
+    const noMatch = await setSearch("zzzz");
+    check(
+      noMatch.hits === 0 &&
+        noMatch.dim === noMatch.total &&
+        noMatch.statusVisible &&
+        noMatch.statusEmpty &&
+        /No vehicles match “zzzz”/.test(noMatch.count) &&
+        /Clear the search/.test(noMatch.count),
+      `local search no-match state is ${JSON.stringify({ count: noMatch.count, hits: noMatch.hits, dim: noMatch.dim, visible: noMatch.statusVisible, empty: noMatch.statusEmpty })}`
     );
     const br47 = await setSearch("BR 4.7");
     check(
@@ -3857,14 +4202,25 @@ async function main() {
     const dimOpacity = await evaluate(`(() => {
       const wrap = document.querySelector('#treeGrid .node-wrap.dim');
       const card = wrap && wrap.querySelector('.node');
-      if (!card) return "missing";
+      if (!card) return { before: null, focused: "missing" };
+      const before = Number(getComputedStyle(wrap).opacity);
       card.focus();
-      return getComputedStyle(wrap).opacity;
+      return { before, focused: getComputedStyle(wrap).opacity };
     })()`);
-    check(dimFocus.dim > 0 && dimOpacity === "1", `dimmed focused card opacity is ${dimOpacity}`);
+    check(
+      dimFocus.dim > 0 &&
+        dimOpacity.before >= 0.35 &&
+        dimOpacity.before <= 0.45 &&
+        dimOpacity.focused === "1",
+      `dimmed card opacity is ${JSON.stringify(dimOpacity)}, expected 0.35–0.45 unfocused and 1 focused`
+    );
     const cleared = await setSearch("");
     check(
-      cleared.count === "56 researchable · 21 extras" && cleared.dim === 0 && cleared.hits === 0,
+      cleared.count === "56 researchable · 21 extras" &&
+        cleared.statusVisible &&
+        !cleared.statusEmpty &&
+        cleared.dim === 0 &&
+        cleared.hits === 0,
       `clearing local search did not restore idle state: ${JSON.stringify(cleared)}`
     );
     /* Diacritics normalize in the local tree as well (Germany Ground). */
@@ -4949,6 +5305,9 @@ async function main() {
         expectedVehicles: window.WT_I18N ? window.WT_I18N.n(expectedCount) : String(expectedCount),
         targets: JSON.parse(JSON.stringify(window.WT_TREE_APP.ui.targets)),
         status: window.WT_TREE_APP.status(),
+        stored: localStorage.getItem('wt-tree-profiles-v1'),
+        hash: location.hash,
+        active: window.WT_TREE_APP.ui.nation + ":" + window.WT_TREE_APP.ui.type,
       };
     })()`);
     check(searchBefore.visible, "global search button is not visible");
@@ -5150,6 +5509,11 @@ async function main() {
         targets: JSON.parse(JSON.stringify(window.WT_TREE_APP.ui.targets)),
         status: window.WT_TREE_APP.status(),
         top: wrap ? Math.round(wrap.getBoundingClientRect().top) : -1,
+        stored: localStorage.getItem('wt-tree-profiles-v1'),
+        hash: location.hash,
+        targetChips: document.querySelectorAll('#targetBar .target-chip').length,
+        isTargetClass: card ? card.classList.contains('target') : null,
+        toast: document.querySelector('#toastBox').textContent.replace(/\\s+/g, ' ').trim(),
       };
     })()`);
     check(fletcherReveal.focused && fletcherReveal.highlight, `Fletcher reveal is ${JSON.stringify(fletcherReveal)}`);
@@ -5163,11 +5527,49 @@ async function main() {
       "global search changed ownership status"
     );
     check(
-      JSON.stringify(fletcherReveal.targets["sweden:aviation"]) ===
-        JSON.stringify(searchBefore.targets["sweden:aviation"]),
-      "global search changed the Sweden target list"
+      JSON.stringify(fletcherReveal.targets) === JSON.stringify(searchBefore.targets),
+      `global search changed the targets: ${JSON.stringify(fletcherReveal.targets)} vs ${JSON.stringify(searchBefore.targets)}`
+    );
+    check(
+      fletcherReveal.stored === searchBefore.stored &&
+        fletcherReveal.hash === searchBefore.hash &&
+        fletcherReveal.targetChips === 0 &&
+        fletcherReveal.isTargetClass === false,
+      `global search persisted state or created a target: ${JSON.stringify({
+        storedSame: fletcherReveal.stored === searchBefore.stored,
+        hash: fletcherReveal.hash,
+        chips: fletcherReveal.targetChips,
+        targetClass: fletcherReveal.isTargetClass,
+      })}`
+    );
+    check(
+      /USS Fletcher/.test(fletcherReveal.toast) && /not set as target/.test(fletcherReveal.toast),
+      `search reveal hint is '${fletcherReveal.toast}'`
     );
     shots.push(await screenshot("global-search-reveal", "0"));
+
+    /* The normal tree UI still works after a view-only reveal: switching with
+       the nation tab creates/keeps that tree's target and saves normally. */
+    await evaluate(`document.querySelector('#nationTabs [data-nation="sweden"]').click()`);
+    await waitFor(
+      `document.querySelector('#boardTitle').textContent.includes('Sweden') &&
+        window.WT_TREE_APP.ui.nation === 'sweden' && window.WT_TREE_APP.ui.type === 'aviation' &&
+        document.querySelector('#sumRp').textContent.trim() === '3,641,000'`,
+      "local tree switch after global search reveal"
+    );
+    const localAfterSearch = await evaluate(`(() => ({
+      active: window.WT_TREE_APP.ui.nation + ":" + window.WT_TREE_APP.ui.type,
+      targets: window.WT_TREE_APP.targetIds(),
+      profile: document.querySelector('#profileSelect').value,
+      storedTree: JSON.parse(localStorage.getItem('wt-tree-profiles-v1')).profiles.default.payload.tree,
+    }))()`);
+    check(
+      localAfterSearch.active === "sweden:aviation" &&
+        localAfterSearch.profile === "default" &&
+        localAfterSearch.targets.includes("saab_jas39e") &&
+        localAfterSearch.storedTree === "sweden:aviation",
+      `local tree UI after search reveal is ${JSON.stringify(localAfterSearch)}`
+    );
 
     // A second result goes back to Sweden Aviation.
     await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))`);
@@ -5733,7 +6135,7 @@ async function main() {
         hasApp: typeof window.WT_TREE_APP !== "undefined",
         cards: document.querySelectorAll('#treeGrid .node-wrap').length,
         script,
-        versioned: script.includes("tree.js?v=2026-12-15.2"),
+        versioned: script.includes("tree.js?v=2026-12-16.1"),
       };
     })()`);
     check(
@@ -5823,6 +6225,26 @@ async function main() {
           httpFallback.cards > 0 && httpFallback.dataDate === httpFallbackDate &&
           !httpFallback.loading,
         `HTTP 503 fallback did not show the cached stand: ${JSON.stringify({ ...httpFallback, failHits: errorProxy.state.failHits })}`
+      );
+      /* A 503 for a versioned JS code asset falls back to the precached
+         script instead of returning the proxy error page. */
+      errorProxy.state.failGrindData = false;
+      errorProxy.state.failCode = "/tree.js";
+      errorProxy.state.codeFailHits = 0;
+      expectedHttpError = { path: "tree.js", status: 503 };
+      await cdp.send("Network.setCacheDisabled", { cacheDisabled: true }).catch(() => {});
+      await navigate(`${errorProxy.baseUrl}/tree.html`);
+      await waitFor(treeReadyI18n, "tree with cached code after HTTP 503");
+      await cdp.send("Network.setCacheDisabled", { cacheDisabled: false }).catch(() => {});
+      const codeHttpFallback = await evaluate(`(() => ({
+        cards: document.querySelectorAll('#treeGrid .node-wrap').length,
+        hasApp: typeof window.WT_TREE_APP !== "undefined",
+        controller: !!navigator.serviceWorker.controller,
+      }))()`);
+      check(
+        errorProxy.state.codeFailHits > 0 && codeHttpFallback.controller &&
+          codeHttpFallback.hasApp && codeHttpFallback.cards > 0,
+        `HTTP 503 for cached JS did not fall back to the cache: ${JSON.stringify({ ...codeHttpFallback, codeFailHits: errorProxy.state.codeFailHits })}`
       );
       // Leave the proxy origin while it is still allowed, so a late manifest
       // or worker response from that page cannot leak into the file:// phase.

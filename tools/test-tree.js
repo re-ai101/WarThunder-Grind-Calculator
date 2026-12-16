@@ -4536,23 +4536,24 @@ function pngSize(file) {
     "SWR"
   );
   pwaOk(
-    "Worker: JS/CSS mit ?v=-Query network-first (kein veralteter Code-Cache)",
+    "Worker: JS/CSS mit ?v=-Query network-first (kein veralteter Code-Cache, 5xx-Fallback)",
     /function isCodeAsset/.test(swSource) &&
       /function networkFirstCode/.test(swSource) &&
       /isCodeAsset[\s\S]{0,200}css\|js\|mjs\|webmanifest/.test(swSource) &&
       swSource.indexOf("if (isCodeAsset(url))") >= 0 &&
       swSource.indexOf("if (isCodeAsset(url))") < swSource.indexOf("if (isStaticAsset(url))") &&
       /networkFirstCode\(request, url\)/.test(swSource) &&
+      /response\.status >= 500/.test(swSource.slice(swSource.indexOf("function networkFirstCode"), swSource.indexOf("async function staleWhileRevalidate"))) &&
       /cache\.put\(key, response\.clone\(\)\)/.test(swSource) &&
       /ignoreSearch: true/.test(swSource),
-    "isCodeAsset -> networkFirstCode vor SWR"
+    "isCodeAsset -> networkFirstCode vor SWR + 5xx-Fallback"
   );
   pwaOk(
-    "HTML: versionierte Asset-Queries ?v=2026-12-15.2",
+    "HTML: versionierte Asset-Queries ?v=2026-12-16.1",
     ["index.html", "tree.html", "grind.html"].every((file) =>
-      /\?v=2026-12-15\.2/.test(fs.readFileSync(path.join(ROOT, file), "utf8"))
+      /\?v=2026-12-16\.1/.test(fs.readFileSync(path.join(ROOT, file), "utf8"))
     ),
-    "?v=2026-12-15.2"
+    "?v=2026-12-16.1"
   );
   pwaOk(
     "Worker: alte Caches werden gelöscht",
@@ -4751,6 +4752,7 @@ function reply(status, body) {
   const results = [];
   const add = (name, ok, detail) => results.push({ name, ok: !!ok, detail: detail || "" });
   const dataRequest = (file) => ({ method: "GET", mode: "cors", url: SCOPE + file });
+  const codeRequest = (file) => ({ method: "GET", mode: "cors", url: SCOPE + file });
   const navRequest = (file) => ({ method: "GET", mode: "navigate", url: new URL(file, SCOPE).href });
 
   {
@@ -4831,6 +4833,47 @@ function reply(status, body) {
   }
   {
     const s = createSandbox();
+    s.put("tree.js", "cached-code");
+    s.setFetch(async () => reply(503, "proxy error"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.1"));
+    add("code_503_cached", (await response.text()) === "cached-code" && response.status === 200,
+      "5xx fuer JS/CSS nutzt den Cache");
+  }
+  {
+    const s = createSandbox();
+    s.put("tree.js", "cached-code");
+    s.setFetch(async () => reply(404, "not found"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.1"));
+    add("code_404_passthrough", (await response.text()) === "not found" && response.status === 404,
+      "4xx bleibt die Netzwerkantwort");
+  }
+  {
+    const s = createSandbox();
+    s.setFetch(async () => reply(503, "network-503"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.1"));
+    add("code_503_miss", (await response.text()) === "network-503" && response.status === 503,
+      "5xx ohne Cache wird durchgereicht");
+  }
+  {
+    const s = createSandbox();
+    s.put("tree.js", "old-code");
+    s.setFetch(async () => reply(200, "new-code"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.1"));
+    const body = await response.text();
+    const cached = await (await s.cache.match(SCOPE + "tree.js")).text();
+    add("code_ok_refresh", body === "new-code" && cached === "new-code",
+      JSON.stringify({ body, cached }));
+  }
+  {
+    const s = createSandbox();
+    s.put("style.css", "cached-css");
+    s.setFetch(async () => { throw new TypeError("offline"); });
+    const response = await s.dispatch(codeRequest("style.css?v=2026-12-16.1"));
+    add("code_offline_cached", (await response.text()) === "cached-css" && response.status === 200,
+      "Offline-Cache mit ?v=-Query");
+  }
+  {
+    const s = createSandbox();
     s.put("tree.html", "cached-tree");
     s.put("grind-data.js", "cached-data");
     s.setFetch(async () => { throw new TypeError("offline"); });
@@ -4869,6 +4912,11 @@ function reply(status, body) {
   swOk("nav_503_root_index", "Worker: Navigation 502 auf / nutzt die gecachte index.html");
   swOk("nav_404_unknown", "Worker: Navigation 404 für unbekannten Pfad bleibt 404");
   swOk("nav_ok_refresh", "Worker: Navigation network-first aktualisiert den Cache");
+  swOk("code_503_cached", "Worker: JS/CSS 503 nutzt den gecachten Code");
+  swOk("code_404_passthrough", "Worker: JS/CSS 404 bleibt die Netzwerkantwort");
+  swOk("code_503_miss", "Worker: JS/CSS 503 ohne Cache wird durchgereicht");
+  swOk("code_ok_refresh", "Worker: JS/CSS network-first aktualisiert den Cache");
+  swOk("code_offline_cached", "Worker: JS/CSS offline nutzt den gecachten Code (?v=-Query)");
   swOk("offline_fallback", "Worker: Offline-Fallback für Navigation und Daten bleibt erhalten");
 
   console.log(`\n${pwaChecks} PWA-Checks · ${pwaFailures} Fehler`);
@@ -5046,8 +5094,8 @@ let uiFailures = 0;
     /"\.\/style\.css"/.test(swSource) &&
       /"\.\/tree\.css"/.test(swSource) &&
       !/assets\/app\.css/.test(swSource) &&
-      /const CACHE_VERSION = "2026-12-15\.2"/.test(swSource),
-    "CACHE_VERSION 2026-12-15.2"
+      /const CACHE_VERSION = "2026-12-16\.1"/.test(swSource),
+    "CACHE_VERSION 2026-12-16.1"
   );
 
   /* Small landing-page summary: index.html must not load the full data file. */
@@ -5431,10 +5479,53 @@ let uiFailures = 0;
       /function applySearch\(\)/.test(treeJs) &&
       /window\.WTTreeCore\.parseSearchQuery\(raw\)/.test(treeJs) &&
       /window\.WTTreeCore\.normalizeSearchText/.test(treeJs) &&
-      /if \(!raw\) \{[\s\S]{0,200}idleSearchText/.test(treeJs) &&
+      /if \(!raw\) \{[\s\S]{0,240}idleSearchText/.test(treeJs) &&
       !/linie line/.test(treeJs) &&
       !/const STATUS = \[/.test(treeJs),
     "parseSearchQuery + normalizeSearchText + idleSearchText + aria-live"
+  );
+  uiOk(
+    "Lokale Suche: Status sichtbar ueber dem Grid, Kein-Treffer-Meldung, lesbare Dim-Opacity",
+    /<div class="tree-search-status"[^>]*>\s*<span id="searchCount" role="status" aria-live="polite"><\/span>/.test(treePage) &&
+      treePage.indexOf('id="searchCount"') < treePage.indexOf('<details class="tree-board-foot">') &&
+      /tree\.searchNoMatch/.test(treeJs) &&
+      /classList\.toggle\("is-empty", hits === 0\)/.test(treeJs) &&
+      /\.tree-search-status\.is-empty\s*\{\s*color:\s*var\(--warning\);/.test(treeCss) &&
+      (() => {
+        const match = treeCss.match(/\.node-wrap\.dim\s*\{\s*opacity:\s*([0-9.]+);/);
+        const value = match ? Number(match[1]) : NaN;
+        return value >= 0.35 && value <= 0.45;
+      })(),
+    "sichtbarer Status + Kein-Treffer + Dim-Opacity 0.4"
+  );
+  uiOk(
+    "Share/Profil: Such-/Filterzustand wird zurueckgesetzt, Hash-Ende kehrt zum lokalen Profil zurueck",
+    /function resetLocalViewState/.test(treeJs) &&
+      /function applyPayload[\s\S]{0,2000}resetLocalViewState\(\)/.test(treeJs) &&
+      /function applyProfileLoaded[\s\S]{0,160}resetLocalViewState\(\)/.test(treeJs) &&
+      /activeLocalProfileId\(\)\s*\{/.test(treeJs) &&
+      /function applyHashChange[\s\S]{0,2400}activeLocalProfileId\(\)/.test(treeJs) &&
+      /function applyHashChange[\s\S]{0,2400}applyProfileLoaded\(loaded, false, false\)/.test(treeJs),
+    "resetLocalViewState + activeLocalProfileId + Hash-Fallback"
+  );
+  uiOk(
+    "Sidebar-Plan zaehlt offene Direktziele, Meta ohne Rohschluessel, Typgrund, Such-Hinweis",
+    /function renderSidebarPlan[\s\S]{0,900}const vehicles = ok \? fmt\(owned \? 0 : res\.plan\.length\) : dash;/.test(treeJs) &&
+      !/"tree\.board\.meta":[^\n]*\{key\}/.test(read("i18n.js")) &&
+      /"tree\.type\.unavailable": "\{type\} is not available for \{nation\}\."/.test(read("i18n.js")) &&
+      /btn\.title = t\("tree\.type\.unavailable"/.test(treeJs) &&
+      /function revealTreeView/.test(treeJs) &&
+      /callMessage\("toast\.searchReveal"/.test(treeJs),
+    "Direktziel-Zaehler + Meta/Title/Reveal-Hinweis"
+  );
+  uiOk(
+    "Profilnamen: Duplikate mit Suffix, keine rohen IDs in Auswahl/Liste",
+    /function uniqueProfileDisplayName/.test(treeJs) &&
+      /profile\.duplicateSuffix/.test(treeJs) &&
+      /const displayName = uniqueProfileDisplayName\(cleanName, taken\);/.test(treeJs) &&
+      !/<small>\$\{esc\(profile\.id\)\}/.test((treeJs.match(/function renderProfileList\(\)[\s\S]*?\n  \}/) || [""])[0]) &&
+      /"profile\.duplicateSuffix": " \(\{n\}\)"/.test(read("i18n.js")),
+    "uniqueProfileDisplayName + display-only Namen"
   );
   uiOk(
     "Startrang: ignorierte Ränge nicht angeboten, zurückgesetzt, erklärt, ohne core.create",

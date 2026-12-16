@@ -9,11 +9,11 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>Research Tree — All Nations | War Thunder</title>
 <meta name="description" content="All research trees with target plans, minimum RP or SL, start rank, rank gates and remaining costs; progress stays in your browser.">
-<link rel="stylesheet" href="style.css?v=2026-12-15.2">
-<link rel="stylesheet" href="tree.css?v=2026-12-15.2">
-<script src="i18n.js?v=2026-12-15.2"></script>
-<script src="grind-data.js?v=2026-12-15.2"></script>
-<script src="tree-core.js?v=2026-12-15.2"></script>
+<link rel="stylesheet" href="style.css?v=2026-12-16.1">
+<link rel="stylesheet" href="tree.css?v=2026-12-16.1">
+<script src="i18n.js?v=2026-12-16.1"></script>
+<script src="grind-data.js?v=2026-12-16.1"></script>
+<script src="tree-core.js?v=2026-12-16.1"></script>
 </head>
 <body>
 <a class="skip-link" href="#boardTitle">Skip to tree</a>
@@ -191,6 +191,9 @@
             <h2 id="boardTitle" class="board-title" tabindex="-1">Research Tree</h2>
             <p class="board-meta" id="treeBoardMeta">Research trees by nation and type</p>
           </div>
+          <div class="tree-search-status" id="treeSearchStatus">
+            <span id="searchCount" role="status" aria-live="polite"></span>
+          </div>
           <div class="board-mobile-controls" role="group" aria-label="Nation and type">
             <select id="boardNationSelect" class="select-input" aria-label="Nation"></select>
             <select id="boardTypeSelect" class="select-input" aria-label="Type"></select>
@@ -206,7 +209,6 @@
           <summary>Card controls &amp; plan legend</summary>
           <div class="tree-board-foot-body">
             <span class="muted">Click: open → researched → purchased · right-click or pin: add/remove target · keyboard: arrows move, Enter/Space ownership, P target, Esc leaves the tree · plan: blue target, indigo path, amber gate · premium/event/squadron in the right column: no RP and no prerequisite, owning them counts for the rank gate</span>
-            <span class="muted" id="searchCount" role="status" aria-live="polite"></span>
           </div>
         </details>
       </section>
@@ -373,7 +375,7 @@
 
 <div class="flash-stack" id="toast" role="status" aria-live="polite"><div id="toastBox" class="flash"></div></div>
 
-<script src="pwa.js?v=2026-12-15.2"></script>
-<script src="tree.js?v=2026-12-15.2"></script>
+<script src="pwa.js?v=2026-12-16.1"></script>
+<script src="tree.js?v=2026-12-16.1"></script>
 </body>
 </html>

@@ -602,6 +602,19 @@
   font-size: 0.8125rem;
 }
 
+.tree-search-status {
+  flex: 1 1 12rem;
+  align-self: center;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.tree-search-status.is-empty {
+  color: var(--warning);
+}
+
 .target-bar {
   display: flex;
   flex: 1 1 auto;
@@ -1107,7 +1120,7 @@
 }
 
 .node-wrap.dim {
-  opacity: 0.18;
+  opacity: 0.4;
 }
 
 /* Keyboard focus stays fully visible even when the card is dimmed by a
@@ -2355,7 +2368,7 @@ html.global-search-open body {
 
   .tree-board-head {
     flex-wrap: wrap;
-    gap: 0.3rem;
+    gap: 0.15rem;
     padding: 0.4rem 0.7rem 0.25rem;
   }
 
@@ -2366,6 +2379,12 @@ html.global-search-open body {
 
   .board-head-actions {
     order: 2;
+  }
+
+  .tree-search-status {
+    order: 4;
+    flex: 1 1 100%;
+    line-height: 1.2;
   }
 
   #treeBoardMeta {
@@ -2490,7 +2509,7 @@ html.global-search-open body {
   }
 
   .tree-board-head {
-    gap: 0.3rem;
+    gap: 0.15rem;
     padding: 0.4rem 0.7rem 0.25rem;
   }
 
