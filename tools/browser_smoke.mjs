@@ -929,6 +929,7 @@ async function main() {
       const firstRect = first.getBoundingClientRect();
       const summary = document.querySelector('.summary-strip');
       const summaryRect = summary.getBoundingClientRect();
+      const headerRect = document.querySelector('.site-header').getBoundingClientRect();
       const topbar = document.querySelector('.tree-topbar').getBoundingClientRect();
       const workspace = document.querySelector('.tree-workspace').getBoundingClientRect();
       const board = document.querySelector('.tree-board').getBoundingClientRect();
@@ -949,6 +950,7 @@ async function main() {
       const normal = document.querySelector('#treeGrid .node.open:not(.target):not(.plan-path):not(.plan-gate)');
       return {
         firstCardTop: Math.round(firstRect.top + scrollY),
+        headerHeight: Math.round(headerRect.height),
         summaryTop: Math.round(summaryRect.top + scrollY),
         summaryBottom: Math.round(summaryRect.bottom + scrollY),
         summaryStats: document.querySelectorAll('.summary-strip .summary-stat').length,
@@ -987,8 +989,8 @@ async function main() {
       };
     })()`);
     check(
-      desktopLayout.firstCardTop <= 420,
-      `desktop: first card starts at ${desktopLayout.firstCardTop}px, expected <= 420px`
+      desktopLayout.firstCardTop <= 335 && desktopLayout.headerHeight <= 50,
+      `desktop: first card starts at ${desktopLayout.firstCardTop}px (expected <= 335px), header is ${desktopLayout.headerHeight}px (expected <= 50px)`
     );
     check(
       desktopLayout.summaryBottom < desktopLayout.firstCardTop &&
@@ -5170,8 +5172,8 @@ async function main() {
     })()`);
     check(mobile.docScroll <= mobile.viewport + 1, `mobile: page scrolls horizontally (${mobile.docScroll}px > ${mobile.viewport}px)`);
     check(mobile.boardScroll <= mobile.viewport + 1, `mobile: tree still scrolls horizontally (${mobile.boardScroll}px > ${mobile.viewport}px)`);
-    check(mobile.headerHeight <= 96, `mobile: sticky header is ${mobile.headerHeight}px high, expected <= 96px`);
-    check(mobile.firstCardTop <= 520, `mobile: first card starts at ${mobile.firstCardTop}px, expected <= 520px`);
+    check(mobile.headerHeight <= 80, `mobile: sticky header is ${mobile.headerHeight}px high, expected <= 80px`);
+    check(mobile.firstCardTop <= 390, `mobile: first card starts at ${mobile.firstCardTop}px, expected <= 390px`);
     check(mobile.summaryBottom <= mobile.viewportHeight, `mobile: summary ends at ${mobile.summaryBottom}px, below the ${mobile.viewportHeight}px viewport`);
     check(mobile.summaryStats === 3 && mobile.summaryVisible, `mobile: summary strip has ${mobile.summaryStats} stats (visible ${mobile.summaryVisible})`);
     check(
@@ -5883,7 +5885,7 @@ async function main() {
       `390: card heights are not equal per rank row (${JSON.stringify(width390.rowStats)})`
     );
     check(
-      width390.firstCard && width390.firstCard.top <= 520 && width390.nameClamp === "2" && width390.nameTitle.length > 0,
+      width390.firstCard && width390.firstCard.top <= 390 && width390.nameClamp === "2" && width390.nameTitle.length > 0,
       `390: first card ${width390.firstCard && width390.firstCard.top}px, clamp '${width390.nameClamp}', title '${width390.nameTitle}'`
     );
     shots.push(await screenshot("tree-width-390-usa"));
@@ -6762,7 +6764,7 @@ async function main() {
         hasApp: typeof window.WT_TREE_APP !== "undefined",
         cards: document.querySelectorAll('#treeGrid .node-wrap').length,
         script,
-        versioned: script.includes("tree.js?v=2026-12-16.4"),
+        versioned: script.includes("tree.js?v=2026-12-16.5"),
       };
     })()`);
     check(

@@ -82,10 +82,10 @@ Cache strategy:
   the offline notice) passes through unchanged. Successful 200 responses still
   update the cache.
 - **Code assets:** the HTML loads the CSS/JS/manifest files with a version
-  query (`?v=2026-12-16.4`). JS/CSS/manifest requests are network-first with the
+  query (`?v=2026-12-16.5`). JS/CSS/manifest requests are network-first with the
   cache only as an offline/5xx fallback (4xx passes through; the cache key
   drops the query, so the precached shell still matches offline or a proxy/
-  server error). Bump the query, `CACHE_VERSION` (`2026-12-16.4` now) and the
+  server error). Bump the query, `CACHE_VERSION` (`2026-12-16.5` now) and the
   Dockerfile `APP_VERSION` when runtime files change.
 - **Icons and other static assets:** stale-while-revalidate. The cached file
   is returned immediately and refreshed in the background, so a deployment is
@@ -238,19 +238,21 @@ then that rank's premium cell. The researchable chains, gates and costs are
 untouched by the layout.
 
 **Layout:** the header is one slim row (brand, profile, data/storage status,
-global search, Home); at <= 520 px it is compact (smaller padding, a 6.75rem
-profile select and `#updateBadge` hidden — the data date stays in the footer).
-There is no tall control sidebar any more. A compact top bar holds the tree
-switcher selects (`#treeNation`/`#treeType`), the **Plan settings** button and
-(on mobile) the fixed bottom **Plan / Settings** dock. The overview panel above
-the board keeps the target chips/Add target/Undo row and one compact summary
-strip with three headline numbers (RP left, SL left, Vehicles) plus the inline
-**Min. RP / Min. SL** objective toggle; GE appears only when targets/extras
-involve it. The detailed Owned/Targets/Rank gates breakdown sits in the Plan
-tab. The local tree search is a slim filter bar directly above the grid with
-the visible, live `#searchCount`/no-match status. The board head has the title,
-`Extras (N)` toggle and a `?` help button; legend, card controls and the
-activity disclosure live in the help dialog. The **Plan settings** drawer
+global search, Home); at <= 520 px it is compact (smaller padding and brand
+mark, a 6.75rem profile select, 1.75rem header controls and `#updateBadge`
+hidden — the data date stays in the footer). There is no tall control sidebar
+any more. A compact top bar holds the tree switcher selects
+(`#treeNation`/`#treeType`), the **Plan settings** button and (on mobile) the
+fixed bottom **Plan / Settings** dock. The overview panel above the board keeps
+the target chips/Add target/Undo row and one compact summary strip with three
+headline numbers (RP left, SL left, Vehicles) plus the inline **Min. RP / Min.
+SL** objective toggle; GE appears only when targets/extras involve it. The
+detailed Owned/Targets/Rank gates breakdown sits in the Plan tab. The local
+tree search is a slim filter bar directly above the grid with the visible,
+live `#searchCount`/no-match status. The board head has the title (inline with
+the tree metadata on desktop, single row with ellipsis beside the actions on
+mobile), `Extras (N)` toggle and a `?` help button; legend, card controls and
+the activity disclosure live in the help dialog. The **Plan settings** drawer
 (native dialog; right-side drawer on desktop, bottom sheet on mobile) contains
 optimisation, start rank, quick starts, crew training, the kind filter,
 **Copy link** and **Reset** with focus management, Escape/cancel close and
@@ -263,16 +265,20 @@ The local-storage hint is in the footer notes.
 
 At <= 820 px the header stays compact, the topbar becomes two full-width
 selects, the summary strip hides long notes and stacks the objective row, the
-filter bar stays slim above the grid, and the rank header becomes full-width
-with stacked cells (researchable then premium per rank) so no horizontal page
-or tree scroll is needed; the desktop line heads/corner and premium header are
-hidden. The extras table stays inside a 390 px viewport when opened in the
-Extras tab of the Plan sheet (the table scrolls in its wrapper; the profile
-dialog stays 390 px wide). Measured on the 2026-12-09 pin at 1440x1000 the
-first tree card starts at about **389 px** (smoke ceiling <= 420 px); at
-390x844 the compact header is **83 px** (smoke ceiling <= 96 px) and the first
-card starts at **438 px** (smoke ceiling <= 520 px), with the summary strip and
-targets above it and the Plan/Settings dock at the bottom. Pin/chip-remove
+filter bar stays slim above the grid, the board head keeps the title and
+actions on one row (title truncated with ellipsis) and the rank header becomes
+full-width with stacked cells (researchable then premium per rank) so no
+horizontal page or tree scroll is needed; the desktop line heads/corner and
+premium header are hidden. The extras table stays inside a 390 px viewport when
+opened in the Extras tab of the Plan sheet (the table scrolls in its wrapper;
+the profile dialog stays 390 px wide). The vertical chrome above the grid is
+kept tight: compact header padding and line heights, slim topbar/overview/filter
+spacing, single-line board title/meta, and 2.25rem line/premium heads. Measured
+on the 2026-12-09 pin at 1440x1000 the first tree card starts at about
+**323 px** (smoke ceiling <= 335 px, header 45 px <= 50 px); at 390x844 the
+compact header is **75 px** (smoke ceiling <= 80 px) and the first card starts
+at **374 px** (smoke ceiling <= 390 px), with the summary strip and targets
+above it and the Plan/Settings dock at the bottom. Pin/chip-remove
 buttons are 24 px (`1.5rem`) with visible keyboard focus on the file button
 (`.file-btn:focus-within`). `tree.html` starts with a focusable skip link
 (`Skip to tree` → `#boardTitle`) as the first DOM child. Without the sidebar
@@ -1380,8 +1386,8 @@ global-search checks (lazy boot index, 100 ms debounce/cancel/flush wiring),
 the 474-key English dictionary (including plural target paths and `timeOnly`),
 the short footer and the redirect. The **46 PWA checks** cover the manifest
 fields, real PNG icon dimensions (192/512/maskable/Apple 180), the versioned
-cache (`2026-12-16.4`) and precache list, network-first data/navigation and
-JS/CSS code assets (with `?v=2026-12-16.4` queries), a functional sandbox
+cache (`2026-12-16.5`) and precache list, network-first data/navigation and
+JS/CSS code assets (with `?v=2026-12-16.5` queries), a functional sandbox
 probe of `sw.js` for HTTP-error cache fallback (data 503/404 with cache,
 network response pass-through without cache, navigation 503/502 cached page and
 landing-page fallback, unknown 404 pass-through, JS/CSS 503 cached code/404
@@ -1450,8 +1456,9 @@ and all actions inside it, the help dialog legend/controls/Activity, the
 five-tab Plan & details card keyboard/ARIA switching and lazy Extras table, the
 default-collapsed extras column (`Extras (21)`, header/cells hidden) with its
 open/close alignment and width change, quiet cards (no tag clutter, neutral
-open card) and desktop first card <= 420 px; 390x844 compact header 83 px
-(ceiling <= 96 px), first card 438 px (ceiling <= 520 px), three-number
+open card) and desktop first card <= 335 px (header <= 50 px); 390x844 compact
+header 75 px (ceiling <= 80 px), first card 374 px (ceiling <= 390 px),
+three-number
 summary + objective + slim filter bar above the board, no sidebar/controls bar,
 stacked rank cells, 0 duplicate ids, skip link and 24 px touch targets with
 visible file-input focus, the fixed **Plan/Settings** dock, Plan & details
@@ -1643,7 +1650,7 @@ named above.
 For static hosting there is a lean nginx image with a built-in data updater.
 Its base is digest-pinned `nginx:1.30.8-alpine` with `python3`,
 `ca-certificates` and `su-exec`; OCI title is **War Thunder Planner** and
-`APP_VERSION` is `2026-12-16.4`. It contains the runtime files (`index.html`,
+`APP_VERSION` is `2026-12-16.5`. It contains the runtime files (`index.html`,
 `tree.html`, `grind.html` as a redirect with `grind-redirect.js`, `style.css`,
 `tree.css`, the JS including `i18n.js`/`index.js`, `grind-data.js`,
 `site-summary.js`, `pwa.js`, `sw.js`, `manifest.webmanifest`, `icons/`,
@@ -2034,7 +2041,7 @@ grind.html        redirect (meta refresh + link + external grind-redirect.js); n
 tree.html         research trees of all nations (loads grind-data.js, tree-core.js, tree.js)
 i18n.js           the English dictionary (474 keys), t()/n()/timeOnly(), en-US numbers/timestamps, plural target paths; no language switch
 pwa.js            PWA bootstrap: http(s)-only service-worker registration, offline banner, file:// guard
-sw.js             service worker: versioned cache 2026-12-16.4, shell/data precache, network-first data/navigation/code assets (5xx/offline cache fallback for code, query-stripped keys), SWR icons
+sw.js             service worker: versioned cache 2026-12-16.5, shell/data precache, network-first data/navigation/code assets (5xx/offline cache fallback for code, query-stripped keys), SWR icons
 manifest.webmanifest  installable PWA manifest (standalone, dark theme, 192/512 + maskable icons)
 icons/             local PNG icons: 192, 512, maskable 512, Apple touch 180 (+ SVG sources)
 site-summary.js   generated window.WT_SUMMARY for the landing page (~253 B)
@@ -2046,7 +2053,7 @@ tree.js           tree UI, status cycle, view-only global search reveal, local s
 tree-core.js      sparse-DP solver (single and multi-target union, start rank), worklist prefix normalisation, DOM-free UI policy helpers, spending derivation, plan card roles, share codec with encoder limits/legacy fallback (also usable in Node)
 grind-data.js     generated FORMAT 14 payload: window.WT_META + window.WT_TREES + window.WT_GRIND alias (383,772 bytes)
 data/datamine/    local datamine cache (gitignored): units.csv, shop/wpcost/rank.blkx, state.json. The only name/BR/rank source; no catalogue is versioned
-Dockerfile        nginx:1.30.8-alpine digest-pinned + python3/ca-certificates/su-exec, title War Thunder Planner, ARG APP_VERSION=2026-12-16.4, plain CSS/JS runtime files, updater, EXPOSE 80, python3 healthcheck.py
+Dockerfile        nginx:1.30.8-alpine digest-pinned + python3/ca-certificates/su-exec, title War Thunder Planner, ARG APP_VERSION=2026-12-16.5, plain CSS/JS runtime files, updater, EXPOSE 80, python3 healthcheck.py
 nginx.conf        gzip, large_client_header_buffers 4 128k for legacy share links, no-cache for HTML/JS/JSON/CSS/manifest/sw.js, 30d icons, security headers/CSP (worker-src/manifest-src), dotfile deny (also nested under /icons/), /healthz, /update-status.json, /api -> 404
 docker-compose.yml  build, loopback port 127.0.0.1:8080:80, restart, UPDATE_INTERVAL, cap_drop ALL + 7 caps, no-new-privileges, four named volumes (work/cache/backups/name-cache), healthcheck.py
 .dockerignore     keeps .git, most tools, caches, raw data, backups/proofs, secrets/env, certificates and archives out of the build context
