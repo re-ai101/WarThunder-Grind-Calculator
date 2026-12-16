@@ -216,6 +216,77 @@ class BuildCatalogueTest(unittest.TestCase):
             cache.load_text('{"format": 3, "units": {"a": {"name": "A", "br": "1.0", "rank": 10}}}')
 
 
+class CatalogueCarryOverTest(unittest.TestCase):
+    """Volume catalogue is truth on first-seed/repair and preferred-seed paths."""
+
+    def _write(self, path: Path, units: dict) -> str:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(cache.serialize(units, commit="test"), encoding="utf-8")
+        return str(path)
+
+    def test_preferred_seed_keeps_volume_entries_and_values(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            volume_units = {
+                "vol_only": {"name": "Volume Only", "br": "5.0", "rank": 4},
+                "shared": {"name": "Volume Shared", "br": "4.3", "rank": 2},
+                "gap": {"name": "Gap Vehicle", "br": "—", "rank": 3},
+            }
+            seed_units = {
+                "seed_only": {"name": "Seed Only", "br": "6.0", "rank": 5},
+                "shared": {"name": "Seed Shared", "br": "2.7", "rank": 1},
+                "gap": {"name": "Seed Gap", "br": "6.3", "rank": 1},
+            }
+            volume = self._write(tmp / "volume.json", volume_units)
+            seed = self._write(tmp / "seed.json", seed_units)
+            merged, volume_loaded, origin = updater._previous_for_build(
+                volume_path=volume, seed_path=seed, prefer_seed=True
+            )
+            self.assertEqual(origin, "volume+image-seed")
+            self.assertEqual(set(volume_loaded), set(volume_units))
+            self.assertEqual(merged["vol_only"], volume_units["vol_only"])
+            self.assertEqual(merged["seed_only"], seed_units["seed_only"])
+            # volume values win over the seed for a vehicle covered by both
+            self.assertEqual(merged["shared"]["name"], "Volume Shared")
+            self.assertEqual(merged["shared"]["br"], "4.3")
+            self.assertEqual(merged["shared"]["rank"], 2)
+            # a missing volume BR is filled from the seed; the volume entry stays
+            self.assertEqual(merged["gap"]["name"], "Gap Vehicle")
+            self.assertEqual(merged["gap"]["br"], "6.3")
+            self.assertEqual(merged["gap"]["rank"], 3)
+
+    def test_first_seed_without_seed_still_loads_readable_volume(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            volume_units = {
+                "vol_only": {"name": "Volume Only", "br": "5.0", "rank": 4},
+                "shared": {"name": "Shared", "br": "4.3", "rank": 2},
+            }
+            volume = self._write(tmp / "volume.json", volume_units)
+            for prefer_seed in (True, False):
+                merged, volume_loaded, origin = updater._previous_for_build(
+                    volume_path=volume, seed_path="", prefer_seed=prefer_seed
+                )
+                self.assertEqual(origin, "volume")
+                self.assertEqual(merged, volume_units)
+                self.assertEqual(volume_loaded, volume_units)
+
+    def test_unreadable_volume_does_not_break_seed_start(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            volume = tmp / "volume.json"
+            volume.write_text("{broken", encoding="utf-8")
+            seed_units = {"seed_only": {"name": "Seed Only", "br": "6.0", "rank": 5}}
+            seed = self._write(tmp / "seed.json", seed_units)
+            with redirect_stderr(io.StringIO()):
+                merged, volume_loaded, origin = updater._previous_for_build(
+                    volume_path=str(volume), seed_path=seed, prefer_seed=True
+                )
+            self.assertEqual(origin, "image-seed")
+            self.assertEqual(merged, seed_units)
+            self.assertEqual(volume_loaded, {})
+
+
 class AtomicWriteTest(unittest.TestCase):
     def test_write_atomic_replaces_and_leaves_no_temp(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -400,6 +471,10 @@ def write_datamine(tmp: Path, *, br_bump: int = 0, add: list[str] | None = None)
                 range_rows.append({TARGET: {"rank": 3}})
             shop[nation_key][type_key] = {"range": range_rows}
             block[f"needBuyToOpenNextInEra{gate}1"] = 1
+            if gate == "Aircraft":
+                # Sweden Aviation reaches rank III; other nations trim this
+                # trailing gate down to their highest researchable rank.
+                block[f"needBuyToOpenNextInEra{gate}2"] = 1
         heli_ids = [f"{slug}_helicopters_{index}" for index in (1, 2, 3)]
         shop[nation_key]["helicopters"] = {
             "range": [
@@ -577,6 +652,62 @@ class CliModesTest(unittest.TestCase):
         # the datamine wins over the seed for a known vehicle
         self.assertEqual(document["units"]["veh_a"]["name"], "Veh A")
         self.assertEqual(document["units"]["veh_a"]["br"], "2.0")
+
+    def test_first_seed_keeps_readable_volume_without_seed(self):
+        source = write_datamine(self.tmp)
+        costs = json.loads((source / "wpcost.blkx").read_text(encoding="utf-8"))
+        del costs["veh_b"]["economicRankHistorical"]
+        (source / "wpcost.blkx").write_text(json.dumps(costs), encoding="utf-8")
+        self.catalogue.parent.mkdir(parents=True, exist_ok=True)
+        volume_units = {
+            "veh_gone": {"name": "Veh Gone", "br": "4.7", "rank": 3},
+            "veh_a": {"name": "Veh A Old", "br": "9.9", "rank": 1},
+            "veh_b": {"name": "Veh B Old", "br": "5.3", "rank": 2},
+        }
+        self.catalogue.write_text(cache.serialize(volume_units, commit="old"), encoding="utf-8")
+        self.assertFalse(self.seed.exists())
+        self.assertEqual(self.run_main("--first-seed", source=source), 0)
+        document = cache.load_document(str(self.catalogue))
+        units = document["units"]
+        # a vanished vehicle only the volume knows is carried, not discarded
+        self.assertEqual(units["veh_gone"], {"name": "Veh Gone", "br": "4.7", "rank": 3, "source": "carry"})
+        # datamine values still win where the datamine has them
+        self.assertEqual(units["veh_a"]["name"], "Veh A")
+        self.assertEqual(units["veh_a"]["br"], "2.0")
+        # the datamine has no RB for veh_b: the volume value is carried
+        self.assertEqual(units["veh_b"]["name"], "Veh B")
+        self.assertEqual(units["veh_b"]["br"], "5.3")
+
+    def test_preferred_seed_preserves_volume_entries_and_values(self):
+        source = write_datamine(self.tmp)
+        costs = json.loads((source / "wpcost.blkx").read_text(encoding="utf-8"))
+        del costs["veh_a"]["economicRankHistorical"]
+        (source / "wpcost.blkx").write_text(json.dumps(costs), encoding="utf-8")
+        self.catalogue.parent.mkdir(parents=True, exist_ok=True)
+        volume_units = {
+            "veh_gone_vol": {"name": "Volume Gone", "br": "4.7", "rank": 3},
+            "veh_a": {"name": "Veh A Volume", "br": "9.9", "rank": 1},
+        }
+        seed_units = {
+            "veh_a": {"name": "Veh A Seed", "br": "1.3", "rank": 1},
+            "veh_b": {"name": "Veh B Seed", "br": "2.7", "rank": 2},
+            "seed_only": {"name": "Seed Only", "br": "6.0", "rank": 4},
+        }
+        self.catalogue.write_text(cache.serialize(volume_units, commit="old"), encoding="utf-8")
+        self.seed.parent.mkdir(parents=True, exist_ok=True)
+        self.seed.write_text(cache.serialize(seed_units, commit="seed"), encoding="utf-8")
+        self.assertTrue(updater.seeds_to_prefer(str(self.seed), str(self.catalogue)))
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            code = updater.main(self.args("--apply", source=source))
+        self.assertEqual(code, 0)
+        self.assertIn("volume+image-seed", out.getvalue())
+        units = cache.load_document(str(self.catalogue))["units"]
+        self.assertIn("veh_gone_vol", units)
+        self.assertIn("seed_only", units)
+        # the volume BR wins over the seed value because the datamine has none
+        self.assertEqual(units["veh_a"]["name"], "Veh A")
+        self.assertEqual(units["veh_a"]["br"], "9.9")
 
     def test_validation_failure_keeps_the_previous_stand(self):
         source = write_datamine(self.tmp, add=["veh_c"])
@@ -782,6 +913,53 @@ class SyncHelperTest(unittest.TestCase):
         self.assertEqual(state["output"]["sourceCommit"], "c" * 40)
         self.assertEqual(state["catalogue"]["sha256"], sync.file_sha256(str(self.name_cache)))
         self.assertEqual(state["catalogue"]["commit"], "c" * 40)
+
+    def test_sync_refreshes_size_and_semantic_hash_from_staged_file(self):
+        content = 'window.WT_TREES = {"x":{"sourceCommit":"' + "c" * 40 + '"}};\n'
+        self.staged.write_text(content, encoding="utf-8")
+        self.name_cache.write_text(
+            cache.serialize({"a": {"name": "A", "br": "1.0"}}, commit="c" * 40),
+            encoding="utf-8",
+        )
+        state = json.loads(self.state.read_text(encoding="utf-8"))
+        state["output"].update(
+            {"sha256": "0" * 64, "size": 999999, "semanticHash": "stalehash", "sourceCommit": "old"}
+        )
+        self.state.write_text(json.dumps(state), encoding="utf-8")
+        self.assertEqual(
+            sync.main([
+                "sync", "--staged", str(self.staged),
+                "--name-cache", str(self.name_cache), "--state", str(self.state),
+            ]),
+            0,
+        )
+        updated = json.loads(self.state.read_text(encoding="utf-8"))
+        self.assertEqual(updated["output"]["sha256"], sync.file_sha256(str(self.staged)))
+        self.assertEqual(updated["output"]["size"], self.staged.stat().st_size)
+        parsed = gb.parse_trees_text(content)
+        self.assertEqual(updated["output"]["semanticHash"], gb.semantic_hash_trees(parsed))
+        self.assertNotEqual(updated["output"]["semanticHash"], "stalehash")
+
+    def test_sync_removes_stale_semantic_hash_for_unparseable_staged_file(self):
+        self.staged.write_text(
+            '{not a tree file} "sourceCommit":"' + "a" * 40 + '"',
+            encoding="utf-8",
+        )
+        state = json.loads(self.state.read_text(encoding="utf-8"))
+        state["output"].update(
+            {"sha256": "0" * 64, "size": 999999, "semanticHash": "stalehash"}
+        )
+        self.state.write_text(json.dumps(state), encoding="utf-8")
+        self.assertEqual(
+            sync.main([
+                "sync", "--staged", str(self.staged),
+                "--name-cache", str(self.name_cache), "--state", str(self.state),
+            ]),
+            0,
+        )
+        updated = json.loads(self.state.read_text(encoding="utf-8"))
+        self.assertEqual(updated["output"]["size"], self.staged.stat().st_size)
+        self.assertNotIn("semanticHash", updated["output"])
 
     def test_sync_refuses_a_catalogue_of_another_commit(self):
         self.staged.write_text('window.WT_TREES = {"x":{"sourceCommit":"' + "d" * 40 + '"}};\n', encoding="utf-8")

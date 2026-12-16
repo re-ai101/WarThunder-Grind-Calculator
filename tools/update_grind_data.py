@@ -247,7 +247,6 @@ class HttpClient:
             request = urllib.request.Request(url, headers=self._headers(accept))
             try:
                 response = urllib.request.urlopen(request, timeout=self.timeout)
-                return response
             except urllib.error.HTTPError as exc:
                 # 5xx and 429 are transient on GitHub (the tree API answers
                 # 500 for a busy large repository); retry twice with a pause.
@@ -262,11 +261,11 @@ class HttpClient:
                 raise SourceError(f"Netzwerkfehler bei {url}: {exc.reason}") from exc
             except (TimeoutError, OSError) as exc:
                 raise SourceError(f"Netzwerkfehler bei {url}: {exc}") from exc
-        final_url = response.geturl()
-        if not final_url.startswith("https://"):
-            response.close()
-            raise SourceError(f"Weiterleitung auf eine unsichere URL: {final_url}")
-        return response
+            final_url = response.geturl()
+            if not isinstance(final_url, str) or not final_url.startswith("https://"):
+                response.close()
+                raise SourceError(f"Weiterleitung auf eine unsichere URL: {final_url}")
+            return response
 
     @staticmethod
     def _raise_http_error(exc: urllib.error.HTTPError, url: str) -> None:
@@ -348,16 +347,18 @@ class HttpClient:
         finally:
             response.close()
 
-    def commit_since(self, repo: str, commit: str) -> dict:
-        """Rich compare data for *commit* (used from the previous commit).
+    def commit_since(self, repo: str, previous_commit: str, commit: str) -> dict:
+        """Rich compare data for ``previous_commit...commit``.
 
-        The ``.../compare/<sha>...<sha>`` endpoint applies the same file
-        filters and ``truncated`` flag as the tree API, so an unchanged commit
-        costs one request instead of a full repository walk.
+        The compare endpoint applies the same file filters and ``truncated``
+        flag as the tree API, so a changed commit costs one request instead
+        of a full repository walk.  Unchanged files are filled in from the
+        recorded previous file list.
         """
         validate_repo(repo)
+        validate_commit(previous_commit)
         validate_commit(commit)
-        url = f"{API}/repos/{repo}/compare/{commit}...{commit}"
+        url = f"{API}/repos/{repo}/compare/{previous_commit}...{commit}"
         info = self.get_json(url)
         if not isinstance(info, dict):
             raise SourceError("GitHub-Compare-Antwort ist ungültig")
@@ -609,45 +610,112 @@ def validate_commit(value: str) -> None:
         raise SourceError(f"Ungültiger Commit-Hash: {value!r}")
 
 
-def discover_files_for_commit(client: HttpClient, repo: str, probe: dict) -> dict:
+def _previous_file_candidates(previous_files: Any) -> dict[str, list[dict]]:
+    """File entries recorded for the previous stand, keyed by file name."""
+    candidates: dict[str, list[dict]] = defaultdict(list)
+    if not isinstance(previous_files, dict):
+        return candidates
+    for name in (*REQUIRED_FILES, *OPTIONAL_FILES):
+        info = previous_files.get(name)
+        if not isinstance(info, dict):
+            continue
+        path = info.get("path")
+        blob = info.get("blobSha")
+        if not isinstance(blob, str) or not re.fullmatch(r"[0-9a-f]{40}", blob):
+            blob = info.get("sha")
+        if (
+            not isinstance(path, str)
+            or not isinstance(blob, str)
+            or not re.fullmatch(r"[0-9a-f]{40}", blob)
+        ):
+            continue
+        entry: dict[str, Any] = {"path": path, "sha": blob, "type": "blob"}
+        size = info.get("size")
+        if isinstance(size, int) and not isinstance(size, bool) and size >= 0:
+            entry["size"] = size
+        candidates[name].append(entry)
+    return candidates
+
+
+def discover_files_for_commit(
+    client: HttpClient,
+    repo: str,
+    probe: dict,
+    *,
+    previous_files: dict | None = None,
+) -> dict:
     """Tree entries for a *known* commit, resolved without walking the repo.
 
     Order (cheapest first): the image seed (for the commit the image was built
-    at), a GitHub compare against the previous commit, and only then the full
-    tree walk of ``discover_paths``.
+    at), the recorded file list of the same commit, a GitHub compare against
+    the previous commit (completed with the unchanged files recorded for that
+    previous commit), and only then the full tree walk of ``discover_paths``.
     """
     commit = probe["commit"]
     needed = set(REQUIRED_FILES) | set(OPTIONAL_FILES)
     from_seed = _seed_files_for_commit(commit)
     if from_seed is not None:
         return from_seed
-    if probe.get("previousCommit"):
+    if not isinstance(previous_files, dict):
+        previous_files = probe.get("previousFiles") if isinstance(probe.get("previousFiles"), dict) else None
+    previous_commit = probe.get("previousCommit")
+    if isinstance(previous_commit, str) and previous_commit == commit:
+        # The recorded file list describes this exact commit; no compare a
+        # commit with itself and no tree walk when it is complete.
+        chosen = _choose_paths(_previous_file_candidates(previous_files))
+        if chosen is not None:
+            return chosen
+    elif isinstance(previous_commit, str) and previous_commit:
         try:
-            compare = client.commit_since(repo, commit)
+            compare = client.commit_since(repo, previous_commit, commit)
         except SourceError as exc:
             warn(f"Compare-Abfrage nicht möglich ({exc.message}); Tree wird vollständig gelesen")
             compare = None
         except (AttributeError, TypeError):  # a client without the optional call
             compare = None
         if compare is not None:
-            candidates: dict[str, list[dict]] = defaultdict(list)
-            truncated = bool(compare.get("truncated"))
-            for entry in compare["files"]:
-                path = entry.get("filename")
-                if not isinstance(path, str):
-                    continue
-                name = posixpath.basename(path)
-                if name not in needed:
-                    continue
-                # the required files live in a *.vromfs config directory; the
-                # optional units.csv in lang.vromfs. Other files are ignored.
-                if name in REQUIRED_FILES and "vromfs" not in path.split("/")[0]:
-                    continue
-                blob = entry.get("sha")
-                if not isinstance(blob, str) or not re.fullmatch(r"[0-9a-f]{40}", blob):
-                    continue
-                candidates[name].append({"path": path, "sha": blob, "type": "blob"})
-            if not truncated:
+            if bool(compare.get("truncated")):
+                warn("Compare-Antwort ist abgeschnitten; Tree wird vollständig gelesen")
+            else:
+                candidates: dict[str, list[dict]] = defaultdict(list)
+                changed_paths: set[str] = set()
+                for entry in compare.get("files") or []:
+                    if not isinstance(entry, dict):
+                        continue
+                    path = entry.get("filename")
+                    if not isinstance(path, str):
+                        continue
+                    changed_paths.add(path)
+                    previous_name = entry.get("previous_filename")
+                    if isinstance(previous_name, str):
+                        changed_paths.add(previous_name)
+                    if entry.get("status") == "removed":
+                        continue
+                    name = posixpath.basename(path)
+                    if name not in needed:
+                        continue
+                    # the required files live in a *.vromfs config directory; the
+                    # optional units.csv in lang.vromfs. Other files are ignored.
+                    if name in REQUIRED_FILES and "vromfs" not in path.split("/")[0]:
+                        continue
+                    blob = entry.get("sha")
+                    if not isinstance(blob, str) or not re.fullmatch(r"[0-9a-f]{40}", blob):
+                        continue
+                    candidate: dict[str, Any] = {"path": path, "sha": blob, "type": "blob"}
+                    size = entry.get("size")
+                    if isinstance(size, int) and not isinstance(size, bool) and size >= 0:
+                        candidate["size"] = size
+                    candidates[name].append(candidate)
+                # Compare only lists changed files; an unchanged datamine file
+                # keeps the path and blob hash recorded for the previous
+                # commit.  A changed path is never reused (it may be removed).
+                for name, entries in _previous_file_candidates(previous_files).items():
+                    if name in candidates:
+                        continue
+                    for candidate in entries:
+                        if candidate["path"] in changed_paths:
+                            continue
+                        candidates[name].append(candidate)
                 chosen = _choose_paths(candidates)
                 if chosen is not None:
                     return chosen
@@ -680,7 +748,13 @@ def _read_seed_manifest() -> dict:
     return value if isinstance(value, dict) else {}
 
 
-def probe_remote(client: HttpClient, repo: str, *, previous_commit: str | None = None) -> dict:
+def probe_remote(
+    client: HttpClient,
+    repo: str,
+    *,
+    previous_commit: str | None = None,
+    previous_files: dict | None = None,
+) -> dict:
     """Cheap commit probe for the scheduled check (4 requests, no downloads).
 
     It reads the default branch and its head commit directly instead of
@@ -711,7 +785,7 @@ def probe_remote(client: HttpClient, repo: str, *, previous_commit: str | None =
         data_date = parsed_date.date().isoformat()
     except ValueError:
         data_date = datetime.now(timezone.utc).date().isoformat()
-    return {
+    result = {
         "repo": repo,
         "branch": branch,
         "commit": commit_sha,
@@ -723,6 +797,9 @@ def probe_remote(client: HttpClient, repo: str, *, previous_commit: str | None =
         "sourceLabel": "Repository",
         "previousCommit": previous_commit,
     }
+    if previous_files is not None:
+        result["previousFiles"] = previous_files
+    return result
 
 
 def _split_file_entries(entries: dict[str, dict]) -> tuple[dict[str, dict], dict[str, dict]]:
@@ -1607,6 +1684,34 @@ def _count_with_br(units: dict[str, dict]) -> int:
     return sum(1 for entry in units.values() if not cache.is_missing_br(entry.get("br")))
 
 
+def _merge_previous_units(
+    seed_units: dict[str, dict], volume_units: dict[str, dict]
+) -> dict[str, dict]:
+    """Overlay the readable volume catalogue on top of an optional seed.
+
+    The volume catalogue is the truth: a volume entry always survives and its
+    known values win over a seed entry for the same vehicle.  The seed only
+    contributes vehicles the volume does not know and fields the volume entry
+    does not know (e.g. a missing RB rating).  ``prefer_seed`` therefore never
+    discards volume data, on a first start/repair or with a preferred seed.
+    """
+    merged: dict[str, dict] = {unit_id: dict(entry) for unit_id, entry in seed_units.items()}
+    for unit_id, volume_entry in volume_units.items():
+        if unit_id not in merged:
+            merged[unit_id] = dict(volume_entry)
+            continue
+        seed_entry = merged[unit_id]
+        combined = dict(volume_entry)
+        if cache.is_missing_br(combined.get("br")) and not cache.is_missing_br(
+            seed_entry.get("br")
+        ):
+            combined["br"] = seed_entry["br"]
+        if "rank" not in combined and "rank" in seed_entry:
+            combined["rank"] = seed_entry["rank"]
+        merged[unit_id] = combined
+    return merged
+
+
 def _previous_for_build(
     *,
     volume_path: str,
@@ -1616,11 +1721,13 @@ def _previous_for_build(
     """Catalogue values to carry into a rebuild.
 
     Returns ``(merged, volume_units, origin)``.  The volume catalogue is the
-    truth: its values win.  An optional seed (``--seed-cache``) only fills
-    what the volume does not know (a vehicle missing from the volume, a value
-    without BR) — except on the very first start, where the seed *is* the
-    starting point.  Without a seed everything comes from the datamine.
+    truth: its valid entries are always loaded (also on a first seed/repair)
+    and win over an optional seed (``--seed-cache``), which only fills what
+    the volume does not know (a missing vehicle, a value without BR).
+    ``prefer_seed`` is kept for API compatibility; it never discards volume
+    entries.  Without a seed everything comes from the datamine.
     """
+    _ = prefer_seed
     seed_units: dict[str, dict] = {}
     if seed_path and os.path.isfile(seed_path):
         try:
@@ -1633,20 +1740,15 @@ def _previous_for_build(
             volume_units = cache.validate_units(cache.load_document(volume_path).get("units"))
         except cache.CacheError as exc:
             warn(f"Name-Cache im Volume unbrauchbar: {exc}")
-    if prefer_seed:
-        merged = dict(seed_units)
-        origin = "image-seed" if seed_units else "none"
+    merged = _merge_previous_units(seed_units, volume_units)
+    if volume_units and seed_units:
+        origin = "volume+image-seed"
+    elif volume_units:
+        origin = "volume"
+    elif seed_units:
+        origin = "image-seed"
     else:
-        merged = dict(seed_units)
-        merged.update(volume_units)
-        if volume_units and seed_units:
-            origin = "volume+image-seed"
-        elif volume_units:
-            origin = "volume"
-        elif seed_units:
-            origin = "image-seed"
-        else:
-            origin = "none"
+        origin = "none"
     return merged, volume_units, origin
 
 
@@ -1697,7 +1799,12 @@ def run(args: argparse.Namespace) -> int:
         # (a test fixture keeps the first start / commit check behaviour).
         remote = source
     else:
-        probe = probe_remote(client, args.repo, previous_commit=state.get("commit"))
+        probe = probe_remote(
+            client,
+            args.repo,
+            previous_commit=state.get("commit"),
+            previous_files=state.get("files") if isinstance(state.get("files"), dict) else None,
+        )
         remote = probe
         source = probe
         same_commit = (
@@ -1789,7 +1896,7 @@ def run(args: argparse.Namespace) -> int:
             client,
             remote,
             cache_dir=cache_dir,
-            state=state if state.get("commit") == remote["commit"] else {},
+            state=state,
             force=args.force or first_seed,
             allow_write=mode == "apply",
         )
