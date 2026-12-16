@@ -851,7 +851,7 @@ class SerializationAndDiffTest(unittest.TestCase):
         trees = {"sweden": {"aviation": payload}}
         meta = gb.build_metadata(
             trees,
-            source="/home/cachy/Projects/WarThunder Wiki/data/datamine",
+            source="/home/example/wt-datamine",
             source_label="Local datamine",
             source_commit="local-test",
             source_hashes={name: "0" * 64 for name in gb.REQUIRED_FILES},
