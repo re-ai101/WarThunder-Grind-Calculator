@@ -3,7 +3,9 @@
 start / commit-check updater modes and the volume sync helper
 (``docker/update_sync.py``).  Standard library only, no network.
 
-Run: python3 tools/test_name_cache.py
+Run: python3 tools/test_name_cache.py [--require-datamine]
+Env: WT_REQUIRE_DATAMINE=1 makes a missing datamine fixture a hard failure;
+     WT_DATAMINE_DIR overrides the default data/datamine directory.
 """
 from __future__ import annotations
 
@@ -23,17 +25,48 @@ TOOLS = ROOT / "tools"
 sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(ROOT / "docker"))
 
+import contextlib
+import fetch_datamine as datamine_fixture  # noqa: E402
 import grind_build as gb  # noqa: E402
 import name_cache as cache  # noqa: E402
 import update_grind_data as updater  # noqa: E402
-import contextlib
 
 # update_sync prints the paths it removes; keep the test output readable
 with contextlib.redirect_stdout(io.StringIO()):
     import update_sync as sync  # noqa: E402
 
-DATAMINE = ROOT / "data" / "datamine"
-HAVE_DATAMINE = all((DATAMINE / name).is_file() for name in gb.REQUIRED_FILES)
+REQUIRE_DATAMINE = datamine_fixture.strict_required()
+if "--require-datamine" in sys.argv:
+    sys.argv.remove("--require-datamine")
+    REQUIRE_DATAMINE = True
+DATAMINE = datamine_fixture.resolve_target()
+MISSING_DATAMINE = datamine_fixture.missing_datamine_files(DATAMINE)
+HAVE_DATAMINE = not MISSING_DATAMINE
+
+
+def datamine_missing_message() -> str:
+    missing = ", ".join(MISSING_DATAMINE)
+    return (
+        f"datamine fixture incomplete in {DATAMINE} (missing: {missing}). "
+        "Fetch the pinned 2026-12-09 stand with 'python3 tools/fetch_datamine.py' "
+        "(or point WT_DATAMINE_DIR at an existing stand)."
+    )
+
+
+if MISSING_DATAMINE:
+    if REQUIRE_DATAMINE:
+        print(
+            f"ERROR: {datamine_missing_message()} "
+            "WT_REQUIRE_DATAMINE=1 requires the full fixture.",
+            file=sys.stderr,
+        )
+    else:
+        print(
+            "WARNING: datamine-dependent tests will be SKIPPED.\n"
+            f"  {datamine_missing_message()}\n"
+            "  Set WT_REQUIRE_DATAMINE=1 (or --require-datamine) to make this a hard failure.",
+            file=sys.stderr,
+        )
 
 
 def quiet(fn, *args, **kwargs):
@@ -325,12 +358,61 @@ class AtomicWriteTest(unittest.TestCase):
             self.assertIn(json.loads(backups[-1] and Path(backups[-1]).read_text())["units"], ({"a": {"name": "A"}},))
 
 
-@unittest.skipUnless(HAVE_DATAMINE, "data/datamine not available")
+class DatamineFixtureHelperTest(unittest.TestCase):
+    """The pinned fixture helper stays offline, safe and explicit."""
+
+    def test_pinned_manifest_covers_the_datamine_files(self):
+        self.assertEqual(
+            set(datamine_fixture.DATAMINE_FILES),
+            set(gb.REQUIRED_FILES) | set(gb.OPTIONAL_FILES),
+        )
+        self.assertRegex(datamine_fixture.PINNED_COMMIT, r"^[0-9a-f]{40}$")
+        self.assertRegex(datamine_fixture.PINNED_DATA_DATE, r"^\d{4}-\d{2}-\d{2}$")
+        for name in datamine_fixture.DATAMINE_FILES:
+            repo_path, size, blob_sha, sha256 = datamine_fixture.PINNED_FILES[name]
+            self.assertGreater(size, 0)
+            self.assertRegex(blob_sha, r"^[0-9a-f]{40}$")
+            self.assertRegex(sha256, r"^[0-9a-f]{64}$")
+            self.assertTrue(repo_path.endswith(name))
+
+    def test_target_checks_and_strict_env_helpers(self):
+        self.assertEqual(
+            datamine_fixture.git_blob_sha1(b""),
+            "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(
+                datamine_fixture.missing_datamine_files(tmp),
+                list(datamine_fixture.DATAMINE_FILES),
+            )
+            missing = datamine_fixture.verify_target(tmp)
+            self.assertEqual(missing[0], "missing shop.blkx")
+            self.assertIn("missing units.csv", missing)
+            Path(tmp, "shop.blkx").write_bytes(b"not the datamine")
+            problems = datamine_fixture.verify_target(tmp)
+            self.assertTrue(any("shop.blkx" in p and "size" in p for p in problems))
+            self.assertTrue(any("units.csv" in p and "missing" in p for p in problems))
+        for value in ("1", "true", "YES", "on"):
+            self.assertTrue(datamine_fixture.strict_required({"WT_REQUIRE_DATAMINE": value}))
+        for value in ("", "0", "false", "no", "off"):
+            self.assertFalse(datamine_fixture.strict_required({"WT_REQUIRE_DATAMINE": value}))
+        self.assertEqual(
+            datamine_fixture.resolve_target({"WT_DATAMINE_DIR": "/tmp/x"}),
+            Path("/tmp/x"),
+        )
+        self.assertEqual(datamine_fixture.resolve_target({}), ROOT / "data" / "datamine")
+
+
 class LiveDatamineTest(unittest.TestCase):
     """The real datamine copy: names, BRs and the published tree data."""
 
     @classmethod
     def setUpClass(cls):
+        if MISSING_DATAMINE:
+            message = datamine_missing_message()
+            if REQUIRE_DATAMINE:
+                raise AssertionError(message)
+            raise unittest.SkipTest(message)
         cls.files = {
             name: (DATAMINE / name).read_bytes()
             for name in (*gb.REQUIRED_FILES, *gb.OPTIONAL_FILES)

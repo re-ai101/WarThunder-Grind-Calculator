@@ -1,0 +1,99 @@
+# Minimal CI for the static War Thunder planner:
+#   - unit job: pinned datamine fixture + Node/Python unit suites
+#   - browser job: standalone headless Chromium smoke (no npm dependencies)
+#
+# The container suite (tools/test_docker.sh) is intentionally manual: it builds
+# the nginx image, needs Docker/Podman and takes several minutes. Run it
+# locally with: tools/test_docker.sh
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: Unit tests (Node + Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Cache pinned datamine fixture
+        # Keyed by the pinned upstream commit in tools/fetch_datamine.py
+        # (2026-12-09 stand, cf2ddfb1bf635dc659ba2a29913892b177fb43b6).
+        uses: actions/cache@v4
+        with:
+          path: data/datamine
+          key: datamine-fixture-cf2ddfb1bf635dc659ba2a29913892b177fb43b6
+
+      - name: Verify or fetch pinned datamine fixture
+        # Offline when all four files match the pinned hashes; a cache miss
+        # downloads the pinned commit. Existing mismatched files are refused,
+        # never silently overwritten.
+        run: python3 tools/fetch_datamine.py
+
+      - name: Run unit suites
+        # tools/run_tests.sh defaults to WT_REQUIRE_DATAMINE=1; set it
+        # explicitly here so a missing fixture can never silently skip pins.
+        env:
+          WT_REQUIRE_DATAMINE: "1"
+        run: tools/run_tests.sh
+
+  browser:
+    name: Browser smoke (headless Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Ensure Chromium/Chrome is available
+        # GitHub-hosted ubuntu runners ship Google Chrome; tools/browser_smoke.mjs
+        # locates it through PATH (or CHROME). Fail early with a clear message
+        # if the image ever stops providing a browser.
+        run: |
+          if ! command -v chromium >/dev/null 2>&1 \
+            && ! command -v chromium-browser >/dev/null 2>&1 \
+            && ! command -v google-chrome >/dev/null 2>&1 \
+            && ! command -v google-chrome-stable >/dev/null 2>&1; then
+            echo "::error::No Chromium/Chrome binary found; Ubuntu runners should provide google-chrome." >&2
+            exit 1
+          fi
+
+      - name: Run standalone browser smoke
+        # The wrapper starts a temporary static preview server and runs
+        # tools/browser_smoke.mjs with SMOKE_STANDALONE_STATUS=1. Unit suites
+        # are skipped here because the unit job already covers them.
+        env:
+          SKIP_UNIT_TESTS: "1"
+        run: tools/run_tests.sh --browser

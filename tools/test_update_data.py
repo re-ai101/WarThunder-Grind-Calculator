@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Tests for tools/update_grind_data.py and tools/grind_build.py (stdlib only).
 
-Run: python3 tools/test_update_data.py
+Run: python3 tools/test_update_data.py [--require-datamine]
+Env: WT_REQUIRE_DATAMINE=1 makes a missing datamine fixture a hard failure;
+     WT_DATAMINE_DIR overrides the default data/datamine directory.
 """
 from __future__ import annotations
 
@@ -20,8 +22,41 @@ ROOT = Path(__file__).resolve().parent.parent
 TOOLS = ROOT / "tools"
 sys.path.insert(0, str(TOOLS))
 
+import fetch_datamine as datamine_fixture  # noqa: E402
 import grind_build as gb  # noqa: E402
 import update_grind_data as updater  # noqa: E402
+
+REQUIRE_DATAMINE = datamine_fixture.strict_required()
+if "--require-datamine" in sys.argv:
+    sys.argv.remove("--require-datamine")
+    REQUIRE_DATAMINE = True
+DATAMINE_DIR = datamine_fixture.resolve_target()
+MISSING_DATAMINE = datamine_fixture.missing_datamine_files(DATAMINE_DIR)
+
+
+def datamine_missing_message() -> str:
+    missing = ", ".join(MISSING_DATAMINE)
+    return (
+        f"datamine fixture incomplete in {DATAMINE_DIR} (missing: {missing}). "
+        "Fetch the pinned 2026-12-09 stand with 'python3 tools/fetch_datamine.py' "
+        "(or point WT_DATAMINE_DIR at an existing stand)."
+    )
+
+
+if MISSING_DATAMINE:
+    if REQUIRE_DATAMINE:
+        print(
+            f"ERROR: {datamine_missing_message()} "
+            "WT_REQUIRE_DATAMINE=1 requires the full fixture.",
+            file=sys.stderr,
+        )
+    else:
+        print(
+            "WARNING: datamine-dependent tests will be SKIPPED.\n"
+            f"  {datamine_missing_message()}\n"
+            "  Set WT_REQUIRE_DATAMINE=1 (or --require-datamine) to make this a hard failure.",
+            file=sys.stderr,
+        )
 
 
 def cache_unit(unit_id: str, name: str, rank: int, br: str = "1.0") -> dict:
@@ -1313,12 +1348,13 @@ class LiveNameCacheTest(unittest.TestCase):
         sys.path.insert(0, str(TOOLS))
         import name_cache
 
-        datamine = ROOT / "data" / "datamine"
-        if not (datamine / "units.csv").is_file() or not (datamine / "wpcost.blkx").is_file():
-            self.skipTest("data/datamine not available")
+        if MISSING_DATAMINE:
+            if REQUIRE_DATAMINE:
+                self.fail(datamine_missing_message())
+            self.skipTest(datamine_missing_message())
         trees = gb.parse_trees_text((ROOT / "grind-data.js").read_text(encoding="utf-8"))
-        loc_names = gb.parse_localization_csv((datamine / "units.csv").read_bytes())
-        costs = gb.parse_json_bytes((datamine / "wpcost.blkx").read_bytes(), "wpcost.blkx")
+        loc_names = gb.parse_localization_csv((DATAMINE_DIR / "units.csv").read_bytes())
+        costs = gb.parse_json_bytes((DATAMINE_DIR / "wpcost.blkx").read_bytes(), "wpcost.blkx")
         units, report = name_cache.build_catalogue(trees, loc_names=loc_names, costs=costs)
         researchable = {node["id"] for types in trees.values() for tree in types.values()
                         for segment in tree.get("segments", [])
