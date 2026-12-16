@@ -17,7 +17,9 @@
 #   The updater writes its state to a staged file first; state.json is moved
 #   into place only after the served data file was replaced. A failure keeps
 #   the previous files online and a pending marker makes the next run retry
-#   only the publication of the staged files (no rebuild).
+#   only the publication of the staged files (no rebuild). The work directory
+#   (staged data/summary/state + pending marker) is the warthunder-update-work
+#   volume in the container, so the pending retry also survives recreation.
 #   The publication path is chosen from the structured --publish-status JSON
 #   written by the updater (action noop/align/publish), never from its log
 #   text. Failed runs exit non-zero so update_loop.sh logs a WARN and keeps
@@ -34,15 +36,16 @@ set -u
 # TEST_ROOT lets tools/test_docker.sh run this script outside the image
 # layout (/opt/warthunder with tools/ and update_sync.py next to it).
 BASE_DIR="${TEST_ROOT:-$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)}"
+WORK_DIR="${WORK_DIR:-$BASE_DIR/work}"
 WEBROOT="${WEBROOT:-/usr/share/nginx/html}"
 STATUS_FILE="$WEBROOT/update-status.json"
 SERVED_FILE="$WEBROOT/grind-data.js"
 SUMMARY_FILE="$WEBROOT/site-summary.js"
-STAGING="${STAGING:-$BASE_DIR/work/grind-data.js}"
-STAGING_SUMMARY="${STAGING_SUMMARY:-$BASE_DIR/work/site-summary.js}"
-STAGED_STATE="${STAGED_STATE:-$BASE_DIR/work/state.json}"
-PENDING_FILE="${PENDING_FILE:-$BASE_DIR/work/publish-pending}"
-PENDING_STATUS="${PENDING_STATUS:-$BASE_DIR/work/publish-status.json}"
+STAGING="${STAGING:-$WORK_DIR/grind-data.js}"
+STAGING_SUMMARY="${STAGING_SUMMARY:-$WORK_DIR/site-summary.js}"
+STAGED_STATE="${STAGED_STATE:-$WORK_DIR/state.json}"
+PENDING_FILE="${PENDING_FILE:-$WORK_DIR/publish-pending}"
+PENDING_STATUS="${PENDING_STATUS:-$WORK_DIR/publish-status.json}"
 INTERVAL="${UPDATE_INTERVAL:-86400}"
 RETENTION="${UPDATE_BACKUP_RETENTION:-10}"
 CACHE_DIR="$BASE_DIR/data/datamine"
@@ -227,8 +230,9 @@ publish_state() {
 publish_summary() {
   # The summary is derived from the data file; an old one stays in place if
   # this replace fails, but the failure is reported honestly (exit 5) and the
-  # next run publishes the summary again.
-  [ -s "$STAGING_SUMMARY" ] || return 0
+  # next run publishes the summary again. A missing staged summary is an
+  # error, never a silent "already current" success.
+  [ -s "$STAGING_SUMMARY" ] || { PUBLISH_ERROR="staged site-summary.js is missing or empty"; return 1; }
   if cmp -s "$STAGING_SUMMARY" "$SUMMARY_FILE" 2>/dev/null; then return 0; fi
   SUMMARY_TMP="$WEBROOT/.site-summary.js.$$.tmp"
   if ! cp "$STAGING_SUMMARY" "$SUMMARY_TMP"; then
@@ -274,7 +278,7 @@ fail_publish() {
 
 retry_pending() {
   log "pending publication found; retrying publication only"
-  if [ ! -s "$STAGING" ] || [ ! -s "$STAGED_STATE" ]; then
+  if [ ! -s "$STAGING" ] || [ ! -s "$STAGING_SUMMARY" ] || [ ! -s "$STAGED_STATE" ]; then
     rm -f "$PENDING_FILE" "$PENDING_STATUS"
     fail_update 5 "pending publication files missing; next run rebuilds"
     return

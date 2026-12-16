@@ -6,15 +6,24 @@
 #   CONTAINER_ENGINE=podman tools/test_docker.sh
 #   CLEAN_IMAGE=1 tools/test_docker.sh
 #   SKIP_UNIT_TESTS=1 SKIP_BROWSER=1 tools/test_docker.sh
+#   ALLOW_SKIP=1 tools/test_docker.sh
 #
 # The script detects a working engine, builds the image, runs it on a free
 # localhost port with a deterministic short-interval update fixture (no
 # network), checks pages/assets/headers/healthcheck, verifies that /api is a
 # 404, checks the first update, a repeated scheduled run, the failure path
 # (old data stays online), UPDATE_INTERVAL=0, runs the existing Node/Python
-# tests and (if available) a headless Chromium smoke test with screenshots.
-# If data/datamine exists, the real updater is also executed inside the
-# container against that local source, still without network access.
+# tests and a headless Chromium smoke test with screenshots. The real updater
+# is also executed inside the container against the local data/datamine
+# source, still without network access.
+#
+# python3 is always required for the harness and tests. Other prerequisites
+# fail by default: missing Node.js (for the Node/browser tests), Chromium
+# (for the browser smoke) or data/datamine stop the run unless the matching
+# section is intentionally opted out with SKIP_UNIT_TESTS=1 / SKIP_BROWSER=1,
+# or ALLOW_SKIP=1 permits the remaining skips (without data/datamine,
+# ALLOW_SKIP=1 runs only the static/unit checks and skips the container
+# suite). Every skipped section is listed again in the final summary.
 # The container and temp files are always removed; the image stays for
 # inspection unless CLEAN_IMAGE=1 is set.
 set -euo pipefail
@@ -27,6 +36,7 @@ CONTAINER="${CONTAINER_NAME:-warthunder-wiki-test-$$}"
 CLEAN_IMAGE="${CLEAN_IMAGE:-0}"
 SKIP_UNIT_TESTS="${SKIP_UNIT_TESTS:-0}"
 SKIP_BROWSER="${SKIP_BROWSER:-0}"
+ALLOW_SKIP="${ALLOW_SKIP:-0}"
 UPDATE_INTERVAL_TEST="${UPDATE_INTERVAL_TEST:-2}"
 EXPECTED_DATA_DATE="${EXPECTED_DATA_DATE:-2099-01-02}"
 EXPECTED_COMMIT="ffffffffffffffffffffffffffffffffffffffff"
@@ -34,6 +44,31 @@ EXPECTED_COMMIT="ffffffffffffffffffffffffffffffffffffffff"
 log() { printf '\n== %s ==\n' "$*"; }
 pass() { printf 'PASS  %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
+
+SKIPPED_SECTIONS=()
+skip_section() {
+  # $1 = section name for the final summary, $2 = reason shown immediately
+  printf 'SKIP  %s\n' "$2"
+  SKIPPED_SECTIONS+=("$1: $2")
+}
+
+print_skip_summary() {
+  if [[ "${#SKIPPED_SECTIONS[@]}" -eq 0 ]]; then
+    echo "Skipped sections: none"
+    return
+  fi
+  echo "Skipped sections:"
+  local item
+  for item in "${SKIPPED_SECTIONS[@]}"; do
+    printf '  - %s\n' "$item"
+  done
+}
+
+have_chromium() {
+  [[ -n "${CHROME:-}" ]] || command -v chromium >/dev/null 2>&1 \
+    || command -v chromium-browser >/dev/null 2>&1 \
+    || command -v google-chrome >/dev/null 2>&1
+}
 
 detect_engine() {
   if [[ -n "${CONTAINER_ENGINE:-}" ]]; then
@@ -67,6 +102,7 @@ TMP="$(mktemp -d "$TMP_BASE/wt-docker-test.XXXXXX")"
 CONTAINER_STARTED=0
 FIXTURE_DIR="$TMP/fixture"
 NAME_VOLUME="warthunder-name-cache-test-$$"
+WORK_VOLUME="warthunder-update-work-test-$$"
 DATAMINE_SOURCE=0
 
 cleanup() {
@@ -75,7 +111,7 @@ cleanup() {
   if [[ "$CONTAINER_STARTED" == "1" ]]; then
     "$ENGINE" rm -f "$CONTAINER" >/dev/null 2>&1 || true
   fi
-  "$ENGINE" volume rm -f "$NAME_VOLUME" >/dev/null 2>&1 || true
+  "$ENGINE" volume rm -f "$NAME_VOLUME" "$WORK_VOLUME" >/dev/null 2>&1 || true
   if [[ "$CLEAN_IMAGE" == "1" ]]; then
     "$ENGINE" rmi -f "$IMAGE" >/dev/null 2>&1 || true
   fi
@@ -83,6 +119,52 @@ cleanup() {
   exit "$code"
 }
 trap cleanup EXIT
+
+# ---------------------------------------------------------------------------
+# Static configuration checks and prerequisites
+# ---------------------------------------------------------------------------
+log "Static configuration checks and prerequisites"
+command -v python3 >/dev/null 2>&1 \
+  || fail "python3 is required for the test harness and the updater tests"
+
+grep -Eq '^FROM docker\.io/nginx:1\.30\.8-alpine@sha256:[0-9a-f]{64}$' Dockerfile \
+  || fail "Dockerfile does not pin the nginx base image digest"
+grep -q 'python3 /opt/warthunder/healthcheck\.py' Dockerfile \
+  || fail "Dockerfile HEALTHCHECK does not run healthcheck.py"
+grep -q 'org\.opencontainers\.image\.title="War Thunder Planner"' Dockerfile \
+  || fail "Dockerfile image title is not the English product name"
+grep -q 'docker/healthcheck\.py' Dockerfile \
+  || fail "Dockerfile does not copy docker/healthcheck.py"
+grep -Eq '^[[:space:]]*-[[:space:]]*"?127\.0\.0\.1:8080:80"?[[:space:]]*$' docker-compose.yml \
+  || fail "docker-compose.yml does not bind the published port to loopback 127.0.0.1:8080"
+grep -q 'warthunder-update-work:/opt/warthunder/work' docker-compose.yml \
+  || fail "docker-compose.yml does not persist /opt/warthunder/work on a named volume"
+grep -q '/opt/warthunder/healthcheck\.py' docker-compose.yml \
+  || fail "docker-compose.yml healthcheck does not run healthcheck.py"
+grep -Fq 'location ^~ /icons/' nginx.conf \
+  || fail "nginx.conf lost the cached /icons/ location"
+for pattern in '.env' '.env.*' '*.pem' '*.tar.gz'; do
+  grep -Fqx "$pattern" .dockerignore \
+    || fail ".dockerignore is missing the pattern $pattern"
+done
+pass "Static config: pinned base, healthcheck, loopback compose port, work volume, .dockerignore secrets/archives"
+
+if [[ "$SKIP_UNIT_TESTS" != "1" && "$ALLOW_SKIP" != "1" ]] && ! command -v node >/dev/null 2>&1; then
+  fail "node is not installed (needed for tools/test-tree.js); install Node.js or set SKIP_UNIT_TESTS=1 / ALLOW_SKIP=1"
+fi
+if [[ "$SKIP_BROWSER" != "1" && "$ALLOW_SKIP" != "1" ]]; then
+  command -v node >/dev/null 2>&1 \
+    || fail "node is not installed (needed for the browser smoke); install Node.js or set SKIP_BROWSER=1 / ALLOW_SKIP=1"
+  if ! have_chromium; then
+    fail "Chromium is not available (set CHROME=/path/to/chrome, install chromium, or set SKIP_BROWSER=1 / ALLOW_SKIP=1)"
+  fi
+fi
+DATAMINE_PRESENT=0
+if [[ -f data/datamine/shop.blkx && -f data/datamine/wpcost.blkx && -f data/datamine/rank.blkx ]]; then
+  DATAMINE_PRESENT=1
+elif [[ "$ALLOW_SKIP" != "1" ]]; then
+  fail "data/datamine is missing shop.blkx/wpcost.blkx/rank.blkx; fetch the datamine or set ALLOW_SKIP=1 to skip the datamine-dependent container suite"
+fi
 
 # ---------------------------------------------------------------------------
 # Existing data tests (must stay green; they do not need a container)
@@ -98,21 +180,33 @@ if [[ "$SKIP_UNIT_TESTS" != "1" ]]; then
       fail "node tools/test-tree.js"
     fi
   else
-    echo "SKIP  node not installed"
+    skip_section "node tools/test-tree.js" "node not installed (ALLOW_SKIP=1)"
   fi
-  if command -v python3 >/dev/null 2>&1; then
-    if python3 tools/test_update_data.py > "$TMP/python-test.log" 2>&1; then
-      checks="$(grep -c '\.\.\. ok' "$TMP/python-test.log" || true)"
-      pass "python3 tools/test_update_data.py ($checks tests)"
-    else
-      tail -n 60 "$TMP/python-test.log" >&2 || true
-      fail "python3 tools/test_update_data.py"
-    fi
+  if python3 tools/test_update_data.py > "$TMP/python-test.log" 2>&1; then
+    checks="$(grep -c '\.\.\. ok' "$TMP/python-test.log" || true)"
+    pass "python3 tools/test_update_data.py ($checks tests)"
   else
-    echo "SKIP  python3 not installed"
+    tail -n 60 "$TMP/python-test.log" >&2 || true
+    fail "python3 tools/test_update_data.py"
+  fi
+  if python3 tools/test_name_cache.py > "$TMP/name-cache-test.log" 2>&1; then
+    checks="$(grep -c '\.\.\. ok' "$TMP/name-cache-test.log" || true)"
+    pass "python3 tools/test_name_cache.py ($checks tests)"
+  else
+    tail -n 60 "$TMP/name-cache-test.log" >&2 || true
+    fail "python3 tools/test_name_cache.py"
   fi
 else
-  echo "SKIP  existing Node/Python tests (SKIP_UNIT_TESTS=1)"
+  skip_section "existing Node/Python tests" "SKIP_UNIT_TESTS=1"
+fi
+
+if [[ "$DATAMINE_PRESENT" != "1" ]]; then
+  skip_section "container build/runtime/browser suite and host updater probes" \
+    "data/datamine not present (ALLOW_SKIP=1)"
+  log "Partial result (datamine-dependent container tests skipped)"
+  print_skip_summary
+  pass "Static checks and unit tests passed (datamine missing, ALLOW_SKIP=1)"
+  exit 0
 fi
 
 # ---------------------------------------------------------------------------
@@ -166,40 +260,16 @@ mkdir -p "$FIXTURE_DIR"
 # (data date and browser expectations included) and still runs the real
 # updater / catalogue / publication path. The local files are used raw only
 # when no served file is available.
-if [[ -f "$ROOT/data/datamine/shop.blkx" && -f "$ROOT/grind-data.js" ]]; then
+if [[ -f "$ROOT/grind-data.js" ]]; then
   FIXTURE_NOTE="real updater against a datamine built from the served file (no network)"
-elif [[ -f "$ROOT/data/datamine/shop.blkx" ]]; then
+else
   FIXTURE_NOTE="real updater against the local datamine (no network)"
-else
-  FIXTURE_NOTE="prebuilt grind-data.js fixture (no network)"
 fi
-if [[ ! -f "$ROOT/data/datamine/shop.blkx" ]]; then
-  python3 - "$ROOT/grind-data.js" "$FIXTURE_DIR/grind-data.js" "$EXPECTED_DATA_DATE" "$EXPECTED_COMMIT" <<'PY'
-import re
-import sys
-
-source, target, date, commit = sys.argv[1:5]
-with open(source, encoding="utf-8") as fh:
-    text = fh.read()
-text, date_count = re.subn(r'"dataDate"\s*:\s*"[^"]+"', f'"dataDate":"{date}"', text)
-text, commit_count = re.subn(
-    r'"sourceCommit"\s*:\s*"[^"]+"', f'"sourceCommit":"{commit}"', text
-)
-if date_count < 1 or commit_count < 1 or "window.WT_TREES" not in text:
-    raise SystemExit("could not build the docker update fixture")
-with open(target, "w", encoding="utf-8") as fh:
-    fh.write(text)
-PY
-  grep -q "\"dataDate\":\"$EXPECTED_DATA_DATE\"" "$FIXTURE_DIR/grind-data.js" \
-    || fail "fixture does not contain the expected data date"
-  pass "Fixture: $FIXTURE_NOTE"
-  echo "SKIP  data/datamine not present; the first start / real datamine test is skipped"
-else
-  DATAMINE_SOURCE=1
-  # The fixture is the *local* datamine: the container runs the real updater
-  # against these files (no network), so the first start, the commit check and
-  # the second no-op run are proven on the real code path.
-  mkdir -p "$FIXTURE_DIR/source"
+DATAMINE_SOURCE=1
+# The fixture is the *local* datamine: the container runs the real updater
+# against these files (no network), so the first start, the commit check and
+# the second no-op run are proven on the real code path.
+mkdir -p "$FIXTURE_DIR/source"
   python3 - "$ROOT" "$FIXTURE_DIR/source" <<'PY_END' || cp "$ROOT"/data/datamine/shop.blkx "$ROOT"/data/datamine/wpcost.blkx "$ROOT"/data/datamine/rank.blkx "$FIXTURE_DIR/source/"
 import json, os, re, sys
 
@@ -295,8 +365,157 @@ from datetime import datetime, timezone
 print(datetime.fromtimestamp(os.path.getmtime(sys.argv[1]), timezone.utc).date().isoformat())
 PY
 )"
-  pass "Fixture: datamine from the served file ($(du -sh "$FIXTURE_DIR/source" | cut -f1)) · expected commit $EXPECTED_COMMIT · dataDate $EXPECTED_DATA_DATE"
+pass "Fixture: datamine from the served file ($(du -sh "$FIXTURE_DIR/source" | cut -f1)) · expected commit $EXPECTED_COMMIT · dataDate $EXPECTED_DATA_DATE"
+
+# ---------------------------------------------------------------------------
+# Host-side healthcheck logic: nginx /healthz, updater process and status
+# freshness (interval + grace, first-start grace, disabled UPDATE_INTERVAL=0).
+# ---------------------------------------------------------------------------
+log "Healthcheck logic (host probe of docker/healthcheck.py)"
+if ! TMPDIR="$TMP" python3 - "$ROOT/docker/healthcheck.py" <<'PY'
+import http.server
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+
+healthcheck = sys.argv[1]
+BASE = 1767225600
+
+
+def iso(ts):
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/healthz":
+            body, code = b"ok\n", 200
+        else:
+            body, code = b"down\n", 503
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+thread = threading.Thread(target=server.serve_forever, daemon=True)
+thread.start()
+url = f"http://127.0.0.1:{server.server_address[1]}/healthz"
+
+with tempfile.TemporaryDirectory(prefix="hc-", dir=os.environ.get("TMPDIR")) as tmp:
+    tmp = Path(tmp)
+    webroot = tmp / "webroot"
+    webroot.mkdir()
+    status_file = webroot / "update-status.json"
+    proc = tmp / "proc"
+    (proc / "123").mkdir(parents=True)
+    cmdline = proc / "123" / "cmdline"
+    cmdline.write_bytes(b"/bin/sh\x00/opt/warthunder/update_loop.sh\x00")
+
+    def write_status(status="ok", generated=BASE, interval=60):
+        status_file.write_text(json.dumps({
+            "status": status,
+            "interval": interval,
+            "generatedAt": iso(generated),
+            "lastAttempt": iso(generated),
+        }), encoding="utf-8")
+
+    def run(expected, label, extra=(), contains=None):
+        result = subprocess.run(
+            [sys.executable, healthcheck,
+             "--url", url, "--status-file", str(status_file),
+             "--proc-root", str(proc), "--interval", "60",
+             "--grace", "30", "--start-grace", "100", "--now", str(BASE), *extra],
+            capture_output=True, text=True, check=False,
+        )
+        if (result.returncode == 0) != (expected == 0):
+            raise SystemExit(f"{label}: exit {result.returncode}, stderr={result.stderr!r}")
+        if contains and contains not in result.stderr:
+            raise SystemExit(f"{label}: stderr missing {contains!r}: {result.stderr!r}")
+
+    write_status("ok", BASE)
+    run(0, "fresh ok status")
+    write_status("ok", BASE - 95)
+    run(1, "stale ok status", contains="stale")
+    write_status("ok", BASE)
+    cmdline.unlink()
+    run(1, "missing update_loop.sh process", contains="update loop")
+    cmdline.write_bytes(b"/bin/sh\x00/opt/warthunder/update_loop.sh\x00")
+    write_status("starting", BASE - 50)
+    run(0, "fresh first-start status")
+    write_status("starting", BASE - 150)
+    run(1, "stuck first-start status", contains="starting")
+    write_status("ok", BASE, interval=30)
+    run(1, "status interval mismatch", contains="does not match")
+    write_status("ok", BASE, interval=60)
+    run(0, "disabled UPDATE_INTERVAL=0", extra=["--interval", "0", "--url", url])
+    result = subprocess.run(
+        [sys.executable, healthcheck, "--url",
+         url.replace("/healthz", "/fail"), "--status-file", str(status_file),
+         "--proc-root", str(proc), "--interval", "0", "--now", str(BASE)],
+        capture_output=True, text=True, check=False,
+    )
+    if result.returncode == 0 or "HTTP 503" not in result.stderr:
+        raise SystemExit(f"failed /healthz endpoint was not rejected: {result.returncode}, {result.stderr!r}")
+server.shutdown()
+print("healthcheck: healthy/stale/process/starting/disabled/HTTP-failure probes ok")
+PY
+then
+  fail "host healthcheck probes failed"
 fi
+pass "Healthcheck probes: fresh, stale, dead loop, first-start grace, interval=0, HTTP failure"
+
+# ---------------------------------------------------------------------------
+# Host-side entrypoint probe: a pending publication in WORK_DIR must not be
+# overwritten by the served (stale) summary when the container starts again;
+# without a pending marker an empty work dir is seeded from the served files.
+# ---------------------------------------------------------------------------
+log "Entrypoint work-volume seeding (host probe)"
+EP="$TMP/entrypoint"
+mkdir -p "$EP/base" "$EP/webroot" "$EP/work" "$EP/bin"
+cp "$ROOT/docker/entrypoint.sh" "$ROOT/docker/update_status.py" "$EP/base/"
+for stub in chown nginx su-exec; do
+  printf '#!/bin/sh\nexit 0\n' > "$EP/bin/$stub"
+  chmod +x "$EP/bin/$stub"
+done
+printf 'window.WT_TREES = {};\n' > "$EP/webroot/grind-data.js"
+printf 'window.WT_SUMMARY = {};\n' > "$EP/webroot/site-summary.js"
+printf 'staged data\n' > "$EP/work/grind-data.js"
+printf 'staged summary\n' > "$EP/work/site-summary.js"
+printf 'pending\n' > "$EP/work/publish-pending"
+ep_env=(TEST_ROOT="$EP/base" WEBROOT="$EP/webroot" WORK_DIR="$EP/work"
+        UPDATE_INTERVAL=0 PATH="$EP/bin:$PATH")
+if ! env "${ep_env[@]}" sh "$EP/base/entrypoint.sh" > "$EP/pending.log" 2>&1; then
+  cat "$EP/pending.log" >&2 || true
+  fail "entrypoint probe with pending work failed"
+fi
+[[ "$(cat "$EP/work/grind-data.js")" == "staged data" ]] \
+  || fail "entrypoint overwrote staged data while a pending publication existed"
+[[ "$(cat "$EP/work/site-summary.js")" == "staged summary" ]] \
+  || fail "entrypoint overwrote the staged summary while a pending publication existed"
+grep -q 'Automatic updates are disabled (UPDATE_INTERVAL=0).' "$EP/webroot/update-status.json" \
+  || fail "entrypoint disabled status message is not English"
+rm -f "$EP/work/publish-pending" "$EP/work/grind-data.js" "$EP/work/site-summary.js"
+printf 'served data\n' > "$EP/webroot/grind-data.js"
+printf 'served summary\n' > "$EP/webroot/site-summary.js"
+if ! env "${ep_env[@]}" sh "$EP/base/entrypoint.sh" > "$EP/seed.log" 2>&1; then
+  cat "$EP/seed.log" >&2 || true
+  fail "entrypoint probe without pending work failed"
+fi
+cmp -s "$EP/webroot/grind-data.js" "$EP/work/grind-data.js" \
+  || fail "entrypoint did not seed the empty work dir from the served data"
+cmp -s "$EP/webroot/site-summary.js" "$EP/work/site-summary.js" \
+  || fail "entrypoint did not seed the empty work dir from the served summary"
+pass "Entrypoint: pending staged files preserved, empty work dir seeded from served files, English status"
 
 # ---------------------------------------------------------------------------
 # Host-side mid-publish failure: the publication lives in update_once.sh (shell);
@@ -399,6 +618,64 @@ assert status["status"] == "ok" and status["reason"] == "new-commit", status
 assert b"window.WT_SUMMARY" in open(sys.argv[3], "rb").read(), "summary not published"
 PY
   pass "Mid-publish failure: error status, data+state consistent, next run retries only publication"
+  # Recreate after the same mid-publish failure: /opt/warthunder/work is a
+  # durable volume (WORK_DIR), while base/tools and the webroot are recreated
+  # from the image (with the persisted data volumes and served files). The
+  # pending marker and staged files must survive in WORK_DIR and finish the
+  # summary publication without rerunning the updater/build.
+  python3 - "$MP/source/rank.blkx" <<'PY'
+import json, sys
+path = sys.argv[1]
+rank = json.load(open(path, encoding="utf-8"))
+rank["_midpub_recreate"] = "fail-summary-once-recreate"
+json.dump(rank, open(path, "w", encoding="utf-8"))
+PY
+  rm -f "$MP/mv-failed"
+  fail_rc=0
+  env "${mp_env[@]}" PATH="$MP/bin:$PATH" sh "$MP/base/update_once.sh" > "$MP/fail2.log" 2>&1 || fail_rc=$?
+  if [[ "$fail_rc" -eq 0 ]]; then
+    cat "$MP/fail2.log" >&2 || true
+    fail "second mid-publish failure returned exit 0"
+  fi
+  [[ -s "$MP/base/work/publish-pending" ]] || fail "pending marker missing before recreation"
+  cp "$MP/webroot/grind-data.js" "$MP/recreate-before-data.js"
+  cp "$MP/webroot/site-summary.js" "$MP/recreate-before-summary.js"
+  R="$TMP/recreate"
+  mkdir -p "$R/base/tools" "$R/webroot" "$R/tmp"
+  cp "$ROOT/docker/update_once.sh" "$ROOT/docker/update_sync.py" "$ROOT/docker/update_status.py" "$R/base/"
+  cp "$ROOT/tools/update_grind_data.py" "$ROOT/tools/grind_build.py" "$ROOT/tools/name_cache.py" "$R/base/tools/"
+  cp -a "$MP/base/data" "$R/base/data"
+  cp -a "$MP/webroot/." "$R/webroot/"
+  rec_env=(TEST_ROOT="$R/base" WEBROOT="$R/webroot" WORK_DIR="$MP/base/work"
+           UPDATE_FIXTURE_FILE="$R/webroot/grind-data.js" UPDATE_FIXTURE_DIR="$MP/source"
+           NAME_CACHE_FILE="$R/base/data/cache/name_cache.json" TMPDIR="$R/tmp")
+  if ! env "${rec_env[@]}" sh "$R/base/update_once.sh" > "$R/retry.log" 2>&1; then
+    cat "$R/retry.log" >&2 || true
+    fail "recreate pending publication retry failed"
+  fi
+  grep -q 'pending publication found; retrying publication only' "$R/retry.log" \
+    || fail "recreate retry did not skip the updater"
+  grep -q 'pending publication completed' "$R/retry.log" \
+    || fail "recreate retry did not complete the publication"
+  cmp -s "$R/webroot/grind-data.js" "$MP/recreate-before-data.js" \
+    || fail "recreate retry changed the already-published data file"
+  if cmp -s "$R/webroot/site-summary.js" "$MP/recreate-before-summary.js"; then
+    fail "recreate retry left the stale summary in place"
+  fi
+  python3 - "$R/webroot/update-status.json" "$R/webroot/site-summary.js" "$R/webroot/grind-data.js" "$MP/base/work" <<'PY' || fail "recreate pending publication result wrong"
+import json, os, re, sys
+status = json.load(open(sys.argv[1], encoding="utf-8"))
+data = open(sys.argv[3], encoding="utf-8").read()
+meta = json.loads(re.search(r"window\.WT_META = (\{.*?\});\n", data, re.S).group(1))
+summary_text = open(sys.argv[2], encoding="utf-8").read()
+summary = json.loads(re.search(r"window\.WT_SUMMARY = (\{.*\});", summary_text, re.S).group(1))
+assert status["status"] == "ok" and status["reason"] == "new-commit", status
+assert summary["sourceCommit"] == meta["sourceCommit"], (summary, meta)
+assert summary["dataDate"] == meta["dataDate"], (summary, meta)
+work = sys.argv[4]
+assert not os.path.exists(os.path.join(work, "publish-pending")), "pending marker not cleared"
+PY
+  pass "Recreate after mid-publish failure: pending marker in durable work dir finishes summary only"
 fi
 
 # ---------------------------------------------------------------------------
@@ -416,8 +693,9 @@ PY
 )"
 fi
 
-# The name/BR volume is a fresh named volume: the first start must fill it.
-"$ENGINE" volume rm -f "$NAME_VOLUME" >/dev/null 2>&1 || true
+# The name/BR and work volumes are fresh named volumes: the first start must
+# fill the catalogue and persist the staged publication in the work volume.
+"$ENGINE" volume rm -f "$NAME_VOLUME" "$WORK_VOLUME" >/dev/null 2>&1 || true
 # Same hardening as docker-compose.yml: no default capabilities, only what
 # the root nginx master needs for port 80, worker setuid and the one-time
 # volume handover. The updater itself runs as nginx.
@@ -439,6 +717,7 @@ RUN_ARGS=(
   -e "UPDATE_BACKUP_RETENTION=3"
   -e "UPDATE_FIXTURE_FILE=/opt/warthunder/test-fixture/grind-data.js"
   -v "$FIXTURE_DIR:/opt/warthunder/test-fixture:ro"
+  -v "$WORK_VOLUME:/opt/warthunder/work"
   -v "$NAME_VOLUME:/opt/warthunder/data/cache"
   "${HARDENING_ARGS[@]}"
 )
@@ -697,20 +976,24 @@ for path in /api /api/ /api/units /does-not-exist; do
   assert_status "$path" 404
 done
 
-log "Dotfiles are denied before the extension regex"
+log "Dotfiles are denied before the extension regex (including under /icons/)"
 "$ENGINE" exec "$CONTAINER" sh -c '
   cd /usr/share/nginx/html &&
   printf "SECRET=1\n" > .env &&
   mkdir -p .git && printf "[core]\n" > .git/config &&
-  printf "alert(1)\n" > .secret.js
+  printf "alert(1)\n" > .secret.js &&
+  printf "SECRET=1\n" > icons/.env &&
+  printf "alert(1)\n" > icons/.secret.js
 '
-for path in /.env /.git/config /.secret.js; do
+for path in /.env /.git/config /.secret.js /icons/.env /icons/.secret.js; do
   assert_status "$path" 403
 done
 "$ENGINE" exec "$CONTAINER" sh -c '
-  cd /usr/share/nginx/html && rm -f .env .secret.js && rm -rf .git
+  cd /usr/share/nginx/html &&
+  rm -f .env .secret.js icons/.env icons/.secret.js &&
+  rm -rf .git
 '
-pass "Dotfiles (.env, .git/config, .secret.js) are denied; normal assets still 200"
+pass "Dotfiles (.env, .git/config, .secret.js and under /icons/) are denied; normal assets still 200"
 
 [[ "$(curl -fsS --max-time 10 "http://127.0.0.1:$PORT/healthz")" == "ok" ]] \
   || fail "/healthz body is not 'ok'"
@@ -743,7 +1026,10 @@ fi
 curl -fsS --max-time 10 "http://127.0.0.1:$PORT/site-summary.js" -o "$TMP/site-summary.js"
 grep -q 'window.WT_SUMMARY' "$TMP/site-summary.js" \
   || fail "site-summary.js has no window.WT_SUMMARY"
-if ! python3 - "$TMP/served-grind-data.js" "$TMP/site-summary.js" <<'PY'
+EXPECTED_FORMAT_VERSION="$(sed -n 's/^FORMAT_VERSION = \([0-9][0-9]*\)$/\1/p' tools/update_grind_data.py | head -n 1)"
+[[ -n "$EXPECTED_FORMAT_VERSION" ]] \
+  || fail "could not derive FORMAT_VERSION from tools/update_grind_data.py"
+if ! python3 - "$TMP/served-grind-data.js" "$TMP/site-summary.js" "$EXPECTED_FORMAT_VERSION" <<'PY'
 import json
 import re
 import sys
@@ -752,6 +1038,7 @@ with open(sys.argv[1], encoding="utf-8") as fh:
     data = fh.read()
 with open(sys.argv[2], encoding="utf-8") as fh:
     summary_text = fh.read()
+expected_format = int(sys.argv[3])
 meta = json.loads(re.search(r"window\.WT_META = (\{.*?\});\n", data, re.S).group(1))
 summary = json.loads(re.search(r"window\.WT_SUMMARY = (\{.*\});", summary_text, re.S).group(1))
 assert summary["trees"] == meta["trees"] == 44, summary
@@ -760,9 +1047,16 @@ assert summary["researchable"] == meta["researchable"] == 2328, summary
 assert summary["extras"] == meta["extras"] == 1056, summary
 assert summary["dataDate"] == meta["dataDate"], (summary, meta)
 assert summary["sourceCommit"] == meta["sourceCommit"], (summary, meta)
-assert summary["formatVersion"] == meta["formatVersion"] == 13, summary
+assert summary["formatVersion"] == meta["formatVersion"] == expected_format, (
+    summary["formatVersion"], meta["formatVersion"], expected_format
+)
 assert "/home/" not in data and "/Users/" not in data, "local path in the data file"
-print("summary matches WT_META: 44/10/2328/1056, dataDate", summary["dataDate"])
+print(
+    "summary matches WT_META: 44/10/2328/1056, formatVersion",
+    expected_format,
+    "dataDate",
+    summary["dataDate"],
+)
 PY
 then
   fail "site-summary.js does not match the served data metadata"
@@ -984,6 +1278,7 @@ if "$ENGINE" exec "$CONTAINER" sh -c '
   test -f /opt/warthunder/update_once.sh &&
   test -f /opt/warthunder/update_status.py &&
   test -f /opt/warthunder/update_sync.py &&
+  test -f /opt/warthunder/healthcheck.py &&
   test -s /opt/warthunder/work/grind-data.js &&
   test -d /opt/warthunder/data/backups &&
   test ! -e /opt/warthunder/data/proof
@@ -1098,7 +1393,7 @@ print("validated", len(trees), "nations,", researchable, "researchable,", extras
     fail "In-container updater output did not validate"
   fi
 else
-  echo "SKIP  in-container real updater test (data/datamine missing)"
+  echo "SKIP  in-container real updater test (data/datamine missing; see skipped sections summary)"
 fi
 
 # ---------------------------------------------------------------------------
@@ -1217,8 +1512,8 @@ pass "Recovery: next scheduled update succeeds after the source is restored"
 # Headless browser smoke test (if Chromium is available)
 # ---------------------------------------------------------------------------
 if [[ "$SKIP_BROWSER" == "1" ]]; then
-  echo "SKIP  browser smoke (SKIP_BROWSER=1)"
-elif command -v node >/dev/null 2>&1 && { [[ -n "${CHROME:-}" ]] || command -v chromium >/dev/null 2>&1 || command -v chromium-browser >/dev/null 2>&1 || command -v google-chrome >/dev/null 2>&1; }; then
+  skip_section "browser smoke" "SKIP_BROWSER=1"
+elif command -v node >/dev/null 2>&1 && have_chromium; then
   log "Headless Chromium smoke test"
   mkdir -p "$ROOT/data/proof"
   if [[ -n "${SMOKE_STANDALONE_STATUS:-}" ]]; then
@@ -1233,7 +1528,7 @@ elif command -v node >/dev/null 2>&1 && { [[ -n "${CHROME:-}" ]] || command -v c
     fail "Browser smoke test"
   fi
 else
-  echo "SKIP  browser smoke (node or Chromium not available)"
+  skip_section "browser smoke" "node or Chromium not available (ALLOW_SKIP=1)"
 fi
 
 # ---------------------------------------------------------------------------
@@ -1262,6 +1557,7 @@ grep -q 'auto-update disabled' "$TMP/logs.txt" \
 pass "UPDATE_INTERVAL=0: status disabled, no updater run"
 
 log "Result"
+print_skip_summary
 pass "All container checks passed"
 echo "Image kept for inspection: $IMAGE ($IMAGE_ID, $IMAGE_SIZE_MIB MiB)"
 echo "Set CLEAN_IMAGE=1 to remove it after the test."

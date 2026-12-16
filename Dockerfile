@@ -8,16 +8,25 @@
 # the browser; there is no application backend and no server-side user data.
 #
 # Build:  docker build -t warthunder-wiki:latest .
-# Run:    docker run --rm -p 8080:80 warthunder-wiki:latest
+# Run:    docker run --rm -p 127.0.0.1:8080:80 warthunder-wiki:latest
+#         (see README.md / docker-compose.yml for the hardened run flags and
+#         the persistent volumes)
 #
 # The interface is plain HTML/CSS: style.css (palette, shared components) and
 # tree.css (research grid, cards, plan, extras, global search) are served
 # directly. There is no CSS build step and no Node/pnpm in the image.
-FROM docker.io/nginx:1.30.8-alpine
+#
+# The base image is pinned to the multi-arch nginx 1.30.8-alpine index digest
+# so a rebuild cannot silently pick up a different runtime. APK package patch
+# versions follow the Alpine repositories (pinning them would break builds as
+# soon as old package revisions leave the mirror).
+FROM docker.io/nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
 
-LABEL org.opencontainers.image.title="War Thunder Planer" \
-      org.opencontainers.image.description="Static War Thunder research-tree and target planner (Aviation, Ground, Naval) with offline PWA support and a 24h datamine auto-updater (localStorage only)" \
-      org.opencontainers.image.version="2026-12-11-css" \
+ARG APP_VERSION=2026-12-16.1
+
+LABEL org.opencontainers.image.title="War Thunder Planner" \
+      org.opencontainers.image.description="Static War Thunder research-tree and target planner (Aviation, Ground, Naval, Helicopters) with offline PWA support and a 24h datamine auto-updater (localStorage only)" \
+      org.opencontainers.image.version="${APP_VERSION}" \
       org.opencontainers.image.licenses="NOASSERTION"
 
 # python3 runs the updater; ca-certificates is required for GitHub HTTPS.
@@ -41,18 +50,22 @@ COPY icons/ /usr/share/nginx/html/icons/
 # Updater modules.  No name/BR catalogue is baked in: units.csv supplies every
 # display name and wpcost.blkx the RB BR and the rank, so the first start
 # builds the catalogue from the download.  The live catalogue, the datamine
-# cache, the backups and the staged output are writable state:
-# /opt/warthunder/data/cache/name_cache.json is a volume (warthunder-name-cache)
-# so names/BRs survive container recreation without a rebuild.
+# cache, the backups and the staged output (work, including the pending
+# publication marker) are writable volumes; /opt/warthunder/work is mounted as
+# warthunder-update-work so a failed publication can finish after recreation,
+# and /opt/warthunder/data/cache/name_cache.json (warthunder-name-cache)
+# keeps names/BRs across recreation without a rebuild.
 COPY tools/update_grind_data.py tools/grind_build.py tools/name_cache.py /opt/warthunder/tools/
 COPY docker/entrypoint.sh docker/update_loop.sh docker/update_once.sh \
-     docker/update_status.py docker/update_sync.py /opt/warthunder/
+     docker/update_status.py docker/update_sync.py docker/healthcheck.py \
+     /opt/warthunder/
 
 RUN chmod 755 /opt/warthunder/entrypoint.sh \
         /opt/warthunder/update_loop.sh \
         /opt/warthunder/update_once.sh \
         /opt/warthunder/update_status.py \
         /opt/warthunder/update_sync.py \
+        /opt/warthunder/healthcheck.py \
     && mkdir -p /opt/warthunder/work \
                 /opt/warthunder/data/datamine \
                 /opt/warthunder/data/backups \
@@ -69,9 +82,11 @@ WORKDIR /opt/warthunder
 
 EXPOSE 80
 
-# nginx:alpine includes BusyBox wget. The endpoint is served by nginx itself.
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD wget -q -O /dev/null http://127.0.0.1/healthz || exit 1
+# Probes nginx /healthz and verifies that the background update loop is alive
+# and has reported a fresh status within UPDATE_INTERVAL (no freshness check
+# when UPDATE_INTERVAL=0).  Python3 is already in the image.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD python3 /opt/warthunder/healthcheck.py || exit 1
 
 # The entrypoint starts nginx in the foreground (PID 1) and the update loop in
 # the background.  The webroot must be writable; docker-compose.yml no longer

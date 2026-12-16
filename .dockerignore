@@ -32,8 +32,28 @@ Dockerfile
 docker-compose.yml
 .dockerignore
 
+# Local secrets, environment files and certificates (mirrors .gitignore).
+# Nothing under these patterns is a runtime image input.
+.env
+.env.*
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.p8
+
+# Local container exports and archives.
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+
 # Editor/OS noise
+.vscode/
+.idea/
 .DS_Store
 Thumbs.db
 *.swp
+*.tmp
 *~

@@ -6,7 +6,9 @@ services:
     image: warthunder-wiki:latest
     container_name: warthunder-wiki
     ports:
-      - "8080:80"
+      # Local-only by default (matches the README). Put a reverse proxy in
+      # front for public access, or override the bind address deliberately.
+      - "127.0.0.1:8080:80"
     restart: unless-stopped
     # The webroot must be writable: the updater publishes grind-data.js with
     # an atomic rename and writes update-status.json.  Do not add read_only.
@@ -34,24 +36,31 @@ services:
       # Optional: raises the GitHub API rate limit for the datamine lookup.
       GITHUB_TOKEN: "${GITHUB_TOKEN:-}"
     volumes:
-      # Writable state across container recreation: the datamine download
-      # cache + state.json, the name/BR/rank catalogue (the complete result of
-      # the last datamine stand) and the backups. The catalogue volume stays
-      # required: it holds names/BRs/ranks and keeps them across recreation.
-      # No catalogue is baked into the image; a fresh volume is built from the
-      # datamine on the first start. Only the image data file is a fallback,
-      # for a failed first start.
+      # Writable state across container recreation: the staged publication
+      # and pending marker (work), the datamine download cache + state.json,
+      # the name/BR/rank catalogue (the complete result of the last datamine
+      # stand) and the backups. The work volume keeps a pending publication
+      # (data/state published, summary failed) alive across recreation so the
+      # next start finishes the summary instead of leaving a stale one. The
+      # catalogue volume stays required: it holds names/BRs/ranks and keeps
+      # them across recreation. No catalogue is baked into the image; a fresh
+      # volume is built from the datamine on the first start. Only the image
+      # data file is a fallback, for a failed first start.
+      - warthunder-update-work:/opt/warthunder/work
       - warthunder-update-cache:/opt/warthunder/data/datamine
       - warthunder-update-backups:/opt/warthunder/data/backups
       - warthunder-name-cache:/opt/warthunder/data/cache
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthz"]
+      # Checks /healthz and that the background updater is alive and fresh
+      # (no-op when UPDATE_INTERVAL=0).
+      test: ["CMD", "python3", "/opt/warthunder/healthcheck.py"]
       interval: 30s
-      timeout: 3s
-      start_period: 5s
+      timeout: 5s
+      start_period: 10s
       retries: 3
 
 volumes:
+  warthunder-update-work:
   warthunder-update-cache:
   warthunder-update-backups:
   warthunder-name-cache:
