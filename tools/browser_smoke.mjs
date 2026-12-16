@@ -885,15 +885,37 @@ async function main() {
       const firstRect = first.getBoundingClientRect();
       const summary = document.querySelector('.tree-summary');
       const summaryRect = summary.getBoundingClientRect();
-      const controls = document.querySelector('.tree-controls').getBoundingClientRect();
+      const controls = document.querySelector('.tree-controls');
+      const controlsRect = controls.getBoundingClientRect();
+      const controlsStyle = getComputedStyle(controls);
       const board = document.querySelector('.tree-board').getBoundingClientRect();
+      const visible = (sel) => {
+        const el = document.querySelector(sel);
+        if (!el) return false;
+        const rect = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        return cs.display !== 'none' && cs.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+      };
       return {
         firstCardTop: Math.round(firstRect.top + scrollY),
         summaryTop: Math.round(summaryRect.top + scrollY),
         summaryBottom: Math.round(summaryRect.bottom + scrollY),
         summaryCards: document.querySelectorAll('.tree-summary .summary-card').length,
-        controlsRight: Math.round(controls.right),
+        controlsRight: Math.round(controlsRect.right),
         boardLeft: Math.round(board.left),
+        sidebarPosition: controlsStyle.position,
+        sidebarOverflowY: controlsStyle.overflowY,
+        sidebarHeight: Math.round(controlsRect.height),
+        sidebarScrollHeight: controls.scrollHeight,
+        sidebarClientHeight: controls.clientHeight,
+        controlsToggleDisplay: getComputedStyle(document.querySelector('#controlsToggle')).display,
+        moreFieldsDisplay: getComputedStyle(document.querySelector('#moreFields')).display,
+        shareVisible: visible('#share'),
+        resetVisible: visible('#reset'),
+        crewVisible: visible('.tree-crew'),
+        shareInsideMore: !!document.querySelector('#share').closest('#moreFields'),
+        resetInsideMore: !!document.querySelector('#reset').closest('#moreFields'),
+        crewInsideMore: !!document.querySelector('.tree-crew').closest('#moreFields'),
         viewportHeight: innerHeight,
         hintInFooter: !!document.querySelector('.tree-notes #localHint'),
         extrasExpanded: document.querySelector('#extrasToggle').getAttribute('aria-expanded'),
@@ -915,6 +937,77 @@ async function main() {
     );
     check(desktopLayout.hintInFooter, "the local-storage hint is not in the footer");
     check(desktopLayout.extrasExpanded === "true", `desktop: extras toggle is '${desktopLayout.extrasExpanded}'`);
+    check(
+      desktopLayout.sidebarPosition === "static" &&
+        desktopLayout.sidebarOverflowY === "visible" &&
+        desktopLayout.sidebarScrollHeight <= desktopLayout.sidebarClientHeight + 1 &&
+        desktopLayout.controlsToggleDisplay === "none",
+      `desktop: sidebar still traps controls in a nested scroll (${JSON.stringify({
+        position: desktopLayout.sidebarPosition,
+        overflowY: desktopLayout.sidebarOverflowY,
+        scrollHeight: desktopLayout.sidebarScrollHeight,
+        clientHeight: desktopLayout.sidebarClientHeight,
+        toggle: desktopLayout.controlsToggleDisplay,
+      })})`
+    );
+    check(
+      desktopLayout.shareVisible &&
+        desktopLayout.resetVisible &&
+        desktopLayout.crewVisible &&
+        desktopLayout.moreFieldsDisplay === "none" &&
+        !desktopLayout.shareInsideMore &&
+        !desktopLayout.resetInsideMore &&
+        !desktopLayout.crewInsideMore,
+      `desktop: primary actions/Crew are hidden behind More options: ${JSON.stringify({
+        share: desktopLayout.shareVisible,
+        reset: desktopLayout.resetVisible,
+        crew: desktopLayout.crewVisible,
+        moreFields: desktopLayout.moreFieldsDisplay,
+        inside: [desktopLayout.shareInsideMore, desktopLayout.resetInsideMore, desktopLayout.crewInsideMore],
+      })}`
+    );
+    const primaryActions = await evaluate(`(() => {
+      const more = document.querySelector('#moreToggle');
+      const fields = document.querySelector('#moreFields');
+      const share = document.querySelector('#share');
+      const reset = document.querySelector('#reset');
+      const crew = document.querySelector('#crew');
+      more.focus();
+      more.click();
+      const opened = {
+        expanded: more.getAttribute('aria-expanded'),
+        display: getComputedStyle(fields).display,
+        hasFilter: !!fields.querySelector('#kindFilter [data-filter]'),
+        shareVisible: share.getBoundingClientRect().height > 0,
+        resetVisible: reset.getBoundingClientRect().height > 0,
+        crewVisible: !!crew.closest('label') && crew.closest('label').getBoundingClientRect().height > 0,
+        focusKept: document.activeElement === more,
+      };
+      more.click();
+      const closed = {
+        expanded: more.getAttribute('aria-expanded'),
+        display: getComputedStyle(fields).display,
+        shareVisible: share.getBoundingClientRect().height > 0,
+        resetVisible: reset.getBoundingClientRect().height > 0,
+        crewVisible: crew.closest('label').getBoundingClientRect().height > 0,
+      };
+      return { opened, closed };
+    })()`);
+    check(
+      primaryActions.opened.expanded === "true" &&
+        primaryActions.opened.display !== "none" &&
+        primaryActions.opened.hasFilter &&
+        primaryActions.opened.focusKept &&
+        primaryActions.opened.shareVisible &&
+        primaryActions.opened.resetVisible &&
+        primaryActions.opened.crewVisible &&
+        primaryActions.closed.expanded === "false" &&
+        primaryActions.closed.display === "none" &&
+        primaryActions.closed.shareVisible &&
+        primaryActions.closed.resetVisible &&
+        primaryActions.closed.crewVisible,
+      `desktop: More options only hides the kind filter and keeps primary actions visible: ${JSON.stringify(primaryActions)}`
+    );
     const desktopCollapse = await evaluate(`(() => {
       const toggle = document.querySelector('#extrasToggle');
       const grid = document.querySelector('#treeGrid');
@@ -4646,6 +4739,16 @@ async function main() {
       const typeField = document.querySelector('#typeSelectMobile').closest('label');
       const moreToggle = document.querySelector('#moreToggle');
       const moreBody = document.querySelector('#moreFields');
+      const controlsToggle = document.querySelector('#controlsToggle');
+      const controlBody = document.querySelector('#treeControlFields');
+      const sidebar = document.querySelector('.tree-sidebar');
+      const sidebarRect = sidebar.getBoundingClientRect();
+      const toggleRect = controlsToggle ? controlsToggle.getBoundingClientRect() : null;
+      const headerRect = document.querySelector('.site-header').getBoundingClientRect();
+      const ids = [...document.querySelectorAll('[id]')].map((el) => el.id);
+      const duplicateIds = ids.filter((id, index) => ids.indexOf(id) !== index);
+      const boardNation = document.querySelector('#boardNationSelect');
+      const boardType = document.querySelector('#boardTypeSelect');
       const gateCard = document.querySelector('#treeGrid .node.plan-gate');
       const gateBadge = gateCard ? gateCard.querySelector('.plan-badge') : null;
       const gatePin = gateCard ? gateCard.parentElement.querySelector('.pinbtn') : null;
@@ -4676,7 +4779,22 @@ async function main() {
         firstCardTop: Math.round(firstRect.top + scrollY),
         summaryBottom: Math.round((document.querySelector('.tree-summary') || board).getBoundingClientRect().bottom + scrollY),
         boardTop: Math.round(boardRect.top + scrollY),
-        sidebarTop: Math.round(document.querySelector('.tree-sidebar').getBoundingClientRect().top + scrollY),
+        sidebarTop: Math.round(sidebarRect.top + scrollY),
+        sidebarBottom: Math.round(sidebarRect.bottom + scrollY),
+        sidebarHeight: Math.round(sidebarRect.height),
+        headerHeight: Math.round(headerRect.height),
+        controlsToggle: controlsToggle ? {
+          display: getComputedStyle(controlsToggle).display,
+          expanded: controlsToggle.getAttribute('aria-expanded'),
+          controls: controlsToggle.getAttribute('aria-controls'),
+          top: Math.round(toggleRect.top + scrollY),
+          height: Math.round(toggleRect.height),
+        } : null,
+        controlBodyDisplay: getComputedStyle(controlBody).display,
+        boardControlsDisplay: boardNation && boardType ? getComputedStyle(boardNation.closest('.board-mobile-controls')).display : 'missing',
+        boardTypeDisplay: boardType ? getComputedStyle(boardType).display : 'missing',
+        boardTypeOptions: document.querySelectorAll('#boardTypeSelect option').length,
+        duplicateIds,
         typeDisplay: getComputedStyle(typeField).display,
         typeOptions: document.querySelectorAll('#typeSelectMobile option').length,
         moreDisplay: getComputedStyle(moreToggle).display,
@@ -4712,7 +4830,32 @@ async function main() {
     check(/Premium/.test(mobile.firstLabel), `mobile: premium cell label is '${mobile.firstLabel}'`);
     check(mobile.boardScroll <= mobile.viewport + 1, `mobile: tree still scrolls horizontally (${mobile.boardScroll}px > ${mobile.viewport}px)`);
     check(mobile.docScroll <= mobile.viewport + 1, `mobile: page scrolls horizontally (${mobile.docScroll}px > ${mobile.viewport}px)`);
-    check(mobile.boardTop < mobile.sidebarTop, `mobile: board starts at ${mobile.boardTop}px, sidebar at ${mobile.sidebarTop}px`);
+    check(
+      mobile.sidebarTop < mobile.boardTop && mobile.sidebarTop < 420,
+      `mobile: controls bar starts at ${mobile.sidebarTop}px, board at ${mobile.boardTop}px (expected controls before the board near the top)`
+    );
+    check(
+      mobile.headerHeight <= 96,
+      `mobile: sticky header is ${mobile.headerHeight}px high, expected <= 96px`
+    );
+    check(
+      mobile.controlsToggle &&
+        mobile.controlsToggle.display !== "none" &&
+        mobile.controlsToggle.expanded === "false" &&
+        mobile.controlsToggle.controls === "treeControlFields" &&
+        mobile.controlsToggle.height >= 24 &&
+        mobile.controlBodyDisplay === "none" &&
+        mobile.sidebarHeight <= 48,
+      `mobile: collapsed controls bar is ${JSON.stringify({
+        toggle: mobile.controlsToggle,
+        body: mobile.controlBodyDisplay,
+        sidebarHeight: mobile.sidebarHeight,
+      })}`
+    );
+    check(
+      mobile.duplicateIds.length === 0,
+      `mobile: duplicate element ids: ${JSON.stringify(mobile.duplicateIds)}`
+    );
     check(
       mobile.firstCardTop <= 520,
       `mobile: first card starts at ${mobile.firstCardTop}px, expected <= 520px`
@@ -4721,8 +4864,13 @@ async function main() {
       mobile.summaryBottom <= mobile.viewportHeight,
       `mobile: summary ends at ${mobile.summaryBottom}px, below the ${mobile.viewportHeight}px viewport`
     );
-    check(mobile.typeDisplay !== "none" && mobile.typeOptions >= 1, `mobile: type select is ${mobile.typeDisplay} with ${mobile.typeOptions} options`);
-    check(mobile.moreDisplay !== "none" && mobile.moreBodyDisplay === "none", `mobile: options toggle is ${mobile.moreDisplay}, body ${mobile.moreBodyDisplay}`);
+    check(
+      mobile.boardControlsDisplay !== "none" &&
+        mobile.boardTypeDisplay !== "none" &&
+        mobile.boardTypeOptions >= 1,
+      `mobile: board nation/type selects are ${mobile.boardControlsDisplay}/${mobile.boardTypeDisplay} with ${mobile.boardTypeOptions} type options`
+    );
+    check(mobile.typeOptions >= 1, `mobile: expanded type select has ${mobile.typeOptions} options`);
     check(mobile.gateHint, "mobile: no planned gate hint on the tree");
     check(mobile.gateHint && mobile.gateHint.text === "Gate", `mobile: gate hint is '${mobile.gateHint && mobile.gateHint.text}'`);
     check(
@@ -4741,16 +4889,142 @@ async function main() {
       mobile.gateHint && !mobile.gateHint.overlap,
       `mobile: gate hint overlaps the pin: ${JSON.stringify(mobile.gateHint)}`
     );
-    const moreOpen = await evaluate(`(() => {
-      document.querySelector('#moreToggle').click();
-      const body = document.querySelector('#moreFields');
-      return {
-        expanded: document.querySelector('#moreToggle').getAttribute('aria-expanded'),
-        display: getComputedStyle(body).display,
+    /* One tap on the controls bar next to the overview opens the core
+       actions right there: local search, optimisation, start rank, quick
+       starts, Copy link, Reset and crew training are visible in the first
+       viewport without scrolling past the tree. */
+    const mobileControls = await evaluate(`(() => {
+      const toggle = document.querySelector('#controlsToggle');
+      toggle.focus();
+      toggle.click();
+      const q = (sel) => document.querySelector(sel);
+      const box = (sel) => {
+        const el = q(sel);
+        if (!el) return null;
+        const rect = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        return {
+          top: Math.round(rect.top + scrollY),
+          bottom: Math.round(rect.bottom + scrollY),
+          height: Math.round(rect.height),
+          visible: cs.display !== 'none' && cs.visibility !== 'hidden' && rect.width > 0 && rect.height > 0,
+        };
       };
+      const typeField = q('#typeSelectMobile').closest('label');
+      const typeRect = typeField.getBoundingClientRect();
+      const sidebar = q('.tree-sidebar');
+      const sidebarRect = sidebar.getBoundingClientRect();
+      const state = {
+        expanded: toggle.getAttribute('aria-expanded'),
+        focusKept: document.activeElement === toggle,
+        bodyDisplay: getComputedStyle(q('#treeControlFields')).display,
+        panelBottom: Math.round(sidebarRect.bottom + scrollY),
+        panelHeight: Math.round(sidebarRect.height),
+        search: box('#search'),
+        objective: box('#objective'),
+        startRank: box('#startRank'),
+        preset: box('.tree-presets'),
+        share: box('#share'),
+        reset: box('#reset'),
+        crew: box('.tree-crew'),
+        moreToggle: box('#moreToggle'),
+        typeSelect: {
+          display: getComputedStyle(typeField).display,
+          visible: typeRect.width > 0 && typeRect.height > 0,
+          options: document.querySelectorAll('#typeSelectMobile option').length,
+        },
+        planDisplay: getComputedStyle(q('.sidebar-block--plan')).display,
+        legendDisplay: getComputedStyle(q('.sidebar-details')).display,
+        docScroll: document.documentElement.scrollWidth,
+        viewportHeight: innerHeight,
+        shareInsideMore: !!q('#share').closest('#moreFields'),
+        resetInsideMore: !!q('#reset').closest('#moreFields'),
+        crewInsideMore: !!q('.tree-crew').closest('#moreFields'),
+        moreBodyDisplay: getComputedStyle(q('#moreFields')).display,
+      };
+      q('#moreToggle').click();
+      state.moreOpen = {
+        expanded: q('#moreToggle').getAttribute('aria-expanded'),
+        display: getComputedStyle(q('#moreFields')).display,
+      };
+      q('#moreToggle').click();
+      state.moreClosed = {
+        expanded: q('#moreToggle').getAttribute('aria-expanded'),
+        display: getComputedStyle(q('#moreFields')).display,
+      };
+      return state;
     })()`);
-    check(moreOpen.expanded === "true" && moreOpen.display !== "none", `mobile: options did not open (${JSON.stringify(moreOpen)})`);
-    await evaluate(`document.querySelector('#moreToggle').click()`);
+    const coreVisible = ["search", "objective", "startRank", "preset", "share", "reset", "crew"];
+    check(
+      mobileControls.expanded === "true" &&
+        mobileControls.focusKept &&
+        mobileControls.bodyDisplay !== "none" &&
+        mobileControls.docScroll <= 390,
+      `mobile: controls did not open in place (${JSON.stringify({
+        expanded: mobileControls.expanded,
+        focusKept: mobileControls.focusKept,
+        body: mobileControls.bodyDisplay,
+        docScroll: mobileControls.docScroll,
+      })})`
+    );
+    check(
+      coreVisible.every((key) => mobileControls[key] && mobileControls[key].visible &&
+        mobileControls[key].top >= 0 && mobileControls[key].bottom <= mobileControls.viewportHeight),
+      `mobile: core controls are not all reachable in the first viewport: ${JSON.stringify(
+        Object.fromEntries(coreVisible.map((key) => [key, mobileControls[key]]))
+      )}`
+    );
+    check(
+      mobileControls.panelBottom <= mobileControls.viewportHeight,
+      `mobile: open controls panel ends at ${mobileControls.panelBottom}px, below the ${mobileControls.viewportHeight}px viewport`
+    );
+    check(
+      !mobileControls.shareInsideMore &&
+        !mobileControls.resetInsideMore &&
+        !mobileControls.crewInsideMore &&
+        mobileControls.moreBodyDisplay === "none",
+      `mobile: Copy link/Reset/Crew are still behind More options: ${JSON.stringify({
+        share: mobileControls.shareInsideMore,
+        reset: mobileControls.resetInsideMore,
+        crew: mobileControls.crewInsideMore,
+        moreBody: mobileControls.moreBodyDisplay,
+      })}`
+    );
+    check(
+      mobileControls.typeSelect.display !== "none" &&
+        mobileControls.typeSelect.visible &&
+        mobileControls.typeSelect.options >= 1,
+      `mobile: type select inside controls is ${JSON.stringify(mobileControls.typeSelect)}`
+    );
+    check(
+      mobileControls.moreOpen.expanded === "true" &&
+        mobileControls.moreOpen.display !== "none" &&
+        mobileControls.moreClosed.expanded === "false" &&
+        mobileControls.moreClosed.display === "none",
+      `mobile: More options filter toggle failed (${JSON.stringify({
+        open: mobileControls.moreOpen,
+        closed: mobileControls.moreClosed,
+      })})`
+    );
+    check(
+      mobileControls.planDisplay === "none" && mobileControls.legendDisplay === "none",
+      `mobile: secondary plan/legend blocks are still inside the compact controls panel (${mobileControls.planDisplay}/${mobileControls.legendDisplay})`
+    );
+    shots.push(await screenshot("tree-mobile-controls", "window.scrollTo(0, 0)"));
+    await evaluate(`document.querySelector('#controlsToggle').click()`);
+    const mobileCollapsedAgain = await evaluate(`(() => ({
+      expanded: document.querySelector('#controlsToggle').getAttribute('aria-expanded'),
+      bodyDisplay: getComputedStyle(document.querySelector('#treeControlFields')).display,
+      firstCardTop: Math.round(document.querySelector('#treeGrid .tree-cell .node').getBoundingClientRect().top + scrollY),
+      docScroll: document.documentElement.scrollWidth,
+    }))()`);
+    check(
+      mobileCollapsedAgain.expanded === "false" &&
+        mobileCollapsedAgain.bodyDisplay === "none" &&
+        mobileCollapsedAgain.firstCardTop <= 520 &&
+        mobileCollapsedAgain.docScroll <= 390,
+      `mobile: controls did not collapse cleanly: ${JSON.stringify(mobileCollapsedAgain)}`
+    );
     const extrasToggle = await evaluate(`(() => {
       const grid = document.querySelector('#treeGrid');
       const toggle = document.querySelector('#extrasToggle');
@@ -4844,6 +5118,10 @@ async function main() {
       const typeSwitched = window.WT_TREE_APP.ui.type === "army" && window.WT_TREE_APP.ui.nation === "sweden";
       await controlFocus(boardType, "aviation");
       const restored = window.WT_TREE_APP.ui.nation === "sweden" && window.WT_TREE_APP.ui.type === "aviation";
+      /* Scan touch targets with the compact controls opened too, so the
+         primary actions (Copy link, Reset, quick starts, search) are covered. */
+      const controlsToggle = document.querySelector('#controlsToggle');
+      if (controlsToggle && controlsToggle.getAttribute('aria-expanded') !== 'true') controlsToggle.click();
       const interactive = [...document.querySelectorAll('button, select, summary, .pinbtn, .chip-remove')]
         .filter((el) => {
           if (el.closest('dialog') || el.classList.contains('skip-link')) return false;
@@ -4874,6 +5152,8 @@ async function main() {
         fileOutline.outlineStyle !== "none" && parseFloat(fileOutline.outlineWidth) >= 2;
       document.querySelector('#profileClose').click();
       await new Promise((r) => setTimeout(r, 80));
+      if (controlsToggle && controlsToggle.getAttribute('aria-expanded') === 'true') controlsToggle.click();
+      await new Promise((r) => setTimeout(r, 60));
       return {
         isFirst,
         visibleOnFocus,
@@ -4988,7 +5268,7 @@ async function main() {
     shots.push(await screenshot("tree-extras-column"));
     assertClean("extras mobile");
     console.log(
-      `PASS  mobile       390px · board before sidebar · first card at ${mobile.firstCardTop}px · summary above the tree · type select · options/extras collapse · skip link + touch targets`
+      `PASS  mobile       390px · header ${mobile.headerHeight}px · controls at ${mobile.sidebarTop}px · first card at ${mobile.firstCardTop}px · core controls open in the first viewport · summary above the tree · options/extras collapse · skip link + touch targets`
     );
 
     /* Five-line trees are the width worst case: USA Aviation with the premium
@@ -5079,7 +5359,109 @@ async function main() {
           extrasCards: grid.querySelectorAll('.tree-extras-cell .node-wrap.is-extra').length,
         };
       })()`);
+    const sidebarSnapshot = () =>
+      evaluate(`(() => {
+        const sidebar = document.querySelector('.tree-sidebar');
+        const board = document.querySelector('.tree-board');
+        const cs = getComputedStyle(sidebar);
+        const rect = (sel) => {
+          const el = document.querySelector(sel);
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          const st = getComputedStyle(el);
+          return {
+            top: Math.round(r.top + scrollY),
+            bottom: Math.round(r.bottom + scrollY),
+            height: Math.round(r.height),
+            visible: st.display !== 'none' && st.visibility !== 'hidden' && r.width > 0 && r.height > 0,
+          };
+        };
+        return {
+          position: cs.position,
+          overflowY: cs.overflowY,
+          scrollHeight: sidebar.scrollHeight,
+          clientHeight: sidebar.clientHeight,
+          sidebarRight: Math.round(sidebar.getBoundingClientRect().right),
+          boardLeft: Math.round(board.getBoundingClientRect().left),
+          viewportHeight: innerHeight,
+          controls: {
+            search: rect('#search'),
+            objective: rect('#objective'),
+            startRank: rect('#startRank'),
+            preset: rect('.tree-presets'),
+            share: rect('#share'),
+            reset: rect('#reset'),
+            crew: rect('.tree-crew'),
+            more: rect('#moreToggle'),
+            plan: rect('#sidePlanBody'),
+          },
+        };
+      })()`);
+    const sidebarReach = () =>
+      evaluate(`(() => {
+        const near = (sel) => {
+          const el = document.querySelector(sel);
+          if (!el) return false;
+          const r = el.getBoundingClientRect();
+          const st = getComputedStyle(el);
+          return st.display !== 'none' && r.width > 0 && r.height > 0 && r.top >= -1 && r.bottom <= innerHeight + 1;
+        };
+        const show = () => ({
+          search: near('#search'), objective: near('#objective'), startRank: near('#startRank'),
+          preset: near('.tree-presets'), share: near('#share'), reset: near('#reset'),
+          crew: near('.tree-crew'), more: near('#moreToggle'), plan: near('#sidePlanBody'),
+        });
+        window.scrollTo(0, 0);
+        const before = show();
+        const shareTop = document.querySelector('#share').getBoundingClientRect().top + scrollY;
+        window.scrollTo(0, Math.max(0, shareTop - 120));
+        const afterShare = { scrollY: Math.round(scrollY), ...show() };
+        const shareReachedAt = Math.round(shareTop - 120);
+        window.scrollTo(0, 0);
+        return { before, afterShare, shareReachedAt, docHeight: document.documentElement.scrollHeight };
+      })()`);
+    const checkSidebarFlow = async (label, height) => {
+      await evaluate(`window.scrollTo(0, 0)`);
+      const snap = await sidebarSnapshot();
+      const reach = await sidebarReach();
+      check(
+        snap.position === "static" &&
+          snap.overflowY === "visible" &&
+          snap.scrollHeight <= snap.clientHeight + 1,
+        `${label}: sidebar still has a nested scroll (${JSON.stringify({
+          position: snap.position,
+          overflowY: snap.overflowY,
+          scrollHeight: snap.scrollHeight,
+          clientHeight: snap.clientHeight,
+        })})`
+      );
+      check(
+        snap.sidebarRight <= snap.boardLeft,
+        `${label}: sidebar is not left of the board (${snap.sidebarRight} > ${snap.boardLeft})`
+      );
+      check(
+        reach.before.search && reach.before.objective && reach.before.startRank,
+        `${label}: primary controls are not visible at the top (${JSON.stringify(reach.before)})`
+      );
+      if (height >= 1000) {
+        check(
+          reach.before.preset && reach.before.share && reach.before.reset && reach.before.crew && reach.before.more,
+          `${label}: key controls are clipped at ${height}px viewport (${JSON.stringify(reach.before)})`
+        );
+      }
+      check(
+        reach.afterShare.share && reach.afterShare.reset && reach.afterShare.crew &&
+          reach.afterShare.more && reach.afterShare.plan,
+        `${label}: scrolling the page does not reveal lower sidebar controls (${JSON.stringify({
+          shareReachedAt: reach.shareReachedAt,
+          afterShare: reach.afterShare,
+          docHeight: reach.docHeight,
+        })})`
+      );
+      return snap;
+    };
     const width1440 = await widthSnapshot();
+    const sidebar1440 = await checkSidebarFlow("1440", 1000);
     check(
       !width1440.pageHScroll && !width1440.innerScroll,
       `1440: page/tree scrolls horizontally (doc ${width1440.docScroll}, tree ${width1440.scrollWidth} > ${width1440.scrollClient})`
@@ -5204,6 +5586,7 @@ async function main() {
         state.rowsEqual && state.maxCardHeight <= 220,
         `${width}: card heights are not equal per rank row (${JSON.stringify(state.rowStats)})`
       );
+      if (width === 1366) await checkSidebarFlow("1366", 768);
       shots.push(await screenshot(`tree-width-${width}`));
     }
 
@@ -5269,7 +5652,7 @@ async function main() {
     await waitFor(`document.querySelector('#boardTitle').textContent.includes('Sweden')`, "Sweden tree after width screenshot");
     assertClean("tree widths");
     console.log(
-      `PASS  tree widths  USA 5 lines: 1440 ${width1440.lineWidths[0]}px lines · 1424 ${widthViewports[0].state.lineWidths[0]}px · 1366 ${widthViewports[1].state.lineWidths[0]}px · 1280 inner scroll ${width1280.scrollWidth - width1280.scrollClient}px · cards ${width1440.cardHeight}px · ${width1440.rowStats.length} rank rows equal`
+      `PASS  tree widths  USA 5 lines: 1440 ${width1440.lineWidths[0]}px lines · 1424 ${widthViewports[0].state.lineWidths[0]}px · 1366 ${widthViewports[1].state.lineWidths[0]}px · 1280 inner scroll ${width1280.scrollWidth - width1280.scrollClient}px · cards ${width1440.cardHeight}px · ${width1440.rowStats.length} rank rows equal · sidebar flows without nested scroll (1440 height ${sidebar1440.clientHeight}px)`
     );
 
     // global vehicle search across all 44 trees
@@ -6135,7 +6518,7 @@ async function main() {
         hasApp: typeof window.WT_TREE_APP !== "undefined",
         cards: document.querySelectorAll('#treeGrid .node-wrap').length,
         script,
-        versioned: script.includes("tree.js?v=2026-12-16.1"),
+        versioned: script.includes("tree.js?v=2026-12-16.2"),
       };
     })()`);
     check(

@@ -4549,11 +4549,11 @@ function pngSize(file) {
     "isCodeAsset -> networkFirstCode vor SWR + 5xx-Fallback"
   );
   pwaOk(
-    "HTML: versionierte Asset-Queries ?v=2026-12-16.1",
+    "HTML: versionierte Asset-Queries ?v=2026-12-16.2",
     ["index.html", "tree.html", "grind.html"].every((file) =>
-      /\?v=2026-12-16\.1/.test(fs.readFileSync(path.join(ROOT, file), "utf8"))
+      /\?v=2026-12-16\.2/.test(fs.readFileSync(path.join(ROOT, file), "utf8"))
     ),
-    "?v=2026-12-16.1"
+    "?v=2026-12-16.2"
   );
   pwaOk(
     "Worker: alte Caches werden gelöscht",
@@ -4835,7 +4835,7 @@ function reply(status, body) {
     const s = createSandbox();
     s.put("tree.js", "cached-code");
     s.setFetch(async () => reply(503, "proxy error"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.1"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.2"));
     add("code_503_cached", (await response.text()) === "cached-code" && response.status === 200,
       "5xx fuer JS/CSS nutzt den Cache");
   }
@@ -4843,14 +4843,14 @@ function reply(status, body) {
     const s = createSandbox();
     s.put("tree.js", "cached-code");
     s.setFetch(async () => reply(404, "not found"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.1"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.2"));
     add("code_404_passthrough", (await response.text()) === "not found" && response.status === 404,
       "4xx bleibt die Netzwerkantwort");
   }
   {
     const s = createSandbox();
     s.setFetch(async () => reply(503, "network-503"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.1"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.2"));
     add("code_503_miss", (await response.text()) === "network-503" && response.status === 503,
       "5xx ohne Cache wird durchgereicht");
   }
@@ -4858,7 +4858,7 @@ function reply(status, body) {
     const s = createSandbox();
     s.put("tree.js", "old-code");
     s.setFetch(async () => reply(200, "new-code"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.1"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.2"));
     const body = await response.text();
     const cached = await (await s.cache.match(SCOPE + "tree.js")).text();
     add("code_ok_refresh", body === "new-code" && cached === "new-code",
@@ -4868,7 +4868,7 @@ function reply(status, body) {
     const s = createSandbox();
     s.put("style.css", "cached-css");
     s.setFetch(async () => { throw new TypeError("offline"); });
-    const response = await s.dispatch(codeRequest("style.css?v=2026-12-16.1"));
+    const response = await s.dispatch(codeRequest("style.css?v=2026-12-16.2"));
     add("code_offline_cached", (await response.text()) === "cached-css" && response.status === 200,
       "Offline-Cache mit ?v=-Query");
   }
@@ -5094,8 +5094,8 @@ let uiFailures = 0;
     /"\.\/style\.css"/.test(swSource) &&
       /"\.\/tree\.css"/.test(swSource) &&
       !/assets\/app\.css/.test(swSource) &&
-      /const CACHE_VERSION = "2026-12-16\.1"/.test(swSource),
-    "CACHE_VERSION 2026-12-16.1"
+      /const CACHE_VERSION = "2026-12-16\.2"/.test(swSource),
+    "CACHE_VERSION 2026-12-16.2"
   );
 
   /* Small landing-page summary: index.html must not load the full data file. */
@@ -5321,14 +5321,56 @@ let uiFailures = 0;
     "statusText + tree.line/line + parseSearchQuery, kein linie/STATUS"
   );
   uiOk(
-    "Mobil: Board vor der Sidebar, kompakte Typwahl und eingeklappte Zusatzfelder",
-    /@media \(max-width: 1180px\)[\s\S]*?\.tree-board\s*\{[\s\S]*?order:\s*1;/.test(treeCss) &&
-      /@media \(max-width: 1180px\)[\s\S]*?\.tree-sidebar\s*\{[\s\S]*?order:\s*2;/.test(treeCss) &&
+    "Mobil: Steuerleiste einklappbar ueber dem Board, kompakte Typwahl und eingeklappte Zusatzfelder",
+    /@media \(max-width: 1180px\)[\s\S]*?grid-template-areas:\s*"overview"\s*"sidebar"\s*"board"/.test(treeCss) &&
+      /@media \(max-width: 1180px\)[\s\S]*?\.tree-controls-toggle\s*\{[\s\S]*?display:\s*flex;/.test(treeCss) &&
+      /\.tree-controls \.panel-body\s*\{[\s\S]*?display:\s*none;/.test(treeCss) &&
+      /\.tree-controls\.controls-open \.panel-body\s*\{[\s\S]*?display:\s*flex;/.test(treeCss) &&
+      /id="controlsToggle"/.test(treePage) &&
+      /aria-controls="treeControlFields"/.test(treePage) &&
+      /id="treeControlFields"/.test(treePage) &&
       /@media \(max-width: 820px\)[\s\S]*?\.tree-corner,[\s\S]*?\.tree-line-head\s*\{\s*display:\s*none;/.test(treeCss) &&
       /id="typeSelectMobile"/.test(treePage) &&
       /id="moreToggle"/.test(treePage) &&
       /\.tree-toolbar-row\.more-open \.tree-more-body/.test(treeCss),
-    "overview/board before controls, stacked rank cells, typeSelectMobile, moreToggle"
+    "overview → controls bar → board, stacked rank cells, typeSelectMobile, moreToggle"
+  );
+  uiOk(
+    "Mobile Steuerleiste: Toggle-ARIA, Kernfelder im ersten Viewport, kompakter Kopf",
+    /const controlsToggle = \$\("#controlsToggle"\);/.test(treeJs) &&
+      /controlsPanel\.classList\.toggle\("controls-open"\)/.test(treeJs) &&
+      /controlsToggle\.setAttribute\("aria-expanded"/.test(treeJs) &&
+      /aria-expanded="false" aria-controls="treeControlFields"/.test(treePage) &&
+      /\.tree-controls-toggle\s*\{[\s\S]*?min-height:\s*2\.25rem;/.test(treeCss) &&
+      /@media \(max-width: 820px\)[\s\S]*?\.tree-controls \.sidebar-block--nation,[\s\S]*?\.tree-controls \.sidebar-details\s*\{\s*display:\s*none;/.test(treeCss) &&
+      /@media \(max-width: 520px\)[\s\S]*?#updateBadge\s*\{\s*display:\s*none;/.test(styleCss) &&
+      /@media \(max-width: 520px\)[\s\S]*?\.header-profile \.select-input\s*\{[\s\S]*?width:\s*6\.75rem;/.test(styleCss),
+    "controlsToggle + aria-controls + compact phone header"
+  );
+  uiOk(
+    "Desktop-Sidebar fliesst mit der Seite (kein nested scroll)",
+    /\.tree-sidebar\s*\{\s*position:\s*static;\s*\}/.test(treeCss) &&
+      !/\.tree-sidebar\s*\{[^}]*position:\s*sticky/.test(treeCss) &&
+      !/\.tree-sidebar\s*\{[^}]*max-height:\s*calc\(100vh/.test(treeCss) &&
+      !/\.tree-sidebar\s*\{[^}]*overflow:\s*auto/.test(treeCss),
+    "position static, kein max-height/overflow-auto"
+  );
+  const moreFieldsSlice = treePage.slice(
+    treePage.indexOf('id="moreFields"'),
+    treePage.indexOf('sidebar-block--plan')
+  );
+  uiOk(
+    "Primaere Aktionen sichtbar: Copy link, Reset und Crew ausserhalb von More options",
+    /id="share"/.test(treePage) &&
+      /id="reset"/.test(treePage) &&
+      /id="crew"/.test(treePage) &&
+      treePage.indexOf('id="share"') < treePage.indexOf('id="moreFields"') &&
+      treePage.indexOf('id="reset"') < treePage.indexOf('id="moreFields"') &&
+      treePage.indexOf('id="crew"') < treePage.indexOf('id="moreFields"') &&
+      /id="kindFilter"/.test(moreFieldsSlice) &&
+      !/id="share"|id="reset"|id="crew"/.test(moreFieldsSlice) &&
+      /aria-controls="moreFields"/.test(treePage),
+    "share/reset/crew always visible, kind filter behind More options"
   );
   uiOk(
     "Mobil: offene Extras-Tabelle bleibt in der 390px-Seite und scrollt im Wrapper",

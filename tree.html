@@ -9,11 +9,11 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>Research Tree — All Nations | War Thunder</title>
 <meta name="description" content="All research trees with target plans, minimum RP or SL, start rank, rank gates and remaining costs; progress stays in your browser.">
-<link rel="stylesheet" href="style.css?v=2026-12-16.1">
-<link rel="stylesheet" href="tree.css?v=2026-12-16.1">
-<script src="i18n.js?v=2026-12-16.1"></script>
-<script src="grind-data.js?v=2026-12-16.1"></script>
-<script src="tree-core.js?v=2026-12-16.1"></script>
+<link rel="stylesheet" href="style.css?v=2026-12-16.2">
+<link rel="stylesheet" href="tree.css?v=2026-12-16.2">
+<script src="i18n.js?v=2026-12-16.2"></script>
+<script src="grind-data.js?v=2026-12-16.2"></script>
+<script src="tree-core.js?v=2026-12-16.2"></script>
 </head>
 <body>
 <a class="skip-link" href="#boardTitle">Skip to tree</a>
@@ -72,7 +72,10 @@
 <main class="wrap tree-main">
   <div class="tree-workspace">
     <aside class="panel tree-sidebar tree-toolbar tree-controls" id="treeControls" aria-label="Tree controls">
-      <div class="panel-body">
+      <button class="tree-controls-toggle" id="controlsToggle" type="button" aria-expanded="false" aria-controls="treeControlFields">
+        <span>Search &amp; controls</span>
+      </button>
+      <div class="panel-body" id="treeControlFields">
         <div class="sidebar-block sidebar-block--nation">
           <div class="sidebar-title">Nation</div>
           <div class="nation-tabs" id="nationTabs" role="group" aria-label="Nation"></div>
@@ -118,19 +121,22 @@
           </div>
         </div>
 
+        <div class="sidebar-block sidebar-block--actions">
+          <div class="toolbar-actions">
+            <button class="button button--primary button--sm" id="share" type="button">Copy link</button>
+            <button class="button button--ghost button--sm" id="reset" type="button">Reset</button>
+          </div>
+          <label class="check-field tree-crew">
+            <input type="checkbox" id="crew" class="check-input">
+            <span>Crew training</span>
+          </label>
+        </div>
+
         <div class="sidebar-block tree-more tree-toolbar-row">
           <button class="button button--outline button--sm tree-more-toggle" id="moreToggle" type="button" aria-expanded="false" aria-controls="moreFields">More options</button>
           <div class="tree-more-body" id="moreFields">
             <div class="field tree-filter-field"><span class="field-label">Show</span>
               <div class="kind-filter" id="kindFilter" role="group" aria-label="Show premium, event and squadron vehicles"></div>
-            </div>
-            <label class="check-field tree-crew">
-              <input type="checkbox" id="crew" class="check-input">
-              <span>Crew training</span>
-            </label>
-            <div class="toolbar-actions">
-              <button class="button button--primary button--sm" id="share" type="button">Copy link</button>
-              <button class="button button--ghost button--sm" id="reset" type="button">Reset</button>
             </div>
           </div>
         </div>
@@ -375,7 +381,7 @@
 
 <div class="flash-stack" id="toast" role="status" aria-live="polite"><div id="toastBox" class="flash"></div></div>
 
-<script src="pwa.js?v=2026-12-16.1"></script>
-<script src="tree.js?v=2026-12-16.1"></script>
+<script src="pwa.js?v=2026-12-16.2"></script>
+<script src="tree.js?v=2026-12-16.2"></script>
 </body>
 </html>

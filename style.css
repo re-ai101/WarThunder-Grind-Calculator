@@ -1139,3 +1139,21 @@ html[data-connection="offline"] .offline-hint {
     padding-top: 1rem;
   }
 }
+
+/* Phones: keep the sticky header compact (brand + one action row instead of
+ * two busy rows). The data date remains in the footer; storage status, profile
+ * and global search stay visible. */
+@media (max-width: 520px) {
+  .site-header-inner {
+    padding-top: 0.35rem;
+    padding-bottom: 0.35rem;
+  }
+
+  .header-profile .select-input {
+    width: 6.75rem;
+  }
+
+  #updateBadge {
+    display: none;
+  }
+}

@@ -4885,6 +4885,15 @@
        (.tree-cell vs .tree-extras-cell), so arrows/Home/End/Enter/P/Escape and
        focus restoration keep working per group. */
 
+    const controlsToggle = $("#controlsToggle");
+    const controlsPanel = $("#treeControls");
+    if (controlsToggle && controlsPanel) {
+      controlsToggle.addEventListener("click", () => {
+        const open = controlsPanel.classList.toggle("controls-open");
+        controlsToggle.setAttribute("aria-expanded", open ? "true" : "false");
+      });
+    }
+
     const moreToggle = $("#moreToggle");
     if (moreToggle) {
       moreToggle.addEventListener("click", () => {
