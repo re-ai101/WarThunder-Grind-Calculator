@@ -5326,11 +5326,11 @@ function pngSize(file) {
     "isCodeAsset -> networkFirstCode vor SWR + 5xx-Fallback"
   );
   pwaOk(
-    "HTML: versionierte Asset-Queries ?v=2026-12-16.6",
+    "HTML: versionierte Asset-Queries ?v=2026-12-16.5",
     ["index.html", "tree.html", "grind.html"].every((file) =>
-      /\?v=2026-12-16\.6/.test(fs.readFileSync(path.join(ROOT, file), "utf8"))
+      /\?v=2026-12-16\.5/.test(fs.readFileSync(path.join(ROOT, file), "utf8"))
     ),
-    "?v=2026-12-16.6"
+    "?v=2026-12-16.5"
   );
   pwaOk(
     "Worker: alte Caches werden gelöscht",
@@ -5612,7 +5612,7 @@ function reply(status, body) {
     const s = createSandbox();
     s.put("tree.js", "cached-code");
     s.setFetch(async () => reply(503, "proxy error"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.6"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.5"));
     add("code_503_cached", (await response.text()) === "cached-code" && response.status === 200,
       "5xx fuer JS/CSS nutzt den Cache");
   }
@@ -5620,14 +5620,14 @@ function reply(status, body) {
     const s = createSandbox();
     s.put("tree.js", "cached-code");
     s.setFetch(async () => reply(404, "not found"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.6"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.5"));
     add("code_404_passthrough", (await response.text()) === "not found" && response.status === 404,
       "4xx bleibt die Netzwerkantwort");
   }
   {
     const s = createSandbox();
     s.setFetch(async () => reply(503, "network-503"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.6"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.5"));
     add("code_503_miss", (await response.text()) === "network-503" && response.status === 503,
       "5xx ohne Cache wird durchgereicht");
   }
@@ -5635,7 +5635,7 @@ function reply(status, body) {
     const s = createSandbox();
     s.put("tree.js", "old-code");
     s.setFetch(async () => reply(200, "new-code"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.6"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.5"));
     const body = await response.text();
     const cached = await (await s.cache.match(SCOPE + "tree.js")).text();
     add("code_ok_refresh", body === "new-code" && cached === "new-code",
@@ -5645,7 +5645,7 @@ function reply(status, body) {
     const s = createSandbox();
     s.put("style.css", "cached-css");
     s.setFetch(async () => { throw new TypeError("offline"); });
-    const response = await s.dispatch(codeRequest("style.css?v=2026-12-16.6"));
+    const response = await s.dispatch(codeRequest("style.css?v=2026-12-16.5"));
     add("code_offline_cached", (await response.text()) === "cached-css" && response.status === 200,
       "Offline-Cache mit ?v=-Query");
   }
@@ -5881,8 +5881,8 @@ let uiFailures = 0;
     /"\.\/style\.css"/.test(swSource) &&
       /"\.\/tree\.css"/.test(swSource) &&
       !/assets\/app\.css/.test(swSource) &&
-      /const CACHE_VERSION = "2026-12-16\.6"/.test(swSource),
-    "CACHE_VERSION 2026-12-16.6"
+      /const CACHE_VERSION = "2026-12-16\.5"/.test(swSource),
+    "CACHE_VERSION 2026-12-16.5"
   );
 
   /* Small landing-page summary: index.html must not load the full data file. */
@@ -5999,18 +5999,11 @@ let uiFailures = 0;
   const rankRule = cssRule(treeCss, ".tree-rank small");
   const planCostsRule = cssRule(treeCss, ".plan-costs");
   uiOk(
-    "Kontrast/Größe: Karten-Meta, Kosten, Rang >= 14px, Plan-Kosten >= 12px und var(--muted)",
-    [
-      [metaRule, "0.875rem"],
-      [costRule, "0.875rem"],
-      [rankRule, "0.875rem"],
-      [planCostsRule, "0.75rem"],
-    ].every(
-      ([rule, size]) =>
-        new RegExp(`font-size:\\s*${size.replace(".", "\\.")}`).test(rule) &&
-        /color:\s*var\(--muted\)/.test(rule)
+    "Kontrast/Größe: Karten-Meta, Kosten, Rang und Plan-Kosten >= 12px und var(--muted)",
+    [metaRule, costRule, rankRule, planCostsRule].every(
+      (rule) => /font-size:\s*0\.75rem/.test(rule) && /color:\s*var\(--muted\)/.test(rule)
     ),
-    "node-meta/node-cost/tree-rank small 0.875rem, plan-costs 0.75rem"
+    "node-meta/node-cost/tree-rank small/plan-costs"
   );
   const allFontSizes = [...`${styleCss}\n${treeCss}`.matchAll(/font-size:\s*([0-9]*\.?[0-9]+)(rem|em|px)/g)].map(
     (match) => ({ raw: match[0], value: Number(match[1]), unit: match[2] })
@@ -6024,9 +6017,9 @@ let uiFailures = 0;
     tooSmall.map((entry) => entry.raw).join(", ") || `${allFontSizes.length} font-size-Regeln`
   );
   uiOk(
-    "Ruhige Karten: keine Reserve/Optional/Kind/Target-Tag-Wolke, Badges >= 0.875rem",
+    "Ruhige Karten: keine Reserve/Optional/Kind/Target-Tag-Wolke, Badges >= 0.75rem",
     !/reserve-tag|opt-tag|kind-tag|target-flag/.test(treeCss + treeJs + treePage) &&
-      /\.plan-badge\s*\{[\s\S]*?font-size:\s*0\.875rem/.test(treeCss) &&
+      /\.plan-badge\s*\{[\s\S]*?font-size:\s*0\.75rem/.test(treeCss) &&
       !/class="plan-badge offplan"|plan-badge.*offplan/.test(treeJs) &&
       /isTarget\s*\?\s*`<span class="plan-badge target"/.test(treeJs),
     "nur Ziel-/Pfad-/Gate-Badges, keine Tag-Wolke auf normalen Karten"
@@ -6190,10 +6183,10 @@ let uiFailures = 0;
     "extras-collapsed + border-left (Breite/Sticky im Browser-Smoke)"
   );
   uiOk(
-    "Extras-Kopf: voller Titel mit 0.875rem und kompaktem Abstand",
-    /\.tree-extras-head\s*\{[\s\S]*?gap:\s*0\.1rem/.test(treeCss) &&
-      /\.tree-extras-head b\s*\{[\s\S]*?font-size:\s*0\.875rem/.test(treeCss),
-    "0.875rem title, 0.1rem gap (Tooltip-Zähler im Browser-Smoke)"
+    "Extras-Kopf: voller Titel mit 0.75rem und kompaktem Abstand",
+    /\.tree-extras-head\s*\{[\s\S]*?gap:\s*0\.2rem/.test(treeCss) &&
+      /\.tree-extras-head b\s*\{[\s\S]*?font-size:\s*0\.75rem/.test(treeCss),
+    "0.75rem title, 0.2rem gap (Tooltip-Zähler im Browser-Smoke)"
   );
   uiOk(
     "Tree-Breiten CSS: Workspace ohne Sidebar, Grid min-width, Zeilen-Clamp und Scrollcontainer",
@@ -6203,24 +6196,6 @@ let uiFailures = 0;
       /\.node-name\s*\{[\s\S]*?-webkit-line-clamp:\s*2/.test(treeCss) &&
       /\.tree-scroll\s*\{[\s\S]*?overflow:\s*auto/.test(treeCss),
     "full-width workspace, min-width 760, line-clamp 2, tree-scroll (Breiten/equal heights im Browser-Smoke)"
-  );
-  uiOk(
-    "Grosser Baum: Karten, Typografie, Rang-/Linien-/Extras-Koepfe und Spalten groesser",
-    /\.node\s*\{[\s\S]*?min-height:\s*5\.5rem;[\s\S]*?padding:\s*0\.55rem 2rem 0\.55rem 0\.65rem;/.test(treeCss) &&
-      /\.node-name\s*\{[\s\S]*?font-size:\s*1rem;/.test(treeCss) &&
-      /\.node-meta\s*\{[\s\S]*?font-size:\s*0\.875rem;/.test(treeCss) &&
-      /\.node-status\s*\{[\s\S]*?font-size:\s*0\.875rem;/.test(treeCss) &&
-      /\.node-cost\s*\{[\s\S]*?font-size:\s*0\.875rem;/.test(treeCss) &&
-      /\.tree-rank b\s*\{[\s\S]*?font-size:\s*1\.125rem;/.test(treeCss) &&
-      /\.tree-rank small\s*\{[\s\S]*?font-size:\s*0\.875rem;/.test(treeCss) &&
-      /\.tree-line-head b\s*\{[\s\S]*?font-size:\s*0\.9375rem;/.test(treeCss) &&
-      /\.tree-line-head\s*\{[\s\S]*?min-height:\s*2\.75rem;/.test(treeCss) &&
-      /\.tree-extras-head\s*\{[\s\S]*?min-height:\s*2\.75rem;/.test(treeCss) &&
-      /\.tree-extras-head b\s*\{[\s\S]*?font-size:\s*0\.875rem;/.test(treeCss) &&
-      /\.tree-cell\s*\{[\s\S]*?min-height:\s*4\.4rem;[\s\S]*?padding:\s*0\.55rem 0\.4rem;/.test(treeCss) &&
-      /58px repeat\(\$\{lines\}, minmax\(160px, 1fr\)\)/.test(treeJs) &&
-      /clamp\(224px, 16vw, 234px\)/.test(treeJs),
-    "Karte 5.5rem/1rem/0.875rem, Rang 1.125rem, Linie 0.9375rem/2.75rem, Extras 0.875rem, Spalten 58px/clamp(224px,16vw,234px)"
   );
   uiOk(
     "Mobil: Extras-Zelle pro Rang, Label und ausgeblendeter Header im CSS",

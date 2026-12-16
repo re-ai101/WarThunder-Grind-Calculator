@@ -971,14 +971,6 @@ async function main() {
         objectiveInOverview: !!document.querySelector('.tree-overview #objective'),
         targetBarInOverview: !!document.querySelector('.tree-overview #targetBar'),
         topbarSelectsVisible: visible('#treeNation') && visible('#treeType') && visible('#settingsOpen'),
-        cardFonts: normal
-          ? {
-              name: parseFloat(getComputedStyle(normal.querySelector('.node-name')).fontSize),
-              meta: parseFloat(getComputedStyle(normal.querySelector('.node-meta')).fontSize),
-              cost: parseFloat(getComputedStyle(normal.querySelector('.node-cost')).fontSize),
-              status: parseFloat(getComputedStyle(normal.querySelector('.node-status')).fontSize),
-            }
-          : null,
         searchAboveGrid:
           !!document.querySelector('.tree-filter-bar #search') &&
           document.querySelector('#search').getBoundingClientRect().bottom <=
@@ -1056,14 +1048,6 @@ async function main() {
         desktopLayout.normalCard.borderLeft === "rgb(50, 60, 72)" &&
         desktopLayout.normalCard.background === "rgb(40, 49, 59)",
       `desktop: a normal open card is not neutral/quiet: ${JSON.stringify(desktopLayout.normalCard)}`
-    );
-    check(
-      desktopLayout.cardFonts &&
-        desktopLayout.cardFonts.name >= 16 &&
-        desktopLayout.cardFonts.meta >= 14 &&
-        desktopLayout.cardFonts.cost >= 14 &&
-        desktopLayout.cardFonts.status >= 14,
-      `desktop: card typography is not enlarged (${JSON.stringify(desktopLayout.cardFonts)})`
     );
 
     const desktopCollapse = await evaluate(`(() => {
@@ -1505,7 +1489,7 @@ async function main() {
           text: (el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 40),
         };
       };
-      const entries = ['.node-name', '.node-meta', '.node-cost', '.node-status', '.extra-cell-note', '.tree-rank small', '.plan-row .plan-costs', '.plan-badge.gate-flag', '.plan-badge.path', '.plan-badge.target', '.gate-plan', '.plan-gate-flag', '.tree-extras-head b', '.plan-tab[aria-selected="true"]', '.summary-note'].map((selector) =>
+      const entries = ['.node-meta', '.node-cost', '.tree-rank small', '.plan-row .plan-costs', '.plan-badge.gate-flag', '.plan-badge.path', '.plan-badge.target', '.gate-plan', '.plan-gate-flag', '.tree-extras-head b', '.plan-tab[aria-selected="true"]', '.summary-note'].map((selector) =>
         measure(selector, document.querySelector(selector))
       );
       const j6b = [...document.querySelectorAll('#plan .plan-row')].find((row) => {
@@ -5672,19 +5656,6 @@ async function main() {
           extrasTitleClipped: extrasTitle ? extrasTitle.scrollWidth > extrasTitle.clientWidth + 1 : true,
           cardHeight: first ? Math.round(rect(first).height) : 0,
           wrapHeight: wrap ? Math.round(rect(wrap).height) : 0,
-          nodeFonts: first
-            ? {
-                name: parseFloat(getComputedStyle(firstName).fontSize),
-                meta: parseFloat(getComputedStyle(first.querySelector('.node-meta')).fontSize),
-                cost: parseFloat(getComputedStyle(first.querySelector('.node-cost')).fontSize),
-                status: parseFloat(getComputedStyle(first.querySelector('.node-status')).fontSize),
-                rank: parseFloat(getComputedStyle(grid.querySelector('.tree-rank b')).fontSize),
-                rankSmall: parseFloat(getComputedStyle(grid.querySelector('.tree-rank small')).fontSize),
-                lineHead: heads.length ? parseFloat(getComputedStyle(heads[0].querySelector('b')).fontSize) : 0,
-                extrasHead: extrasTitle ? parseFloat(getComputedStyle(extrasTitle).fontSize) : 0,
-                lineHeadHeight: heads.length ? Math.round(rect(heads[0]).height) : 0,
-              }
-            : null,
           nameClamp: firstName ? getComputedStyle(firstName).webkitLineClamp : null,
           nameTitle: firstName ? firstName.title : '',
           firstCard: first
@@ -5733,13 +5704,10 @@ async function main() {
     );
     check(
       width1440Collapsed.lineCount === 5 &&
-        width1440Collapsed.lineWidths.every((width) => width >= 250) &&
-        width1440Collapsed.rowsEqual &&
-        width1440Collapsed.minCardHeight >= 88 &&
-        width1440Collapsed.maxCardHeight <= 150,
+        width1440Collapsed.lineWidths.every((width) => width >= 180) &&
+        width1440Collapsed.rowsEqual && width1440Collapsed.maxCardHeight <= 220,
       `1440 default: line widths/cards are ${JSON.stringify({
         lines: width1440Collapsed.lineWidths,
-        min: width1440Collapsed.minCardHeight,
         max: width1440Collapsed.maxCardHeight,
         equal: width1440Collapsed.rowsEqual,
       })}`
@@ -5757,7 +5725,7 @@ async function main() {
       `1440 open: page/tree scrolls horizontally (doc ${width1440.docScroll}, tree ${width1440.scrollWidth} > ${width1440.scrollClient})`
     );
     check(
-      width1440.lineCount === 5 && width1440.lineWidths.every((width) => width >= 210),
+      width1440.lineCount === 5 && width1440.lineWidths.every((width) => width >= 160),
       `1440 open: line widths are ${JSON.stringify(width1440.lineWidths)}`
     );
     check(
@@ -5781,28 +5749,8 @@ async function main() {
       `1440: tree grid ${width1440.gridWidth}px does not fill the ${width1440.scrollClient}px scroll area`
     );
     check(
-      width1440.nodeFonts &&
-        width1440.nodeFonts.name >= 16 &&
-        width1440.nodeFonts.meta >= 14 &&
-        width1440.nodeFonts.cost >= 14 &&
-        width1440.nodeFonts.status >= 14 &&
-        width1440.nodeFonts.rank >= 18 &&
-        width1440.nodeFonts.rankSmall >= 14 &&
-        width1440.nodeFonts.lineHead >= 15 &&
-        width1440.nodeFonts.extrasHead >= 14 &&
-        width1440.nodeFonts.lineHeadHeight >= 44 &&
-        width1440.firstCard &&
-        width1440.firstCard.width >= 200 &&
-        width1440.firstCard.height >= 100,
-      `1440: enlarged tree fonts/card are ${JSON.stringify({ fonts: width1440.nodeFonts, card: width1440.firstCard })}`
-    );
-    check(
-      width1440.rowsEqual && width1440.maxCardHeight <= 170 && width1440.minCardHeight >= 88,
-      `1440: cards are not equal/enlarged per rank row (${JSON.stringify({
-        stats: width1440.rowStats,
-        min: width1440.minCardHeight,
-        max: width1440.maxCardHeight,
-      })})`
+      width1440.rowsEqual && width1440.maxCardHeight <= 220,
+      `1440: cards are not equal per rank row (${JSON.stringify(width1440.rowStats)})`
     );
     shots.push(await screenshot("desktop-1440-extras-open"));
 
@@ -5854,14 +5802,11 @@ async function main() {
       const stateCollapsed = await widthSnapshot();
       check(
         !stateCollapsed.pageHScroll && !stateCollapsed.innerScroll &&
-          stateCollapsed.collapsed && stateCollapsed.rowsEqual &&
-          stateCollapsed.minCardHeight >= 88 && stateCollapsed.maxCardHeight <= 170,
+          stateCollapsed.collapsed && stateCollapsed.rowsEqual && stateCollapsed.maxCardHeight <= 220,
         `${width}: default collapsed layout overflows or rows mismatch (${JSON.stringify({
           page: stateCollapsed.pageHScroll,
           inner: stateCollapsed.innerScroll,
           lines: stateCollapsed.lineWidths,
-          min: stateCollapsed.minCardHeight,
-          max: stateCollapsed.maxCardHeight,
         })})`
       );
       if (width === 1366) shots.push(await screenshot("desktop-1366-default"));
@@ -5885,17 +5830,12 @@ async function main() {
         `${width}: line 5 is clipped (${state.lastLineRight} > ${state.scrollRight})`
       );
       check(
-        state.lineWidths.every((lineWidth) => lineWidth >= 200) &&
-          state.firstCard && state.firstCard.width >= 190,
-        `${width}: line widths/card width are ${JSON.stringify({ lines: state.lineWidths, card: state.firstCard })}`
+        state.lineWidths.every((lineWidth) => lineWidth >= 160),
+        `${width}: line widths are ${JSON.stringify(state.lineWidths)}`
       );
       check(
-        state.rowsEqual && state.maxCardHeight <= 170 && state.minCardHeight >= 88,
-        `${width}: card heights are not equal/enlarged per rank row (${JSON.stringify({
-          stats: state.rowStats,
-          min: state.minCardHeight,
-          max: state.maxCardHeight,
-        })})`
+        state.rowsEqual && state.maxCardHeight <= 220,
+        `${width}: card heights are not equal per rank row (${JSON.stringify(state.rowStats)})`
       );
       shots.push(await screenshot(`tree-width-${width}`));
       if (width === 1366) {
@@ -5928,17 +5868,8 @@ async function main() {
       })})`
     );
     check(
-      width1280.lineWidths.every((lineWidth) => lineWidth >= 190) &&
-        width1280.firstCard && width1280.firstCard.width >= 175,
-      `1280: line widths/card width are ${JSON.stringify({ lines: width1280.lineWidths, card: width1280.firstCard })}`
-    );
-    check(
-      width1280.rowsEqual && width1280.maxCardHeight <= 170 && width1280.minCardHeight >= 88,
-      `1280: card heights are not equal/enlarged per rank row (${JSON.stringify({
-        stats: width1280.rowStats,
-        min: width1280.minCardHeight,
-        max: width1280.maxCardHeight,
-      })})`
+      width1280.rowsEqual && width1280.maxCardHeight <= 220,
+      `1280: card heights are not equal per rank row (${JSON.stringify(width1280.rowStats)})`
     );
     shots.push(await screenshot("tree-width-1280"));
     await setExtrasOpen(false, "extras collapsed at 1280");
@@ -5950,23 +5881,12 @@ async function main() {
       `390: page/tree scrolls horizontally (doc ${width390.docScroll}, tree ${width390.scrollWidth}/${width390.scrollClient}, ${width390.gridDisplay})`
     );
     check(
-      width390.rowsEqual && width390.maxCardHeight <= 150 && width390.minCardHeight >= 88 &&
-        width390.nodeFonts && width390.nodeFonts.name >= 16 &&
-        width390.nodeFonts.meta >= 14 && width390.nodeFonts.cost >= 14 &&
-        width390.nodeFonts.status >= 14 && width390.nodeFonts.rank >= 18 &&
-        width390.nodeFonts.rankSmall >= 14,
-      `390: card sizes/fonts are ${JSON.stringify({
-        stats: width390.rowStats,
-        min: width390.minCardHeight,
-        max: width390.maxCardHeight,
-        fonts: width390.nodeFonts,
-      })}`
+      width390.rowsEqual && width390.maxCardHeight <= 220,
+      `390: card heights are not equal per rank row (${JSON.stringify(width390.rowStats)})`
     );
     check(
-      width390.firstCard && width390.firstCard.top <= 390 &&
-        width390.firstCard.width >= 350 && width390.firstCard.height >= 84 &&
-        width390.nameClamp === "2" && width390.nameTitle.length > 0,
-      `390: first card ${width390.firstCard && width390.firstCard.top}px (${width390.firstCard && width390.firstCard.width}x${width390.firstCard && width390.firstCard.height}), clamp '${width390.nameClamp}', title '${width390.nameTitle}'`
+      width390.firstCard && width390.firstCard.top <= 390 && width390.nameClamp === "2" && width390.nameTitle.length > 0,
+      `390: first card ${width390.firstCard && width390.firstCard.top}px, clamp '${width390.nameClamp}', title '${width390.nameTitle}'`
     );
     shots.push(await screenshot("tree-width-390-usa"));
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
@@ -6844,7 +6764,7 @@ async function main() {
         hasApp: typeof window.WT_TREE_APP !== "undefined",
         cards: document.querySelectorAll('#treeGrid .node-wrap').length,
         script,
-        versioned: script.includes("tree.js?v=2026-12-16.6"),
+        versioned: script.includes("tree.js?v=2026-12-16.5"),
       };
     })()`);
     check(

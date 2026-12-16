@@ -1867,14 +1867,13 @@
      wide tree, but never leaves the tree panel. */
   function gridColumns(lines) {
     /* The rank column and the line minimums are sized so a five-line tree
-     * with the premium column still fits the board at 1440/1366 with the
-     * enlarged tree typography/cards. Narrower boards keep the minimums and
-     * scroll inside .tree-scroll; 1fr shares the remaining width equally, so
-     * four-line trees get wider cards. */
+     * with the premium column still fits the board at 1440/1366. Narrower
+     * boards keep the minimums and scroll inside .tree-scroll; 1fr shares the
+     * remaining width equally, so four-line trees get wider cards. */
     const grid = $("#treeGrid");
     const hasExtras = grid ? grid.dataset.extras === "1" : true;
     return `58px repeat(${lines}, minmax(160px, 1fr))${
-      hasExtras && !extrasCollapsed ? " clamp(224px, 16vw, 234px)" : ""
+      hasExtras && !extrasCollapsed ? " clamp(200px, 15vw, 220px)" : ""
     }`;
   }
 
