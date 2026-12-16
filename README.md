@@ -82,10 +82,10 @@ Cache strategy:
   the offline notice) passes through unchanged. Successful 200 responses still
   update the cache.
 - **Code assets:** the HTML loads the CSS/JS/manifest files with a version
-  query (`?v=2026-12-16.5`). JS/CSS/manifest requests are network-first with the
+  query (`?v=2026-12-16.6`). JS/CSS/manifest requests are network-first with the
   cache only as an offline/5xx fallback (4xx passes through; the cache key
   drops the query, so the precached shell still matches offline or a proxy/
-  server error). Bump the query, `CACHE_VERSION` (`2026-12-16.5` now) and the
+  server error). Bump the query, `CACHE_VERSION` (`2026-12-16.6` now) and the
   Dockerfile `APP_VERSION` when runtime files change.
 - **Icons and other static assets:** stale-while-revalidate. The cached file
   is returned immediately and refreshed in the background, so a deployment is
@@ -271,26 +271,32 @@ full-width with stacked cells (researchable then premium per rank) so no
 horizontal page or tree scroll is needed; the desktop line heads/corner and
 premium header are hidden. The extras table stays inside a 390 px viewport when
 opened in the Extras tab of the Plan sheet (the table scrolls in its wrapper;
-the profile dialog stays 390 px wide). The vertical chrome above the grid is
-kept tight: compact header padding and line heights, slim topbar/overview/filter
-spacing, single-line board title/meta, and 2.25rem line/premium heads. Measured
-on the 2026-12-09 pin at 1440x1000 the first tree card starts at about
-**323 px** (smoke ceiling <= 335 px, header 45 px <= 50 px); at 390x844 the
-compact header is **75 px** (smoke ceiling <= 80 px) and the first card starts
-at **374 px** (smoke ceiling <= 390 px), with the summary strip and targets
-above it and the Plan/Settings dock at the bottom. Pin/chip-remove
-buttons are 24 px (`1.5rem`) with visible keyboard focus on the file button
-(`.file-btn:focus-within`). `tree.html` starts with a focusable skip link
-(`Skip to tree` → `#boardTitle`) as the first DOM child. Without the sidebar
-the five-line USA Aviation tree fits at 1440x1000, 1424x832, 1366x768 and
-1280x800 with the premium column open or collapsed (226 px line columns at
-1440, 224 px at 1424, 214 px at 1366; grid `width: 100%` with a 760 px lower
-bound and a 58 px rank column + `minmax(160px, 1fr)` lines +
-`clamp(200px, 15vw, 220px)` extras), with no page or tree horizontal scroll.
-Every card in one rank row shares the height of the tallest card content in that
-row (researchable cells and the premium cell together), so the row stays compact
-without ragged card bottoms; long names clamp to two lines and keep the full
-name in their tooltip/accessible name.
+the profile dialog stays 390 px wide). The vertical chrome above the grid stays
+compact (compact header padding and line heights, slim topbar/overview/filter
+spacing, single-line board title/meta) while the tree itself is enlarged: the
+research grid uses 2.75rem (44 px) line/premium head rows, 18 px rank labels
+with 14 px rank notes, 16 px card names (clamped to two lines), 14 px
+meta/status/cost and plan badges, a `5.5rem` (88 px) card min-height with
+`0.55rem 2rem 0.55rem 0.65rem` padding, 14 px extras header and 13 px extras
+channel notes. Measured on the 2026-12-09 pin at 1440x1000 the first tree card
+starts at about **333 px** (smoke ceiling <= 335 px, header 45 px <= 50 px); at
+390x844 the compact header is **75 px** (smoke ceiling <= 80 px) and the first
+card starts at **383 px** (smoke ceiling <= 390 px; card 355 x 88 px), with the
+summary strip and targets above it and the Plan/Settings dock at the bottom.
+Pin/chip-remove buttons are 24 px (`1.5rem`) with visible keyboard focus on the
+file button (`.file-btn:focus-within`). `tree.html` starts with a focusable skip
+link (`Skip to tree` → `#boardTitle`) as the first DOM child. The five-line USA
+Aviation tree fits at 1440x1000, 1424x832, 1366x768 and 1280x800 with the
+premium column open or collapsed (open line columns 227 px at 1440, 224 px at
+1424, 213 px at 1366, 196 px at 1280; card widths 213/212/199/182 px; grid
+`width: 100%` with a 760 px lower bound and a 58 px rank column +
+`minmax(160px, 1fr)` lines + `clamp(224px, 16vw, 234px)` extras; the shared
+wrap is `min(1460px, calc(100% - 1rem))`), with no page or tree horizontal
+scroll. Every card in one rank row shares the height of the tallest card content
+in that row (researchable cells and the premium cell together; measured
+equalized rows 109–145 px), so the row stays readable without ragged card
+bottoms; long names clamp to two lines and keep the full name in their
+tooltip/accessible name.
 
 - **Nation/type:** the top bar has a nation select and a type select
   (Aviation, Ground (Army), Helicopters, Bluewater, Coastal); both keep focus
@@ -1330,7 +1336,7 @@ tools/run_tests.sh
 
 python3 tools/test_update_data.py  # 98 tests: parser, classification + extras (rank <= maxRank or null), exact gate length, ranks I–IX, duplicate IDs incl. extras, all 44 trees, catalogue from datamine, FORMAT 14/WT_META/WT_SUMMARY, serialisation/diff, backup prefixes/retention/order, publish-status actions (noop/align/publish), log-free update_once.sh contract, --first-seed read-only conflicts, mocked HTTP retries/backoff/redirects, compare path/discovery fallbacks, volume-wins carry-over tests, fixture-helper env checks; no network
 python3 tools/test_name_cache.py   # 43 tests: BR/rank/name validation, economy-rank formula, carry/reject rules, volume-wins carry-over, fixture-helper checks, first start, unchanged commit (no download/write), new commit, empty/broken volume, seed/error paths, update_sync.py (size/semanticHash refresh), status file (no network)
-node tools/test-tree.js            # 2093 checks: 131 snapshot, 13 live, 1257 tree, 61 spending, 84 plan-card, 98 multi-target/share, 41 extras, 121 rank-gate/extras-rank, 27 start-rank, 22 solver/core, 17 UI helpers, 1 result hash, 41 global-search, 88 English-only i18n, 46 PWA/manifest/service-worker and 45 UI checks; --filter/--only/--help; WT_STRICT_PERF / WT_PERF_* timing overrides
+node tools/test-tree.js            # 2094 checks: 131 snapshot, 13 live, 1257 tree, 61 spending, 84 plan-card, 98 multi-target/share, 41 extras, 121 rank-gate/extras-rank, 27 start-rank, 22 solver/core, 17 UI helpers, 1 result hash, 41 global-search, 88 English-only i18n, 46 PWA/manifest/service-worker and 46 UI checks; --filter/--only/--help; WT_STRICT_PERF / WT_PERF_* timing overrides
 node tools/bench_perf.js           # structured benchmark (default 5 interleaved rounds + 1 warmup, result validation, --json/--samples/--baseline/--tolerance/--min-delta-ms/--help); no browser/network
 tools/test_docker.sh               # manual container suite: build, HTTP, /api 404, headers, gzip, healthcheck probes, PWA manifest/icons/SW headers, first start (datamine fixture -> webroot + catalogue/work volumes), no-op/error/UPDATE_INTERVAL=0/recreate pending retry, summary/CSP/dotfile checks, browser smoke incl. offline/HTTP-error PWA; explicit skip flags/final summary
 ```
@@ -1386,8 +1392,8 @@ global-search checks (lazy boot index, 100 ms debounce/cancel/flush wiring),
 the 474-key English dictionary (including plural target paths and `timeOnly`),
 the short footer and the redirect. The **46 PWA checks** cover the manifest
 fields, real PNG icon dimensions (192/512/maskable/Apple 180), the versioned
-cache (`2026-12-16.5`) and precache list, network-first data/navigation and
-JS/CSS code assets (with `?v=2026-12-16.5` queries), a functional sandbox
+cache (`2026-12-16.6`) and precache list, network-first data/navigation and
+JS/CSS code assets (with `?v=2026-12-16.6` queries), a functional sandbox
 probe of `sw.js` for HTTP-error cache fallback (data 503/404 with cache,
 network response pass-through without cache, navigation 503/502 cached page and
 landing-page fallback, unknown 404 pass-through, JS/CSS 503 cached code/404
@@ -1395,13 +1401,14 @@ pass-through/503 no-cache pass-through, network-first cache refresh and offline
 fallback), stale-while-revalidate icons, cache cleanup,
 `skipWaiting`/`clients.claim` without a reload loop, the http(s) registration
 guard, the offline banner, the nginx MIME/cache/CSP rules and the Dockerfile
-runtime files. The **45 UI checks** cover behavior/static structural invariants of the
+runtime files. The **46 UI checks** cover behavior/static structural invariants of the
 plain-CSS system: removed Tailwind/DaisyUI/pnpm sources, no utility/DaisyUI
 classes in HTML/JS, dark palette/semantic components, local-only assets, visible
 focus, Dockerfile without Node stage, service-worker precache,
 `site-summary.js`, CSP/no inline script, nginx dotfile order, Compose hardening,
 `su-exec nginx`, contrast/size (no font size below 0.75rem; quiet cards without
-tag clutter; card/path/gate/plan-tab styles >= 12 px), `[hidden] { display: none
+tag clutter; enlarged tree typography and card/path/gate/plan-tab styles >= 12 px,
+plan badges >= 0.875rem, tabs >= 0.8125rem), `[hidden] { display: none
 !important }`, `aria-pressed` objective/kind-filter groups plus one Plan
 tablist, topbar selects + Plan settings drawer/help dialog markup and focus and
 Escape wiring, three-number summary strip with objective inline and breakdown
@@ -1411,16 +1418,19 @@ toggle count, mobile dock with Plan/Settings bottom sheets + compact header,
 mobile extras-table containment, integrated premium column
 (markup/collapse/title CSS, labels, hidden mobile header), responsive tree
 widths (full-width workspace, 58 px rank, `minmax(160px, 1fr)` lines,
-`width: 100%` grid with 760 px lower bound, equal card heights via
-`equalizeRowCardHeights()`, names clamped to two lines), skip-link CSS, compact
-topbar selects + filter bar, 24 px touch targets, visible local-search
-status/no-match warning/dim opacity 0.4, target-path styling/legend,
-full-width scrollable global-search dialog; interactive behavior (keyboard,
-modal guards, focus return, settings drawer and mobile sheets, tabs, share
-Back/hashchange, duplicate profile display names, hidden zero-extras toggle,
-etc.) is pinned by the browser smoke. The extras header keeps its full title at
-0.75rem with a 0.2rem gap; the shown/total counter lives in the header
-tooltip/accessible name, so it cannot clip the title.
+`clamp(224px, 16vw, 234px)` extras, `width: 100%` grid with 760 px lower bound,
+equal card heights via `equalizeRowCardHeights()`, names clamped to two lines),
+enlarged tree presentation (5.5rem/1rem/0.875rem card, 1.125rem rank,
+0.9375rem line heads in 2.75rem rows, 0.875rem extras header, 58px rank +
+`minmax(160px, 1fr)` lines + `clamp(224px, 16vw, 234px)` extras), skip-link
+CSS, compact topbar selects + filter bar, 24 px touch targets, visible
+local-search status/no-match warning/dim opacity 0.4, target-path
+styling/legend, full-width scrollable global-search dialog; interactive
+behavior (keyboard, modal guards, focus return, settings drawer and mobile
+sheets, tabs, share Back/hashchange, duplicate profile display names, hidden
+zero-extras toggle, etc.) is pinned by the browser smoke. The extras header
+keeps its full title at 0.875rem with a 0.1rem gap; the shown/total counter
+lives in the header tooltip/accessible name, so it cannot clip the title.
 
 For a local browser check without a container (static preview) there is a
 standalone mode with a status stub for `update-status.json`:
@@ -1448,17 +1458,21 @@ phases check the roving tabindex (USA Aviation: 218 cards = 134 researchable +
 a simulated storage quota/security failure (**Not saved** toast, then recovery
 to **Saved locally**), the modal shortcut guard (Profiles dialog blocks `/`,
 Ctrl/Cmd+K and Ctrl/Cmd+Z; undo works again after closing), contrast/size
-(>= 4.5:1 and >= 12 px for node meta/cost, rank labels, plan costs, plan
-badges/tabs, summary notes and the extras header), the compact tree-switcher
+(>= 4.5:1 and >= 12 px for node name/meta/cost/status, extras cell notes, rank
+labels, plan costs, plan badges/tabs, summary notes and the extras header), the
+compact tree-switcher
 topbar, the three-number summary strip with inline objective and target chips
 above the full-width board, the Plan settings drawer focus/Escape/focus-return
 and all actions inside it, the help dialog legend/controls/Activity, the
 five-tab Plan & details card keyboard/ARIA switching and lazy Extras table, the
 default-collapsed extras column (`Extras (21)`, header/cells hidden) with its
 open/close alignment and width change, quiet cards (no tag clutter, neutral
-open card) and desktop first card <= 335 px (header <= 50 px); 390x844 compact
-header 75 px (ceiling <= 80 px), first card 374 px (ceiling <= 390 px),
-three-number
+open card) and desktop first card <= 335 px (measured 333 px, header <= 50 px),
+enlarged card fonts (16 px name, 14 px meta/cost/status), rank/line/extras head
+sizes (18/15/14 px), 44 px line-head rows and card width/height >= 200/100 px;
+390x844 compact header 75 px (ceiling <= 80 px), first card 383 px (ceiling
+<= 390 px, >= 350 px wide and >= 84 px high, min 88 px/max 150 px equalized row
+heights), enlarged mobile fonts, three-number
 summary + objective + slim filter bar above the board, no sidebar/controls bar,
 stacked rank cells, 0 duplicate ids, skip link and 24 px touch targets with
 visible file-input focus, the fixed **Plan/Settings** dock, Plan & details
@@ -1470,10 +1484,16 @@ grid with sticky header and rank-aligned cells; toggling it hides header and
 cells and widens the researchable columns. A dedicated width phase switches to
 the five-line USA Aviation tree and checks that 1440x1000, 1424x832, 1366x768
 and 1280x800 fit without a page or tree scroll (line 5 and the premium column
-fully visible, grid filling the board), that the Extras count stays 84 under
-the researchable filter, that collapsing widens the lines, and that all cards
-in each rank row are equally high (the tallest content of the row, not the full
-row height) with names clamped to two lines.
+fully visible, grid filling the board; open line widths >= 210 px at 1440,
+>= 200 px at 1424/1366, >= 190 px at 1280; card widths >= 200/190/190/175 px;
+equalized card height min >= 88 px / max <= 170 px), that the Extras count
+stays 84 under the researchable filter, that collapsing widens the lines
+(1440 collapsed >= 250 px), and that all cards in each rank row are equally
+high (the tallest content of the row, not the full row height) with names
+clamped to two lines. The 1440 open phase also asserts the enlarged computed
+typography (name 16 px, meta/cost/status 14 px, rank 18 px/rank note 14 px,
+line head 15 px, extras head 14 px, 44 px line-head rows) and first card
+width/height >= 200/100 px.
 The global-search phase first checks that the index is not built at boot
 (size 0) and that the scope counter still names all 3,384 vehicles, then opens
 the dialog with Ctrl/Cmd+K, checks the lazily built index, the 100 ms debounce
@@ -1650,7 +1670,7 @@ named above.
 For static hosting there is a lean nginx image with a built-in data updater.
 Its base is digest-pinned `nginx:1.30.8-alpine` with `python3`,
 `ca-certificates` and `su-exec`; OCI title is **War Thunder Planner** and
-`APP_VERSION` is `2026-12-16.5`. It contains the runtime files (`index.html`,
+`APP_VERSION` is `2026-12-16.6`. It contains the runtime files (`index.html`,
 `tree.html`, `grind.html` as a redirect with `grind-redirect.js`, `style.css`,
 `tree.css`, the JS including `i18n.js`/`index.js`, `grind-data.js`,
 `site-summary.js`, `pwa.js`, `sw.js`, `manifest.webmanifest`, `icons/`,
@@ -2041,7 +2061,7 @@ grind.html        redirect (meta refresh + link + external grind-redirect.js); n
 tree.html         research trees of all nations (loads grind-data.js, tree-core.js, tree.js)
 i18n.js           the English dictionary (474 keys), t()/n()/timeOnly(), en-US numbers/timestamps, plural target paths; no language switch
 pwa.js            PWA bootstrap: http(s)-only service-worker registration, offline banner, file:// guard
-sw.js             service worker: versioned cache 2026-12-16.5, shell/data precache, network-first data/navigation/code assets (5xx/offline cache fallback for code, query-stripped keys), SWR icons
+sw.js             service worker: versioned cache 2026-12-16.6, shell/data precache, network-first data/navigation/code assets (5xx/offline cache fallback for code, query-stripped keys), SWR icons
 manifest.webmanifest  installable PWA manifest (standalone, dark theme, 192/512 + maskable icons)
 icons/             local PNG icons: 192, 512, maskable 512, Apple touch 180 (+ SVG sources)
 site-summary.js   generated window.WT_SUMMARY for the landing page (~253 B)
@@ -2053,7 +2073,7 @@ tree.js           tree UI, status cycle, view-only global search reveal, local s
 tree-core.js      sparse-DP solver (single and multi-target union, start rank), worklist prefix normalisation, DOM-free UI policy helpers, spending derivation, plan card roles, share codec with encoder limits/legacy fallback (also usable in Node)
 grind-data.js     generated FORMAT 14 payload: window.WT_META + window.WT_TREES + window.WT_GRIND alias (383,772 bytes)
 data/datamine/    local datamine cache (gitignored): units.csv, shop/wpcost/rank.blkx, state.json. The only name/BR/rank source; no catalogue is versioned
-Dockerfile        nginx:1.30.8-alpine digest-pinned + python3/ca-certificates/su-exec, title War Thunder Planner, ARG APP_VERSION=2026-12-16.5, plain CSS/JS runtime files, updater, EXPOSE 80, python3 healthcheck.py
+Dockerfile        nginx:1.30.8-alpine digest-pinned + python3/ca-certificates/su-exec, title War Thunder Planner, ARG APP_VERSION=2026-12-16.6, plain CSS/JS runtime files, updater, EXPOSE 80, python3 healthcheck.py
 nginx.conf        gzip, large_client_header_buffers 4 128k for legacy share links, no-cache for HTML/JS/JSON/CSS/manifest/sw.js, 30d icons, security headers/CSP (worker-src/manifest-src), dotfile deny (also nested under /icons/), /healthz, /update-status.json, /api -> 404
 docker-compose.yml  build, loopback port 127.0.0.1:8080:80, restart, UPDATE_INTERVAL, cap_drop ALL + 7 caps, no-new-privileges, four named volumes (work/cache/backups/name-cache), healthcheck.py
 .dockerignore     keeps .git, most tools, caches, raw data, backups/proofs, secrets/env, certificates and archives out of the build context
@@ -2072,7 +2092,7 @@ tools/name_cache.py         name/BR/rank catalogue from datamine files (validati
 tools/build_name_cache.py   optional catalogue build outside the publication path (inspection, --seed-cache)
 tools/test_update_data.py   tests for parser/validation invariants, extras, updater CLI modes, first-seed conflicts, retries/compare/carry-over, publish contract, network mocks
 tools/test_name_cache.py    tests for the catalogue, carry-over volume wins, fixture helper, first start/commit check, sync metadata, error paths
-tools/test-tree.js          Node checks (2093: solver/tree/share/extras/start/helpers/result hash/search/i18n/PWA/UI; --filter/--only/--help; timing overrides)
+tools/test-tree.js          Node checks (2094: solver/tree/share/extras/start/helpers/result hash/search/i18n/PWA/UI; --filter/--only/--help; timing overrides)
 tools/bench_perf.js         reproducible structured Node benchmark (5 interleaved samples + warmup, validation, --json/--baseline/tolerance/min-delta)
 tools/fixtures/grind-data-snapshot.js  frozen 55-node regression
 tools/test_docker.sh        container build, static config, host probes (healthcheck/entrypoint/recreate), HTTP/header/healthcheck/PWA/update/summary/CSP/dotfile/browser test

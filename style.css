@@ -121,7 +121,7 @@ button {
 }
 
 .wrap {
-  width: min(1440px, calc(100% - 2rem));
+  width: min(1460px, calc(100% - 1rem));
   margin-inline: auto;
 }
 
