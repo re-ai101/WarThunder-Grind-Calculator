@@ -928,6 +928,224 @@
     return info;
   }
 
+  /* ---- pure UI helpers (DOM-free) ---------------------------------------
+   * Policy helpers extracted from tree.js so they can be tested in Node:
+   * profile names/ids, scratch/local profile selection, share-hash change
+   * decisions, start-rank limits and the sidebar plan echo. They never touch
+   * the DOM, localStorage or the solver; callers pass plain data in.
+   */
+  const PROFILE_NAME_MAX = 64;
+  const PROFILE_ID_MAX = 64;
+  const PROFILE_DEFAULT_ID = "default";
+  const PROFILE_SHARED_ID = "shared:link";
+
+  /* Validate a requested profile name. Returns { ok, name, error, params }
+   * instead of throwing so tree.js can wrap the error with the i18n text. */
+  function validateProfileName(value) {
+    const name = String(value == null ? "" : value).trim();
+    if (!name) return { ok: false, name, error: "err.nameRequired", params: null };
+    if (name.length > PROFILE_NAME_MAX) {
+      return { ok: false, name, error: "err.nameTooLong", params: null };
+    }
+    if (/[\u0000-\u001f\u007f-\u009f]/.test(name)) {
+      return { ok: false, name, error: "err.nameControl", params: null };
+    }
+    return { ok: true, name, error: null, params: null };
+  }
+
+  function profileSlug(name) {
+    const normalized = String(name || "")
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase();
+    const slug = normalized
+      .replace(/[^a-z0-9._-]+/g, "-")
+      .replace(/^[._-]+|[._-]+$/g, "")
+      .slice(0, 48);
+    return slug || "profile";
+  }
+
+  /* Display names stay distinguishable in the profile select/list: a
+   * duplicate gets a numeric suffix ("(2)", "(3)", …) instead of exposing
+   * the internal id slug. options.suffix(n) lets tree.js use its i18n text. */
+  function uniqueProfileDisplayName(base, taken, options) {
+    const suffixFor =
+      options && typeof options.suffix === "function" ? options.suffix : (n) => ` (${n})`;
+    const fallback = String(base == null ? "" : base).trim().slice(0, PROFILE_NAME_MAX);
+    const names = new Set((taken || []).map((name) => String(name || "").toLowerCase()));
+    if (!names.has(fallback.toLowerCase())) return fallback;
+    let suffix = 2;
+    while (true) {
+      const marker = String(suffixFor(suffix));
+      const room = Math.max(0, PROFILE_NAME_MAX - marker.length);
+      const candidate = `${fallback.slice(0, room).trimEnd()}${marker}`;
+      if (!names.has(candidate.toLowerCase())) return candidate;
+      suffix += 1;
+    }
+  }
+
+  /* A locally created/restored profile id: slug of the name, never the
+   * reserved "default" id, never the reserved scratch prefix, never an
+   * existing profile id. */
+  function uniqueProfileId(profiles, name) {
+    const map = profiles && typeof profiles === "object" ? profiles : {};
+    const base = profileSlug(name);
+    let candidate = base.slice(0, PROFILE_ID_MAX);
+    let suffix = 2;
+    while (
+      candidate === PROFILE_DEFAULT_ID ||
+      candidate === PROFILE_SHARED_ID ||
+      candidate.startsWith(PROFILE_SHARED_ID) ||
+      Object.prototype.hasOwnProperty.call(map, candidate)
+    ) {
+      candidate = `${base}-${suffix}`.slice(0, PROFILE_ID_MAX);
+      suffix += 1;
+    }
+    return candidate;
+  }
+
+  function isScratchProfile(id, entry) {
+    return id === PROFILE_SHARED_ID || !!(entry && entry.scratch === true);
+  }
+
+  /* The stored active local profile, never a scratch share view. savedId is
+   * the optional per-tab/profile preference id from localStorage. */
+  function activeLocalProfileId(store, savedId) {
+    const profiles =
+      store && store.profiles && typeof store.profiles === "object" ? store.profiles : {};
+    let id = (store && store.active) || PROFILE_DEFAULT_ID;
+    if (typeof savedId === "string" && profiles[savedId]) id = savedId;
+    if (!profiles[id] || isScratchProfile(id, profiles[id])) {
+      id = PROFILE_DEFAULT_ID;
+      for (const [candidate, entry] of Object.entries(profiles)) {
+        if (!isScratchProfile(candidate, entry)) {
+          id = candidate;
+          break;
+        }
+      }
+    }
+    return id;
+  }
+
+  /* What should applyHashChange() do after a share hash arrives/changes?
+   * "apply-share": valid decoded payload applied; "ignore": no share view
+   * active and nothing unsaved; "restore-local-clear-hash": drop an unusable
+   * hash and return to the stored local profile; "restore-local": Back/removed
+   * hash while the share view was active. */
+  function hashChangeAction(input) {
+    const info = input || {};
+    if (info.hasParam && info.hasPayload && info.applied) return "apply-share";
+    if (!info.currentScratch && !info.unsaved) return "ignore";
+    return info.hasParam ? "restore-local-clear-hash" : "restore-local";
+  }
+
+  /* Start-rank options for one tree. ranks = researchable ranks present in the
+   * tree payload (sorted by caller or here), nodeRanks = id -> rank lookup
+   * (Map or object), targetIds = open/owned targets, status = level map. Ranks
+   * at or above the highest open researchable target are ignored by the
+   * solver, so they are not offered; an ignored stored value resets to the
+   * tree's first rank instead of being persisted (e.g. r=9 for a rank-IX
+   * target). Ranks without vehicles (e.g. Israel starts at IV) never appear. */
+  function startRankState(ranks, nodeRanks, targetIds, status) {
+    const values = [];
+    for (const raw of ranks || []) {
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n < 1) continue;
+      const rank = Math.trunc(n);
+      if (!values.includes(rank)) values.push(rank);
+    }
+    values.sort((a, b) => a - b);
+    const existing = values.length ? values : [1];
+    const first = existing[0];
+    const lookup = (id) => {
+      if (!nodeRanks) return null;
+      if (typeof nodeRanks.get === "function") return nodeRanks.get(id);
+      if (typeof nodeRanks === "function") return nodeRanks(id);
+      return nodeRanks[id];
+    };
+    let highestOpen = 0;
+    for (const id of targetIds || []) {
+      const rawRank = lookup(id);
+      const rank = Number(rawRank);
+      if (!Number.isFinite(rank) || rank < 1) continue;
+      const level = status && status[id] != null ? status[id] : 0;
+      if (level < 2) highestOpen = Math.max(highestOpen, Math.trunc(rank));
+    }
+    const choices =
+      highestOpen > 0
+        ? existing.filter((rank) => rank === first || rank < highestOpen)
+        : existing;
+    return {
+      ranks: existing,
+      first,
+      highestOpen,
+      choices: choices.length ? choices : [first],
+    };
+  }
+
+  function normalizeStartRank(value, state) {
+    const info = state || {};
+    const ranks =
+      Array.isArray(info.ranks) && info.ranks.length
+        ? info.ranks.slice().sort((a, b) => a - b)
+        : [1];
+    const first = ranks[0];
+    const highestOpen = Number(info.highestOpen) || 0;
+    const choices =
+      Array.isArray(info.choices) && info.choices.length
+        ? info.choices
+        : highestOpen > 0
+          ? ranks.filter((rank) => rank === first || rank < highestOpen)
+          : ranks;
+    const rank = Number(value);
+    const wanted = Number.isFinite(rank) ? Math.max(1, Math.trunc(rank)) : first;
+    if (highestOpen > 0) {
+      if (wanted <= first) return first;
+      if (choices.includes(wanted)) return wanted;
+      /* A start rank at or above the highest open target is ignored by the
+       * solver: reset to the classic full-tree rank instead of persisting it. */
+      if (wanted >= highestOpen) return first;
+      return choices.find((candidate) => candidate >= wanted) || first;
+    }
+    /* No open researchable target: preserve a stored existing rank (imported
+     * share/profile round-trips) but still snap it to a rank that exists. */
+    return ranks.find((candidate) => candidate >= wanted) || ranks[ranks.length - 1];
+  }
+
+  /* Numeric values for the compact sidebar plan echo. error/invalid solves
+   * report ok:false so the caller can print its dash placeholder; an owned
+   * target has no remaining vehicles/costs; a pending direct-extra target has
+   * plan.length 1 and zero RP/SL (it is still one pending vehicle). */
+  function planSummaryMetrics(result, options) {
+    const crew = !!(options && options.crew);
+    const ok = !!(result && !result.error);
+    if (!ok) {
+      return {
+        ok: false,
+        owned: false,
+        vehicles: null,
+        gatesMet: null,
+        gatesRequired: null,
+        rp: null,
+        sl: null,
+        train: null,
+      };
+    }
+    const owned = !!result.alreadyOwned;
+    const total = result.total && typeof result.total === "object" ? result.total : {};
+    const train = Number(total.train) || 0;
+    return {
+      ok: true,
+      owned,
+      vehicles: owned ? 0 : Array.isArray(result.plan) ? result.plan.length : 0,
+      gatesMet: Number(result.gatesMet) || 0,
+      gatesRequired: Number(result.gatesRequired) || 0,
+      rp: owned ? 0 : Number(total.rp) || 0,
+      sl: owned ? 0 : (Number(total.sl) || 0) + (crew ? train : 0),
+      train,
+    };
+  }
+
   function create(data) {
     if (!data || !Array.isArray(data.segments)) {
       throw new Error("tree data missing (segments expected)");
@@ -3034,5 +3252,15 @@
     payloadTargets,
     encodeShare,
     decodeShare,
+    validateProfileName,
+    profileSlug,
+    uniqueProfileDisplayName,
+    uniqueProfileId,
+    isScratchProfile,
+    activeLocalProfileId,
+    hashChangeAction,
+    startRankState,
+    normalizeStartRank,
+    planSummaryMetrics,
   };
 });

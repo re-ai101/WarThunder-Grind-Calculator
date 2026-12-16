@@ -342,47 +342,23 @@
     return [1];
   }
 
-  function maxOpenTargetRank(targetIds) {
-    let highest = 0;
-    for (const id of targetIds || []) {
-      const rank = nodeRanks.get(id);
-      if (rank == null) continue;
-      if ((ui.status[id] || 0) < 2) highest = Math.max(highest, rank);
-    }
-    return highest;
-  }
-
-  function startRankChoices(key, targetIds) {
+  function treeStartState(key, targetIds) {
     const ranks = treeRanksFor(key);
-    const first = ranks[0];
-    const highestOpen = maxOpenTargetRank(
+    const ids =
       targetIds !== undefined
         ? targetIds
         : key && ui.targets[key]
           ? ui.targets[key].ids
-          : []
-    );
-    const choices =
-      highestOpen > 0 ? ranks.filter((rank) => rank === first || rank < highestOpen) : ranks;
-    return { ranks, first, highestOpen, choices: choices.length ? choices : [first] };
+          : [];
+    return window.WTTreeCore.startRankState(ranks, nodeRanks, ids, ui.status);
+  }
+
+  function startRankChoices(key, targetIds) {
+    return treeStartState(key, targetIds);
   }
 
   function normalizeStartRank(value, key, targetIds) {
-    const { first, highestOpen, choices } = startRankChoices(key, targetIds);
-    const rank = Number(value);
-    const wanted = Number.isFinite(rank) ? Math.max(1, Math.trunc(rank)) : first;
-    if (highestOpen > 0) {
-      if (wanted <= first) return first;
-      if (choices.includes(wanted)) return wanted;
-      /* A start rank at or above the highest open target is ignored by the
-       * solver: reset to the classic full-tree rank instead of persisting it. */
-      if (wanted >= highestOpen) return first;
-      return choices.find((candidate) => candidate >= wanted) || first;
-    }
-    /* No open researchable target: preserve a stored existing rank (imported
-     * share/profile round-trips) but still snap it to a rank that exists. */
-    const existing = treeRanksFor(key);
-    return existing.find((candidate) => candidate >= wanted) || existing[existing.length - 1];
+    return window.WTTreeCore.normalizeStartRank(value, treeStartState(key, targetIds));
   }
 
   function activeStartRank() {
@@ -714,42 +690,25 @@
   }
 
   /* One rule for names created in the dialog and names imported from JSON:
-   * 1–64 characters after trimming, no control characters (README promise). */
+   * 1–64 characters after trimming, no control characters (README promise).
+   * The pure validation/slug/duplicate rules live in tree-core.js. */
   function validateProfileName(value) {
-    const name = String(value == null ? "" : value).trim();
-    if (!name) throw i18nError("err.nameRequired");
-    if (name.length > 64) throw i18nError("err.nameTooLong");
-    if (/[\u0000-\u001f\u007f-\u009f]/.test(name)) throw i18nError("err.nameControl");
-    return name;
+    const result = window.WTTreeCore.validateProfileName(value);
+    if (!result.ok) throw i18nError(result.error, result.params || undefined);
+    return result.name;
   }
 
   function profileSlug(name) {
-    const normalized = String(name || "")
-      .normalize("NFKD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .toLowerCase();
-    const slug = normalized
-      .replace(/[^a-z0-9._-]+/g, "-")
-      .replace(/^[._-]+|[._-]+$/g, "")
-      .slice(0, 48);
-    return slug || "profile";
+    return window.WTTreeCore.profileSlug(name);
   }
 
   /* Display names must stay distinguishable in the header select and the
      profile list. A duplicate requested name gets a numeric suffix ("(2)",
      "(3)", …) instead of exposing the internal id slug. */
   function uniqueProfileDisplayName(base, taken) {
-    const fallback = String(base == null ? "" : base).trim().slice(0, 64);
-    const names = new Set((taken || []).map((name) => String(name || "").toLowerCase()));
-    if (!names.has(fallback.toLowerCase())) return fallback;
-    let suffix = 2;
-    while (true) {
-      const marker = t("profile.duplicateSuffix", { n: suffix });
-      const room = Math.max(0, 64 - marker.length);
-      const candidate = `${fallback.slice(0, room).trimEnd()}${marker}`;
-      if (!names.has(candidate.toLowerCase())) return candidate;
-      suffix += 1;
-    }
+    return window.WTTreeCore.uniqueProfileDisplayName(base, taken, {
+      suffix: (n) => t("profile.duplicateSuffix", { n }),
+    });
   }
 
   /* Errors carry a dictionary key + params so a late catch resolves the
@@ -787,7 +746,7 @@
     memoryStore: null,
 
     isScratchEntry(id, entry) {
-      return id === SHARED_PROFILE_ID || !!(entry && entry.scratch === true);
+      return window.WTTreeCore.isScratchProfile(id, entry);
     },
 
     normalizeStore(store) {
@@ -898,23 +857,13 @@
        that survives a reload. */
     activeLocalProfileId() {
       const store = this.readStore();
-      let id = store.active || DEFAULT_PROFILE_ID;
+      let saved = null;
       try {
-        const saved = localStorage.getItem(PROFILE_KEY);
-        if (saved && store.profiles[saved]) id = saved;
+        saved = localStorage.getItem(PROFILE_KEY);
       } catch (err) {
         /* ignore unavailable storage */
       }
-      if (!store.profiles[id] || this.isScratchEntry(id, store.profiles[id])) {
-        id = DEFAULT_PROFILE_ID;
-        for (const [candidate, entry] of Object.entries(store.profiles)) {
-          if (!this.isScratchEntry(candidate, entry)) {
-            id = candidate;
-            break;
-          }
-        }
-      }
-      return id;
+      return window.WTTreeCore.activeLocalProfileId(store, saved);
     },
 
     listLocalProfiles() {
@@ -954,19 +903,7 @@
     },
 
     uniqueIdInStore(store, name) {
-      const base = profileSlug(name);
-      let candidate = base;
-      let suffix = 2;
-      while (
-        candidate === DEFAULT_PROFILE_ID ||
-        candidate === SHARED_PROFILE_ID ||
-        candidate.startsWith(SHARED_PROFILE_ID) ||
-        Object.prototype.hasOwnProperty.call(store.profiles, candidate)
-      ) {
-        candidate = `${base}-${suffix}`.slice(0, 64);
-        suffix += 1;
-      }
-      return candidate;
+      return window.WTTreeCore.uniqueProfileId(store.profiles, name);
     },
 
     uniqueLocalId(name) {
@@ -2939,13 +2876,13 @@
       : targets.length === 1
         ? targets[0].name
         : t("summary.targetLabel", { count: fmt(targets.length) });
-    const ok = !!(res && !res.error);
-    const owned = !!(res && res.alreadyOwned);
+    const metrics = window.WTTreeCore.planSummaryMetrics(res, { crew: !!ui.crew });
+    const ok = metrics.ok;
     const dash = t("misc.dash");
-    const vehicles = ok ? fmt(owned ? 0 : res.plan.length) : dash;
-    const gates = ok ? `${fmt(res.gatesMet)}/${fmt(res.gatesRequired)}` : dash;
-    const rp = ok ? fmt(owned ? 0 : res.total.rp) : dash;
-    const sl = ok ? fmt(owned ? 0 : res.total.sl + (ui.crew ? res.total.train : 0)) : dash;
+    const vehicles = ok ? fmt(metrics.vehicles) : dash;
+    const gates = ok ? `${fmt(metrics.gatesMet)}/${fmt(metrics.gatesRequired)}` : dash;
+    const rp = ok ? fmt(metrics.rp) : dash;
+    const sl = ok ? fmt(metrics.sl) : dash;
     body.innerHTML = `<div class="side-plan-target" title="${esc(targetLabel)}">${esc(targetLabel)}</div>
       <div class="side-plan-grid">
         <span><b>${vehicles}</b><small>${t("summary.count")}</small></span>
@@ -5166,7 +5103,15 @@
   async function applyHashChange() {
     const param = hashPayloadParam();
     const next = param ? readHashPayload() : null;
-    if (param && next && applyPayload(next)) {
+    const applied = !!(param && next && applyPayload(next));
+    const action = window.WTTreeCore.hashChangeAction({
+      hasParam: !!param,
+      hasPayload: !!next,
+      applied,
+      currentScratch: !!profileMeta(ui.profileId).scratch,
+      unsaved: shareViewUnsaved,
+    });
+    if (action === "apply-share") {
       try {
         const sharedProfile =
           ui.profiles.find((profile) => profile.scratch) ||
@@ -5193,11 +5138,11 @@
       toast(callMessage("msg.shareLoaded"), "info");
       return;
     }
-    if (!profileMeta(ui.profileId).scratch && !shareViewUnsaved) return;
+    if (action === "ignore") return;
     const localId = ProgressStore.activeLocalProfileId();
     shareViewUnsaved = false;
     clearUndo();
-    if (param) clearHash();
+    if (action === "restore-local-clear-hash") clearHash();
     ui.profileId = localId;
     ProgressStore.setActiveProfile(localId);
     const meta = profileMeta(localId);

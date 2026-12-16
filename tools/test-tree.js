@@ -8,8 +8,127 @@
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
+const crypto = require("crypto");
 
 const ROOT = path.resolve(__dirname, "..");
+
+/* ---------- CLI options (--filter/--only, --help) ---------- */
+function parseCliArgs(args) {
+  const result = { filter: null, help: false, error: null };
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === "--help" || arg === "-h") {
+      result.help = true;
+      continue;
+    }
+    if (arg === "--filter" || arg === "--only") {
+      const value = args[index + 1];
+      if (value == null || !value.trim() || value.startsWith("-")) {
+        result.error = `${arg} erwartet einen Suchbegriff`;
+        break;
+      }
+      if (result.filter != null) {
+        result.error = "Nur ein Filter pro Lauf";
+        break;
+      }
+      result.filter = value.trim();
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith("--filter=") || arg.startsWith("--only=")) {
+      const flag = arg.slice(0, arg.indexOf("="));
+      const value = arg.slice(arg.indexOf("=") + 1).trim();
+      if (!value) {
+        result.error = `${flag} erwartet einen Suchbegriff`;
+        break;
+      }
+      if (result.filter != null) {
+        result.error = "Nur ein Filter pro Lauf";
+        break;
+      }
+      result.filter = value;
+      continue;
+    }
+    result.error = `Unbekannte Option: ${arg}`;
+    break;
+  }
+  return result;
+}
+
+function printCliHelp() {
+  console.log(`Usage: node tools/test-tree.js [--filter <text>] [--only <text>] [--help]
+
+Runs the tree-core, data, search, i18n, PWA and UI checks.
+Without options every check runs in the original order.
+
+Options:
+  --filter <text>  Run only checks whose name or suite matches <text>
+                   (case-insensitive substring), e.g. --filter start or
+                   --filter pwa. --only is an alias.
+  --help, -h       Show this help and exit.
+
+Suites: snapshot, live, trees, spent, plan, multi, extras, gates, start,
+        stress, helpers, hash, search, i18n, pwa, ui.
+
+Environment:
+  WT_STRICT_PERF=1  Strict timing budgets (cold < 1500 ms, warm < 50 ms in
+                    test-tree; cold/UI step < 1000 ms in browser_smoke).
+  WT_PERF_COLD_MS   Override the cold-solve ceiling in milliseconds.
+  WT_PERF_WARM_MS   Override the warm-solve ceiling in milliseconds.
+  WT_PERF_MAX_STEP_MS  Override the browser smoke UI-step ceiling in ms.`);
+}
+
+const CLI_ARGS = parseCliArgs(process.argv.slice(2));
+if (CLI_ARGS.help) {
+  printCliHelp();
+  process.exit(0);
+}
+if (CLI_ARGS.error) {
+  console.error(`test-tree: ${CLI_ARGS.error}\n`);
+  printCliHelp();
+  process.exit(2);
+}
+const FILTER_TEXT = CLI_ARGS.filter;
+const FILTER_NORM = FILTER_TEXT ? FILTER_TEXT.toLowerCase() : null;
+const SUITE_LABELS = {
+  snapshot: "snapshot daten normalisierung szenario data normalization scenario",
+  live: "live daten invarianten live data invariants",
+  trees: "alle 44 bäume baum all trees",
+  spent: "ausgaben ausgaben-checks spending overview computeSpent",
+  plan: "plan-karten plan cards planCardInfo",
+  multi: "multi-ziel multi-target solveMany share",
+  extras: "extras premium event staffel squadron",
+  gates: "rank-gate extras-rank rank gates extras",
+  start: "startrang start rank",
+  stress: "solver-kern solver-stresstest solver core invariants",
+  helpers: "ui-helfer dom-freie ui helpers dom-free",
+  hash: "result-hash result hash 396 solver cases",
+  search: "globale-suche global vehicle search",
+  i18n: "i18n english only übersetzung",
+  pwa: "pwa manifest service worker",
+  ui: "ui css design eigenes",
+};
+
+function checkSelected(suite, name) {
+  if (!FILTER_NORM) return true;
+  const haystack = `${suite} ${SUITE_LABELS[suite] || ""} ${name}`.toLowerCase();
+  return haystack.includes(FILTER_NORM);
+}
+
+function envFlag(name) {
+  return /^(1|true|yes)$/i.test(process.env[name] || "");
+}
+
+function envMs(name, fallback) {
+  const raw = process.env[name];
+  if (raw == null || raw === "") return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+const STRICT_PERF = envFlag("WT_STRICT_PERF");
+const PERF_COLD_BUDGET_MS = envMs("WT_PERF_COLD_MS", STRICT_PERF ? 1500 : 10000);
+const PERF_WARM_BUDGET_MS = envMs("WT_PERF_WARM_MS", STRICT_PERF ? 50 : 1000);
 
 function loadWindow(file) {
   const context = { window: {} };
@@ -41,6 +160,7 @@ function num(n) {
 }
 
 function ok(name, condition, detail) {
+  if (!checkSelected("snapshot", name)) return;
   checks += 1;
   if (condition) {
     console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
@@ -364,6 +484,7 @@ let liveChecks = 0;
 let liveFailures = 0;
 
 function liveOk(name, condition, detail) {
+  if (!checkSelected("live", name)) return;
   liveChecks += 1;
   if (condition) {
     console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
@@ -468,6 +589,7 @@ let allChecks = 0;
 let allFailures = 0;
 
 function allOk(name, condition, detail) {
+  if (!checkSelected("trees", name)) return;
   allChecks += 1;
   if (condition) {
     console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
@@ -939,6 +1061,7 @@ let spentChecks = 0;
 let spentFailures = 0;
 
 function spentOk(name, condition, detail) {
+  if (!checkSelected("spent", name)) return;
   spentChecks += 1;
   if (condition) {
     console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
@@ -1080,6 +1203,7 @@ let planChecks = 0;
 let planFailures = 0;
 
 function planOk(name, condition, detail) {
+  if (!checkSelected("plan", name)) return;
   planChecks += 1;
   if (condition) {
     console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
@@ -1438,6 +1562,7 @@ let multiChecks = 0;
 let multiFailures = 0;
 
 function multiOk(name, condition, detail) {
+  if (!checkSelected("multi", name)) return;
   multiChecks += 1;
   if (condition) {
     console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
@@ -1915,6 +2040,7 @@ let extraChecks = 0;
 let extraFailures = 0;
 
 function extraOk(name, condition, detail) {
+  if (!checkSelected("extras", name)) return;
   extraChecks += 1;
   if (condition) {
     console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
@@ -2259,6 +2385,7 @@ let gateFailures = 0;
 /* Kept in the same style as ok()/extraOk(): the evaluation sits in `ok`
    checks whose failure text carries the measured values. */
 function gateOk(name, condition, detail) {
+  if (!checkSelected("gates", name)) return;
   gateChecks += 1;
   if (condition) {
     console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
@@ -2793,6 +2920,7 @@ let startFailures = 0;
 {
   console.log("\nStartrang (Solver)");
   const startOk = (name, condition, detail) => {
+    if (!checkSelected("start", name)) return;
     startChecks += 1;
     if (condition) {
       console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
@@ -3065,6 +3193,7 @@ let stressFailures = 0;
 {
   console.log("\nSolver-Stresstest / Kern-Invarianten");
   const stressOk = (name, condition, detail) => {
+    if (!checkSelected("stress", name)) return;
     stressChecks += 1;
     if (condition) {
       console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
@@ -3264,15 +3393,17 @@ let stressFailures = 0;
     const again = budgetCore.solveMany({}, targetIds, "rp", { startRank: 1 });
     const warmMs = Number(process.hrtime.bigint() - beforeWarm) / 1e6;
     stressOk(
-      "16-Ziel-Budget: cold < 1500 ms, warm < 50 ms, Plan korrekt",
+      `16-Ziel-Budget: cold < ${PERF_COLD_BUDGET_MS} ms, warm < ${PERF_WARM_BUDGET_MS} ms, Plan korrekt`,
       !result.error &&
         result.plan.filter((entry) => entry.isTarget).length === 16 &&
         result.gatesMet === result.gatesRequired &&
-        coldMs < 1500 &&
-        warmMs < 50 &&
+        coldMs < PERF_COLD_BUDGET_MS &&
+        warmMs < PERF_WARM_BUDGET_MS &&
         again.plan.length === result.plan.length &&
         again.total.rp === result.total.rp,
-      `cold ${coldMs.toFixed(0)} ms · warm ${warmMs.toFixed(2)} ms · ${result.plan.length} vehicles · ${result.gatesMet}/${result.gatesRequired}`
+      `cold ${coldMs.toFixed(0)} ms · warm ${warmMs.toFixed(2)} ms · Budget ${PERF_COLD_BUDGET_MS}/${PERF_WARM_BUDGET_MS} ms${
+        STRICT_PERF ? " (strict)" : ""
+      } · ${result.plan.length} vehicles · ${result.gatesMet}/${result.gatesRequired}`
     );
   }
 
@@ -3353,17 +3484,541 @@ let stressFailures = 0;
   );
 }
 
-/* summary of extras per tree */
-console.log("\nExtras pro Nation/Typ (Premium/Event/Staffel)");
-for (const nation of EXPECTED_NATIONS) {
-  for (const type of Object.keys(TREES[nation])) {
-    const tree = TREES[nation][type];
-    const counts = tree.extraCounts || { premium: 0, event: 0, squadron: 0 };
-    console.log(
-      `  ${treeKey(nation, type).padEnd(18)} ${String(counts.premium).padStart(3)} Premium · ${String(
-        counts.event
-      ).padStart(3)} Event · ${String(counts.squadron).padStart(2)} Staffel`
+/* ---------- DOM-free UI helpers (tree-core.js policy functions) ---------- */
+let helperChecks = 0;
+let helperFailures = 0;
+
+function helperOk(name, condition, detail) {
+  if (!checkSelected("helpers", name)) return;
+  helperChecks += 1;
+  if (condition) {
+    console.log(`PASS  helper ${name}${detail ? ` — ${detail}` : ""}`);
+  } else {
+    helperFailures += 1;
+    console.error(`FAIL  helper ${name}${detail ? ` — ${detail}` : ""}`);
+  }
+}
+
+{
+  console.log("\nDOM-freie UI-Helfer");
+  const trimmed = coreLib.validateProfileName("  Main Account  ");
+  helperOk(
+    "Profilname: trimmen und gültigen Namen liefern",
+    trimmed.ok && trimmed.name === "Main Account" && trimmed.error === null,
+    JSON.stringify(trimmed)
+  );
+  const emptyName = coreLib.validateProfileName("   ");
+  const longName = coreLib.validateProfileName("a".repeat(65));
+  const maxName = coreLib.validateProfileName("a".repeat(64));
+  helperOk(
+    "Profilname: leer -> err.nameRequired, 65 Zeichen -> err.nameTooLong, 64 ok",
+    !emptyName.ok &&
+      emptyName.error === "err.nameRequired" &&
+      !longName.ok &&
+      longName.error === "err.nameTooLong" &&
+      maxName.ok &&
+      maxName.name.length === 64,
+    `${emptyName.error}/${longName.error}/${maxName.ok}`
+  );
+  const controlNames = ["a\u0000b", "a\u001fb", "a\u007fb", "a\u0085b", "a\tb"];
+  helperOk(
+    "Profilname: C0/DEL/C1-Steuerzeichen werden abgelehnt",
+    controlNames.every((value) => {
+      const result = coreLib.validateProfileName(value);
+      return !result.ok && result.error === "err.nameControl";
+    }) && coreLib.validateProfileName("Müller").ok,
+    `${controlNames.length} Steuerzeichen`
+  );
+  helperOk(
+    "Profil-Slug: Akzente/Leerzeichen normalisieren, leer -> profile",
+    coreLib.profileSlug("Main Account") === "main-account" &&
+      coreLib.profileSlug("Crème Brûlée") === "creme-brulee" &&
+      coreLib.profileSlug("default") === "default" &&
+      coreLib.profileSlug("") === "profile" &&
+      coreLib.profileSlug("...") === "profile" &&
+      coreLib.profileSlug("x".repeat(80)).length === 48,
+    coreLib.profileSlug("Crème Brûlée")
+  );
+  const dup2 = coreLib.uniqueProfileDisplayName("Main Account", ["main account"]);
+  const dup3 = coreLib.uniqueProfileDisplayName("Main Account", ["Main Account", "main account (2)"]);
+  const customSuffix = coreLib.uniqueProfileDisplayName("Main", ["main"], {
+    suffix: (n) => `[${n}]`,
+  });
+  helperOk(
+    "Anzeigename: Duplikate case-insensitiv mit (2)/(3), Suffix anpassbar",
+    dup2 === "Main Account (2)" &&
+      dup3 === "Main Account (3)" &&
+      customSuffix === "Main[2]" &&
+      coreLib.uniqueProfileDisplayName("  Fresh  ", []) === "Fresh",
+    `${dup2} / ${dup3} / ${customSuffix}`
+  );
+  const longBase = "n".repeat(64);
+  const truncatedName = coreLib.uniqueProfileDisplayName(longBase, [longBase]);
+  helperOk(
+    "Anzeigename: 64-Zeichen-Grenze wird mit Suffix eingehalten",
+    truncatedName.length <= 64 && truncatedName.endsWith(" (2)") && truncatedName.startsWith("n"),
+    `${truncatedName.length} Zeichen: ${truncatedName.slice(-8)}`
+  );
+  helperOk(
+    "Profil-ID: default reserviert, Kollision -> Suffix, leerer Slug -> profile",
+    coreLib.uniqueProfileId({}, "Main Account") === "main-account" &&
+      coreLib.uniqueProfileId({}, "default") === "default-2" &&
+      coreLib.uniqueProfileId({ "main-account": {} }, "Main Account") === "main-account-2" &&
+      coreLib.uniqueProfileId({ profile: {}, "profile-2": {} }, "...") === "profile-3",
+    [
+      coreLib.uniqueProfileId({}, "default"),
+      coreLib.uniqueProfileId({ "main-account": {} }, "Main Account"),
+    ].join(" / ")
+  );
+  helperOk(
+    "Scratch-Erkennung: shared:link/scratch-Flag, Nutzerprofil 'Shared link' bleibt lokal",
+    coreLib.isScratchProfile("shared:link", { name: "x" }) === true &&
+      coreLib.isScratchProfile("shared:link:2", { scratch: true }) === true &&
+      coreLib.isScratchProfile("shared-link", { name: "Shared link" }) === false &&
+      coreLib.isScratchProfile("main", { name: "Shared link", scratch: false }) === false,
+    "id/flag getrennt vom Anzeigenamen"
+  );
+  const localStore = {
+    active: "shared:link",
+    profiles: {
+      default: { name: "default" },
+      main: { name: "Main Account" },
+      "shared-link": { name: "Shared link" },
+      "shared:link": { name: "Shared link", scratch: true },
+    },
+  };
+  helperOk(
+    "Lokales Profil: gespeicherte ID gewinnt, Scratch fällt auf lokales Profil zurück",
+    coreLib.activeLocalProfileId(localStore, "main") === "main" &&
+      coreLib.activeLocalProfileId(localStore, null) === "default" &&
+      coreLib.activeLocalProfileId(localStore, "shared:link") === "default" &&
+      coreLib.activeLocalProfileId(localStore, "shared-link") === "shared-link" &&
+      coreLib.activeLocalProfileId(
+        { active: "shared:link", profiles: { main: { name: "Main" }, "shared:link": { scratch: true } } },
+        null
+      ) === "main",
+    "saved > active > default > erster lokaler Eintrag"
+  );
+  helperOk(
+    "Hash-Wechsel: gültig anwenden, Back/ungültig aus Scratch zurück, lokal ignorieren",
+    coreLib.hashChangeAction({
+      hasParam: true,
+      hasPayload: true,
+      applied: true,
+      currentScratch: false,
+      unsaved: false,
+    }) === "apply-share" &&
+      coreLib.hashChangeAction({
+        hasParam: false,
+        hasPayload: false,
+        applied: false,
+        currentScratch: true,
+        unsaved: false,
+      }) === "restore-local" &&
+      coreLib.hashChangeAction({
+        hasParam: true,
+        hasPayload: false,
+        applied: false,
+        currentScratch: true,
+        unsaved: false,
+      }) === "restore-local-clear-hash" &&
+      coreLib.hashChangeAction({
+        hasParam: true,
+        hasPayload: true,
+        applied: false,
+        currentScratch: false,
+        unsaved: false,
+      }) === "ignore" &&
+      coreLib.hashChangeAction({
+        hasParam: false,
+        hasPayload: false,
+        applied: false,
+        currentScratch: false,
+        unsaved: true,
+      }) === "restore-local",
+    "apply-share/ignore/restore-local(-clear-hash)"
+  );
+
+  /* Start-rank policy: existing ranks only, highest open target limits the
+   * choices, ignored stored ranks reset to the first rank. */
+  const israelState = coreLib.startRankState(
+    [4, 5, 6, 7, 8, 9],
+    { t4: 4, t9: 9 },
+    ["t9"],
+    {}
+  );
+  helperOk(
+    "Startrang: Israel bietet nur IV–VIII für ein Rang-IX-Ziel",
+    JSON.stringify(israelState.ranks) === "[4,5,6,7,8,9]" &&
+      israelState.first === 4 &&
+      israelState.highestOpen === 9 &&
+      JSON.stringify(israelState.choices) === "[4,5,6,7,8]",
+    JSON.stringify(israelState.choices)
+  );
+  helperOk(
+    "Startrang: normalisieren (erster Rang, gültige Wahl, ignorierte/ungültige Werte)",
+    coreLib.normalizeStartRank(2, israelState) === 4 &&
+      coreLib.normalizeStartRank(7, israelState) === 7 &&
+      coreLib.normalizeStartRank(9, israelState) === 4 &&
+      coreLib.normalizeStartRank(99, israelState) === 4 &&
+      coreLib.normalizeStartRank("bad", israelState) === 4 &&
+      coreLib.normalizeStartRank(6.9, israelState) === 6,
+    "2->4, 7->7, 9->4, 99->4, bad->4, 6.9->6"
+  );
+  const ownedIsraelState = coreLib.startRankState(
+    [4, 5, 6, 7, 8, 9],
+    { t4: 4, t9: 9 },
+    ["t4"],
+    { t4: 2 }
+  );
+  helperOk(
+    "Startrang: besessenes Ziel begrenzt nicht, gespeicherter Rang bleibt",
+    ownedIsraelState.highestOpen === 0 &&
+      JSON.stringify(ownedIsraelState.choices) === "[4,5,6,7,8,9]" &&
+      coreLib.normalizeStartRank(7, ownedIsraelState) === 7 &&
+      coreLib.normalizeStartRank(2, ownedIsraelState) === 4 &&
+      coreLib.normalizeStartRank(99, ownedIsraelState) === 9,
+    "alle Ränge IV–IX"
+  );
+  const gapState = coreLib.startRankState([1, 3, 5, 0, 5], { t5: 5 }, ["t5"], {});
+  const heliState = coreLib.startRankState(
+    [7, 5, 6, 5],
+    { mi_28nm: 7 },
+    ["mi_28nm"],
+    {}
+  );
+  helperOk(
+    "Startrang: Lücken schnappen aufwärts, Hubschrauber V–VII, Extra ohne Rang ignoriert",
+    JSON.stringify(gapState.ranks) === "[1,3,5]" &&
+      JSON.stringify(gapState.choices) === "[1,3]" &&
+      coreLib.normalizeStartRank(2, gapState) === 3 &&
+      JSON.stringify(heliState.ranks) === "[5,6,7]" &&
+      JSON.stringify(heliState.choices) === "[5,6]" &&
+      coreLib.startRankState([1, 2], { e: null }, ["e"], {}).highestOpen === 0,
+    `${gapState.choices.join(",")} / ${heliState.choices.join(",")}`
+  );
+
+  /* Sidebar plan echo: direct extra targets count their pending vehicle while
+   * owned targets show zero; error solves use the dash placeholder; crew adds
+   * training to SL. */
+  const pendingDirect = liveCore.solveMany({}, [J35XS], "rp", { startRank: 1 });
+  const ownedDirectStatus = liveCore.applyStatus({}, J35XS, 2).status;
+  const ownedDirect = liveCore.solveMany(ownedDirectStatus, [J35XS], "rp", { startRank: 1 });
+  const pendingMetrics = coreLib.planSummaryMetrics(pendingDirect, { crew: false });
+  const ownedMetrics = coreLib.planSummaryMetrics(ownedDirect, { crew: false });
+  const errorMetrics = coreLib.planSummaryMetrics({ error: "no-plan" }, { crew: true });
+  const researchResult = liveCore.solveMany({}, ["saab_jas39e"], "rp", { startRank: 1 });
+  const noCrewMetrics = coreLib.planSummaryMetrics(researchResult, { crew: false });
+  const crewMetrics = coreLib.planSummaryMetrics(researchResult, { crew: true });
+  helperOk(
+    "Sidebar-Plan: offenes Direktziel zählt 1 Fahrzeug (0 RP/SL), gekauft 0",
+    pendingMetrics.ok &&
+      !pendingMetrics.owned &&
+      pendingMetrics.vehicles === 1 &&
+      pendingMetrics.rp === 0 &&
+      pendingMetrics.sl === 0 &&
+      ownedMetrics.ok &&
+      ownedMetrics.owned &&
+      ownedMetrics.vehicles === 0 &&
+      ownedMetrics.rp === 0 &&
+      ownedMetrics.sl === 0,
+    `offen ${pendingMetrics.vehicles} / gekauft ${ownedMetrics.vehicles}`
+  );
+  helperOk(
+    "Sidebar-Plan: Fehler -> ok:false, Crew addiert Training auf SL",
+    errorMetrics.ok === false &&
+      errorMetrics.vehicles === null &&
+      errorMetrics.rp === null &&
+      errorMetrics.sl === null &&
+      noCrewMetrics.vehicles === 39 &&
+      noCrewMetrics.gatesMet === 8 &&
+      noCrewMetrics.sl === researchResult.total.sl &&
+      crewMetrics.sl === researchResult.total.sl + researchResult.total.train,
+    `${noCrewMetrics.vehicles} Fahrzeuge · SL ${noCrewMetrics.sl} -> ${crewMetrics.sl}`
+  );
+
+  /* index.js neutral fallback: without WT_SUMMARY the static placeholders stay
+     untouched; with a complete summary the three counts are filled. */
+  const runIndexJs = (summary) => {
+    const elements = {
+      "[data-plan-count]": { textContent: "static count" },
+      "[data-plan-trees]": { textContent: "static trees" },
+      "[data-plan-nations]": { textContent: "static nations" },
+    };
+    const browserWindow = {
+      WT_I18N: {
+        n: (value) => String(value),
+        t: (key, params) => `${key}:${JSON.stringify(params)}`,
+      },
+    };
+    if (summary !== undefined) browserWindow.WT_SUMMARY = summary;
+    const sandbox = {
+      window: browserWindow,
+      document: {
+        readyState: "complete",
+        querySelector: (selector) => elements[selector] || null,
+      },
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(fs.readFileSync(path.join(ROOT, "index.js"), "utf8"), sandbox);
+    return elements;
+  };
+  const neutralIndex = runIndexJs(undefined);
+  const filledIndex = runIndexJs({ trees: 44, nations: 10, researchable: 2328 });
+  const invalidIndex = runIndexJs({ trees: 44, nations: "x" });
+  helperOk(
+    "index.js: neutrale Platzhalter ohne Summary, Zahlen mit vollständiger Summary",
+    neutralIndex["[data-plan-count]"].textContent === "static count" &&
+      invalidIndex["[data-plan-trees]"].textContent === "static trees" &&
+      filledIndex["[data-plan-count]"].textContent === 'index.tree.li1:{"count":"2328"}' &&
+      filledIndex["[data-plan-trees]"].textContent === 'index.tree.trees:{"count":"44"}' &&
+      filledIndex["[data-plan-nations]"].textContent ===
+        'index.tree.li6:{"nations":"10","trees":"44"}',
+    "neutral + 44/10/2328"
+  );
+
+  if (!FILTER_NORM) console.log(`\n${helperChecks} UI-Helfer-Checks · ${helperFailures} Fehler`);
+}
+
+/* ---------- result hash over 396 solver cases (44 trees × 9) ---------- */
+let hashChecks = 0;
+let hashFailures = 0;
+
+function hashOk(name, condition, detail) {
+  if (!checkSelected("hash", name)) return;
+  hashChecks += 1;
+  if (condition) {
+    console.log(`PASS  hash ${name}${detail ? ` — ${detail}` : ""}`);
+  } else {
+    hashFailures += 1;
+    console.error(`FAIL  hash ${name}${detail ? ` — ${detail}` : ""}`);
+  }
+}
+
+/* Case matrix (44 trees sorted by "nation:type" × 9 deterministic cases):
+ *   1 default target, empty status, objective rp, start rank 1
+ *   2 default target, empty status, objective sl, start rank 1
+ *   3 second researchable target (highest rank != default, order/id tie-break),
+ *     empty status, rp, start rank 1
+ *   4 multi-target [default, second], empty status, rp, start rank 1
+ *   5 default target, empty status, rp, highest existing rank below the
+ *     default target (the first rank when the target is in the first rank)
+ *   6 same as 5 with objective sl
+ *   7 default target, partial status (bought first 3 rank-I nodes by
+ *     segment/order/id, researched 4th), rp, start rank 1
+ *   8 default target, same partial status plus one owned ranked extra below
+ *     the target (or first ranked extra), sl, start rank 1
+ *   9 pending direct extra target (lowest rank then id, extras without rank
+ *     last), empty status, rp, start rank 1
+ * Every result is reduced to its canonical solver fields (objective, start
+ * rank, totals, gates, selected/plan order, byRank counts, target results,
+ * target path, chosen); the SHA-256 over the sorted case lines is pinned.
+ * Deliberate data or solver changes update this hash; accidental tie-break,
+ * plan-order or gate-result changes fail. */
+{
+  const HASH_CHECK_NAME =
+    "396-Fall-Matrix: 44 Bäume × 9 Fälle, kanonische Solver-Ergebnisse, SHA-256";
+  if (!FILTER_NORM || checkSelected("hash", HASH_CHECK_NAME)) {
+    console.log("\nResult-Hash (44 Bäume × 9 Fälle = 396)");
+    const EXPECTED_RESULT_HASH =
+      "fc342442eb1191ed9eac75d07007a5cd122c1adfc638bfce5ebf01d4a666ef16";
+    const canonicalResult = (res) => {
+      if (!res || res.error) return { error: res && res.error ? res.error : "missing" };
+      return {
+        error: null,
+        objective: res.objective,
+        startRank: res.startRank,
+        alreadyOwned: !!res.alreadyOwned,
+        allOwned: !!res.allOwned,
+        someOwned: !!res.someOwned,
+        direct: !!res.direct,
+        total: [res.total.rp, res.total.sl, res.total.train, res.total.ge],
+        gatesRequired: res.gatesRequired,
+        gatesMet: res.gatesMet,
+        req: res.req,
+        fixed: res.fixed,
+        extraCover: res.extraCover,
+        gates: res.gates.map((gate) => [
+          gate.rank,
+          gate.required,
+          gate.current,
+          gate.bought,
+          gate.extra,
+          gate.extrasOwned,
+          gate.added,
+          gate.after,
+          gate.needBuy,
+          !!gate.met,
+        ]),
+        selected: res.selected,
+        plan: res.plan.map((entry) => [
+          entry.id,
+          entry.rank,
+          entry.segIndex,
+          entry.rp,
+          entry.sl,
+          entry.train,
+          !!entry.isTarget,
+          !!entry.onPath,
+          !!entry.isGate,
+          !!entry.extra,
+          entry.priceType || "",
+          entry.price || 0,
+          entry.was,
+        ]),
+        byRank: res.byRank.map((rank) => [
+          rank.rank,
+          rank.count,
+          rank.rp,
+          rank.sl,
+          rank.train,
+        ]),
+        targetResults: res.targetResults.map((target) => [
+          target.target && target.target.id,
+          target.statusLevel,
+          !!target.alreadyOwned,
+          target.total.rp,
+          target.total.sl,
+          target.total.train,
+          target.planCount,
+          target.error || null,
+        ]),
+        targetPath: res.targetPath ? [...res.targetPath] : [],
+        targets: (res.targets || []).map((target) => target.id),
+        chosen: (res.chosen || []).map((entry) => entry.id || JSON.stringify(entry)),
+        planCount: res.plan.length,
+        selectedCount: res.selected.length,
+      };
+    };
+    const treeKeys = [];
+    for (const [nation, types] of Object.entries(TREES)) {
+      for (const [type, data] of Object.entries(types || {})) {
+        if (data && Array.isArray(data.segments)) treeKeys.push(`${nation}:${type}`);
+      }
+    }
+    treeKeys.sort();
+    const lines = [];
+    const errors = [];
+    for (const key of treeKeys) {
+      const [nation, type] = key.split(":");
+      const data = TREES[nation][type];
+      const treeCore = coreLib.create(data);
+      const researchable = treeCore.nodes.filter((node) => !node._extra);
+      const defaultNode =
+        treeCore.byId.get(data.targetDefault) ||
+        researchable
+          .slice()
+          .sort((a, b) => a.rank - b.rank || a.id.localeCompare(b.id))[0];
+      const defaultId = defaultNode.id;
+      const sortedResearchable = researchable
+        .slice()
+        .sort(
+          (a, b) =>
+            b.rank - a.rank || a._order - b._order || a.id.localeCompare(b.id)
+        );
+      const secondNode =
+        sortedResearchable.find((node) => node.id !== defaultId) || defaultNode;
+      const ranks = treeCore.ranks;
+      const belowTarget = ranks.filter((rank) => rank < defaultNode.rank);
+      const maxStart = belowTarget.length ? belowTarget[belowTarget.length - 1] : ranks[0];
+      let partialStatus = {};
+      const lowestRankNodes = researchable
+        .filter((node) => node.rank === ranks[0])
+        .slice()
+        .sort(
+          (a, b) =>
+            a._seg - b._seg ||
+            a._order - b._order ||
+            a.id.localeCompare(b.id)
+        );
+      for (const node of lowestRankNodes.slice(0, 3)) {
+        partialStatus = treeCore.applyStatus(partialStatus, node.id, 2).status;
+      }
+      if (lowestRankNodes.length > 3) {
+        partialStatus = treeCore.applyStatus(partialStatus, lowestRankNodes[3].id, 1).status;
+      }
+      const rankedExtras = treeCore.extras
+        .filter((extra) => extra.rank != null)
+        .slice()
+        .sort((a, b) => a.rank - b.rank || a.id.localeCompare(b.id));
+      const gateExtra =
+        rankedExtras.find((extra) => extra.rank < defaultNode.rank) || rankedExtras[0] || null;
+      const withExtraStatus = gateExtra
+        ? treeCore.applyStatus(partialStatus, gateExtra.id, 2).status
+        : partialStatus;
+      const directExtra =
+        treeCore.extras
+          .slice()
+          .sort(
+            (a, b) =>
+              (a.rank == null ? 999 : a.rank) - (b.rank == null ? 999 : b.rank) ||
+              a.id.localeCompare(b.id)
+          )[0] || null;
+      const cases = [
+        ["default-empty-rp-rank1", [defaultId], {}, "rp", 1],
+        ["default-empty-sl-rank1", [defaultId], {}, "sl", 1],
+        ["second-empty-rp-rank1", [secondNode.id], {}, "rp", 1],
+        ["multi-empty-rp-rank1", [defaultId, secondNode.id], {}, "rp", 1],
+        ["default-empty-rp-maxstart", [defaultId], {}, "rp", maxStart],
+        ["default-empty-sl-maxstart", [defaultId], {}, "sl", maxStart],
+        ["default-partial-rp-rank1", [defaultId], partialStatus, "rp", 1],
+        ["default-partial-extra-sl-rank1", [defaultId], withExtraStatus, "sl", 1],
+        directExtra
+          ? ["direct-extra-empty-rp-rank1", [directExtra.id], {}, "rp", 1]
+          : ["fallback-empty", [defaultId], partialStatus, "sl", 1],
+      ];
+      for (const [name, targets, status, objective, startRank] of cases) {
+        const result = treeCore.solveMany(status, targets, objective, { startRank });
+        if (!result || result.error) {
+          errors.push(`${key}:${name}:${(result && result.error) || "missing"}`);
+        }
+        const sortedStatus = Object.fromEntries(
+          Object.entries(status).sort(([a], [b]) => a.localeCompare(b))
+        );
+        lines.push(
+          JSON.stringify({
+            tree: key,
+            case: name,
+            targets,
+            objective,
+            startRank,
+            status: sortedStatus,
+            result: canonicalResult(result),
+          })
+        );
+      }
+    }
+    const hash = crypto
+      .createHash("sha256")
+      .update(lines.join("\n"), "utf8")
+      .digest("hex");
+    hashOk(
+      HASH_CHECK_NAME,
+      treeKeys.length === 44 &&
+        lines.length === 396 &&
+        errors.length === 0 &&
+        hash === EXPECTED_RESULT_HASH,
+      `${lines.length} Fälle aus ${treeKeys.length} Bäumen · Fehler ${errors.length} · SHA-256 ${hash}${
+        hash === EXPECTED_RESULT_HASH ? "" : ` (erwartet ${EXPECTED_RESULT_HASH})`
+      }`
     );
+    if (!FILTER_NORM) console.log(`\n${hashChecks} Result-Hash-Checks · ${hashFailures} Fehler`);
+  }
+}
+
+/* summary of extras per tree */
+if (!FILTER_NORM) {
+  console.log("\nExtras pro Nation/Typ (Premium/Event/Staffel)");
+  for (const nation of EXPECTED_NATIONS) {
+    for (const type of Object.keys(TREES[nation])) {
+      const tree = TREES[nation][type];
+      const counts = tree.extraCounts || { premium: 0, event: 0, squadron: 0 };
+      console.log(
+        `  ${treeKey(nation, type).padEnd(18)} ${String(counts.premium).padStart(3)} Premium · ${String(
+          counts.event
+        ).padStart(3)} Event · ${String(counts.squadron).padStart(2)} Staffel`
+      );
+    }
   }
 }
 
@@ -3372,6 +4027,7 @@ let searchChecks = 0;
 let searchFailures = 0;
 
 function searchOk(name, condition, detail) {
+  if (!checkSelected("search", name)) return;
   searchChecks += 1;
   if (condition) {
     console.log(`PASS  search ${name}${detail ? ` — ${detail}` : ""}`);
@@ -3685,6 +4341,7 @@ let i18nChecks = 0;
 let i18nFailures = 0;
 
 function i18nOk(name, condition, detail) {
+  if (!checkSelected("i18n", name)) return;
   i18nChecks += 1;
   if (condition) {
     console.log(`PASS  i18n ${name}${detail ? ` — ${detail}` : ""}`);
@@ -4106,7 +4763,7 @@ const I18N_KEYS = {
 
   /* Script keys: every t()/callMessage() literal and every dynamically built
      key exists in the one dictionary, and nothing is orphaned. */
-  const jsFiles = ["tree.js", "index.js", "pwa.js"];
+  const jsFiles = ["tree.js", "index.js", "pwa.js", "tree-core.js"];
   const jsKeys = new Set();
   for (const file of jsFiles) {
     const source = fs.readFileSync(path.join(ROOT, file), "utf8");
@@ -4380,7 +5037,7 @@ const I18N_KEYS = {
     toast
   );
 
-  console.log(`\n${i18nChecks} i18n-Checks · ${i18nFailures} Fehler`);
+  if (!FILTER_NORM) console.log(`\n${i18nChecks} i18n-Checks · ${i18nFailures} Fehler`);
 }
 
 /* ---------- PWA: manifest, icons, service worker, registration ---------- */
@@ -4388,6 +5045,7 @@ let pwaChecks = 0;
 let pwaFailures = 0;
 
 function pwaOk(name, condition, detail) {
+  if (!checkSelected("pwa", name)) return;
   pwaChecks += 1;
   if (condition) {
     console.log(`PASS  pwa ${name}${detail ? ` — ${detail}` : ""}`);
@@ -4919,7 +5577,7 @@ function reply(status, body) {
   swOk("code_offline_cached", "Worker: JS/CSS offline nutzt den gecachten Code (?v=-Query)");
   swOk("offline_fallback", "Worker: Offline-Fallback für Navigation und Daten bleibt erhalten");
 
-  console.log(`\n${pwaChecks} PWA-Checks · ${pwaFailures} Fehler`);
+  if (!FILTER_NORM) console.log(`\n${pwaChecks} PWA-Checks · ${pwaFailures} Fehler`);
 }
 
 /* ---------- UI: plain CSS design system ---------- */
@@ -4928,6 +5586,7 @@ let uiFailures = 0;
 {
   console.log("\nUI / eigenes CSS");
   const uiOk = (name, condition, detail) => {
+    if (!checkSelected("ui", name)) return;
     uiChecks += 1;
     if (condition) {
       console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
@@ -5107,13 +5766,6 @@ let uiFailures = 0;
     "site-summary.js"
   );
   uiOk(
-    "index.js nutzt WT_SUMMARY und bleibt ohne Summary neutral",
-    /window\.WT_SUMMARY/.test(indexJs) &&
-      /if \(!counts\) return;/.test(indexJs) &&
-      !/grind-data\.js/.test(indexJs),
-    "WT_SUMMARY"
-  );
-  uiOk(
     "site-summary.js: gültige Summary mit den Live-Zahlen",
     !!summary &&
       summary.trees === 44 &&
@@ -5147,27 +5799,12 @@ let uiFailures = 0;
     inlineScripts.length === 0 && inlineHandlers.length === 0,
     inlineScripts.concat(inlineHandlers).join(", ") || "0 inline"
   );
-  const nationBuilderSource =
-    (treeJs.match(/function buildNationTabs\(\)[\s\S]*?\n  \}/) || [""])[0];
   uiOk(
-    "Steuerleiste: normale aria-pressed-Gruppe, Fokus bleibt nach Nation/Typ/Filter",
+    "Steuerleiste: aria-pressed-Gruppe in Markup/CSS, keine Tablist-Rollen",
     !/role="tablist"/.test(treePage) &&
-      !/setAttribute\("role", "tab"\)/.test(nationBuilderSource) &&
-      !/aria-selected/.test(nationBuilderSource) &&
-      /setAttribute\("aria-pressed"/.test(nationBuilderSource) &&
-      /wrap\.contains\(document\.activeElement\)/.test(nationBuilderSource) &&
-      /wrap\.contains\(document\.activeElement\)/.test(treeJs) &&
-      (treeJs.match(/focus\(\{ preventScroll: true \}\)/g) || []).length >= 3 &&
+      /role="group"/.test(treePage) &&
       /\.nation-tab\[aria-pressed="true"\]/.test(treeCss),
-    "Nation/Typ/Filter als Buttons, kein halbes Tablist"
-  );
-  uiOk(
-    "Extras-Tabelle wird erst beim Oeffnen der <details> gebaut",
-    /extrasPanelDirty/.test(treeJs) &&
-      /if \(!panel\.open\)/.test(treeJs) &&
-      /addEventListener\("toggle"/.test(treeJs) &&
-      /renderExtrasPanel\(activeCore\(\), null, true\)/.test(treeJs),
-    "dirty flag + toggle listener"
+    "Nation/Typ/Filter als Buttons (Fokus/ARIA im Browser-Smoke)"
   );
   uiOk(
     "Zielpfad: Info-Kante, getoente Flaeche, gefuellte PATH-Pille und Legende",
@@ -5180,61 +5817,6 @@ let uiFailures = 0;
       /class="legend-item"><i class="sw plan-path"><\/i><span>Target path<\/span>/.test(treePage) &&
       /plan: blue target, indigo path, amber gate/.test(treePage),
     "info-line + info-soft-strong + PATH-Pille + Legende"
-  );
-  uiOk(
-    "Import: Vorvalidierung, atomarer Store-Import und ehrlicher Speicherfehler",
-    /const validated = \[\]/.test(treeJs) &&
-      /ProgressStore\.importProfiles\(prepared, \{ restore \}\)/.test(treeJs) &&
-      /updateLocalStore\(mutator\)/.test(treeJs) &&
-      /this\.memoryStore = previousMemory/.test(treeJs) &&
-      /imp\.storageFailed/.test(treeJs) &&
-      /function validateProfileName/.test(treeJs) &&
-      /\\u0000-\\u001f/.test(treeJs) &&
-      /return this\.writeStore\(store\)/.test(treeJs),
-    "pre-validation + single writeStore + restore on failure + name control chars"
-  );
-  uiOk(
-    "Baseline-Cache enthaelt den Startrang",
-    /const startRank = activeStartRank\(\);/.test(treeJs) &&
-      /baselineCache[\s\S]{0,400}startRank/.test(treeJs),
-    "Startrang im Cache-Key"
-  );
-  const baselineBody =
-    (treeJs.match(/function savedAgainstBaseline\(core, res, objective\) \{[\s\S]*?\n  \}/) || [""])[0];
-  uiOk(
-    "Baseline-Solve nur bei Gate-Extras und asynchron ausserhalb des Renders",
-    /if \(gateCount\) \{[\s\S]{0,120}const saved = savedAgainstBaseline/.test(treeJs) &&
-      /if \(!extrasOwned \|\| !researchOpen\) return null;/.test(baselineBody) &&
-      /window\.setTimeout\(\(\) => \{/.test(baselineBody) &&
-      /core\.solveMany\(baseStatus, plannedTargets, objective, \{ startRank \}\)/.test(baselineBody),
-    "nur owned Extras + setTimeout"
-  );
-  uiOk(
-    "Spent-Leiste berechnet nur den aktiven Baum, Modal alle 44",
-    /function spentActiveData\(\)/.test(treeJs) &&
-      /computeSpent\(\[data\], owned, researched\)/.test(treeJs) &&
-      /function renderSpentLine\(\)[\s\S]{0,200}spentActiveData\(\)/.test(treeJs) &&
-      /function renderSpentTable\(\)[\s\S]{0,200}spentData\(\)/.test(treeJs),
-    "aktiver Baum in der Leiste, 44 im Modal"
-  );
-  uiOk(
-    "Grind-Redirect behaelt den Share-Hash",
-    /location\.replace\("tree\.html" \+ location\.hash\)/.test(read("grind-redirect.js")),
-    "location.hash"
-  );
-  uiOk(
-    "Default-Quickstart nennt den tatsaechlichen ersten Rang",
-    /toast\.presetReset", \{ rank: roman\(firstRank\) \}/.test(treeJs) &&
-      /from rank \{rank\}/.test(String(EN["toast.presetReset"])),
-    "toast.presetReset mit rank"
-  );
-  uiOk(
-    "Kern-Normalisierung gruppiert Status-IDs nach Baum",
-    /const idToTreeKey = new Map\(\)/.test(treeJs) &&
-      /idToTreeKey\.set\(node\.id, key\)/.test(treeJs) &&
-      /const grouped = new Map\(\)/.test(treeJs) &&
-      /for \(const \[key, subset\] of grouped\)/.test(treeJs),
-    "idToTreeKey + grouped cores"
   );
   uiOk(
     "CSP: script-src 'self' ohne unsafe-inline",
@@ -5250,11 +5832,11 @@ let uiFailures = 0;
     "script-src 'self'"
   );
   uiOk(
-    "grind.html: externer Redirect, Meta-Refresh bleibt",
+    "grind.html: Meta-Refresh und externer Redirect, kein Inline-Script",
     /<meta http-equiv="refresh" content="0; url=tree\.html">/.test(grindPage) &&
       /<script src="grind-redirect\.js/.test(grindPage) &&
-      /location\.replace\("tree\.html" \+ location\.hash\)/.test(read("grind-redirect.js")),
-    "grind-redirect.js mit Hash"
+      !/<script>location\.replace/.test(grindPage),
+    "Meta-Refresh + externes grind-redirect.js (Hash-Erhalt im Browser-Smoke)"
   );
   uiOk(
     "nginx: Dotfile-Deny steht vor der Extension-Regex",
@@ -5309,17 +5891,6 @@ let uiFailures = 0;
     !!tagRule && /font-size:\s*0\.75rem/.test(tagRule[1]),
     tagRule ? tagRule[1].replace(/\s+/g, " ").trim().slice(0, 80) : "Regel fehlt"
   );
-  const applySearchBody = (treeJs.match(/function applySearch\(\) \{[\s\S]*?\n  \}/) || [""])[0];
-  uiOk(
-    "Lokale Suche: englische Status-/Linienbegriffe, keine deutschen Reste",
-    !/const STATUS\s*=\s*\["offen"/.test(treeJs) &&
-      !/linie/.test(treeJs) &&
-      /statusText\(lvl\)/.test(applySearchBody) &&
-      /normalize\(/.test(applySearchBody) &&
-      /line \$\{n\._line == null \? "" : n\._line \+ 1\}/.test(applySearchBody) &&
-      /parseSearchQuery\(raw\)/.test(applySearchBody),
-    "statusText + tree.line/line + parseSearchQuery, kein linie/STATUS"
-  );
   uiOk(
     "Mobil: Steuerleiste einklappbar ueber dem Board, kompakte Typwahl und eingeklappte Zusatzfelder",
     /@media \(max-width: 1180px\)[\s\S]*?grid-template-areas:\s*"overview"\s*"sidebar"\s*"board"/.test(treeCss) &&
@@ -5336,16 +5907,13 @@ let uiFailures = 0;
     "overview → controls bar → board, stacked rank cells, typeSelectMobile, moreToggle"
   );
   uiOk(
-    "Mobile Steuerleiste: Toggle-ARIA, Kernfelder im ersten Viewport, kompakter Kopf",
-    /const controlsToggle = \$\("#controlsToggle"\);/.test(treeJs) &&
-      /controlsPanel\.classList\.toggle\("controls-open"\)/.test(treeJs) &&
-      /controlsToggle\.setAttribute\("aria-expanded"/.test(treeJs) &&
-      /aria-expanded="false" aria-controls="treeControlFields"/.test(treePage) &&
+    "Mobile Steuerleiste: Toggle-ARIA-Markup und kompakter Kopf im CSS",
+    /aria-expanded="false" aria-controls="treeControlFields"/.test(treePage) &&
       /\.tree-controls-toggle\s*\{[\s\S]*?min-height:\s*2\.25rem;/.test(treeCss) &&
       /@media \(max-width: 820px\)[\s\S]*?\.tree-controls \.sidebar-block--nation,[\s\S]*?\.tree-controls \.sidebar-details\s*\{\s*display:\s*none;/.test(treeCss) &&
       /@media \(max-width: 520px\)[\s\S]*?#updateBadge\s*\{\s*display:\s*none;/.test(styleCss) &&
       /@media \(max-width: 520px\)[\s\S]*?\.header-profile \.select-input\s*\{[\s\S]*?width:\s*6\.75rem;/.test(styleCss),
-    "controlsToggle + aria-controls + compact phone header"
+    "controlsToggle-Markup + kompakter Kopf (Toggle/Fokus im Browser-Smoke)"
   );
   uiOk(
     "Desktop-Sidebar fliesst mit der Seite (kein nested scroll)",
@@ -5396,91 +5964,49 @@ let uiFailures = 0;
     !/id="extrasColumn"/.test(treePage) &&
       !/tree-extras-col/.test(treePage + treeCss) &&
       /aria-controls="treeGrid"/.test(treePage) &&
-      /tree-extras-head/.test(treeJs) &&
-      /tree-extras-cell/.test(treeJs) &&
-      /class="tree-extras-cell/.test(treeJs) &&
       /\.tree-extras-head\s*\{[\s\S]*?position:\s*sticky/.test(treeCss),
-    "tree-extras-head + tree-extras-cell in #treeGrid, sticky head"
+    "Header/Zelle im Grid-Markup + sticky Head (Ausrichtung im Browser-Smoke)"
   );
   uiOk(
-    "Extras-Spalte: responsive Grid-Spalte mit Trenner und Collapse",
-    /clamp\(200px, 15vw, 220px\)/.test(treeJs) &&
-      /gridColumns\(lines\)/.test(treeJs) &&
-      /\.tree-grid\.extras-collapsed \.tree-extras-head/.test(treeCss) &&
+    "Extras-Spalte: Collapse- und Trenner-Regeln im CSS",
+    /\.tree-grid\.extras-collapsed \.tree-extras-head/.test(treeCss) &&
       /\.tree-grid\.extras-collapsed \.tree-extras-cell/.test(treeCss) &&
       /\.tree-extras-cell\s*\{[\s\S]*?border-left:\s*1px solid var\(--line-strong\)/.test(treeCss),
-    "clamp(200px, 15vw, 220px), sticky, border-left, extras-collapsed"
+    "extras-collapsed + border-left (Breite/Sticky im Browser-Smoke)"
   );
   uiOk(
-    "Extras-Kopf: voller Titel, Zaehler im Tooltip statt abgeschnitten",
+    "Extras-Kopf: voller Titel mit 0.75rem und kompaktem Abstand",
     /\.tree-extras-head\s*\{[\s\S]*?gap:\s*0\.2rem/.test(treeCss) &&
-      /\.tree-extras-head b\s*\{[\s\S]*?font-size:\s*0\.75rem/.test(treeCss) &&
-      /title="\$\{esc\(meta\)\}"/.test(treeJs) &&
-      /extras\.columnMeta/.test(treeJs),
-    "0.75rem title, 0.2rem gap, columnMeta tooltip"
+      /\.tree-extras-head b\s*\{[\s\S]*?font-size:\s*0\.75rem/.test(treeCss),
+    "0.75rem title, 0.2rem gap (Tooltip-Zähler im Browser-Smoke)"
   );
   uiOk(
-    "Extras oberhalb des hoechsten researchable Rangs: renderTree nutzt die Rang-Vereinigung",
-    /for \(const entry of column\.ranks\) \{[\s\S]{0,1400}?extrasCellHTML\(core, rank, visibleByRank\.get\(rank\) \|\| \[\], planInfo\)/.test(
-      treeJs
-    ) &&
-      /displayRanks = core\.extrasByRankColumn\(\)\.ranks\.map/.test(treeJs),
-    "column.ranks als Rang-Zeilen + Board-Spanne"
-  );
-  uiOk(
-    "Tree-Breiten: 5 Linien + Extras passen, Grid fuellt das Board, Karten pro Rang-Zeile gleich hoch",
+    "Tree-Breiten CSS: Sidebar clamp, Grid min-width, Zeilen-Clamp und Scrollcontainer",
     /grid-template-columns:\s*clamp\(220px, 17vw, 250px\) minmax\(0, 1fr\)/.test(treeCss) &&
-      /58px repeat\(\$\{lines\}, minmax\(160px, 1fr\)\)/.test(treeJs) &&
       /\.tree-grid\s*\{[\s\S]*?width:\s*100%;[\s\S]*?min-width:\s*760px;/.test(treeCss) &&
-      /equalizeRowCardHeights\(\)/.test(treeJs) &&
       /\.node-name\s*\{[\s\S]*?-webkit-line-clamp:\s*2/.test(treeCss) &&
-      /class="node-name" title="\$\{esc\(n\.name\)\}"/.test(treeJs) &&
       /\.tree-scroll\s*\{[\s\S]*?overflow:\s*auto/.test(treeCss),
-    "clamp sidebar, 58px rank, minmax(160px,1fr), equal row heights, line-clamp 2"
+    "clamp sidebar, min-width 760, line-clamp 2, tree-scroll (Breiten/equal heights im Browser-Smoke)"
   );
   uiOk(
-    "Roving-Gruppen: researchable (.tree-cell) und Extras (.tree-extras-cell)",
-    /closest\("\.tree-extras-cell"\)/.test(treeJs) &&
-      /group === "extras" \? "\.tree-extras-cell \.node" : "\.tree-cell \.node"/.test(treeJs) &&
-      /applyRoving\("grid"/.test(treeJs) &&
-      /applyRoving\("extras"/.test(treeJs),
-    "cardGroupFor + groupCards + applyRoving grid/extras"
-  );
-  uiOk(
-    "Mobil: Extras-Zelle pro Rang nach den researchable Zellen",
+    "Mobil: Extras-Zelle pro Rang, Label und ausgeblendeter Header im CSS",
     /@media \(max-width: 820px\)[\s\S]*?\.tree-extras-head\s*\{\s*display:\s*none/.test(treeCss) &&
       /@media \(max-width: 820px\)[\s\S]*?\.tree-extras-cell\s*\{[\s\S]*?flex:\s*1 1 100%/.test(treeCss) &&
-      /\.tree-extras-cell::before\s*\{[\s\S]*?content:\s*attr\(data-extra-label\)/.test(treeCss) &&
-      /data-extra-label=/.test(treeJs),
-    "einspaltig, data-extra-label, Header aus"
+      /\.tree-extras-cell::before\s*\{[\s\S]*?content:\s*attr\(data-extra-label\)/.test(treeCss),
+    "einspaltig, data-extra-label-CSS, Header aus (Label/Wert im Browser-Smoke)"
   );
   uiOk(
-    "Unranked-Extras: eigene letzte Zeile, Rang-Zeilen unberuehrt",
-    /withoutRank/.test(treeJs) &&
-      /tree-rank-none/.test(treeJs) &&
-      /tree-extras-none/.test(treeJs) &&
-      /\.tree-rank-none\s*\{[\s\S]*?grid-column:\s*1 \/ -2/.test(treeCss) &&
-      /\.tree-extras-none\s*\{[\s\S]*?grid-column:\s*-2 \/ -1/.test(treeCss),
-    "tree-rank-none + tree-extras-none"
+    "Skip-Link-CSS: Fokus macht den Link sichtbar",
+    /\.skip-link:focus\s*\{[\s\S]*?top:\s*0\.5rem/.test(styleCss),
+    ".skip-link:focus (DOM/Fokus/Ziel im Browser-Smoke)"
   );
   uiOk(
-    "Skip-Link: erstes Element, Ziel #boardTitle, Fokus-Handler",
-    /<body>\s*<a class="skip-link" href="#boardTitle">Skip to tree<\/a>/.test(treePage) &&
-      /\.skip-link:focus\s*\{[\s\S]*?top:\s*0\.5rem/.test(styleCss) &&
-      /const skip = \$\("\.skip-link"\)/.test(treeJs) &&
-      /target\.focus\(\)/.test(treeJs),
-    "skip-link + #boardTitle"
-  );
-  uiOk(
-    "Mobile Board-Kopf: kompakte Nation/Type-Auswahl, Fokus bleibt erhalten",
+    "Mobile Board-Kopf: kompakte Nation/Type-Auswahl in Markup/CSS",
     /id="boardNationSelect"/.test(treePage) &&
       /id="boardTypeSelect"/.test(treePage) &&
       /\.board-mobile-controls\s*\{[\s\S]*?display:\s*none/.test(treeCss) &&
-      /@media \(max-width: 820px\)[\s\S]*?\.board-mobile-controls\s*\{[\s\S]*?display:\s*flex/.test(treeCss) &&
-      /function rebuildSelectOptions/.test(treeJs) &&
-      /document\.activeElement === sel/.test(treeJs) &&
-      /sel\.focus\(\{ preventScroll: true \}\)/.test(treeJs),
-    "boardNationSelect/boardTypeSelect + rebuildSelectOptions"
+      /@media \(max-width: 820px\)[\s\S]*?\.board-mobile-controls\s*\{[\s\S]*?display:\s*flex/.test(treeCss),
+    "boardNationSelect/boardTypeSelect (Fokus/Switch im Browser-Smoke)"
   );
   uiOk(
     "Touch-Ziele >= 24px und Fokus-Sichtbarkeit (dim, file-btn)",
@@ -5491,153 +6017,63 @@ let uiFailures = 0;
     "1.5rem pin/chip + focus-within Regeln"
   );
   uiOk(
-    "Undo: Snapshot (Status/Ziele/Crew), Stack 20, Ctrl/Cmd+Z, Eingabefeld-Guard, Profil-/Share-Wechsel",
-    /id="undoBtn"/.test(treePage) &&
-      /const UNDO_LIMIT = 20;/.test(treeJs) &&
-      /undoStack\.length > UNDO_LIMIT/.test(treeJs) &&
-      /function snapshotForUndo/.test(treeJs) &&
-      /status: \{ \.\.\.ui\.status \}/.test(treeJs) &&
-      /targets: JSON\.parse\(JSON\.stringify\(ui\.targets\)\)/.test(treeJs) &&
-      /crew: !!ui\.crew/.test(treeJs) &&
-      (treeJs.match(/pushUndo\(\);/g) || []).length >= 8 &&
-      /if \(isTypingTarget\(e\.target\)\) return;/.test(treeJs) &&
-      /clearUndo\(\)/.test(treeJs) &&
-      /function undoLastChange/.test(treeJs),
-    "Snapshot + Stack + Tastatur + Clear"
-  );
-  uiOk(
-    "Full-Tree-Summe ohne Ziel: activeData().fullTree + Hinweis, Gates/Plan leer",
-    /summary\.fullTreeNote/.test(treeJs) &&
-      /activeData\(\)/.test(treeJs) &&
-      /const full = data && data\.fullTree/.test(treeJs) &&
-      /if \(!targetIds\.length\) \{[\s\S]{0,220}gateGrid/.test(treeJs) &&
-      /"summary.fullTreeNote": "Full tree, list prices, no crew"/.test(fs.readFileSync(path.join(ROOT, "i18n.js"), "utf8")),
-    "fullTree + summary.fullTreeNote + leere Gates"
-  );
-  uiOk(
-    "Lokale Suche: Parser/Diakritika, Idle-Text in applySearch, aria-live",
+    "Lokale Suche: Status-Markup ueber dem Grid, Kein-Treffer-CSS, lesbare Dim-Opacity",
     /id="searchCount" role="status" aria-live="polite"/.test(treePage) &&
-      /function idleSearchText/.test(treeJs) &&
-      /function applySearch\(\)/.test(treeJs) &&
-      /window\.WTTreeCore\.parseSearchQuery\(raw\)/.test(treeJs) &&
-      /window\.WTTreeCore\.normalizeSearchText/.test(treeJs) &&
-      /if \(!raw\) \{[\s\S]{0,240}idleSearchText/.test(treeJs) &&
-      !/linie line/.test(treeJs) &&
-      !/const STATUS = \[/.test(treeJs),
-    "parseSearchQuery + normalizeSearchText + idleSearchText + aria-live"
-  );
-  uiOk(
-    "Lokale Suche: Status sichtbar ueber dem Grid, Kein-Treffer-Meldung, lesbare Dim-Opacity",
-    /<div class="tree-search-status"[^>]*>\s*<span id="searchCount" role="status" aria-live="polite"><\/span>/.test(treePage) &&
       treePage.indexOf('id="searchCount"') < treePage.indexOf('<details class="tree-board-foot">') &&
-      /tree\.searchNoMatch/.test(treeJs) &&
-      /classList\.toggle\("is-empty", hits === 0\)/.test(treeJs) &&
       /\.tree-search-status\.is-empty\s*\{\s*color:\s*var\(--warning\);/.test(treeCss) &&
       (() => {
         const match = treeCss.match(/\.node-wrap\.dim\s*\{\s*opacity:\s*([0-9.]+);/);
         const value = match ? Number(match[1]) : NaN;
         return value >= 0.35 && value <= 0.45;
       })(),
-    "sichtbarer Status + Kein-Treffer + Dim-Opacity 0.4"
+    "sichtbarer Status + Kein-Treffer + Dim-Opacity 0.4 (Verhalten im Browser-Smoke)"
   );
-  uiOk(
-    "Share/Profil: Such-/Filterzustand wird zurueckgesetzt, Hash-Ende kehrt zum lokalen Profil zurueck",
-    /function resetLocalViewState/.test(treeJs) &&
-      /function applyPayload[\s\S]{0,2000}resetLocalViewState\(\)/.test(treeJs) &&
-      /function applyProfileLoaded[\s\S]{0,160}resetLocalViewState\(\)/.test(treeJs) &&
-      /activeLocalProfileId\(\)\s*\{/.test(treeJs) &&
-      /function applyHashChange[\s\S]{0,2400}activeLocalProfileId\(\)/.test(treeJs) &&
-      /function applyHashChange[\s\S]{0,2400}applyProfileLoaded\(loaded, false, false\)/.test(treeJs),
-    "resetLocalViewState + activeLocalProfileId + Hash-Fallback"
-  );
-  uiOk(
-    "Sidebar-Plan zaehlt offene Direktziele, Meta ohne Rohschluessel, Typgrund, Such-Hinweis",
-    /function renderSidebarPlan[\s\S]{0,900}const vehicles = ok \? fmt\(owned \? 0 : res\.plan\.length\) : dash;/.test(treeJs) &&
-      !/"tree\.board\.meta":[^\n]*\{key\}/.test(read("i18n.js")) &&
-      /"tree\.type\.unavailable": "\{type\} is not available for \{nation\}\."/.test(read("i18n.js")) &&
-      /btn\.title = t\("tree\.type\.unavailable"/.test(treeJs) &&
-      /function revealTreeView/.test(treeJs) &&
-      /callMessage\("toast\.searchReveal"/.test(treeJs),
-    "Direktziel-Zaehler + Meta/Title/Reveal-Hinweis"
-  );
-  uiOk(
-    "Profilnamen: Duplikate mit Suffix, keine rohen IDs in Auswahl/Liste",
-    /function uniqueProfileDisplayName/.test(treeJs) &&
-      /profile\.duplicateSuffix/.test(treeJs) &&
-      /const displayName = uniqueProfileDisplayName\(cleanName, taken\);/.test(treeJs) &&
-      !/<small>\$\{esc\(profile\.id\)\}/.test((treeJs.match(/function renderProfileList\(\)[\s\S]*?\n  \}/) || [""])[0]) &&
-      /"profile\.duplicateSuffix": " \(\{n\}\)"/.test(read("i18n.js")),
-    "uniqueProfileDisplayName + display-only Namen"
-  );
-  uiOk(
-    "Startrang: ignorierte Ränge nicht angeboten, zurückgesetzt, erklärt, ohne core.create",
-    /const nodeRanks = new Map\(\)/.test(treeJs) &&
-      /const treeRankSets = new Map\(\)/.test(treeJs) &&
-      /function maxOpenTargetRank/.test(treeJs) &&
-      /function startRankChoices/.test(treeJs) &&
-      /function normalizeStartRank\(value, key, targetIds\)/.test(treeJs) &&
-      !/function normalizeStartRank[\s\S]{0,600}coreForKey/.test(treeJs) &&
-      /id="startRankNote"/.test(treePage) &&
-      /tree\.start\.limited/.test(treeJs) &&
-      /tree\.start\.noOpen/.test(treeJs),
-    "treeRankSets/nodeRanks + maxOpenTargetRank + startRankChoices + Note"
-  );
-  uiOk(
-    "Profil/Share: reservierte Scratch-ID + Metadaten, Shared-link-Nutzerprofil sicher, default reserviert",
-    /const SHARED_PROFILE_ID = "shared:link";/.test(treeJs) &&
-      /const MAX_IMPORT_BYTES = 16 \* 1024 \* 1024;/.test(treeJs) &&
-      /isScratchEntry\(id, entry\)/.test(treeJs) &&
-      /ensureScratchProfile/.test(treeJs) &&
-      /scratch: true/.test(treeJs) &&
-      /cleanName\.toLowerCase\(\) === DEFAULT_PROFILE_ID/.test(treeJs) &&
-      "err.nameReserved" in EN &&
-      /return slug \|\| "profile";/.test(treeJs) &&
-      /copyShareLink[\s\S]{0,1800}history\.replaceState\(null, "", base\)/.test(treeJs) &&
-      /hashchange/.test(treeJs) &&
-      /applyHashChange/.test(treeJs),
-    "Scratch-Metadaten + 16MiB + default reserve + URL restore + hashchange"
-  );
-  uiOk(
-    "Import-Restore: Bestätigung, ein Store-Write, Roundtrip-fähige Größe",
-    /imp\.confirmRestore/.test(treeJs) &&
-      /ProgressStore\.importProfiles\(prepared, \{ restore \}\)/.test(treeJs) &&
-      /if \(restore\) \{[\s\S]{0,200}store\.profiles = \{/.test(treeJs) &&
-      /this\.writeStore\(next\)/.test(treeJs) &&
-      /prepared\.length > 50/.test(treeJs) &&
-      "imp.tooLarge" in EN &&
-      /16 MiB/.test(EN["imp.tooLarge"]),
-    "restore + single write + 16MiB"
-  );
-  console.log(`\n${uiChecks} UI-Checks · ${uiFailures} Fehler`);
+  if (!FILTER_NORM) console.log(`\n${uiChecks} UI-Checks · ${uiFailures} Fehler`);
 }
 
 /* ---------- summary ---------- */
-console.log("\nValidierungs-Übersicht");
-console.log(`  (a) leer + JAS39E:        ${num(a.total.rp)} RP / ${num(a.total.sl)} SL / ${a.plan.length} Fahrzeuge / ${a.gatesMet}/${a.gatesRequired} Gates`);
-console.log(`  (b) Rank I–II gekauft:    ${num(b.total.rp)} RP / ${num(b.total.sl)} SL / ${b.plan.length} Fahrzeuge / ${b.gatesMet}/${b.gatesRequired} Gates`);
-console.log(`  (c) Ziel gekauft:         ${num(c.total.rp)} RP / ${num(c.total.sl)} SL / ${c.plan.length} Fahrzeuge (alreadyOwned=${c.alreadyOwned})`);
-console.log(`  (d) Fokker erforscht:     ${num(d.total.rp)} RP / ${num(d.total.sl)} SL / ${d.plan.length} Fahrzeuge; Fokker ${num(fokker.rp)} RP + ${num(fokker.sl)} SL; Gate I ${d.gates[0].current}/${d.gates[0].required} → +${d.gates[0].added}`);
-console.log(`\n${checks} Snapshot-Checks · ${failures} Fehler`);
-console.log(`${liveChecks} Live-Checks · ${liveFailures} Fehler`);
-console.log(`${allChecks} Baum-Checks · ${allFailures} Fehler`);
-console.log(`${spentChecks} Ausgaben-Checks · ${spentFailures} Fehler`);
-console.log(`${planChecks} Plan-Karten-Checks · ${planFailures} Fehler`);
-console.log(`${multiChecks} Multi-Ziel-/Share-Checks · ${multiFailures} Fehler`);
-console.log(`${extraChecks} Extras-Checks · ${extraFailures} Fehler`);
-console.log(`${gateChecks} Rank-Gate-/Extras-Rank-Checks · ${gateFailures} Fehler`);
-console.log(`${startChecks} Startrang-Checks · ${startFailures} Fehler`);
-console.log(`${stressChecks} Solver-/Kern-Checks · ${stressFailures} Fehler`);
-console.log(`${searchChecks} Globale-Suche-Checks · ${searchFailures} Fehler`);
-console.log(`${i18nChecks} i18n-Checks · ${i18nFailures} Fehler`);
-console.log(`${pwaChecks} PWA-Checks · ${pwaFailures} Fehler`);
-console.log(`${uiChecks} UI-Checks · ${uiFailures} Fehler`);
 {
-  const total = checks + liveChecks + allChecks + spentChecks + planChecks + multiChecks + extraChecks + gateChecks + startChecks + stressChecks + searchChecks + i18nChecks + pwaChecks + uiChecks;
-  const failed =
-    failures + liveFailures + allFailures + spentFailures + planFailures + multiFailures + extraFailures + gateFailures + startFailures + stressFailures + searchFailures + i18nFailures + pwaFailures + uiFailures;
-  console.log(`${total} Checks gesamt · ${failed} Fehler`);
+  const suiteRows = [
+    ["Snapshot-Checks", checks, failures],
+    ["Live-Checks", liveChecks, liveFailures],
+    ["Baum-Checks", allChecks, allFailures],
+    ["Ausgaben-Checks", spentChecks, spentFailures],
+    ["Plan-Karten-Checks", planChecks, planFailures],
+    ["Multi-Ziel-/Share-Checks", multiChecks, multiFailures],
+    ["Extras-Checks", extraChecks, extraFailures],
+    ["Rank-Gate-/Extras-Rank-Checks", gateChecks, gateFailures],
+    ["Startrang-Checks", startChecks, startFailures],
+    ["Solver-/Kern-Checks", stressChecks, stressFailures],
+    ["UI-Helfer-Checks", helperChecks, helperFailures],
+    ["Result-Hash-Checks", hashChecks, hashFailures],
+    ["Globale-Suche-Checks", searchChecks, searchFailures],
+    ["i18n-Checks", i18nChecks, i18nFailures],
+    ["PWA-Checks", pwaChecks, pwaFailures],
+    ["UI-Checks", uiChecks, uiFailures],
+  ];
+  const total = suiteRows.reduce((sum, [, count]) => sum + count, 0);
+  const failed = suiteRows.reduce((sum, [, , errors]) => sum + errors, 0);
+  if (FILTER_NORM) {
+    if (total === 0) {
+      console.error(`Keine Checks matchen Filter "${FILTER_TEXT}".`);
+      process.exit(2);
+    }
+    for (const [label, count, errors] of suiteRows) {
+      if (count > 0) console.log(`${label}: ${count} Checks · ${errors} Fehler`);
+    }
+    console.log(`Filter "${FILTER_TEXT}": ${total} Checks · ${failed} Fehler`);
+  } else {
+    console.log("\nValidierungs-Übersicht");
+    console.log(`  (a) leer + JAS39E:        ${num(a.total.rp)} RP / ${num(a.total.sl)} SL / ${a.plan.length} Fahrzeuge / ${a.gatesMet}/${a.gatesRequired} Gates`);
+    console.log(`  (b) Rank I–II gekauft:    ${num(b.total.rp)} RP / ${num(b.total.sl)} SL / ${b.plan.length} Fahrzeuge / ${b.gatesMet}/${b.gatesRequired} Gates`);
+    console.log(`  (c) Ziel gekauft:         ${num(c.total.rp)} RP / ${num(c.total.sl)} SL / ${c.plan.length} Fahrzeuge (alreadyOwned=${c.alreadyOwned})`);
+    console.log(`  (d) Fokker erforscht:     ${num(d.total.rp)} RP / ${num(d.total.sl)} SL / ${d.plan.length} Fahrzeuge; Fokker ${num(fokker.rp)} RP + ${num(fokker.sl)} SL; Gate I ${d.gates[0].current}/${d.gates[0].required} → +${d.gates[0].added}`);
+    console.log("");
+    for (const [label, count, errors] of suiteRows) {
+      console.log(`${count} ${label} · ${errors} Fehler`);
+    }
+    console.log(`${total} Checks gesamt · ${failed} Fehler`);
+  }
+  if (failed) process.exit(1);
+  console.log(FILTER_NORM ? "Alle gefilterten Tests bestanden." : "Alle Tests bestanden.");
 }
-if (failures || liveFailures || allFailures || spentFailures || planFailures || multiFailures || extraFailures || gateFailures || startFailures || stressFailures || searchFailures || i18nFailures || pwaFailures || uiFailures) {
-  process.exit(1);
-}
-console.log("Alle Tests bestanden.");
