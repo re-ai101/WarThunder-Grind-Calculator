@@ -82,10 +82,10 @@ Cache strategy:
   the offline notice) passes through unchanged. Successful 200 responses still
   update the cache.
 - **Code assets:** the HTML loads the CSS/JS/manifest files with a version
-  query (`?v=2026-12-16.4`). JS/CSS/manifest requests are network-first with the
+  query (`?v=2026-12-16.7`). JS/CSS/manifest requests are network-first with the
   cache only as an offline/5xx fallback (4xx passes through; the cache key
   drops the query, so the precached shell still matches offline or a proxy/
-  server error). Bump the query, `CACHE_VERSION` (`2026-12-16.4` now) and the
+  server error). Bump the query, `CACHE_VERSION` (`2026-12-16.7` now) and the
   Dockerfile `APP_VERSION` when runtime files change.
 - **Icons and other static assets:** stale-while-revalidate. The cached file
   is returned immediately and refreshed in the background, so a deployment is
@@ -284,7 +284,15 @@ bound and a 58 px rank column + `minmax(160px, 1fr)` lines +
 Every card in one rank row shares the height of the tallest card content in that
 row (researchable cells and the premium cell together), so the row stays compact
 without ragged card bottoms; long names clamp to two lines and keep the full
-name in their tooltip/accessible name.
+name in their tooltip/accessible name. The desktop tree lives in a tall scroll
+window (`.tree-scroll`, `max-height: clamp(24rem, calc(100vh - 14rem), 64rem)`):
+**776 px** high at 1440x1000 and **544 px** at 1366x768 (previously 520 px /
+288 px). At 1440x1000 default-collapsed it shows **2 rank rows / 29 cards**
+(previously 1 row / 18 cards), at 1366x768 **18 cards** (previously 14), and
+with Extras open 19 cards at 1440 / 18 at 1366; the tall rank rows keep the
+window internally scrollable with the sticky line/rank heads pinned, the Plan &
+details card stays below the board without overlap, and at <= 820 px the window
+keeps `max-height: none`.
 
 - **Nation/type:** the top bar has a nation select and a type select
   (Aviation, Ground (Army), Helicopters, Bluewater, Coastal); both keep focus
@@ -775,7 +783,7 @@ that actually exist, not by a hard-coded I–IX.
 | USA | 12 | 3,739,000 | 10,330,000 | 0/0/0/0/1/1 | AH-64E |
 | Germany | 9 | 2,570,000 | 7,360,000 | 0/0/0/0/1/1 | H145M |
 | USSR | 12 | 3,760,000 | 10,430,000 | 0/0/0/0/1/1 | Mi-28NM |
-| Great Britain | 7 | 2,093,000 | 5,930,000 | 0/0/0/0/1/1 | AH-64E |
+| Great Britain | 7 | 2,094,000 | 5,930,000 | 0/0/0/0/1/1 | AH-64E |
 | Japan | 6 | 1,910,000 | 5,410,000 | 0/0/0/0/1/1 | AH-64E (Indonesia) |
 | China | 10 | 3,250,000 | 8,960,000 | 0/0/0/0/1/1 | AH-64E |
 | Italy | 7 | 2,130,000 | 5,980,000 | 0/0/0/0/1/1 | AW249 |
@@ -1324,7 +1332,7 @@ tools/run_tests.sh
 
 python3 tools/test_update_data.py  # 98 tests: parser, classification + extras (rank <= maxRank or null), exact gate length, ranks I–IX, duplicate IDs incl. extras, all 44 trees, catalogue from datamine, FORMAT 14/WT_META/WT_SUMMARY, serialisation/diff, backup prefixes/retention/order, publish-status actions (noop/align/publish), log-free update_once.sh contract, --first-seed read-only conflicts, mocked HTTP retries/backoff/redirects, compare path/discovery fallbacks, volume-wins carry-over tests, fixture-helper env checks; no network
 python3 tools/test_name_cache.py   # 43 tests: BR/rank/name validation, economy-rank formula, carry/reject rules, volume-wins carry-over, fixture-helper checks, first start, unchanged commit (no download/write), new commit, empty/broken volume, seed/error paths, update_sync.py (size/semanticHash refresh), status file (no network)
-node tools/test-tree.js            # 2093 checks: 131 snapshot, 13 live, 1257 tree, 61 spending, 84 plan-card, 98 multi-target/share, 41 extras, 121 rank-gate/extras-rank, 27 start-rank, 22 solver/core, 17 UI helpers, 1 result hash, 41 global-search, 88 English-only i18n, 46 PWA/manifest/service-worker and 45 UI checks; --filter/--only/--help; WT_STRICT_PERF / WT_PERF_* timing overrides
+node tools/test-tree.js            # 2094 checks: 131 snapshot, 13 live, 1257 tree, 61 spending, 84 plan-card, 98 multi-target/share, 41 extras, 121 rank-gate/extras-rank, 27 start-rank, 22 solver/core, 17 UI helpers, 1 result hash, 41 global-search, 88 English-only i18n, 46 PWA/manifest/service-worker and 46 UI checks; --filter/--only/--help; WT_STRICT_PERF / WT_PERF_* timing overrides
 node tools/bench_perf.js           # structured benchmark (default 5 interleaved rounds + 1 warmup, result validation, --json/--samples/--baseline/--tolerance/--min-delta-ms/--help); no browser/network
 tools/test_docker.sh               # manual container suite: build, HTTP, /api 404, headers, gzip, healthcheck probes, PWA manifest/icons/SW headers, first start (datamine fixture -> webroot + catalogue/work volumes), no-op/error/UPDATE_INTERVAL=0/recreate pending retry, summary/CSP/dotfile checks, browser smoke incl. offline/HTTP-error PWA; explicit skip flags/final summary
 ```
@@ -1353,7 +1361,7 @@ turns a missing fixture into a hard error, while without it a loud WARNING
 explains how to fetch it / set `WT_DATAMINE_DIR` and the live tests
 `skipTest`; `tools/run_tests.sh` defaults strict and fails on any skipped test.
 
-The **2,093** checks in `test-tree.js` include the frozen snapshot, live
+The **2,094** checks in `test-tree.js` include the frozen snapshot, live
 `grind-data.js` invariants, all 44 trees (14 naval and 10 helicopter pins,
 cross-line prerequisites, minimum rank V), solver/plans, re-solve after
 deviations, off-plan markers, spent overview, share links (old v1/v2/v3 plus
@@ -1380,8 +1388,8 @@ global-search checks (lazy boot index, 100 ms debounce/cancel/flush wiring),
 the 474-key English dictionary (including plural target paths and `timeOnly`),
 the short footer and the redirect. The **46 PWA checks** cover the manifest
 fields, real PNG icon dimensions (192/512/maskable/Apple 180), the versioned
-cache (`2026-12-16.4`) and precache list, network-first data/navigation and
-JS/CSS code assets (with `?v=2026-12-16.4` queries), a functional sandbox
+cache (`2026-12-16.7`) and precache list, network-first data/navigation and
+JS/CSS code assets (with `?v=2026-12-16.7` queries), a functional sandbox
 probe of `sw.js` for HTTP-error cache fallback (data 503/404 with cache,
 network response pass-through without cache, navigation 503/502 cached page and
 landing-page fallback, unknown 404 pass-through, JS/CSS 503 cached code/404
@@ -1389,7 +1397,7 @@ pass-through/503 no-cache pass-through, network-first cache refresh and offline
 fallback), stale-while-revalidate icons, cache cleanup,
 `skipWaiting`/`clients.claim` without a reload loop, the http(s) registration
 guard, the offline banner, the nginx MIME/cache/CSP rules and the Dockerfile
-runtime files. The **45 UI checks** cover behavior/static structural invariants of the
+runtime files. The **46 UI checks** cover behavior/static structural invariants of the
 plain-CSS system: removed Tailwind/DaisyUI/pnpm sources, no utility/DaisyUI
 classes in HTML/JS, dark palette/semantic components, local-only assets, visible
 focus, Dockerfile without Node stage, service-worker precache,
@@ -1406,7 +1414,9 @@ mobile extras-table containment, integrated premium column
 (markup/collapse/title CSS, labels, hidden mobile header), responsive tree
 widths (full-width workspace, 58 px rank, `minmax(160px, 1fr)` lines,
 `width: 100%` grid with 760 px lower bound, equal card heights via
-`equalizeRowCardHeights()`, names clamped to two lines), skip-link CSS, compact
+`equalizeRowCardHeights()`, names clamped to two lines) and the taller desktop
+scroll window (`clamp(24rem, calc(100vh - 14rem), 64rem)`, mobile
+`max-height: none`), skip-link CSS, compact
 topbar selects + filter bar, 24 px touch targets, visible local-search
 status/no-match warning/dim opacity 0.4, target-path styling/legend,
 full-width scrollable global-search dialog; interactive behavior (keyboard,
@@ -1463,10 +1473,12 @@ grid with sticky header and rank-aligned cells; toggling it hides header and
 cells and widens the researchable columns. A dedicated width phase switches to
 the five-line USA Aviation tree and checks that 1440x1000, 1424x832, 1366x768
 and 1280x800 fit without a page or tree scroll (line 5 and the premium column
-fully visible, grid filling the board), that the Extras count stays 84 under
-the researchable filter, that collapsing widens the lines, and that all cards
-in each rank row are equally high (the tallest content of the row, not the full
-row height) with names clamped to two lines.
+fully visible, grid filling the board), that the desktop tree window is taller
+with more visible rank rows at 1440x1000 (~776 px) and 1366x768 (~544 px), that
+the Plan & details card stays below the board, that the Extras count stays 84
+under the researchable filter, that collapsing widens the lines, and that all
+cards in each rank row are equally high (the tallest content of the row, not
+the full row height) with names clamped to two lines.
 The global-search phase first checks that the index is not built at boot
 (size 0) and that the scope counter still names all 3,384 vehicles, then opens
 the dialog with Ctrl/Cmd+K, checks the lazily built index, the 100 ms debounce
@@ -1643,7 +1655,7 @@ named above.
 For static hosting there is a lean nginx image with a built-in data updater.
 Its base is digest-pinned `nginx:1.30.8-alpine` with `python3`,
 `ca-certificates` and `su-exec`; OCI title is **War Thunder Planner** and
-`APP_VERSION` is `2026-12-16.4`. It contains the runtime files (`index.html`,
+`APP_VERSION` is `2026-12-16.7`. It contains the runtime files (`index.html`,
 `tree.html`, `grind.html` as a redirect with `grind-redirect.js`, `style.css`,
 `tree.css`, the JS including `i18n.js`/`index.js`, `grind-data.js`,
 `site-summary.js`, `pwa.js`, `sw.js`, `manifest.webmanifest`, `icons/`,
@@ -2034,7 +2046,7 @@ grind.html        redirect (meta refresh + link + external grind-redirect.js); n
 tree.html         research trees of all nations (loads grind-data.js, tree-core.js, tree.js)
 i18n.js           the English dictionary (474 keys), t()/n()/timeOnly(), en-US numbers/timestamps, plural target paths; no language switch
 pwa.js            PWA bootstrap: http(s)-only service-worker registration, offline banner, file:// guard
-sw.js             service worker: versioned cache 2026-12-16.4, shell/data precache, network-first data/navigation/code assets (5xx/offline cache fallback for code, query-stripped keys), SWR icons
+sw.js             service worker: versioned cache 2026-12-16.7, shell/data precache, network-first data/navigation/code assets (5xx/offline cache fallback for code, query-stripped keys), SWR icons
 manifest.webmanifest  installable PWA manifest (standalone, dark theme, 192/512 + maskable icons)
 icons/             local PNG icons: 192, 512, maskable 512, Apple touch 180 (+ SVG sources)
 site-summary.js   generated window.WT_SUMMARY for the landing page (~253 B)
@@ -2046,7 +2058,7 @@ tree.js           tree UI, status cycle, view-only global search reveal, local s
 tree-core.js      sparse-DP solver (single and multi-target union, start rank), worklist prefix normalisation, DOM-free UI policy helpers, spending derivation, plan card roles, share codec with encoder limits/legacy fallback (also usable in Node)
 grind-data.js     generated FORMAT 14 payload: window.WT_META + window.WT_TREES + window.WT_GRIND alias (383,772 bytes)
 data/datamine/    local datamine cache (gitignored): units.csv, shop/wpcost/rank.blkx, state.json. The only name/BR/rank source; no catalogue is versioned
-Dockerfile        nginx:1.30.8-alpine digest-pinned + python3/ca-certificates/su-exec, title War Thunder Planner, ARG APP_VERSION=2026-12-16.4, plain CSS/JS runtime files, updater, EXPOSE 80, python3 healthcheck.py
+Dockerfile        nginx:1.30.8-alpine digest-pinned + python3/ca-certificates/su-exec, title War Thunder Planner, ARG APP_VERSION=2026-12-16.7, plain CSS/JS runtime files, updater, EXPOSE 80, python3 healthcheck.py
 nginx.conf        gzip, large_client_header_buffers 4 128k for legacy share links, no-cache for HTML/JS/JSON/CSS/manifest/sw.js, 30d icons, security headers/CSP (worker-src/manifest-src), dotfile deny (also nested under /icons/), /healthz, /update-status.json, /api -> 404
 docker-compose.yml  build, loopback port 127.0.0.1:8080:80, restart, UPDATE_INTERVAL, cap_drop ALL + 7 caps, no-new-privileges, four named volumes (work/cache/backups/name-cache), healthcheck.py
 .dockerignore     keeps .git, most tools, caches, raw data, backups/proofs, secrets/env, certificates and archives out of the build context
@@ -2065,7 +2077,7 @@ tools/name_cache.py         name/BR/rank catalogue from datamine files (validati
 tools/build_name_cache.py   optional catalogue build outside the publication path (inspection, --seed-cache)
 tools/test_update_data.py   tests for parser/validation invariants, extras, updater CLI modes, first-seed conflicts, retries/compare/carry-over, publish contract, network mocks
 tools/test_name_cache.py    tests for the catalogue, carry-over volume wins, fixture helper, first start/commit check, sync metadata, error paths
-tools/test-tree.js          Node checks (2093: solver/tree/share/extras/start/helpers/result hash/search/i18n/PWA/UI; --filter/--only/--help; timing overrides)
+tools/test-tree.js          Node checks (2094: solver/tree/share/extras/start/helpers/result hash/search/i18n/PWA/UI; --filter/--only/--help; timing overrides)
 tools/bench_perf.js         reproducible structured Node benchmark (5 interleaved samples + warmup, validation, --json/--baseline/tolerance/min-delta)
 tools/fixtures/grind-data-snapshot.js  frozen 55-node regression
 tools/test_docker.sh        container build, static config, host probes (healthcheck/entrypoint/recreate), HTTP/header/healthcheck/PWA/update/summary/CSP/dotfile/browser test

@@ -463,7 +463,9 @@
 
 .tree-scroll {
   overflow: auto;
-  max-height: clamp(16rem, calc(100vh - 30rem), 40rem);
+  /* Tall scroll window so several rank rows stay visible (776px at
+   * 1440x1000, 544px at 1366x768); sticky line/rank heads stay pinned. */
+  max-height: clamp(24rem, calc(100vh - 14rem), 64rem);
   border-top: 1px solid var(--line-soft);
   border-bottom: 1px solid var(--line-soft);
 }

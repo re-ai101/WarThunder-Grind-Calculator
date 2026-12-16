@@ -958,6 +958,7 @@ async function main() {
         boardLeft: Math.round(board.left),
         workspaceWidth: Math.round(workspace.width),
         boardWidth: Math.round(board.width),
+        boardBottom: Math.round(board.bottom + scrollY),
         planTop: Math.round(planRect.top + scrollY),
         planOpen: planDetails.open,
         planDisplay: getComputedStyle(planDetails).display,
@@ -1017,13 +1018,15 @@ async function main() {
     check(
       desktopLayout.planOpen && desktopLayout.planDisplay !== "none" &&
         desktopLayout.planTabs === 5 && desktopLayout.planSelected === "plan" &&
-        desktopLayout.planTop > desktopLayout.summaryBottom,
+        desktopLayout.planTop > desktopLayout.summaryBottom &&
+        desktopLayout.planTop >= desktopLayout.boardBottom - 1,
       `desktop: Plan & details card is not open below the board with 5 tabs: ${JSON.stringify({
         open: desktopLayout.planOpen,
         display: desktopLayout.planDisplay,
         tabs: desktopLayout.planTabs,
         selected: desktopLayout.planSelected,
         planTop: desktopLayout.planTop,
+        boardBottom: desktopLayout.boardBottom,
       })}`
     );
     check(
@@ -5600,6 +5603,16 @@ async function main() {
         const grid = document.querySelector('#treeGrid');
         const scroll = document.querySelector('.tree-scroll');
         const board = document.querySelector('.tree-board');
+        scroll.scrollTop = 0;
+        const scrollRect = scroll.getBoundingClientRect();
+        const visibleRankRows = [...grid.querySelectorAll('.tree-rank')].filter((row) => {
+          const rr = row.getBoundingClientRect();
+          return rr.bottom > scrollRect.top + 1 && rr.top < scrollRect.bottom - 1;
+        }).length;
+        const visibleCards = [...grid.querySelectorAll('.tree-cell .node')].filter((card) => {
+          const cr = card.getBoundingClientRect();
+          return cr.bottom > scrollRect.top + 1 && cr.top < scrollRect.bottom - 1;
+        }).length;
         const heads = [...grid.querySelectorAll('.tree-line-head')];
         const extras = grid.querySelector('.tree-extras-head');
         const extrasTitle = extras ? extras.querySelector('b') : null;
@@ -5637,6 +5650,11 @@ async function main() {
           innerScroll: scroll.scrollWidth > scroll.clientWidth + 1,
           scrollLeftPx: Math.round(sr.left),
           scrollRight: Math.round(sr.right),
+          scrollWindowHeight: Math.round(scrollRect.height),
+          scrollClientHeight: scroll.clientHeight,
+          scrollContentHeight: scroll.scrollHeight,
+          visibleRankRows,
+          visibleCards,
           gridWidth: Math.round(gr.width),
           gridRight: Math.round(gr.right),
           lineCount: heads.length,
@@ -5715,6 +5733,12 @@ async function main() {
         width1440Collapsed.nameClamp === "2" && width1440Collapsed.nameTitle.length > 0,
       `1440: card wrapper/name mismatch (${width1440Collapsed.cardHeight}/${width1440Collapsed.wrapHeight}, clamp ${width1440Collapsed.nameClamp})`
     );
+    check(
+      width1440Collapsed.scrollWindowHeight >= 700 && width1440Collapsed.scrollWindowHeight <= 790 &&
+        width1440Collapsed.scrollContentHeight > width1440Collapsed.scrollWindowHeight &&
+        width1440Collapsed.visibleRankRows >= 2 && width1440Collapsed.visibleCards >= 25,
+      `1440 default: research tree scroll window is ${width1440Collapsed.scrollWindowHeight}px high with ${width1440Collapsed.visibleRankRows} visible rank rows / ${width1440Collapsed.visibleCards} cards (content ${width1440Collapsed.scrollContentHeight}px); expected the taller ~776px window with more of the tree visible`
+    );
 
     await setExtrasOpen(true, "extras open at 1440");
     const width1440 = await widthSnapshot();
@@ -5749,6 +5773,13 @@ async function main() {
     check(
       width1440.rowsEqual && width1440.maxCardHeight <= 220,
       `1440: cards are not equal per rank row (${JSON.stringify(width1440.rowStats)})`
+    );
+    check(
+      width1440.scrollWindowHeight >= 700 && width1440.scrollWindowHeight <= 790 &&
+        width1440.scrollWindowHeight > width1440.scrollClientHeight &&
+        width1440.scrollContentHeight > width1440.scrollWindowHeight &&
+        width1440.visibleRankRows >= 1 && width1440.visibleCards >= 17,
+      `1440 open: research tree scroll window is ${width1440.scrollWindowHeight}px high with ${width1440.visibleRankRows} visible rank rows / ${width1440.visibleCards} cards (content ${width1440.scrollContentHeight}px); expected the taller ~776px window`
     );
     shots.push(await screenshot("desktop-1440-extras-open"));
 
@@ -5807,7 +5838,15 @@ async function main() {
           lines: stateCollapsed.lineWidths,
         })})`
       );
-      if (width === 1366) shots.push(await screenshot("desktop-1366-default"));
+      if (width === 1366) {
+        check(
+          stateCollapsed.scrollWindowHeight >= 480 && stateCollapsed.scrollWindowHeight <= 570 &&
+            stateCollapsed.scrollContentHeight > stateCollapsed.scrollWindowHeight &&
+            stateCollapsed.visibleRankRows >= 1 && stateCollapsed.visibleCards >= 16,
+          `1366 default: research tree scroll window is ${stateCollapsed.scrollWindowHeight}px high with ${stateCollapsed.visibleRankRows} visible rank rows / ${stateCollapsed.visibleCards} cards (content ${stateCollapsed.scrollContentHeight}px); expected the taller ~544px window`
+        );
+        shots.push(await screenshot("desktop-1366-default"));
+      }
       await setExtrasOpen(true, `extras open at ${width}`);
       const state = await widthSnapshot();
       widthViewports.push({ width, height, state });
@@ -5835,6 +5874,15 @@ async function main() {
         state.rowsEqual && state.maxCardHeight <= 220,
         `${width}: card heights are not equal per rank row (${JSON.stringify(state.rowStats)})`
       );
+      if (width === 1366) {
+        check(
+          state.scrollWindowHeight >= 480 && state.scrollWindowHeight <= 570 &&
+            state.scrollWindowHeight > state.scrollClientHeight &&
+            state.scrollContentHeight > state.scrollWindowHeight &&
+            state.visibleRankRows >= 1 && state.visibleCards >= 16,
+          `1366 open: research tree scroll window is ${state.scrollWindowHeight}px high with ${state.visibleRankRows} visible rank rows / ${state.visibleCards} cards (content ${state.scrollContentHeight}px); expected the taller ~544px window`
+        );
+      }
       shots.push(await screenshot(`tree-width-${width}`));
       if (width === 1366) {
         await evaluate(`(() => { const b = document.querySelector('#settingsOpen'); b.focus(); b.click(); })()`);
@@ -5896,7 +5944,7 @@ async function main() {
     );
     assertClean("tree widths");
     console.log(
-      `PASS  tree widths  USA 5 lines: 1440 ${width1440.lineWidths[0]}px lines · 1424 ${widthViewports[0].state.lineWidths[0]}px · 1366 ${widthViewports[1].state.lineWidths[0]}px · 1280 no inner scroll · cards ${width1440.cardHeight}px · ${width1440.rowStats.length} rank rows equal · full-width board without sidebar`
+      `PASS  tree widths  USA 5 lines: 1440 ${width1440.lineWidths[0]}px lines · 1424 ${widthViewports[0].state.lineWidths[0]}px · 1366 ${widthViewports[1].state.lineWidths[0]}px · 1280 no inner scroll · cards ${width1440.cardHeight}px · ${width1440.rowStats.length} rank rows equal · tree window ${width1440.scrollWindowHeight}px (${width1440Collapsed.visibleRankRows} rank rows / ${width1440Collapsed.visibleCards} cards collapsed, ${width1440.visibleCards} extras open) at 1440 and ${widthViewports[1].state.scrollWindowHeight}px (${widthViewports[1].state.visibleCards} cards) at 1366 · full-width board without sidebar`
     );
 
     // global vehicle search across all 44 trees
@@ -6762,7 +6810,7 @@ async function main() {
         hasApp: typeof window.WT_TREE_APP !== "undefined",
         cards: document.querySelectorAll('#treeGrid .node-wrap').length,
         script,
-        versioned: script.includes("tree.js?v=2026-12-16.4"),
+        versioned: script.includes("tree.js?v=2026-12-16.7"),
       };
     })()`);
     check(
