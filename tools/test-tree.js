@@ -4510,8 +4510,6 @@ const I18N_STATIC_HTML = [
   "notes.dataSource",
   "notes.legal",
   "notes.privacy",
-  "plan.aria",
-  "plan.title",
   "profile.close",
   "profile.closeBtn",
   "profile.create",
@@ -4537,6 +4535,10 @@ const I18N_STATIC_HTML = [
   "spent.open",
   "spent.title",
   "summary.aria",
+  "summary.count",
+  "summary.gates",
+  "summary.rp",
+  "summary.sl",
   "summary.owned",
   "summary.targets",
   "tree.crew",
@@ -4557,12 +4559,10 @@ const I18N_STATIC_HTML = [
   "tree.search.placeholder",
   "tree.share",
   "tree.sidebar.activity",
-  "tree.sidebar.legend",
   "tree.sidebar.plan",
   "tree.sidebar.type",
   "tree.start",
   "tree.targetAdd",
-  "tree.toolbar.aria",
   "tree.update.badge",
 ];
 
@@ -4580,7 +4580,6 @@ const I18N_KEYS = {
     "nation.usa", "nation.germany", "nation.ussr", "nation.britain", "nation.japan", "nation.china",
     "nation.italy", "nation.france", "nation.sweden", "nation.israel",
     "type.aviation", "type.army", "type.helicopters", "type.ships", "type.boats",
-    "tree.sidebar.naval",
     "tree.store.reason.quota", "tree.store.reason.security",
     "tree.store.reason.unavailable", "tree.store.reason.unknown",
     "status.open", "status.researched", "status.bought",
@@ -5075,7 +5074,7 @@ const I18N_KEYS = {
   i18nEq("en-US: Plan-Badge Pfad", I18N.t("node.badgePath"), "PATH");
   i18nEq("en-US: Plan-Badge Gate", I18N.t("node.badgeGate"), "Gate");
   i18nEq("en-US: Plan-Badge Gate owned", I18N.t("node.badgeGateOwned"), "Gate");
-  i18nEq("en-US: nicht im Plan", I18N.t("node.badgeOff"), "not in plan");
+  i18nEq("en-US: Plan-Rolle Gate", I18N.t("node.planGate"), "rank gate");
   i18nEq("en-US: Status purchased", I18N.t("status.bought"), "purchased");
   i18nEq("en-US: Kind Squadron", I18N.t("kind.squadron"), "Squadron");
   i18nEq("en-US: Nation Germany", I18N.t("nation.germany"), "Germany");
@@ -5327,11 +5326,11 @@ function pngSize(file) {
     "isCodeAsset -> networkFirstCode vor SWR + 5xx-Fallback"
   );
   pwaOk(
-    "HTML: versionierte Asset-Queries ?v=2026-12-16.3",
+    "HTML: versionierte Asset-Queries ?v=2026-12-16.4",
     ["index.html", "tree.html", "grind.html"].every((file) =>
-      /\?v=2026-12-16\.3/.test(fs.readFileSync(path.join(ROOT, file), "utf8"))
+      /\?v=2026-12-16\.4/.test(fs.readFileSync(path.join(ROOT, file), "utf8"))
     ),
-    "?v=2026-12-16.3"
+    "?v=2026-12-16.4"
   );
   pwaOk(
     "Worker: alte Caches werden gelöscht",
@@ -5613,7 +5612,7 @@ function reply(status, body) {
     const s = createSandbox();
     s.put("tree.js", "cached-code");
     s.setFetch(async () => reply(503, "proxy error"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.3"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.4"));
     add("code_503_cached", (await response.text()) === "cached-code" && response.status === 200,
       "5xx fuer JS/CSS nutzt den Cache");
   }
@@ -5621,14 +5620,14 @@ function reply(status, body) {
     const s = createSandbox();
     s.put("tree.js", "cached-code");
     s.setFetch(async () => reply(404, "not found"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.3"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.4"));
     add("code_404_passthrough", (await response.text()) === "not found" && response.status === 404,
       "4xx bleibt die Netzwerkantwort");
   }
   {
     const s = createSandbox();
     s.setFetch(async () => reply(503, "network-503"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.3"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.4"));
     add("code_503_miss", (await response.text()) === "network-503" && response.status === 503,
       "5xx ohne Cache wird durchgereicht");
   }
@@ -5636,7 +5635,7 @@ function reply(status, body) {
     const s = createSandbox();
     s.put("tree.js", "old-code");
     s.setFetch(async () => reply(200, "new-code"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.3"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.4"));
     const body = await response.text();
     const cached = await (await s.cache.match(SCOPE + "tree.js")).text();
     add("code_ok_refresh", body === "new-code" && cached === "new-code",
@@ -5646,7 +5645,7 @@ function reply(status, body) {
     const s = createSandbox();
     s.put("style.css", "cached-css");
     s.setFetch(async () => { throw new TypeError("offline"); });
-    const response = await s.dispatch(codeRequest("style.css?v=2026-12-16.3"));
+    const response = await s.dispatch(codeRequest("style.css?v=2026-12-16.4"));
     add("code_offline_cached", (await response.text()) === "cached-css" && response.status === 200,
       "Offline-Cache mit ?v=-Query");
   }
@@ -5830,10 +5829,11 @@ let uiFailures = 0;
 
   const semantic = [
     "button", "panel", "tag", "notice", "app-dialog", "text-input",
-    "select-input", "check-input", "summary-card", "tree-toolbar",
-    "tree-sidebar", "tree-controls", "tree-overview", "tree-board",
-    "tree-extras-head", "tree-extras-cell", "tree-dashboard", "side-plan-grid",
-    "gate", "plan-line", "global-search-box",
+    "select-input", "check-input", "tree-topbar", "tree-switcher",
+    "tree-overview", "summary-strip", "summary-stat", "tree-board",
+    "tree-filter-bar", "plan-details", "plan-tab", "plan-breakdown",
+    "settings-dialog", "help-panel", "mobile-dock", "tree-extras-head",
+    "tree-extras-cell", "gate", "plan-line", "global-search-box",
   ];
   uiOk(
     "semantische Komponenten sind in CSS und Markup vorhanden",
@@ -5881,8 +5881,8 @@ let uiFailures = 0;
     /"\.\/style\.css"/.test(swSource) &&
       /"\.\/tree\.css"/.test(swSource) &&
       !/assets\/app\.css/.test(swSource) &&
-      /const CACHE_VERSION = "2026-12-16\.3"/.test(swSource),
-    "CACHE_VERSION 2026-12-16.3"
+      /const CACHE_VERSION = "2026-12-16\.4"/.test(swSource),
+    "CACHE_VERSION 2026-12-16.4"
   );
 
   /* Small landing-page summary: index.html must not load the full data file. */
@@ -5928,11 +5928,14 @@ let uiFailures = 0;
     inlineScripts.concat(inlineHandlers).join(", ") || "0 inline"
   );
   uiOk(
-    "Steuerleiste: aria-pressed-Gruppe in Markup/CSS, keine Tablist-Rollen",
-    !/role="tablist"/.test(treePage) &&
-      /role="group"/.test(treePage) &&
-      /\.nation-tab\[aria-pressed="true"\]/.test(treeCss),
-    "Nation/Typ/Filter als Buttons (Fokus/ARIA im Browser-Smoke)"
+    "Steuerelemente: aria-pressed-Gruppen fuer Objective/Filter, Tablist nur fuer Plan-Karten",
+    /id="objective"[^>]*role="group"/.test(treePage) &&
+      /id="kindFilter"[^>]*role="group"/.test(treePage) &&
+      /\.segmented button\[aria-pressed="true"\]/.test(treeCss) &&
+      /\.filter-button\[aria-pressed="true"\]/.test(treeCss) &&
+      /class="plan-tabs" role="tablist" aria-label="Plan and details"/.test(treePage) &&
+      (treePage.match(/role="tablist"/g) || []).length === 1,
+    "objective/kindFilter als aria-pressed-Gruppen + eine Plan-Tablist (Fokus/ARIA im Browser-Smoke)"
   );
   uiOk(
     "Zielpfad: Info-Kante, getoente Flaeche, gefuellte PATH-Pille und Legende",
@@ -6013,68 +6016,145 @@ let uiFailures = 0;
     allFontSizes.length > 0 && tooSmall.length === 0,
     tooSmall.map((entry) => entry.raw).join(", ") || `${allFontSizes.length} font-size-Regeln`
   );
-  const tagRule = treeCss.match(/\.reserve-tag,\s*\.opt-tag,\s*\.kind-tag,\s*\.target-flag\s*\{([^}]*)\}/);
   uiOk(
-    "Tag-Badges: Reserve/Optional/Kind/Target >= 0.75rem",
-    !!tagRule && /font-size:\s*0\.75rem/.test(tagRule[1]),
-    tagRule ? tagRule[1].replace(/\s+/g, " ").trim().slice(0, 80) : "Regel fehlt"
+    "Ruhige Karten: keine Reserve/Optional/Kind/Target-Tag-Wolke, Badges >= 0.75rem",
+    !/reserve-tag|opt-tag|kind-tag|target-flag/.test(treeCss + treeJs + treePage) &&
+      /\.plan-badge\s*\{[\s\S]*?font-size:\s*0\.75rem/.test(treeCss) &&
+      !/class="plan-badge offplan"|plan-badge.*offplan/.test(treeJs) &&
+      /isTarget\s*\?\s*`<span class="plan-badge target"/.test(treeJs),
+    "nur Ziel-/Pfad-/Gate-Badges, keine Tag-Wolke auf normalen Karten"
   );
   uiOk(
-    "Mobil: Steuerleiste einklappbar ueber dem Board, kompakte Typwahl und eingeklappte Zusatzfelder",
-    /@media \(max-width: 1180px\)[\s\S]*?grid-template-areas:\s*"overview"\s*"sidebar"\s*"board"/.test(treeCss) &&
-      /@media \(max-width: 1180px\)[\s\S]*?\.tree-controls-toggle\s*\{[\s\S]*?display:\s*flex;/.test(treeCss) &&
-      /\.tree-controls \.panel-body\s*\{[\s\S]*?display:\s*none;/.test(treeCss) &&
-      /\.tree-controls\.controls-open \.panel-body\s*\{[\s\S]*?display:\s*flex;/.test(treeCss) &&
-      /id="controlsToggle"/.test(treePage) &&
-      /aria-controls="treeControlFields"/.test(treePage) &&
-      /id="treeControlFields"/.test(treePage) &&
-      /@media \(max-width: 820px\)[\s\S]*?\.tree-corner,[\s\S]*?\.tree-line-head\s*\{\s*display:\s*none;/.test(treeCss) &&
-      /id="typeSelectMobile"/.test(treePage) &&
-      /id="moreToggle"/.test(treePage) &&
-      /\.tree-toolbar-row\.more-open \.tree-more-body/.test(treeCss),
-    "overview → controls bar → board, stacked rank cells, typeSelectMobile, moreToggle"
+    "Topbar & Sidebar entfernt: Nation/Typ als Selects, Plan-settings-Button, kein Sidebar-Markup",
+    /id="treeNation"[^>]*aria-label="Nation"/.test(treePage) &&
+      /id="treeType"[^>]*aria-label="Type"/.test(treePage) &&
+      /id="settingsOpen"[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"[^>]*aria-controls="settingsDialog"/.test(treePage) &&
+      !/id="treeControls"|id="controlsToggle"|id="nationTabs"|id="typeButtons"|id="moreToggle"|id="moreFields"|class="tree-sidebar/.test(treePage) &&
+      /\.tree-topbar\s*\{/.test(treeCss) &&
+      !/\.tree-sidebar|\.tree-controls|\.tree-controls-toggle|\.tree-toolbar/.test(treeCss) &&
+      /function buildTreeSelectors/.test(treeJs) &&
+      !/buildNationTabs|buildTypeButtons|controlsToggle|moreToggle|sidePlanBody|renderSidebarPlan/.test(treeJs),
+    "treeNation/treeType + Plan settings; alte Sidebar/Controls-Bar entfernt"
   );
   uiOk(
-    "Mobile Steuerleiste: Toggle-ARIA-Markup und kompakter Kopf im CSS",
-    /aria-expanded="false" aria-controls="treeControlFields"/.test(treePage) &&
-      /\.tree-controls-toggle\s*\{[\s\S]*?min-height:\s*2\.25rem;/.test(treeCss) &&
-      /@media \(max-width: 820px\)[\s\S]*?\.tree-controls \.sidebar-block--nation,[\s\S]*?\.tree-controls \.sidebar-details\s*\{\s*display:\s*none;/.test(treeCss) &&
+    "Plan settings drawer: Dialog-ARIA, Fokus/Escape und alle Aktionen im Drawer",
+    (() => {
+      const start = treePage.indexOf('id="settingsDialog"');
+      const help = treePage.indexOf('id="helpDialog"');
+      const slice = start >= 0 && help > start ? treePage.slice(start, help) : "";
+      return (
+        /<dialog class="app-dialog settings-dialog" id="settingsDialog"/.test(treePage) &&
+        /id="settingsClose"/.test(slice) &&
+        /id="startRank"/.test(slice) &&
+        /id="crew"/.test(slice) &&
+        /id="share"/.test(slice) &&
+        /id="reset"/.test(slice) &&
+        /id="kindFilter"/.test(slice) &&
+        /data-preset="rank1"/.test(slice) &&
+        /data-obj="rp"/.test(slice) &&
+        /id="share"/.test(slice) &&
+        /function openSettings/.test(treeJs) &&
+        /function closeSettings/.test(treeJs) &&
+        /function handleSettingsClose/.test(treeJs) &&
+        /\.showModal\(\)/.test(treeJs) &&
+        /addEventListener\("cancel"/.test(treeJs) &&
+        /\.settings-dialog \.dialog-panel\s*\{/.test(treeCss)
+      );
+    })(),
+    "Start rank, Quick starts, Crew, Filter, Reset, Copy link im Drawer (Fokus/Escape im Browser-Smoke)"
+  );
+  uiOk(
+    "Uebersicht: drei Kennzahlen + Objective inline, Breakdown im Plan, kein Sidebar-Echo",
+    (() => {
+      const overviewStart = treePage.indexOf('class="panel tree-overview"');
+      const boardStart = treePage.indexOf('class="panel tree-board"');
+      const overview = overviewStart >= 0 && boardStart > overviewStart ? treePage.slice(overviewStart, boardStart) : "";
+      const planStart = treePage.indexOf('id="planPanel"');
+      const gatesStart = treePage.indexOf('id="gatesPanel"');
+      const plan = planStart >= 0 && gatesStart > planStart ? treePage.slice(planStart, gatesStart) : "";
+      return (
+        /id="sumRp"/.test(overview) &&
+        /id="sumSl"/.test(overview) &&
+        /id="sumCount"/.test(overview) &&
+        !/sumOwned|sumTarget|sumGates|spentLabel|spentOpen/.test(overview) &&
+        /id="objective"[^>]*role="group"/.test(overview) &&
+        /class="summary-strip"/.test(overview) &&
+        /class="plan-breakdown"/.test(plan) &&
+        /id="sumOwned"/.test(plan) &&
+        /id="sumTarget"/.test(plan) &&
+        /id="sumGates"/.test(plan) &&
+        !/summary-card|sidePlanBody|side-plan-grid/.test(treePage + treeCss) &&
+        !/renderSidebarPlan|sidePlanBody|side-plan/.test(treeJs)
+      );
+    })(),
+    "RP/SL/Vehicles + Objective oben, Owned/Targets/Gates im Plan-Tab (Werte im Browser-Smoke)"
+  );
+  uiOk(
+    "Plan & details: ein Dialog mit 5 Tabs, ARIA/versteckten Panels und Pfeiltasten",
+    (() => {
+      const start = treePage.indexOf('<dialog class="plan-details"');
+      const notes = treePage.indexOf('class="panel tree-notes"');
+      const planHtml = start >= 0 && notes > start ? treePage.slice(start, notes) : "";
+      return (
+        /<dialog class="plan-details" id="planDetails"/.test(planHtml) &&
+        /class="plan-tabs" role="tablist"/.test(planHtml) &&
+        (planHtml.match(/role="tab"/g) || []).length === 5 &&
+        (planHtml.match(/data-plan-tab=/g) || []).length === 5 &&
+        (planHtml.match(/role="tabpanel"/g) || []).length === 5 &&
+        (planHtml.match(/role="tabpanel"[^>]*hidden/g) || []).length === 4 &&
+        /aria-controls="planPanel"/.test(planHtml) &&
+        /aria-labelledby="planTabPlan"/.test(planHtml) &&
+        /function selectPlanTab/.test(treeJs) &&
+        /PLAN_TABS = \["plan", "gates", "spending", "extras", "estimate"\]/.test(treeJs) &&
+        /e\.key === "ArrowRight"/.test(treeJs) &&
+        /e\.key === "ArrowLeft"/.test(treeJs) &&
+        /e\.key === "Home"/.test(treeJs) &&
+        /e\.key === "End"/.test(treeJs) &&
+        !/class="tree-dashboard"|class="tree-plan-panel"|class="tree-gates"|<details class="panel tree-estimate"|<details class="panel tree-extras"/.test(treePage)
+      );
+    })(),
+    "Plan · Rank gates · Spending · Extras · Match estimate; gestapelte Panels entfernt"
+  );
+  uiOk(
+    "Extras-Spalte standardmaessig eingeklappt, Toggle mit Anzahl",
+    /let extrasCollapsed = true;/.test(treeJs) &&
+      /id="extrasToggle"[^>]*aria-expanded="false"[^>]*aria-controls="treeGrid"/.test(treePage) &&
+      /Extras \(<span id="extrasToggleCount">0<\/span>\)/.test(treePage) &&
+      /setExtrasCollapsed\(extrasCollapsed\)/.test(treeJs) &&
+      /\.tree-grid\.extras-collapsed \.tree-extras-head/.test(treeCss),
+    "collapsed default + aria-expanded false + Extras (N)"
+  );
+  uiOk(
+    "Mobile Dock: Plan/Settings-Bottom-Sheets, Topbar ohne Settings-Button, kompakter Kopf",
+    /id="mobilePlanOpen"[^>]*aria-haspopup="dialog"[^>]*aria-controls="planDetails"/.test(treePage) &&
+      /id="mobileSettingsOpen"[^>]*aria-haspopup="dialog"[^>]*aria-controls="settingsDialog"/.test(treePage) &&
+      /\.mobile-dock\s*\{\s*display:\s*none;/.test(treeCss) &&
+      /@media \(max-width: 820px\)[\s\S]*?\.mobile-dock\s*\{[\s\S]*?display:\s*flex;/.test(treeCss) &&
+      /@media \(max-width: 820px\)[\s\S]*?dialog\.plan-details\[open\]\s*\{[\s\S]*?position:\s*fixed;[\s\S]*?bottom:\s*0;/.test(treeCss) &&
+      /@media \(max-width: 820px\)[\s\S]*?\.settings-dialog \.dialog-panel\s*\{[\s\S]*?inset:\s*auto 0 0 0;[\s\S]*?margin:\s*0;/.test(treeCss) &&
+      /@media \(max-width: 820px\)[\s\S]*?\.topbar-actions\s*\{[\s\S]*?display:\s*none;/.test(treeCss) &&
       /@media \(max-width: 520px\)[\s\S]*?#updateBadge\s*\{\s*display:\s*none;/.test(styleCss) &&
       /@media \(max-width: 520px\)[\s\S]*?\.header-profile \.select-input\s*\{[\s\S]*?width:\s*6\.75rem;/.test(styleCss),
-    "controlsToggle-Markup + kompakter Kopf (Toggle/Fokus im Browser-Smoke)"
+    "Dock opens planDetails/settingsDialog; Bottom-Sheet-CSS + kompakter Header"
   );
   uiOk(
-    "Desktop-Sidebar fliesst mit der Seite (kein nested scroll)",
-    /\.tree-sidebar\s*\{\s*position:\s*static;\s*\}/.test(treeCss) &&
-      !/\.tree-sidebar\s*\{[^}]*position:\s*sticky/.test(treeCss) &&
-      !/\.tree-sidebar\s*\{[^}]*max-height:\s*calc\(100vh/.test(treeCss) &&
-      !/\.tree-sidebar\s*\{[^}]*overflow:\s*auto/.test(treeCss),
-    "position static, kein max-height/overflow-auto"
-  );
-  const moreFieldsSlice = treePage.slice(
-    treePage.indexOf('id="moreFields"'),
-    treePage.indexOf('sidebar-block--plan')
-  );
-  uiOk(
-    "Primaere Aktionen sichtbar: Copy link, Reset und Crew ausserhalb von More options",
-    /id="share"/.test(treePage) &&
-      /id="reset"/.test(treePage) &&
-      /id="crew"/.test(treePage) &&
-      treePage.indexOf('id="share"') < treePage.indexOf('id="moreFields"') &&
-      treePage.indexOf('id="reset"') < treePage.indexOf('id="moreFields"') &&
-      treePage.indexOf('id="crew"') < treePage.indexOf('id="moreFields"') &&
-      /id="kindFilter"/.test(moreFieldsSlice) &&
-      !/id="share"|id="reset"|id="crew"/.test(moreFieldsSlice) &&
-      /aria-controls="moreFields"/.test(treePage),
-    "share/reset/crew always visible, kind filter behind More options"
+    "Hilfe-Dialog: Kartensteuerung, Legende und Activity erreichbar",
+    /id="helpOpen"[^>]*aria-haspopup="dialog"/.test(treePage) &&
+      /id="helpDialog"/.test(treePage) &&
+      /id="helpClose"/.test(treePage) &&
+      /id="logList"/.test(treePage) &&
+      /class="legend-item"><i class="sw plan-path"><\/i><span>Target path<\/span>/.test(treePage) &&
+      /plan: blue target, indigo path, amber gate/.test(treePage) &&
+      /function openHelp/.test(treeJs) &&
+      /function closeHelp/.test(treeJs),
+    "Hilfe-Button oeffnet helpDialog mit Legende und Activity"
   );
   uiOk(
     "Mobil: offene Extras-Tabelle bleibt in der 390px-Seite und scrollt im Wrapper",
-    /@media \(max-width: 1180px\)[\s\S]*?\.tree-workspace\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\);/.test(treeCss) &&
-      /\.tree-extras\s*\{\s*grid-area:\s*extrasTable;\s*min-width:\s*0;\s*\}/.test(treeCss) &&
+    /\.tree-workspace\s*\{[\s\S]*?min-width:\s*0;/.test(treeCss) &&
       /\.extras-panel-body\s*\{[\s\S]*?min-width:\s*0;/.test(treeCss) &&
       /\.extras-table-wrap\s*\{[\s\S]*?max-width:\s*100%;[\s\S]*?overflow-x:\s*auto;/.test(treeCss),
-    "minmax(0,1fr) + min-width:0 auf .tree-extras/.extras-panel-body + overflow-x:auto"
+    "min-width:0 auf Workspace/.extras-panel-body + overflow-x:auto"
   );
   uiOk(
     "Globale Suche: mobiler Vollbreiten-Dialog, scrollbare Liste und Reveal-Highlight",
@@ -6109,12 +6189,13 @@ let uiFailures = 0;
     "0.75rem title, 0.2rem gap (Tooltip-Zähler im Browser-Smoke)"
   );
   uiOk(
-    "Tree-Breiten CSS: Sidebar clamp, Grid min-width, Zeilen-Clamp und Scrollcontainer",
-    /grid-template-columns:\s*clamp\(220px, 17vw, 250px\) minmax\(0, 1fr\)/.test(treeCss) &&
+    "Tree-Breiten CSS: Workspace ohne Sidebar, Grid min-width, Zeilen-Clamp und Scrollcontainer",
+    /\.tree-workspace\s*\{[\s\S]*?display:\s*flex;[\s\S]*?flex-direction:\s*column;/.test(treeCss) &&
+      !/grid-template-columns:\s*clamp\(220px/.test(treeCss) &&
       /\.tree-grid\s*\{[\s\S]*?width:\s*100%;[\s\S]*?min-width:\s*760px;/.test(treeCss) &&
       /\.node-name\s*\{[\s\S]*?-webkit-line-clamp:\s*2/.test(treeCss) &&
       /\.tree-scroll\s*\{[\s\S]*?overflow:\s*auto/.test(treeCss),
-    "clamp sidebar, min-width 760, line-clamp 2, tree-scroll (Breiten/equal heights im Browser-Smoke)"
+    "full-width workspace, min-width 760, line-clamp 2, tree-scroll (Breiten/equal heights im Browser-Smoke)"
   );
   uiOk(
     "Mobil: Extras-Zelle pro Rang, Label und ausgeblendeter Header im CSS",
@@ -6129,12 +6210,13 @@ let uiFailures = 0;
     ".skip-link:focus (DOM/Fokus/Ziel im Browser-Smoke)"
   );
   uiOk(
-    "Mobile Board-Kopf: kompakte Nation/Type-Auswahl in Markup/CSS",
-    /id="boardNationSelect"/.test(treePage) &&
-      /id="boardTypeSelect"/.test(treePage) &&
-      /\.board-mobile-controls\s*\{[\s\S]*?display:\s*none/.test(treeCss) &&
-      /@media \(max-width: 820px\)[\s\S]*?\.board-mobile-controls\s*\{[\s\S]*?display:\s*flex/.test(treeCss),
-    "boardNationSelect/boardTypeSelect (Fokus/Switch im Browser-Smoke)"
+    "Mobil: Topbar-Selects kompakt, Filterleiste ueber dem Grid, keine doppelten Board-Selects",
+    /id="treeNation"/.test(treePage) &&
+      /id="treeType"/.test(treePage) &&
+      !/id="boardNationSelect"|id="boardTypeSelect"|id="typeSelectMobile"/.test(treePage) &&
+      /@media \(max-width: 820px\)[\s\S]*?\.topbar-select \.field-label\s*\{\s*display:\s*none;/.test(treeCss) &&
+      /@media \(max-width: 820px\)[\s\S]*?\.tree-filter-bar \.tree-search\s*\{[\s\S]*?flex:\s*1 1 100%;/.test(treeCss),
+    "treeNation/treeType + .tree-filter-bar (Fokus/Switch im Browser-Smoke)"
   );
   uiOk(
     "Touch-Ziele >= 24px und Fokus-Sichtbarkeit (dim, file-btn)",
@@ -6145,16 +6227,20 @@ let uiFailures = 0;
     "1.5rem pin/chip + focus-within Regeln"
   );
   uiOk(
-    "Lokale Suche: Status-Markup ueber dem Grid, Kein-Treffer-CSS, lesbare Dim-Opacity",
+    "Lokale Suche: schmale Filterleiste direkt ueber dem Grid, Status sichtbar, Kein-Treffer-CSS",
     /id="searchCount" role="status" aria-live="polite"/.test(treePage) &&
-      treePage.indexOf('id="searchCount"') < treePage.indexOf('<details class="tree-board-foot">') &&
+      /class="tree-filter-bar"/.test(treePage) &&
+      treePage.indexOf('id="search"') > treePage.indexOf('class="panel tree-board"') &&
+      treePage.indexOf('id="search"') < treePage.indexOf('class="tree-scroll"') &&
+      treePage.indexOf('id="searchCount"') < treePage.indexOf('class="tree-scroll"') &&
+      !/tree-board-foot/.test(treePage) &&
       /\.tree-search-status\.is-empty\s*\{\s*color:\s*var\(--warning\);/.test(treeCss) &&
       (() => {
         const match = treeCss.match(/\.node-wrap\.dim\s*\{\s*opacity:\s*([0-9.]+);/);
         const value = match ? Number(match[1]) : NaN;
         return value >= 0.35 && value <= 0.45;
       })(),
-    "sichtbarer Status + Kein-Treffer + Dim-Opacity 0.4 (Verhalten im Browser-Smoke)"
+    "Filterleiste ueber dem Grid + sichtbarer Status + Kein-Treffer + Dim-Opacity 0.4 (Verhalten im Browser-Smoke)"
   );
   if (!FILTER_NORM) console.log(`\n${uiChecks} UI-Checks · ${uiFailures} Fehler`);
 }

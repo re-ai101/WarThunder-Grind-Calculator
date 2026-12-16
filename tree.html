@@ -9,11 +9,11 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>Research Tree — All Nations | War Thunder</title>
 <meta name="description" content="All research trees with target plans, minimum RP or SL, start rank, rank gates and remaining costs; progress stays in your browser.">
-<link rel="stylesheet" href="style.css?v=2026-12-16.3">
-<link rel="stylesheet" href="tree.css?v=2026-12-16.3">
-<script src="i18n.js?v=2026-12-16.3"></script>
-<script src="grind-data.js?v=2026-12-16.3"></script>
-<script src="tree-core.js?v=2026-12-16.3"></script>
+<link rel="stylesheet" href="style.css?v=2026-12-16.4">
+<link rel="stylesheet" href="tree.css?v=2026-12-16.4">
+<script src="i18n.js?v=2026-12-16.4"></script>
+<script src="grind-data.js?v=2026-12-16.4"></script>
+<script src="tree-core.js?v=2026-12-16.4"></script>
 </head>
 <body>
 <a class="skip-link" href="#boardTitle">Skip to tree</a>
@@ -71,101 +71,19 @@
 
 <main class="wrap tree-main">
   <div class="tree-workspace">
-    <aside class="panel tree-sidebar tree-toolbar tree-controls" id="treeControls" aria-label="Tree controls">
-      <button class="tree-controls-toggle" id="controlsToggle" type="button" aria-expanded="false" aria-controls="treeControlFields">
-        <span>Search &amp; controls</span>
-      </button>
-      <div class="panel-body" id="treeControlFields">
-        <div class="sidebar-block sidebar-block--nation">
-          <div class="sidebar-title">Nation</div>
-          <div class="nation-tabs" id="nationTabs" role="group" aria-label="Nation"></div>
-        </div>
-
-        <div class="sidebar-block">
-          <div class="sidebar-title">Type</div>
-          <div id="typeButtons"></div>
-          <label class="field tree-type-field"><span class="field-label">Type</span>
-            <select id="typeSelectMobile" class="select-input" aria-label="Type"></select>
-          </label>
-        </div>
-
-        <div class="sidebar-block sidebar-block--search">
-          <label class="tree-search">
-            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m16 16 5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-            <input id="search" type="search" placeholder="Search: name, BR, rank …" aria-label="Search the tree" autocomplete="off">
-          </label>
-        </div>
-
-        <div class="sidebar-block sidebar-block--setup">
-          <div class="field tree-objective-field"><span class="field-label">Optimise</span>
-            <div class="segmented" id="objective" role="group" aria-label="Optimise">
-              <button type="button" data-obj="rp" aria-pressed="true">Min. RP</button>
-              <button type="button" data-obj="sl" aria-pressed="false">Min. SL</button>
-            </div>
-          </div>
-          <label class="field tree-start-field"><span class="field-label">Start</span>
-            <select id="startRank" class="select-input" aria-label="Start rank">
-              <option value="1">From rank I (full tree)</option>
-            </select>
-            <small class="field-note" id="startRankNote"></small>
-          </label>
-        </div>
-
-        <div class="sidebar-block sidebar-block--presets">
-          <div class="tree-presets">
-            <span class="tree-presets-label">Quick start</span>
-            <button class="button button--outline button--xs" type="button" data-preset="rank1">From rank I</button>
-            <button class="button button--outline button--xs" type="button" data-preset="rank2">From rank II</button>
-            <button class="button button--outline button--xs" type="button" data-preset="sl">Min. SL</button>
-            <button class="button button--ghost button--xs" type="button" data-preset="off">Default</button>
-          </div>
-        </div>
-
-        <div class="sidebar-block sidebar-block--actions">
-          <div class="toolbar-actions">
-            <button class="button button--primary button--sm" id="share" type="button">Copy link</button>
-            <button class="button button--ghost button--sm" id="reset" type="button">Reset</button>
-          </div>
-          <label class="check-field tree-crew">
-            <input type="checkbox" id="crew" class="check-input">
-            <span>Crew training</span>
-          </label>
-        </div>
-
-        <div class="sidebar-block tree-more tree-toolbar-row">
-          <button class="button button--outline button--sm tree-more-toggle" id="moreToggle" type="button" aria-expanded="false" aria-controls="moreFields">More options</button>
-          <div class="tree-more-body" id="moreFields">
-            <div class="field tree-filter-field"><span class="field-label">Show</span>
-              <div class="kind-filter" id="kindFilter" role="group" aria-label="Show premium, event and squadron vehicles"></div>
-            </div>
-          </div>
-        </div>
-
-        <div class="sidebar-block sidebar-block--plan" aria-live="polite">
-          <div class="sidebar-title">Plan</div>
-          <div class="side-plan" id="sidePlanBody"></div>
-        </div>
-
-        <details class="sidebar-details">
-          <summary>Legend</summary>
-          <div class="legend">
-            <span class="legend-item"><i class="sw open"></i><span>open</span></span>
-            <span class="legend-item"><i class="sw researched"></i><span>researched</span></span>
-            <span class="legend-item"><i class="sw bought"></i><span>purchased</span></span>
-            <span class="legend-item"><i class="sw target"></i><span>target</span></span>
-            <span class="legend-item"><i class="sw plan-path"></i><span>Target path</span></span>
-            <span class="legend-item"><i class="sw kind-premium"></i><span>Premium</span></span>
-            <span class="legend-item"><i class="sw kind-event"></i><span>Event</span></span>
-            <span class="legend-item"><i class="sw kind-squadron"></i><span>Squadron</span></span>
-          </div>
-        </details>
-
-        <details class="sidebar-details log-block">
-          <summary>Activity</summary>
-          <div class="log-list" id="logList"></div>
-        </details>
+    <div class="tree-topbar">
+      <div class="tree-switcher" role="group" aria-label="Nation and type">
+        <label class="topbar-select"><span class="field-label">Nation</span>
+          <select id="treeNation" class="select-input" aria-label="Nation"></select>
+        </label>
+        <label class="topbar-select"><span class="field-label">Type</span>
+          <select id="treeType" class="select-input" aria-label="Type"></select>
+        </label>
       </div>
-    </aside>
+      <div class="topbar-actions">
+        <button class="button button--outline button--sm" id="settingsOpen" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="settingsDialog">Plan settings</button>
+      </div>
+    </div>
 
     <section class="panel tree-overview" aria-label="Summary">
       <div class="tree-overview-head">
@@ -175,17 +93,16 @@
           <select id="targetSelect" class="select-input" aria-label="Add target"></select>
         </label>
       </div>
-      <div class="tree-summary" aria-live="polite" aria-label="Summary">
-        <div class="summary-card"><span class="summary-label">RP left</span><b id="sumRp" class="summary-value">–</b><small id="sumRpNote" class="summary-note"></small></div>
-        <div class="summary-card"><span class="summary-label">SL left</span><b id="sumSl" class="summary-value">–</b><small id="sumSlNote" class="summary-note"></small></div>
-        <div class="summary-card"><span class="summary-label">Vehicles</span><b id="sumCount" class="summary-value">–</b><small id="sumCountNote" class="summary-note"></small></div>
-        <div class="summary-card"><span class="summary-label">Owned</span><b id="sumOwned" class="summary-value">–</b><small id="sumOwnedNote" class="summary-note"></small></div>
-        <div class="summary-card summary-card--target"><span class="summary-label">Targets</span><b id="sumTarget" class="summary-value">–</b><small id="sumTargetNote" class="summary-note"></small></div>
-        <div class="summary-card"><span class="summary-label">Rank gates</span><b id="sumGates" class="summary-value">–</b><small id="sumGatesNote" class="summary-note"></small></div>
-        <div class="tree-spent-line">
-          <span class="spent-label" id="spentLabel"></span>
-          <span class="spent-note" id="spentNote"></span>
-          <button class="button button--ghost button--xs spent-open" id="spentOpen" type="button">Spending</button>
+      <div class="summary-strip" aria-live="polite" aria-label="Summary">
+        <div class="summary-stat"><span class="summary-label">RP left</span><b id="sumRp" class="summary-value">–</b><small id="sumRpNote" class="summary-note"></small></div>
+        <div class="summary-stat"><span class="summary-label">SL left</span><b id="sumSl" class="summary-value">–</b><small id="sumSlNote" class="summary-note"></small></div>
+        <div class="summary-stat"><span class="summary-label">Vehicles</span><b id="sumCount" class="summary-value">–</b><small id="sumCountNote" class="summary-note"></small></div>
+        <div class="summary-objective">
+          <span class="field-label">Optimise</span>
+          <div class="segmented" id="objective" role="group" aria-label="Optimise">
+            <button type="button" data-obj="rp" aria-pressed="true">Min. RP</button>
+            <button type="button" data-obj="sl" aria-pressed="false">Min. SL</button>
+          </div>
         </div>
       </div>
     </section>
@@ -193,81 +110,85 @@
     <div class="tree-layout" id="treeLayout">
       <section class="panel tree-board" aria-label="Research tree">
         <div class="tree-board-head">
-          <div>
+          <div class="board-heading">
             <h2 id="boardTitle" class="board-title" tabindex="-1">Research Tree</h2>
             <p class="board-meta" id="treeBoardMeta">Research trees by nation and type</p>
           </div>
+          <div class="board-head-actions">
+            <button class="button button--outline button--xs tree-extras-toggle" id="extrasToggle" type="button" aria-expanded="false" aria-controls="treeGrid" title="Show or hide the premium, event and squadron column">Extras (<span id="extrasToggleCount">0</span>)</button>
+            <button class="button button--ghost button--sm button--icon" id="helpOpen" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="helpDialog" aria-label="Help and legend" title="Card controls and legend">?</button>
+          </div>
+        </div>
+        <div class="tree-filter-bar">
+          <label class="tree-search">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m16 16 5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            <input id="search" type="search" placeholder="Search: name, BR, rank …" aria-label="Search the tree" autocomplete="off">
+          </label>
           <div class="tree-search-status" id="treeSearchStatus">
             <span id="searchCount" role="status" aria-live="polite"></span>
-          </div>
-          <div class="board-mobile-controls" role="group" aria-label="Nation and type">
-            <select id="boardNationSelect" class="select-input" aria-label="Nation"></select>
-            <select id="boardTypeSelect" class="select-input" aria-label="Type"></select>
-          </div>
-          <div class="board-head-actions">
-            <button class="button button--outline button--xs tree-extras-toggle" id="extrasToggle" type="button" aria-expanded="true" aria-controls="treeGrid" title="Show or hide the premium, event and squadron column">Extras <span id="extrasToggleCount">0</span></button>
           </div>
         </div>
         <div class="tree-scroll">
           <div class="tree-grid" id="treeGrid"></div>
         </div>
-        <details class="tree-board-foot">
-          <summary>Card controls &amp; plan legend</summary>
-          <div class="tree-board-foot-body">
-            <span class="muted">Click: open → researched → purchased · right-click or pin: add/remove target · keyboard: arrows move, Enter/Space ownership, P target, Esc leaves the tree · plan: blue target, indigo path, amber gate · premium/event/squadron in the right column: no RP and no prerequisite, owning them counts for the rank gate</span>
-          </div>
-        </details>
       </section>
     </div>
 
-    <div class="tree-bottom tree-dashboard">
-      <section class="panel tree-plan-panel" aria-label="Research plan">
-        <div class="section-head">
-          <h2 class="section-title">Research plan</h2>
-          <span class="section-meta" id="planInfo"></span>
+    <dialog class="plan-details" id="planDetails" aria-label="Plan and details">
+      <div class="plan-details-head">
+        <div class="plan-tabs" role="tablist" aria-label="Plan and details">
+          <button class="plan-tab" id="planTabPlan" type="button" role="tab" aria-selected="true" aria-controls="planPanel" tabindex="0" data-plan-tab="plan">Plan</button>
+          <button class="plan-tab" id="planTabGates" type="button" role="tab" aria-selected="false" aria-controls="gatesPanel" tabindex="-1" data-plan-tab="gates">Rank gates</button>
+          <button class="plan-tab" id="planTabSpending" type="button" role="tab" aria-selected="false" aria-controls="spendingPanel" tabindex="-1" data-plan-tab="spending">Spending</button>
+          <button class="plan-tab" id="planTabExtras" type="button" role="tab" aria-selected="false" aria-controls="extrasPanel" tabindex="-1" data-plan-tab="extras">Extras</button>
+          <button class="plan-tab" id="planTabEstimate" type="button" role="tab" aria-selected="false" aria-controls="estimatePanel" tabindex="-1" data-plan-tab="estimate">Match estimate</button>
         </div>
-        <div id="plan" class="plan"></div>
-      </section>
-
-      <section class="panel tree-gates" aria-label="Rank gates">
-        <div class="section-head">
-          <h2 class="section-title">Rank gates</h2>
-          <span class="section-meta" id="gateInfo"></span>
-        </div>
-        <div class="gate-grid" id="gateGrid"></div>
-        <p class="gate-note">A rank gate counts <b>purchased researchable vehicles plus owned premium/event/squadron vehicles of that rank</b>. Three owned premiums in rank I reduce the six purchases needed to three. Extras at rank I or in a rank without a gate count for nothing, and extras beyond the requirement are capped. Researched vehicles cost 0 RP, but the purchase SL remain and they only count after purchase.</p>
-      </section>
-    </div>
-
-    <details class="panel tree-estimate" id="estimatePanel" aria-label="Match estimate">
-      <summary class="estimate-summary">
-        <span class="estimate-copy">
-          <span class="estimate-title">Match estimate</span>
-          <span class="estimate-hint">Average per match – leave empty or 0 if unknown.</span>
-        </span>
-        <span class="estimate-result" id="estimateResult" aria-live="polite">
-          <b id="estimateGames" class="estimate-games">–</b> <b id="estimateGamesUnit" class="estimate-unit">matches</b>
-          <span id="estimateNote" class="estimate-note">Enter avg. RP/SL per match</span>
-          <small id="estimateDetail" class="estimate-detail">Both resources are earned at the same time per match.</small>
-        </span>
-      </summary>
-      <div class="panel-body estimate-fields">
-        <label class="field estimate-field"><span class="field-label">Avg. RP per match</span>
-          <input id="avgRp" type="number" inputmode="numeric" min="0" step="1" class="text-input" placeholder="e.g. 12000" autocomplete="off">
-        </label>
-        <label class="field estimate-field"><span class="field-label">Avg. SL per match</span>
-          <input id="avgSl" type="number" inputmode="numeric" min="0" step="1" class="text-input" placeholder="e.g. 40000" autocomplete="off">
-        </label>
+        <button class="button button--ghost button--sm button--icon plan-sheet-close" id="planSheetClose" type="button" aria-label="Close plan and details">×</button>
       </div>
-    </details>
-
-    <details class="panel tree-extras" id="extrasPanel" aria-label="Premium, event and squadron vehicles" hidden>
-      <summary class="section-head">
-        <h2 class="section-title">Premium, event and squadron vehicles</h2>
-        <span class="section-meta" id="extrasMeta"></span>
-      </summary>
-      <div class="extras-panel-body" id="extrasPanelBody"></div>
-    </details>
+      <div class="plan-panels">
+        <div class="plan-panel" id="planPanel" data-plan-panel="plan" role="tabpanel" aria-labelledby="planTabPlan" tabindex="0">
+          <div class="plan-breakdown" aria-label="Plan details">
+            <div class="breakdown-stat"><span class="summary-label">Owned</span><b id="sumOwned" class="summary-value">–</b><small id="sumOwnedNote" class="summary-note"></small></div>
+            <div class="breakdown-stat"><span class="summary-label">Targets</span><b id="sumTarget" class="summary-value">–</b><small id="sumTargetNote" class="summary-note"></small></div>
+            <div class="breakdown-stat"><span class="summary-label">Rank gates</span><b id="sumGates" class="summary-value">–</b><small id="sumGatesNote" class="summary-note"></small></div>
+          </div>
+          <div class="plan-panel-meta"><span class="section-meta" id="planInfo"></span></div>
+          <div id="plan" class="plan"></div>
+        </div>
+        <div class="plan-panel" id="gatesPanel" data-plan-panel="gates" role="tabpanel" aria-labelledby="planTabGates" tabindex="0" hidden>
+          <div class="plan-panel-meta"><span class="section-meta" id="gateInfo"></span></div>
+          <div class="gate-grid" id="gateGrid"></div>
+          <p class="gate-note">A rank gate counts <b>purchased researchable vehicles plus owned premium/event/squadron vehicles of that rank</b>. Three owned premiums in rank I reduce the six purchases needed to three. Extras at rank I or in a rank without a gate count for nothing, and extras beyond the requirement are capped. Researched vehicles cost 0 RP, but the purchase SL remain and they only count after purchase.</p>
+        </div>
+        <div class="plan-panel" id="spendingPanel" data-plan-panel="spending" role="tabpanel" aria-labelledby="planTabSpending" tabindex="0" hidden>
+          <div class="spent-line">
+            <span class="spent-label" id="spentLabel"></span>
+            <span class="spent-note" id="spentNote"></span>
+            <button class="button button--outline button--sm spent-open" id="spentOpen" type="button">Open spending table</button>
+          </div>
+        </div>
+        <div class="plan-panel" id="extrasPanel" data-plan-panel="extras" role="tabpanel" aria-labelledby="planTabExtras" tabindex="0" hidden aria-label="Premium, event and squadron vehicles">
+          <div class="plan-panel-meta extras-meta"><span class="section-meta" id="extrasMeta"></span></div>
+          <div class="extras-panel-body" id="extrasPanelBody"></div>
+        </div>
+        <div class="plan-panel" id="estimatePanel" data-plan-panel="estimate" role="tabpanel" aria-labelledby="planTabEstimate" tabindex="0" hidden aria-label="Match estimate">
+          <div class="estimate-result" id="estimateResult" aria-live="polite">
+            <b id="estimateGames" class="estimate-games">–</b> <b id="estimateGamesUnit" class="estimate-unit">matches</b>
+            <span id="estimateNote" class="estimate-note">Enter avg. RP/SL per match</span>
+            <small id="estimateDetail" class="estimate-detail">Both resources are earned at the same time per match.</small>
+          </div>
+          <p class="estimate-hint">Average per match – leave empty or 0 if unknown.</p>
+          <div class="panel-body estimate-fields">
+            <label class="field estimate-field"><span class="field-label">Avg. RP per match</span>
+              <input id="avgRp" type="number" inputmode="numeric" min="0" step="1" class="text-input" placeholder="e.g. 12000" autocomplete="off">
+            </label>
+            <label class="field estimate-field"><span class="field-label">Avg. SL per match</span>
+              <input id="avgSl" type="number" inputmode="numeric" min="0" step="1" class="text-input" placeholder="e.g. 40000" autocomplete="off">
+            </label>
+          </div>
+        </div>
+      </div>
+    </dialog>
   </div>
 
   <section class="panel tree-notes">
@@ -282,6 +203,105 @@
     </div>
   </section>
 </main>
+
+<nav class="mobile-dock" aria-label="Plan and settings">
+  <button class="button button--outline button--sm" id="mobilePlanOpen" type="button" aria-haspopup="dialog" aria-controls="planDetails">Plan</button>
+  <button class="button button--outline button--sm" id="mobileSettingsOpen" type="button" aria-haspopup="dialog" aria-controls="settingsDialog">Settings</button>
+</nav>
+
+<dialog class="app-dialog settings-dialog" id="settingsDialog" aria-labelledby="settingsTitle">
+  <div class="dialog-panel settings-panel">
+    <div class="dialog-head">
+      <div>
+        <h2 id="settingsTitle" class="dialog-title">Plan settings</h2>
+        <p class="dialog-subtitle">Objective, start rank, quick starts, crew training, extras filter and profile actions for the active tree.</p>
+      </div>
+      <button class="button button--ghost button--sm button--icon dialog-close" id="settingsClose" type="button" aria-label="Close plan settings">×</button>
+    </div>
+    <div class="dialog-body settings-body">
+      <section class="settings-section">
+        <h3 class="settings-title">Optimise</h3>
+        <div class="segmented" role="group" aria-label="Optimise">
+          <button type="button" data-obj="rp" aria-pressed="true">Min. RP</button>
+          <button type="button" data-obj="sl" aria-pressed="false">Min. SL</button>
+        </div>
+      </section>
+      <section class="settings-section">
+        <h3 class="settings-title">Start rank</h3>
+        <label class="field tree-start-field">
+          <select id="startRank" class="select-input" aria-label="Start rank">
+            <option value="1">From rank I (full tree)</option>
+          </select>
+          <small class="field-note" id="startRankNote"></small>
+        </label>
+      </section>
+      <section class="settings-section">
+        <h3 class="settings-title">Quick start</h3>
+        <div class="tree-presets">
+          <button class="button button--outline button--xs" type="button" data-preset="rank1">From rank I</button>
+          <button class="button button--outline button--xs" type="button" data-preset="rank2">From rank II</button>
+          <button class="button button--outline button--xs" type="button" data-preset="sl">Min. SL</button>
+          <button class="button button--ghost button--xs" type="button" data-preset="off">Default</button>
+        </div>
+      </section>
+      <section class="settings-section">
+        <h3 class="settings-title">Show</h3>
+        <div class="field tree-filter-field">
+          <div class="kind-filter" id="kindFilter" role="group" aria-label="Show premium, event and squadron vehicles"></div>
+        </div>
+      </section>
+      <section class="settings-section settings-actions">
+        <label class="check-field tree-crew">
+          <input type="checkbox" id="crew" class="check-input">
+          <span>Crew training</span>
+        </label>
+        <div class="toolbar-actions">
+          <button class="button button--primary button--sm" id="share" type="button">Copy link</button>
+          <button class="button button--ghost button--sm" id="reset" type="button">Reset</button>
+        </div>
+      </section>
+    </div>
+    <div class="dialog-foot">
+      <span class="muted">Changes apply to the active tree and save in this browser.</span>
+      <button class="button button--primary button--sm" id="settingsClose2" type="button">Close</button>
+    </div>
+  </div>
+  <form method="dialog" class="dialog-backdrop"><button aria-hidden="true" tabindex="-1"></button></form>
+</dialog>
+
+<dialog class="app-dialog" id="helpDialog" aria-labelledby="helpTitle">
+  <div class="dialog-panel help-panel">
+    <div class="dialog-head">
+      <div>
+        <h2 id="helpTitle" class="dialog-title">Card controls &amp; plan legend</h2>
+        <p class="dialog-subtitle">How the tree cards, target path and premium column work.</p>
+      </div>
+      <button class="button button--ghost button--sm button--icon dialog-close" id="helpClose" type="button" aria-label="Close help">×</button>
+    </div>
+    <div class="dialog-body help-body">
+      <p class="help-copy">Click: open → researched → purchased · right-click or pin: add/remove target · keyboard: arrows move, Enter/Space ownership, P target, Esc leaves the tree · plan: blue target, indigo path, amber gate · premium/event/squadron in the right column: no RP and no prerequisite, owning them counts for the rank gate</p>
+      <div class="legend">
+        <span class="legend-item"><i class="sw open"></i><span>open</span></span>
+        <span class="legend-item"><i class="sw researched"></i><span>researched</span></span>
+        <span class="legend-item"><i class="sw bought"></i><span>purchased</span></span>
+        <span class="legend-item"><i class="sw target"></i><span>target</span></span>
+        <span class="legend-item"><i class="sw plan-path"></i><span>Target path</span></span>
+        <span class="legend-item"><i class="sw kind-premium"></i><span>Premium</span></span>
+        <span class="legend-item"><i class="sw kind-event"></i><span>Event</span></span>
+        <span class="legend-item"><i class="sw kind-squadron"></i><span>Squadron</span></span>
+      </div>
+      <details class="sidebar-details help-activity">
+        <summary>Activity</summary>
+        <div class="log-list" id="logList"></div>
+      </details>
+    </div>
+    <div class="dialog-foot">
+      <span class="muted">Target path cards use the indigo route; rank gate cards use the amber gate mark.</span>
+      <button class="button button--primary button--sm" id="helpClose2" type="button">Close</button>
+    </div>
+  </div>
+  <form method="dialog" class="dialog-backdrop"><button aria-hidden="true" tabindex="-1"></button></form>
+</dialog>
 
 <dialog class="app-dialog" id="spentModal" aria-labelledby="spentTitle">
   <div class="dialog-panel">
@@ -381,7 +401,7 @@
 
 <div class="flash-stack" id="toast" role="status" aria-live="polite"><div id="toastBox" class="flash"></div></div>
 
-<script src="pwa.js?v=2026-12-16.3"></script>
-<script src="tree.js?v=2026-12-16.3"></script>
+<script src="pwa.js?v=2026-12-16.4"></script>
+<script src="tree.js?v=2026-12-16.4"></script>
 </body>
 </html>

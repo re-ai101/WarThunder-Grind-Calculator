@@ -23,7 +23,7 @@
 "use strict";
 
 const CACHE_PREFIX = "wt-pwa-";
-const CACHE_VERSION = "2026-12-16.3";
+const CACHE_VERSION = "2026-12-16.4";
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 
 const APP_SHELL = [

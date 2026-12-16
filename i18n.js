@@ -85,7 +85,6 @@
   "tree.store.reason.unknown": "the browser refused the write",
 
   /* ---- tree: toolbar ---- */
-  "tree.toolbar.aria": "Tree controls",
   "tree.nation.aria": "Nation",
   "tree.search.placeholder": "Search: name, BR, rank …",
   "tree.search.aria": "Search the tree",
@@ -141,9 +140,7 @@
 
   /* ---- tree: sidebar ---- */
   "tree.sidebar.type": "Type",
-  "tree.sidebar.naval": "Naval",
   "tree.type.unavailable": "{type} is not available for {nation}.",
-  "tree.sidebar.legend": "Legend",
   "tree.sidebar.plan": "Plan",
   "tree.sidebar.activity": "Activity",
   "legend.open": "open",
@@ -188,8 +185,6 @@
   "node.planDone": ", already done",
   "node.gateOwnedCount": "counts toward rank gate {rank} (owned)",
   "node.offPlan": "not in plan",
-  "node.reserveTag": "Reserve",
-  "node.optionalTag": "optional",
   "node.owned": "owned",
   "node.reserveCost": "Reserve · 0 RP / 0 SL",
   "node.costResearched": "0 RP · {sl} SL",
@@ -203,22 +198,7 @@
   "node.badgeReadyTitle": "Direct target without prerequisite",
   "node.badgePathTitle": "Target path",
   "node.badgeGateOwnedTitle": "Already owned · counts toward rank gate {rank}",
-  "node.badgeOffTitleResearched": "Researched · purchase not part of the current remaining plan",
-  "node.badgeOffTitleOwned": "Owned · not needed for the current remaining plan",
-  "node.badgeOff": "not in plan",
   "node.badgeGateOwned": "Gate",
-  "node.restBuy": "Buy",
-  "node.restRest": "Left",
-  "node.planOwned": "<span class=\"plan-rest-label\">Buy</span><b>Owned</b><span class=\"plan-rest-zero\">0 RP · 0 SL</span>",
-  "node.planDirect": "<span class=\"plan-rest-label\">Buy</span><b>{price}</b><span class=\"plan-rest-zero\">direct · no RP</span>",
-  "node.planRestOwned": "<span class=\"plan-rest-label\">Left</span><b>Owned</b><span class=\"plan-rest-zero\">0 RP · 0 SL</span>",
-  "node.planRest": "<span class=\"plan-rest-rp\"><b>{rp}</b> RP</span><span class=\"plan-rest-sl\"><b>{sl}</b> SL</span>",
-  "node.planTotal": "Plan total: <b>{rp}</b> RP · <b>{sl}</b> SL{crew}",
-  "node.planTotalCrew": " · incl. crew",
-  "node.planGateCounts": "<span class=\"plan-rest-label\">Gate</span><b>counts</b><span class=\"plan-rest-zero\">owned</span>",
-  "node.planOff": "<span class=\"plan-rest-label\">Plan</span><b>not in plan</b><span class=\"plan-rest-zero\">{state}</span>",
-  "node.offBuyNotPlanned": "purchase not planned",
-  "node.offOwnedNotNeeded": "owned, not needed",
   "node.pinRemove": "Remove target",
   "node.pinAdd": "Add as target",
   "node.pinRemoveAria": "Remove {name} as target",
@@ -417,8 +397,6 @@
   "gates.info": "{met}/{needed} gates per plan · highest open target rank {rank}{extra}",
 
   /* ---- tree: plan ---- */
-  "plan.aria": "Research plan",
-  "plan.title": "Research plan",
   "plan.empty": "No targets selected – pin, right-click or the selector above adds targets.",
   "plan.noPlanTargets": "No valid plan was found for these targets.",
   "plan.noPlan": "No plan available.",

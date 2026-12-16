@@ -75,14 +75,6 @@
     ["boats", "boats"],
   ];
   const TYPE_LABELS = Object.fromEntries(TYPES);
-  /* The sidebar keeps the established flat type selection: one button = one
-     tree key (`nation:type`).  Naval is a group heading over its two trees
-     instead of a nested Naval switch, so share links, profiles and switchTree
-     keep working with the same `nation:type` keys. */
-  const TYPE_GROUPS = [
-    { label: null, types: ["aviation", "army", "helicopters"] },
-    { label: "tree.sidebar.naval", types: ["ships", "boats"] },
-  ];
   function nationLabel(nation) {
     return t(`nation.${nation}`);
   }
@@ -240,6 +232,7 @@
     profileBusy: false,
   };
   const FILTERS = ["all", "researchable", "premium", "event", "squadron"];
+  const PLAN_TABS = ["plan", "gates", "spending", "extras", "estimate"];
   /* Global search: one flat index over WT_TREES, built lazily on the first
      open (button, Ctrl/Cmd+K or "/"), never at boot. Input is debounced by
      100 ms; the list is capped and the UI reports the full match count. */
@@ -273,12 +266,18 @@
   let bootNote = null;
   let updateStatus = null;
   let updateRetryTimer = null;
-  /* The extras column can be folded away so the board uses the full width.
-     The state is a view preference only and never touches progress/share. */
-  let extrasCollapsed = false;
-  /* The extras table is a <details> below the tree. Its rows are only built
-     when it is opened; every render marks it dirty. */
+  /* The extras column starts collapsed so the board stays calm; the toggle
+     opens it on demand. The state is a view preference only and never touches
+     progress/share. */
+  let extrasCollapsed = true;
+  /* The Plan & details card is tabbed; the Extras table is built lazily when
+     its tab is opened. Every render marks it dirty. */
+  let activePlanTab = "plan";
   let extrasPanelDirty = true;
+  let settingsOpener = null;
+  let helpOpener = null;
+  let planSheetOpener = null;
+  let planSheetWasModal = false;
   let gridResizeObserver = null;
   let shareViewUnsaved = false;
 
@@ -1227,70 +1226,7 @@
     }, 4600);
   }
 
-  function buildNationTabs() {
-    const wrap = $("#nationTabs");
-    if (!wrap) return;
-    const focused = wrap.contains(document.activeElement) ? document.activeElement : null;
-    wrap.innerHTML = "";
-    for (const [key] of NATIONS) {
-      const available = TYPES.some(([type]) => !!dataFor(treeKey(key, type)));
-      const btn = document.createElement("button");
-      btn.className = "nation-tab";
-      btn.type = "button";
-      btn.dataset.nation = key;
-      btn.textContent = nationLabel(key);
-      btn.disabled = !available;
-      btn.setAttribute("aria-pressed", key === ui.nation ? "true" : "false");
-      wrap.appendChild(btn);
-    }
-    /* The group is rebuilt on every switch; a keyboard user who activated a
-     * nation must land on the selected nation again, not on <body>. */
-    if (focused) {
-      const selected = wrap.querySelector(`[data-nation="${ui.nation}"]`);
-      if (selected) selected.focus({ preventScroll: true });
-    }
-  }
-
-  function buildTypeButtons() {
-    const wrap = $("#typeButtons");
-    if (!wrap) return;
-    const focused = wrap.contains(document.activeElement) ? document.activeElement : null;
-    wrap.innerHTML = "";
-    for (const group of TYPE_GROUPS) {
-      if (group.label) {
-        const head = document.createElement("div");
-        head.className = "sidebar-title sidebar-title--group";
-        head.textContent = t(group.label);
-        wrap.appendChild(head);
-      }
-      for (const key of group.types) {
-        const available = !!dataFor(treeKey(ui.nation, key));
-        const btn = document.createElement("button");
-        btn.className = "type-button";
-        btn.type = "button";
-        btn.dataset.type = key;
-        btn.textContent = typeLabel(key);
-        btn.disabled = !available;
-        if (!available) {
-          btn.title = t("tree.type.unavailable", {
-            nation: nationLabel(ui.nation),
-            type: typeLabel(key),
-          });
-        }
-        btn.setAttribute("aria-pressed", key === ui.type ? "true" : "false");
-        wrap.appendChild(btn);
-      }
-    }
-    if (focused) {
-      const selected = wrap.querySelector(`[data-type="${ui.type}"]`);
-      if (selected) selected.focus({ preventScroll: true });
-    }
-    buildMobileTypeSelect();
-  }
-
-  /* Narrow screens move the board above the sidebar; the compact type select
-     in the toolbar and the board-head nation/type selects keep the choice
-     next to the tree. Rebuilding the options must not lose keyboard focus. */
+  /* Rebuilding select options must not lose keyboard focus. */
   function rebuildSelectOptions(sel, entries, value, labelFor) {
     if (!sel) return;
     const focused = document.activeElement === sel;
@@ -1305,16 +1241,37 @@
     if (focused) sel.focus({ preventScroll: true });
   }
 
-  function buildMobileTypeSelect() {
-    const typeEntries = TYPES.filter(([key]) => !!dataFor(treeKey(ui.nation, key)));
-    rebuildSelectOptions($("#typeSelectMobile"), typeEntries, ui.type, typeLabel);
-    const boardType = $("#boardTypeSelect");
-    rebuildSelectOptions(boardType, typeEntries, ui.type, typeLabel);
-    const boardNation = $("#boardNationSelect");
+  /* One compact tree switcher replaces the old nation/type button rails:
+     a nation select and a type select, with unavailable naval types disabled
+     and explained by their title. */
+  function buildTreeSelectors() {
     const nations = NATIONS.filter(([key]) =>
       TYPES.some(([type]) => !!dataFor(treeKey(key, type)))
     );
-    rebuildSelectOptions(boardNation, nations, ui.nation, nationLabel);
+    rebuildSelectOptions($("#treeNation"), nations, ui.nation, nationLabel);
+    const typeSel = $("#treeType");
+    if (!typeSel) return;
+    const focused = document.activeElement === typeSel;
+    typeSel.innerHTML = "";
+    for (const [key] of TYPES) {
+      const available = !!dataFor(treeKey(ui.nation, key));
+      const opt = document.createElement("option");
+      opt.value = key;
+      opt.textContent = typeLabel(key);
+      opt.disabled = !available;
+      if (!available) {
+        opt.title = t("tree.type.unavailable", {
+          nation: nationLabel(ui.nation),
+          type: typeLabel(key),
+        });
+      }
+      typeSel.appendChild(opt);
+    }
+    const availableTypes = TYPES.filter(([key]) => !!dataFor(treeKey(ui.nation, key))).map(
+      ([key]) => key
+    );
+    typeSel.value = availableTypes.includes(ui.type) ? ui.type : availableTypes[0] || ui.type;
+    if (focused) typeSel.focus({ preventScroll: true });
   }
 
   /* The header badge only states the age of the data a visitor is looking at.
@@ -1706,6 +1663,9 @@
       }" title="${esc(
         done ? t("node.badgeGateOwnedTitle", { rank: roman(n.rank) }) : t("node.badgeGateTitle")
       )}">${done ? GATE_CHECK_SVG : GATE_LOCK_SVG}${esc(roleLabel)}</span>`;
+    /* Quiet by default: only target/path/gate cards carry a badge. Owned
+       gate vehicles keep the green check; ordinary cards stay neutral and
+       explain themselves through aria-label/title and the plan card. */
     const badge = role
       ? role === "gate"
         ? gateBadge(plan.done)
@@ -1716,49 +1676,13 @@
                 ? t("node.badgeReadyTitle")
                 : t("node.badgePathTitle")
           }">${roleLabel}${plan.done ? " ✓" : ""}</span>`
-      : offPlan
-        ? `<span class="plan-badge ${
-            offPlan.gateUseful ? "gate-flag-done" : "offplan"
-          }" title="${
-            offPlan.gateUseful
-              ? t("node.badgeGateOwnedTitle", { rank: roman(offPlan.rank) })
-              : offPlan.state === 1
-                ? t("node.badgeOffTitleResearched")
-                : t("node.badgeOffTitleOwned")
-          }">${
-            offPlan.gateUseful ? `${GATE_CHECK_SVG}${esc(t("node.badgeGateOwned"))}` : t("node.badgeOff")
-          }</span>`
-        : "";
-
-    let planLine = "";
-    if (plan) {
-      if (isExtra) {
-        planLine =
-          plan.state === 2 || plan.done
-            ? `<div class="node-plan-rest is-owned">${t("node.planOwned")}</div>`
-            : `<div class="node-plan-rest is-direct">${t("node.planDirect", { price: esc(price) })}</div>`;
-      } else if (plan.done || plan.state === 2) {
-        planLine = `<div class="node-plan-rest is-owned">${t("node.planRestOwned")}</div>`;
-      } else {
-        planLine = `<div class="node-plan-rest"><span class="plan-rest-label">${
-          plan.state === 1 ? t("node.restBuy") : t("node.restRest")
-        }</span>${t("node.planRest", { rp: fmt(plan.restRp), sl: fmt(plan.restSl) })}</div>`;
-      }
-      if (role === "target" && planInfo.total && targetIds.length === 1 && !isExtra) {
-        const totalSl = planInfo.total.sl + (ui.crew ? planInfo.total.train : 0);
-        planLine += `<div class="node-plan-total">${t("node.planTotal", {
-          rp: fmt(planInfo.total.rp),
-          sl: fmt(totalSl),
-          crew: ui.crew ? t("node.planTotalCrew") : "",
-        })}</div>`;
-      }
-    } else if (offPlan) {
-      planLine = offPlan.gateUseful
-        ? `<div class="node-plan-rest is-owned">${t("node.planGateCounts")}</div>`
-        : `<div class="node-plan-rest is-offplan">${t("node.planOff", {
-            state: offPlan.state === 1 ? t("node.offBuyNotPlanned") : t("node.offOwnedNotNeeded"),
-          })}</div>`;
-    }
+      : isTarget
+        ? `<span class="plan-badge target" title="${t("node.planTarget")}">${t("node.badgeTarget")}</span>`
+        : offPlan && offPlan.gateUseful
+          ? `<span class="plan-badge gate-flag-done" title="${t("node.badgeGateOwnedTitle", {
+              rank: roman(offPlan.rank),
+            })}">${GATE_CHECK_SVG}${esc(t("node.badgeGateOwned"))}</span>`
+          : "";
 
     return `<div class="node-wrap${isExtra ? " is-extra" : ""}${isTarget ? " is-target" : ""}${
       role ? ` plan-${role}` : ""
@@ -1766,20 +1690,9 @@
       <article class="${cls.join(" ")}" data-id="${esc(n.id)}" tabindex="-1" role="button" aria-keyshortcuts="Enter Space P" aria-label="${esc(title)}">
         <div class="node-head">
           <span class="node-name" title="${esc(n.name)}">${esc(n.name)}</span>
-          ${reserve ? `<span class="reserve-tag">${t("node.reserveTag")}</span>` : ""}
-          ${
-            isExtra
-              ? `<span class="kind-tag kind-${esc(n.kind)}">${esc(kindLabel(n.kind))}</span>`
-              : ""
-          }
-          ${!isExtra && n._kind === "optional" ? `<span class="opt-tag">${t("node.optionalTag")}</span>` : ""}
-          ${isTarget && !role ? `<span class="target-flag">${t("legend.planTarget")}</span>` : ""}
         </div>
-        <div class="node-meta">${esc(rankText(n))} · BR ${esc(n.br)}${
-          isExtra && price ? ` · ${esc(price)}` : ""
-        }</div>
+        <div class="node-meta">${esc(rankText(n))} · BR ${esc(n.br)}</div>
         <div class="node-foot"><span class="node-status">${statusText(lvl)}</span>${badge}<span class="node-cost">${cost}</span></div>
-        ${planLine}
       </article>
       <button class="pinbtn${isTarget ? " active" : ""}" type="button" data-pin="${esc(n.id)}" tabindex="-1" title="${
         isTarget ? t("node.pinRemove") : t("node.pinAdd")
@@ -1957,8 +1870,10 @@
      * with the premium column still fits the board at 1440/1366. Narrower
      * boards keep the minimums and scroll inside .tree-scroll; 1fr shares the
      * remaining width equally, so four-line trees get wider cards. */
+    const grid = $("#treeGrid");
+    const hasExtras = grid ? grid.dataset.extras === "1" : true;
     return `58px repeat(${lines}, minmax(160px, 1fr))${
-      extrasCollapsed ? "" : " clamp(200px, 15vw, 220px)"
+      hasExtras && !extrasCollapsed ? " clamp(200px, 15vw, 220px)" : ""
     }`;
   }
 
@@ -2012,6 +1927,7 @@
       [...visibleByRank.values()].reduce((sum, list) => sum + list.length, 0) + withoutRank.length;
 
     grid.dataset.lines = String(lines.length);
+    grid.dataset.extras = core.extras.length ? "1" : "0";
     grid.style.gridTemplateColumns = gridColumns(lines.length);
 
     const parts = [`<div class="tree-corner">${t("tree.rankCorner")}</div>`];
@@ -2073,21 +1989,23 @@
       toggle.hidden = !core.extras.length;
       toggle.disabled = !core.extras.length;
     }
-    setExtrasCollapsed(core.extras.length ? extrasCollapsed : false);
+    if (core.extras.length) setExtrasCollapsed(extrasCollapsed);
+    else setExtrasCollapsed(false, false);
     extrasPanelDirty = true;
     renderExtrasPanel(core, planInfo);
   }
 
-  function setExtrasCollapsed(collapsed) {
-    extrasCollapsed = !!collapsed;
+  function setExtrasCollapsed(collapsed, persist) {
+    if (persist !== false) extrasCollapsed = !!collapsed;
+    const effective = !!collapsed;
     const grid = $("#treeGrid");
     const toggle = $("#extrasToggle");
     if (grid) {
-      grid.classList.toggle("extras-collapsed", extrasCollapsed);
+      grid.classList.toggle("extras-collapsed", effective);
       const lines = Number(grid.dataset.lines || 0);
       if (lines) grid.style.gridTemplateColumns = gridColumns(lines);
     }
-    if (toggle) toggle.setAttribute("aria-expanded", extrasCollapsed ? "false" : "true");
+    if (toggle) toggle.setAttribute("aria-expanded", effective ? "false" : "true");
     equalizeRowCardHeights();
   }
 
@@ -2118,13 +2036,12 @@
     }
   }
 
-  /* Secondary extras table below the tree; the cards themselves live in the
-   * premium column of the tree grid, this list stays for scanning all extras
-   * by rank in one place. */
+  /* Secondary extras table inside the tabbed Plan & details card; the cards
+   * themselves live in the premium column of the tree grid, this list stays
+   * for scanning all extras by rank in one place. */
   function renderExtrasPanel(core, planInfo, force) {
-    const panel = $("#extrasPanel");
     const body = $("#extrasPanelBody");
-    if (!panel || !body) return;
+    if (!core || !body) return;
     const collator = new Intl.Collator(LOCALE);
     const visible = core.extras
       .filter(extraVisible)
@@ -2138,20 +2055,24 @@
         squadron: fmt(counts.squadron),
       });
     }
-    if (!visible.length) {
-      panel.hidden = true;
-      body.innerHTML = "";
-      extrasPanelDirty = false;
-      return;
-    }
-    panel.hidden = false;
-    /* The table can list up to 84 extras; building it while the <details> is
-       closed is wasted work. Keep the dirty flag until the visitor opens it. */
-    if (!panel.open) {
+    /* The table can list up to 84 extras; building it while the Extras tab is
+     * closed is wasted work. Keep the dirty flag until the visitor opens it. */
+    if (activePlanTab !== "extras") {
       extrasPanelDirty = true;
       return;
     }
     if (!force && !extrasPanelDirty) return;
+    if (!visible.length) {
+      body.innerHTML = `<div class="extras-notes">
+          <p class="muted">${t("extras.tableIntro", {
+            count: fmt(0),
+            total: fmt(core.extras.length),
+          })}</p>
+          <p class="muted">${t("extras.tableLegend")}</p>
+        </div>`;
+      extrasPanelDirty = false;
+      return;
+    }
     const byRank = new Map();
     for (const n of visible) {
       const key = n.rank == null ? "none" : String(n.rank);
@@ -2180,7 +2101,6 @@
       })
       .join("");
     const withoutRankCount = byRank.get("none")?.length || 0;
-    panel.hidden = false;
     body.innerHTML = `<div class="extras-notes">
         <p class="muted">${t("extras.tableIntro", {
           count: fmt(visible.length),
@@ -2580,10 +2500,263 @@
     return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
   }
 
-  /* True while any modal dialog (Profiles, spending overview, global search)
-     is open; document shortcuts must not stack dialogs or act behind them. */
+  /* True while any modal dialog (Profiles, spending overview, global search,
+     Plan settings, help, or the mobile Plan & details sheet) is open; the
+     non-modal Plan & details card on desktop is not a modal. Document
+     shortcuts must not stack dialogs or act behind them. */
   function anyModalOpen() {
-    return !!document.querySelector("dialog[open]");
+    return [...document.querySelectorAll("dialog[open]")].some((dialog) => {
+      try {
+        return dialog.matches(":modal");
+      } catch (err) {
+        return !dialog.classList.contains("plan-details");
+      }
+    });
+  }
+
+  /* ---- Plan & details tabs / mobile sheet, settings drawer, help -------- */
+  function isCompactLayout() {
+    return typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 820px)").matches
+      : window.innerWidth <= 820;
+  }
+
+  function selectPlanTab(name, opts) {
+    const next = PLAN_TABS.includes(name) ? name : "plan";
+    activePlanTab = next;
+    document.querySelectorAll("[data-plan-tab]").forEach((btn) => {
+      const on = btn.dataset.planTab === next;
+      btn.setAttribute("aria-selected", on ? "true" : "false");
+      btn.tabIndex = on ? 0 : -1;
+    });
+    document.querySelectorAll("[data-plan-panel]").forEach((panel) => {
+      panel.hidden = panel.dataset.planPanel !== next;
+    });
+    if (next === "extras") {
+      extrasPanelDirty = true;
+      renderExtrasPanel(activeCore(), ui.lastPlanInfo, true);
+    }
+    if (opts && opts.focus) {
+      const tab = document.querySelector(`[data-plan-tab="${next}"]`);
+      if (tab) tab.focus();
+    }
+  }
+
+  function syncPlanDetailsLayout() {
+    const dialog = $("#planDetails");
+    if (!dialog) return;
+    if (isCompactLayout()) {
+      if (dialog.open) {
+        planSheetOpener = null;
+        planSheetWasModal = false;
+        dialog.close();
+      }
+    } else {
+      if (dialog.open && dialog.matches && dialog.matches(":modal")) {
+        planSheetOpener = null;
+        planSheetWasModal = false;
+        dialog.close();
+      }
+      if (!dialog.open) dialog.setAttribute("open", "");
+      if (planSheetWasModal) planSheetWasModal = false;
+      if (planSheetOpener) planSheetOpener = null;
+    }
+  }
+
+  function openPlanSheet(opener) {
+    const dialog = $("#planDetails");
+    if (!dialog || !isCompactLayout()) return;
+    planSheetOpener = opener || document.activeElement;
+    if (!dialog.open) {
+      selectPlanTab("plan");
+      if (typeof dialog.showModal === "function") {
+        dialog.showModal();
+      } else {
+        dialog.setAttribute("open", "");
+      }
+      planSheetWasModal = typeof dialog.showModal === "function";
+    }
+    const active = dialog.querySelector('[data-plan-tab][aria-selected="true"]');
+    if (active) active.focus();
+  }
+
+  function bindPlanDetails() {
+    const list = $(".plan-tabs");
+    if (list) {
+      list.addEventListener("click", (e) => {
+        const tab = e.target.closest("[data-plan-tab]");
+        if (!tab) return;
+        selectPlanTab(tab.dataset.planTab);
+      });
+      list.addEventListener("keydown", (e) => {
+        const tab = e.target.closest("[data-plan-tab]");
+        if (!tab) return;
+        const index = PLAN_TABS.indexOf(tab.dataset.planTab);
+        let next = null;
+        if (e.key === "ArrowRight") next = PLAN_TABS[(index + 1) % PLAN_TABS.length];
+        else if (e.key === "ArrowLeft") next = PLAN_TABS[(index - 1 + PLAN_TABS.length) % PLAN_TABS.length];
+        else if (e.key === "Home") next = PLAN_TABS[0];
+        else if (e.key === "End") next = PLAN_TABS[PLAN_TABS.length - 1];
+        if (!next) return;
+        e.preventDefault();
+        selectPlanTab(next);
+        const target = list.querySelector(`[data-plan-tab="${next}"]`);
+        if (target) target.focus();
+      });
+    }
+    const dialog = $("#planDetails");
+    if (dialog) {
+      const closeBtn = $("#planSheetClose");
+      if (closeBtn) {
+        closeBtn.addEventListener("click", () => {
+          if (dialog.open && dialog.matches(":modal")) dialog.close();
+        });
+      }
+      dialog.addEventListener("click", (e) => {
+        if (e.target === dialog && dialog.matches(":modal")) dialog.close();
+      });
+      dialog.addEventListener("cancel", (e) => {
+        e.preventDefault();
+        if (dialog.open && dialog.matches(":modal")) dialog.close();
+      });
+      dialog.addEventListener("close", () => {
+        if (!planSheetWasModal) return;
+        planSheetWasModal = false;
+        const opener = planSheetOpener;
+        planSheetOpener = null;
+        if (opener && document.contains(opener) && typeof opener.focus === "function") {
+          opener.focus();
+        }
+      });
+    }
+    if (typeof window.matchMedia === "function") {
+      const media = window.matchMedia("(max-width: 820px)");
+      if (typeof media.addEventListener === "function") {
+        media.addEventListener("change", syncPlanDetailsLayout);
+      } else if (typeof media.addListener === "function") {
+        media.addListener(syncPlanDetailsLayout);
+      }
+    }
+    const mobilePlanOpen = $("#mobilePlanOpen");
+    if (mobilePlanOpen) {
+      mobilePlanOpen.addEventListener("click", () => openPlanSheet(mobilePlanOpen));
+    }
+    const mobileSettingsOpen = $("#mobileSettingsOpen");
+    if (mobileSettingsOpen) {
+      mobileSettingsOpen.addEventListener("click", () => openSettings(mobileSettingsOpen));
+    }
+    selectPlanTab("plan");
+    syncPlanDetailsLayout();
+  }
+
+  function setSettingsExpanded(expanded) {
+    for (const id of ["#settingsOpen", "#mobileSettingsOpen"]) {
+      const btn = $(id);
+      if (btn) btn.setAttribute("aria-expanded", expanded ? "true" : "false");
+    }
+  }
+
+  function openSettings(opener) {
+    const dialog = $("#settingsDialog");
+    if (!dialog) return;
+    settingsOpener = opener || document.activeElement;
+    if (typeof dialog.showModal === "function") {
+      if (!dialog.open) dialog.showModal();
+    } else {
+      dialog.setAttribute("open", "");
+    }
+    setSettingsExpanded(true);
+  }
+
+  function closeSettings() {
+    const dialog = $("#settingsDialog");
+    if (!dialog) return;
+    if (typeof dialog.close === "function") {
+      if (dialog.open) dialog.close();
+    } else {
+      dialog.removeAttribute("open");
+      handleSettingsClose();
+    }
+  }
+
+  function handleSettingsClose() {
+    setSettingsExpanded(false);
+    const opener = settingsOpener;
+    settingsOpener = null;
+    if (opener && document.contains(opener) && typeof opener.focus === "function") {
+      opener.focus();
+    }
+  }
+
+  function openHelp(opener) {
+    const dialog = $("#helpDialog");
+    if (!dialog) return;
+    helpOpener = opener || document.activeElement;
+    if (typeof dialog.showModal === "function") {
+      if (!dialog.open) dialog.showModal();
+    } else {
+      dialog.setAttribute("open", "");
+    }
+    const btn = $("#helpOpen");
+    if (btn) btn.setAttribute("aria-expanded", "true");
+  }
+
+  function closeHelp() {
+    const dialog = $("#helpDialog");
+    if (!dialog) return;
+    if (typeof dialog.close === "function") {
+      if (dialog.open) dialog.close();
+    } else {
+      dialog.removeAttribute("open");
+      handleHelpClose();
+    }
+  }
+
+  function handleHelpClose() {
+    const btn = $("#helpOpen");
+    if (btn) btn.setAttribute("aria-expanded", "false");
+    const opener = helpOpener;
+    helpOpener = null;
+    if (opener && document.contains(opener) && typeof opener.focus === "function") {
+      opener.focus();
+    }
+  }
+
+  function bindTreeDialogs() {
+    const settingsOpen = $("#settingsOpen");
+    if (settingsOpen) settingsOpen.addEventListener("click", () => openSettings(settingsOpen));
+    for (const id of ["#settingsClose", "#settingsClose2"]) {
+      const btn = $(id);
+      if (btn) btn.addEventListener("click", closeSettings);
+    }
+    const settingsDialog = $("#settingsDialog");
+    if (settingsDialog) {
+      settingsDialog.addEventListener("cancel", (e) => {
+        e.preventDefault();
+        closeSettings();
+      });
+      settingsDialog.addEventListener("close", handleSettingsClose);
+      settingsDialog.addEventListener("click", (e) => {
+        if (e.target === settingsDialog) closeSettings();
+      });
+    }
+    const helpOpen = $("#helpOpen");
+    if (helpOpen) helpOpen.addEventListener("click", () => openHelp(helpOpen));
+    for (const id of ["#helpClose", "#helpClose2"]) {
+      const btn = $(id);
+      if (btn) btn.addEventListener("click", closeHelp);
+    }
+    const helpDialog = $("#helpDialog");
+    if (helpDialog) {
+      helpDialog.addEventListener("cancel", (e) => {
+        e.preventDefault();
+        closeHelp();
+      });
+      helpDialog.addEventListener("close", handleHelpClose);
+      helpDialog.addEventListener("click", (e) => {
+        if (e.target === helpDialog) closeHelp();
+      });
+    }
   }
 
   function bindGlobalSearch() {
@@ -2867,37 +3040,6 @@
             n: fmt(extraTargets),
           })
         : "");
-  }
-
-  /* Compact plan echo in the control sidebar: the target, vehicles, gates and
-   * remaining RP/SL stay visible while the visitor scrolls the tree. It only
-   * mirrors the summary values and never changes the plan. */
-  function renderSidebarPlan(res) {
-    const body = $("#sidePlanBody");
-    const core = activeCore();
-    if (!body || !core) return;
-    const targets = activeTargetIds()
-      .map((id) => core.byId.get(id))
-      .filter(Boolean);
-    const targetLabel = !targets.length
-      ? t("summary.noTargets")
-      : targets.length === 1
-        ? targets[0].name
-        : t("summary.targetLabel", { count: fmt(targets.length) });
-    const metrics = window.WTTreeCore.planSummaryMetrics(res, { crew: !!ui.crew });
-    const ok = metrics.ok;
-    const dash = t("misc.dash");
-    const vehicles = ok ? fmt(metrics.vehicles) : dash;
-    const gates = ok ? `${fmt(metrics.gatesMet)}/${fmt(metrics.gatesRequired)}` : dash;
-    const rp = ok ? fmt(metrics.rp) : dash;
-    const sl = ok ? fmt(metrics.sl) : dash;
-    body.innerHTML = `<div class="side-plan-target" title="${esc(targetLabel)}">${esc(targetLabel)}</div>
-      <div class="side-plan-grid">
-        <span><b>${vehicles}</b><small>${t("summary.count")}</small></span>
-        <span><b>${gates}</b><small>${t("summary.gates")}</small></span>
-        <span><b>${rp}</b><small>${t("summary.rp")}</small></span>
-        <span><b>${sl}</b><small>${t("summary.sl")}</small></span>
-      </div>`;
   }
 
   function spentIdLists() {
@@ -3674,7 +3816,6 @@
     ui.lastPlanInfo = planInfo;
     renderTree(res, planInfo);
     renderSummary(res, planInfo);
-    renderSidebarPlan(res);
     renderEstimate(res);
     renderTargetBar(res);
     renderGates(res);
@@ -3728,8 +3869,7 @@
     const search = $("#search");
     if (search) search.value = "";
     ensureTarget(nextKey);
-    buildNationTabs();
-    buildTypeButtons();
+    buildTreeSelectors();
     buildFilterButtons();
     buildTargetSelect();
     buildStartSelect();
@@ -3754,8 +3894,7 @@
     ui.search = "";
     const search = $("#search");
     if (search) search.value = "";
-    buildNationTabs();
-    buildTypeButtons();
+    buildTreeSelectors();
     buildFilterButtons();
     buildTargetSelect();
     buildStartSelect();
@@ -3896,6 +4035,7 @@
       buildStartSelect();
       buildTargetSelect();
       renderAll();
+      closeSettings();
       toast(callMessage("toast.presetReset", { rank: roman(firstRank) }), "info");
       return;
     }
@@ -3923,6 +4063,7 @@
       saveState();
       renderAll();
       buildTargetSelect();
+      closeSettings();
       toast(
         callMessage("toast.preset", {
           name: targetId && core ? core.byId.get(targetId).name : t("misc.dash"),
@@ -3951,6 +4092,7 @@
     saveState();
     buildTargetSelect();
     renderAll();
+    closeSettings();
     toast(callMessage("toast.reset"), "info");
   }
 
@@ -3999,6 +4141,7 @@
         /* ignore */
       }
     }
+    closeSettings();
     toast(callMessage(ok ? "toast.shareCopied" : "toast.shareManual"), ok ? "info" : "warn");
   }
 
@@ -4125,8 +4268,7 @@
       }
       ensureTarget(activeKey());
     }
-    buildNationTabs();
-    buildTypeButtons();
+    buildTreeSelectors();
     buildFilterButtons();
     buildTargetSelect();
     buildStartSelect();
@@ -4830,51 +4972,20 @@
        (.tree-cell vs .tree-extras-cell), so arrows/Home/End/Enter/P/Escape and
        focus restoration keep working per group. */
 
-    const controlsToggle = $("#controlsToggle");
-    const controlsPanel = $("#treeControls");
-    if (controlsToggle && controlsPanel) {
-      controlsToggle.addEventListener("click", () => {
-        const open = controlsPanel.classList.toggle("controls-open");
-        controlsToggle.setAttribute("aria-expanded", open ? "true" : "false");
-      });
-    }
-
-    const moreToggle = $("#moreToggle");
-    if (moreToggle) {
-      moreToggle.addEventListener("click", () => {
-        const row = moreToggle.closest(".tree-toolbar-row");
-        const open = row ? row.classList.toggle("more-open") : false;
-        moreToggle.setAttribute("aria-expanded", open ? "true" : "false");
-      });
-    }
-
     const extrasToggle = $("#extrasToggle");
     if (extrasToggle) {
       extrasToggle.addEventListener("click", () => setExtrasCollapsed(!extrasCollapsed));
     }
 
-    const extrasPanel = $("#extrasPanel");
-    if (extrasPanel) {
-      extrasPanel.addEventListener("toggle", () => {
-        if (extrasPanel.open) renderExtrasPanel(activeCore(), null, true);
+    const treeNation = $("#treeNation");
+    if (treeNation) {
+      treeNation.addEventListener("change", () => switchTree(treeNation.value, ui.type));
+    }
+    const treeType = $("#treeType");
+    if (treeType) {
+      treeType.addEventListener("change", () => {
+        if (treeType.value) switchTree(ui.nation, treeType.value);
       });
-    }
-
-    const typeSelectMobile = $("#typeSelectMobile");
-    if (typeSelectMobile) {
-      typeSelectMobile.addEventListener("change", () => switchTree(ui.nation, typeSelectMobile.value));
-    }
-    const boardNationSelect = $("#boardNationSelect");
-    if (boardNationSelect) {
-      boardNationSelect.addEventListener("change", () =>
-        switchTree(boardNationSelect.value, ui.type)
-      );
-    }
-    const boardTypeSelect = $("#boardTypeSelect");
-    if (boardTypeSelect) {
-      boardTypeSelect.addEventListener("change", () =>
-        switchTree(ui.nation, boardTypeSelect.value)
-      );
     }
 
     const kindFilter = $("#kindFilter");
@@ -4987,11 +5098,12 @@
 
     bindGlobalSearch();
     bindProfileUI();
+    bindTreeDialogs();
+    bindPlanDetails();
   }
 
   async function boot() {
-    buildNationTabs();
-    buildTypeButtons();
+    buildTreeSelectors();
     buildFilterButtons();
     buildGlobalSearchChrome();
     bind();
@@ -5067,8 +5179,7 @@
       ensureTarget(activeKey());
     }
 
-    buildNationTabs();
-    buildTypeButtons();
+    buildTreeSelectors();
     buildFilterButtons();
     buildTargetSelect();
     buildStartSelect();
@@ -5134,8 +5245,7 @@
       } catch (err) {
         shareViewUnsaved = true;
       }
-      buildNationTabs();
-      buildTypeButtons();
+      buildTreeSelectors();
       buildFilterButtons();
       buildTargetSelect();
       buildStartSelect();

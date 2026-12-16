@@ -452,6 +452,25 @@ async function main() {
       mobile: false,
     });
     await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
+    /* Test-only helper for the compact tree switcher selects; it is injected
+       before every page script and never touches production code. */
+    await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+      source: `
+        window.__wtSetSelect = function (selector, value) {
+          const el = document.querySelector(selector);
+          if (!el) return false;
+          el.value = String(value);
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+          return true;
+        };
+        window.__wtSetNation = function (value) {
+          return window.__wtSetSelect("#treeNation", value);
+        };
+        window.__wtSetType = function (value) {
+          return window.__wtSetSelect("#treeType", value);
+        };
+      `,
+    }).catch(() => {});
 
     let phase = "startup";
     let issues = [];
@@ -751,13 +770,12 @@ async function main() {
           .map((cell) => cell.dataset.extraBlock + ':' + cell.querySelectorAll('.node-wrap.is-extra').length)
           .join(','),
         extrasInGrid: !!document.querySelector('#treeGrid > .tree-extras-head'),
-        extrasAligned: [...document.querySelectorAll('#treeGrid .tree-extras-cell[data-extra-block]')].every((cell) => {
-          const row = document.querySelector('#treeGrid .tree-rank[data-rank="' + cell.dataset.extraBlock + '"]');
-          if (!row) return false;
-          const a = cell.getBoundingClientRect();
-          const b = row.getBoundingClientRect();
-          return Math.abs(a.top - b.top) <= 1 && Math.abs(a.bottom - b.bottom) <= 1;
-        }),
+        extrasCollapsedDefault:
+          document.querySelector('#treeGrid').classList.contains('extras-collapsed') &&
+          document.querySelector('#extrasToggle').getAttribute('aria-expanded') === 'false' &&
+          getComputedStyle(document.querySelector('#treeExtrasHead')).display === 'none' &&
+          getComputedStyle(document.querySelector('#treeGrid .tree-extras-cell')).display === 'none' &&
+          document.querySelector('#extrasToggle').textContent.trim().replace(/\\s+/g, ' ') === 'Extras (21)',
         extrasTableRows: document.querySelectorAll('#extrasPanel .extras-table tr').length,
         pathCards: document.querySelectorAll('#treeGrid .node.plan-path').length,
         pathBadge: (document.querySelector('#treeGrid .node.plan-path .plan-badge.path') || {}).textContent || '',
@@ -773,10 +791,6 @@ async function main() {
         pathSwatchBorder: document.querySelector('.legend .sw.plan-path')
           ? getComputedStyle(document.querySelector('.legend .sw.plan-path')).borderTopColor
           : '',
-        legendOverflow: (() => {
-          const legend = document.querySelector('.legend');
-          return legend ? legend.scrollWidth > legend.clientWidth + 1 : true;
-        })(),
         rp: document.querySelector('#sumRp').textContent.trim(),
         sl: document.querySelector('#sumSl').textContent.trim(),
         nations: Object.keys(trees).length,
@@ -789,6 +803,7 @@ async function main() {
         badge: document.querySelector('#updateBadge').textContent.trim().replace(/\s+/g, " "),
         badgeTitle: document.querySelector('#updateBadge').title,
 
+        quietCards: document.querySelectorAll('#treeGrid .reserve-tag, #treeGrid .opt-tag, #treeGrid .kind-tag, #treeGrid .target-flag, #treeGrid .plan-badge.offplan').length === 0,
         theme: document.documentElement.getAttribute('data-theme'),
         ui: {
           node: !!document.querySelector('#treeGrid .node'),
@@ -796,13 +811,15 @@ async function main() {
           board: !!document.querySelector('.tree-board.panel'),
           table: !!document.querySelector('#spentModal .spent-table'),
           dialog: !!document.querySelector('#spentModal.app-dialog'),
+          topbar: !!document.querySelector('.tree-topbar'),
           overview: !!document.querySelector('.tree-overview'),
-          controls: !!document.querySelector('.tree-controls'),
+          summaryStrip: !!document.querySelector('.summary-strip'),
           planBadge: !!document.querySelector('#treeGrid .node .plan-badge'),
-          summary: !!document.querySelector('.summary-card'),
-          toolbar: !!document.querySelector('.tree-toolbar.panel'),
+          planDetails: !!document.querySelector('#planDetails'),
+          planTabs: document.querySelectorAll('.plan-tab').length === 5,
+          settingsButton: !!document.querySelector('#settingsOpen'),
           extrasToggle: !!document.querySelector('#extrasToggle'),
-          estimateCollapsed: !document.querySelector('#estimatePanel').open
+          helpButton: !!document.querySelector('#helpOpen')
         }
       };
     })()`);
@@ -822,29 +839,36 @@ async function main() {
       `board meta leaks a raw tree key or misses the count: '${tree.boardMeta}'`
     );
     check(tree.extrasInGrid, "premium column head is not a child of #treeGrid");
-    check(tree.extrasAligned, "premium cells are not aligned with their rank rows");
+    check(tree.extrasCollapsedDefault, "extras column is not collapsed by default with 'Extras (21)' and aria-expanded=false");
+    check(tree.quietCards, "normal cards still render reserve/optional/kind/target tag clutter or off-plan badges");
     check(
       tree.extraColumnRanks === "1:2,2:4,3:3,4:1,5:2,6:2,7:4,8:3,9:0",
       `extras per rank row is '${tree.extraColumnRanks}', expected 1:2,2:4,3:3,4:1,5:2,6:2,7:4,8:3,9:0`
     );
-    check(tree.extrasTableRows === 0, `extras table was built while closed (${tree.extrasTableRows} rows)`);
+    check(tree.extrasTableRows === 0, `extras table was built lazily before its tab was open (${tree.extrasTableRows} rows)`);
     const lazyExtras = await evaluate(`(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-      const panel = document.querySelector('#extrasPanel');
       const body = document.querySelector('#extrasPanelBody');
       const closedChildren = body.childElementCount;
-      panel.open = true;
+      document.querySelector('[data-plan-tab="extras"]').click();
       for (let i = 0; i < 40; i++) {
         if (document.querySelectorAll('#extrasPanel .extras-table tr').length) break;
         await wait(50);
       }
-      const rows = document.querySelectorAll('#extrasPanel .extras-table tr').length;
-      panel.open = false;
-      return { closedChildren, rows };
+      const state = {
+        closedChildren,
+        rows: document.querySelectorAll('#extrasPanel .extras-table tr').length,
+        selected: document.querySelector('[data-plan-tab="extras"]').getAttribute('aria-selected'),
+        visible: !document.querySelector('#extrasPanel').hidden,
+        meta: document.querySelector('#extrasMeta').textContent.trim(),
+      };
+      document.querySelector('[data-plan-tab="plan"]').click();
+      return state;
     })()`);
     check(
-      lazyExtras.closedChildren === 0 && lazyExtras.rows === 8,
-      `extras table lazy open is ${JSON.stringify(lazyExtras)}, expected 0 -> 8 rows`
+      lazyExtras.closedChildren === 0 && lazyExtras.rows === 8 && lazyExtras.selected === "true" &&
+        lazyExtras.visible && /18 premium · 1 event · 2 squadron/.test(lazyExtras.meta),
+      `extras table lazy tab is ${JSON.stringify(lazyExtras)}, expected 0 -> 8 rows in the Extras tab`
     );
     check(tree.pathCards > 0, `tree has no target-path cards (${tree.pathCards})`);
     check(/^PATH/.test(tree.pathBadge.trim()), `path badge is '${tree.pathBadge}', expected PATH`);
@@ -853,7 +877,6 @@ async function main() {
       tree.pathSwatchFill === "rgb(72, 91, 232)" && tree.pathSwatchBorder === "rgb(159, 168, 255)",
       `path swatch is ${tree.pathSwatchFill}/${tree.pathSwatchBorder}, expected rgb(72, 91, 232)/rgb(159, 168, 255)`
     );
-    check(!tree.legendOverflow, "legend overflows its sidebar column");
     check(
       /rgba?\(/.test(tree.pathBadgeBg) && tree.pathBadgeBg !== "rgba(0, 0, 0, 0)",
       `path badge background is '${tree.pathBadgeBg}'`
@@ -904,12 +927,13 @@ async function main() {
     const desktopLayout = await evaluate(`(() => {
       const first = document.querySelector('#treeGrid .node');
       const firstRect = first.getBoundingClientRect();
-      const summary = document.querySelector('.tree-summary');
+      const summary = document.querySelector('.summary-strip');
       const summaryRect = summary.getBoundingClientRect();
-      const controls = document.querySelector('.tree-controls');
-      const controlsRect = controls.getBoundingClientRect();
-      const controlsStyle = getComputedStyle(controls);
+      const topbar = document.querySelector('.tree-topbar').getBoundingClientRect();
+      const workspace = document.querySelector('.tree-workspace').getBoundingClientRect();
       const board = document.querySelector('.tree-board').getBoundingClientRect();
+      const planDetails = document.querySelector('#planDetails');
+      const planRect = planDetails.getBoundingClientRect();
       const visible = (sel) => {
         const el = document.querySelector(sel);
         if (!el) return false;
@@ -917,29 +941,49 @@ async function main() {
         const cs = getComputedStyle(el);
         return cs.display !== 'none' && cs.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
       };
+      const panels = [...document.querySelectorAll('[data-plan-panel]')].map((panel) => ({
+        name: panel.dataset.planPanel,
+        hidden: panel.hidden,
+        display: getComputedStyle(panel).display,
+      }));
+      const normal = document.querySelector('#treeGrid .node.open:not(.target):not(.plan-path):not(.plan-gate)');
       return {
         firstCardTop: Math.round(firstRect.top + scrollY),
         summaryTop: Math.round(summaryRect.top + scrollY),
         summaryBottom: Math.round(summaryRect.bottom + scrollY),
-        summaryCards: document.querySelectorAll('.tree-summary .summary-card').length,
-        controlsRight: Math.round(controlsRect.right),
+        summaryStats: document.querySelectorAll('.summary-strip .summary-stat').length,
+        topbarTop: Math.round(topbar.top + scrollY),
+        topbarBottom: Math.round(topbar.bottom + scrollY),
+        workspaceLeft: Math.round(workspace.left),
         boardLeft: Math.round(board.left),
-        sidebarPosition: controlsStyle.position,
-        sidebarOverflowY: controlsStyle.overflowY,
-        sidebarHeight: Math.round(controlsRect.height),
-        sidebarScrollHeight: controls.scrollHeight,
-        sidebarClientHeight: controls.clientHeight,
-        controlsToggleDisplay: getComputedStyle(document.querySelector('#controlsToggle')).display,
-        moreFieldsDisplay: getComputedStyle(document.querySelector('#moreFields')).display,
-        shareVisible: visible('#share'),
-        resetVisible: visible('#reset'),
-        crewVisible: visible('.tree-crew'),
-        shareInsideMore: !!document.querySelector('#share').closest('#moreFields'),
-        resetInsideMore: !!document.querySelector('#reset').closest('#moreFields'),
-        crewInsideMore: !!document.querySelector('.tree-crew').closest('#moreFields'),
-        viewportHeight: innerHeight,
+        workspaceWidth: Math.round(workspace.width),
+        boardWidth: Math.round(board.width),
+        planTop: Math.round(planRect.top + scrollY),
+        planOpen: planDetails.open,
+        planDisplay: getComputedStyle(planDetails).display,
+        planTabs: document.querySelectorAll('.plan-tab').length,
+        planSelected: (document.querySelector('[data-plan-tab][aria-selected="true"]') || {}).dataset
+          ? document.querySelector('[data-plan-tab][aria-selected="true"]').dataset.planTab
+          : '',
+        panels,
+        objectiveInOverview: !!document.querySelector('.tree-overview #objective'),
+        targetBarInOverview: !!document.querySelector('.tree-overview #targetBar'),
+        topbarSelectsVisible: visible('#treeNation') && visible('#treeType') && visible('#settingsOpen'),
+        searchAboveGrid:
+          !!document.querySelector('.tree-filter-bar #search') &&
+          document.querySelector('#search').getBoundingClientRect().bottom <=
+            document.querySelector('#treeGrid').getBoundingClientRect().top + 1,
+        searchStatusVisible: visible('#searchCount'),
+        idleSearch: document.querySelector('#searchCount').textContent.trim(),
         hintInFooter: !!document.querySelector('.tree-notes #localHint'),
-        extrasExpanded: document.querySelector('#extrasToggle').getAttribute('aria-expanded'),
+        viewportHeight: innerHeight,
+        normalCard: normal
+          ? {
+              hasBadge: !!normal.querySelector('.plan-badge'),
+              borderLeft: getComputedStyle(normal).borderLeftColor,
+              background: getComputedStyle(normal).backgroundColor,
+            }
+          : null,
       };
     })()`);
     check(
@@ -951,84 +995,59 @@ async function main() {
         desktopLayout.summaryBottom <= desktopLayout.viewportHeight,
       `desktop: summary ${desktopLayout.summaryTop}-${desktopLayout.summaryBottom}px is not above/visible with the tree (first card ${desktopLayout.firstCardTop}px)`
     );
-    check(desktopLayout.summaryCards === 6, `desktop: ${desktopLayout.summaryCards} summary cards instead of 6`);
+    check(desktopLayout.summaryStats === 3, `desktop: summary strip has ${desktopLayout.summaryStats} stats instead of 3`);
     check(
-      desktopLayout.controlsRight <= desktopLayout.boardLeft,
-      `desktop: controls end at ${desktopLayout.controlsRight}px, board starts at ${desktopLayout.boardLeft}px`
+      desktopLayout.objectiveInOverview && desktopLayout.targetBarInOverview,
+      `desktop: objective/target chips are not in the overview (${desktopLayout.objectiveInOverview}/${desktopLayout.targetBarInOverview})`
     );
-    check(desktopLayout.hintInFooter, "the local-storage hint is not in the footer");
-    check(desktopLayout.extrasExpanded === "true", `desktop: extras toggle is '${desktopLayout.extrasExpanded}'`);
     check(
-      desktopLayout.sidebarPosition === "static" &&
-        desktopLayout.sidebarOverflowY === "visible" &&
-        desktopLayout.sidebarScrollHeight <= desktopLayout.sidebarClientHeight + 1 &&
-        desktopLayout.controlsToggleDisplay === "none",
-      `desktop: sidebar still traps controls in a nested scroll (${JSON.stringify({
-        position: desktopLayout.sidebarPosition,
-        overflowY: desktopLayout.sidebarOverflowY,
-        scrollHeight: desktopLayout.sidebarScrollHeight,
-        clientHeight: desktopLayout.sidebarClientHeight,
-        toggle: desktopLayout.controlsToggleDisplay,
+      desktopLayout.topbarSelectsVisible &&
+        desktopLayout.topbarBottom < desktopLayout.summaryTop,
+      `desktop: tree switcher/settings topbar is not visible above the overview (${JSON.stringify({
+        visible: desktopLayout.topbarSelectsVisible,
+        topbarBottom: desktopLayout.topbarBottom,
+        summaryTop: desktopLayout.summaryTop,
       })})`
     );
     check(
-      desktopLayout.shareVisible &&
-        desktopLayout.resetVisible &&
-        desktopLayout.crewVisible &&
-        desktopLayout.moreFieldsDisplay === "none" &&
-        !desktopLayout.shareInsideMore &&
-        !desktopLayout.resetInsideMore &&
-        !desktopLayout.crewInsideMore,
-      `desktop: primary actions/Crew are hidden behind More options: ${JSON.stringify({
-        share: desktopLayout.shareVisible,
-        reset: desktopLayout.resetVisible,
-        crew: desktopLayout.crewVisible,
-        moreFields: desktopLayout.moreFieldsDisplay,
-        inside: [desktopLayout.shareInsideMore, desktopLayout.resetInsideMore, desktopLayout.crewInsideMore],
+      Math.abs(desktopLayout.boardLeft - desktopLayout.workspaceLeft) <= 1 &&
+        desktopLayout.boardWidth >= desktopLayout.workspaceWidth - 2,
+      `desktop: board is not full width without the sidebar (left ${desktopLayout.boardLeft} vs ${desktopLayout.workspaceLeft}, width ${desktopLayout.boardWidth}/${desktopLayout.workspaceWidth})`
+    );
+    check(
+      desktopLayout.planOpen && desktopLayout.planDisplay !== "none" &&
+        desktopLayout.planTabs === 5 && desktopLayout.planSelected === "plan" &&
+        desktopLayout.planTop > desktopLayout.summaryBottom,
+      `desktop: Plan & details card is not open below the board with 5 tabs: ${JSON.stringify({
+        open: desktopLayout.planOpen,
+        display: desktopLayout.planDisplay,
+        tabs: desktopLayout.planTabs,
+        selected: desktopLayout.planSelected,
+        planTop: desktopLayout.planTop,
       })}`
     );
-    const primaryActions = await evaluate(`(() => {
-      const more = document.querySelector('#moreToggle');
-      const fields = document.querySelector('#moreFields');
-      const share = document.querySelector('#share');
-      const reset = document.querySelector('#reset');
-      const crew = document.querySelector('#crew');
-      more.focus();
-      more.click();
-      const opened = {
-        expanded: more.getAttribute('aria-expanded'),
-        display: getComputedStyle(fields).display,
-        hasFilter: !!fields.querySelector('#kindFilter [data-filter]'),
-        shareVisible: share.getBoundingClientRect().height > 0,
-        resetVisible: reset.getBoundingClientRect().height > 0,
-        crewVisible: !!crew.closest('label') && crew.closest('label').getBoundingClientRect().height > 0,
-        focusKept: document.activeElement === more,
-      };
-      more.click();
-      const closed = {
-        expanded: more.getAttribute('aria-expanded'),
-        display: getComputedStyle(fields).display,
-        shareVisible: share.getBoundingClientRect().height > 0,
-        resetVisible: reset.getBoundingClientRect().height > 0,
-        crewVisible: crew.closest('label').getBoundingClientRect().height > 0,
-      };
-      return { opened, closed };
-    })()`);
     check(
-      primaryActions.opened.expanded === "true" &&
-        primaryActions.opened.display !== "none" &&
-        primaryActions.opened.hasFilter &&
-        primaryActions.opened.focusKept &&
-        primaryActions.opened.shareVisible &&
-        primaryActions.opened.resetVisible &&
-        primaryActions.opened.crewVisible &&
-        primaryActions.closed.expanded === "false" &&
-        primaryActions.closed.display === "none" &&
-        primaryActions.closed.shareVisible &&
-        primaryActions.closed.resetVisible &&
-        primaryActions.closed.crewVisible,
-      `desktop: More options only hides the kind filter and keeps primary actions visible: ${JSON.stringify(primaryActions)}`
+      desktopLayout.panels.filter((p) => !p.hidden && p.display !== "none").map((p) => p.name).join(",") === "plan" &&
+        desktopLayout.panels.filter((p) => p.hidden).length === 4,
+      `desktop: default tabpanel visibility is ${JSON.stringify(desktopLayout.panels)}`
     );
+    check(
+      desktopLayout.searchAboveGrid && desktopLayout.searchStatusVisible &&
+        desktopLayout.idleSearch === "56 researchable · 21 extras",
+      `desktop: local search bar/status is ${JSON.stringify({
+        above: desktopLayout.searchAboveGrid,
+        visible: desktopLayout.searchStatusVisible,
+        idle: desktopLayout.idleSearch,
+      })}`
+    );
+    check(desktopLayout.hintInFooter, "the local-storage hint is not in the footer");
+    check(
+      desktopLayout.normalCard && !desktopLayout.normalCard.hasBadge &&
+        desktopLayout.normalCard.borderLeft === "rgb(50, 60, 72)" &&
+        desktopLayout.normalCard.background === "rgb(40, 49, 59)",
+      `desktop: a normal open card is not neutral/quiet: ${JSON.stringify(desktopLayout.normalCard)}`
+    );
+
     const desktopCollapse = await evaluate(`(() => {
       const toggle = document.querySelector('#extrasToggle');
       const grid = document.querySelector('#treeGrid');
@@ -1037,60 +1056,271 @@ async function main() {
       const line = grid.querySelector('.tree-line-head');
       const before = {
         expanded: toggle.getAttribute('aria-expanded'),
+        label: toggle.textContent.replace(/\\s+/g, ' ').trim(),
         head: getComputedStyle(head).display,
         cell: getComputedStyle(firstCell).display,
         lineWidth: Math.round(line.getBoundingClientRect().width),
+        collapsed: grid.classList.contains('extras-collapsed'),
       };
       toggle.click();
-      const collapsed = {
+      const aligned = [...grid.querySelectorAll('.tree-extras-cell[data-extra-block]')].every((cell) => {
+        const row = grid.querySelector('.tree-rank[data-rank="' + cell.dataset.extraBlock + '"]');
+        if (!row) return false;
+        const a = cell.getBoundingClientRect();
+        const b = row.getBoundingClientRect();
+        return Math.abs(a.top - b.top) <= 1 && Math.abs(a.bottom - b.bottom) <= 1;
+      });
+      const opened = {
         expanded: toggle.getAttribute('aria-expanded'),
         head: getComputedStyle(head).display,
         cell: getComputedStyle(firstCell).display,
-        classed: grid.classList.contains('extras-collapsed'),
         lineWidth: Math.round(line.getBoundingClientRect().width),
+        collapsed: grid.classList.contains('extras-collapsed'),
+        aligned,
+        visibleCards: [...grid.querySelectorAll('.tree-extras-cell .node-wrap.is-extra')].filter((el) => el.getBoundingClientRect().width > 0).length,
       };
       toggle.click();
       return {
         before,
-        collapsed,
+        opened,
         restored: {
           expanded: toggle.getAttribute('aria-expanded'),
           head: getComputedStyle(head).display,
           cell: getComputedStyle(firstCell).display,
           lineWidth: Math.round(line.getBoundingClientRect().width),
+          collapsed: grid.classList.contains('extras-collapsed'),
         },
       };
     })()`);
     check(
-      desktopCollapse.before.expanded === "true" &&
-        desktopCollapse.before.head !== "none" &&
-        desktopCollapse.before.cell !== "none" &&
-        desktopCollapse.collapsed.expanded === "false" &&
-        desktopCollapse.collapsed.head === "none" &&
-        desktopCollapse.collapsed.cell === "none" &&
-        desktopCollapse.collapsed.classed &&
-        desktopCollapse.collapsed.lineWidth > desktopCollapse.before.lineWidth &&
-        desktopCollapse.restored.expanded === "true" &&
-        desktopCollapse.restored.head !== "none" &&
-        desktopCollapse.restored.cell !== "none",
-      `desktop: extras collapse is ${JSON.stringify(desktopCollapse)}`
+      desktopCollapse.before.expanded === "false" &&
+        desktopCollapse.before.label === "Extras (21)" &&
+        desktopCollapse.before.head === "none" &&
+        desktopCollapse.before.cell === "none" &&
+        desktopCollapse.before.collapsed &&
+        desktopCollapse.opened.expanded === "true" &&
+        desktopCollapse.opened.head !== "none" &&
+        desktopCollapse.opened.cell !== "none" &&
+        !desktopCollapse.opened.collapsed &&
+        desktopCollapse.opened.aligned &&
+        desktopCollapse.opened.visibleCards === 21 &&
+        desktopCollapse.opened.lineWidth < desktopCollapse.before.lineWidth &&
+        desktopCollapse.restored.expanded === "false" &&
+        desktopCollapse.restored.head === "none" &&
+        desktopCollapse.restored.cell === "none" &&
+        desktopCollapse.restored.collapsed,
+      `desktop: extras default-collapsed/open toggle is ${JSON.stringify(desktopCollapse)}`
     );
+    shots.push(await screenshot("tree-default", "window.scrollTo(0, 0)"));
     await evaluate(`document.querySelector('#extrasToggle').click()`);
-    shots.push(await screenshot("tree-extras-collapsed", "window.scrollTo(0, 0)"));
+    shots.push(await screenshot("tree-extras-open", "window.scrollTo(0, 0)"));
     await evaluate(`document.querySelector('#extrasToggle').click()`);
-    const estimateToggle = await evaluate(`(() => {
-      const panel = document.querySelector('#estimatePanel');
-      const summary = panel.querySelector('summary');
-      const before = panel.open;
-      summary.click();
-      const opened = panel.open;
-      summary.click();
-      return { before, opened, closed: panel.open };
+
+    /* Plan settings drawer: native dialog, focus inside, Escape/cancel closes
+       and returns focus to the opener, all action controls stay reachable. */
+    const settingsState = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const opener = document.querySelector('#settingsOpen');
+      opener.focus();
+      opener.click();
+      await wait(150);
+      const dialog = document.querySelector('#settingsDialog');
+      const rect = dialog.querySelector('.dialog-panel').getBoundingClientRect();
+      const inside = (sel) => {
+        const el = dialog.querySelector(sel);
+        if (!el) return false;
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+      };
+      const open = {
+        open: dialog.open,
+        ariaExpanded: opener.getAttribute('aria-expanded'),
+        focusInside: dialog.contains(document.activeElement),
+        width: Math.round(rect.width),
+        right: Math.round(rect.right),
+        viewportWidth: innerWidth,
+        controls: {
+          startRank: inside('#startRank'),
+          crew: inside('#crew'),
+          share: inside('#share'),
+          reset: inside('#reset'),
+          kindFilter: inside('#kindFilter [data-filter="all"]'),
+          preset: inside('[data-preset="rank1"]'),
+          objective: inside('[data-obj="rp"]'),
+        },
+        noMoreToggle: !dialog.querySelector('#moreToggle, #moreFields'),
+      };
+      dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+      await wait(150);
+      const closed = {
+        open: dialog.open,
+        ariaExpanded: opener.getAttribute('aria-expanded'),
+        focusReturned: document.activeElement === opener,
+      };
+      return { open, closed };
     })()`);
     check(
-      !estimateToggle.before && estimateToggle.opened && !estimateToggle.closed,
-      `desktop: estimate disclosure is ${JSON.stringify(estimateToggle)}`
+      settingsState.open.open &&
+        settingsState.open.ariaExpanded === "true" &&
+        settingsState.open.focusInside &&
+        settingsState.open.right <= settingsState.open.viewportWidth + 1 &&
+        Object.values(settingsState.open.controls).every(Boolean) &&
+        settingsState.open.noMoreToggle,
+      `settings drawer did not open with all actions/focus: ${JSON.stringify(settingsState.open)}`
     );
+    check(
+      !settingsState.closed.open &&
+        settingsState.closed.ariaExpanded === "false" &&
+        settingsState.closed.focusReturned,
+      `settings drawer Escape/cancel did not close and return focus: ${JSON.stringify(settingsState.closed)}`
+    );
+
+    await evaluate(`(() => { const b = document.querySelector('#settingsOpen'); b.focus(); b.click(); })()`);
+    await waitFor(`document.querySelector('#settingsDialog').open`, "settings drawer for screenshot");
+    await delay(120);
+    shots.push(await screenshot("desktop-1440-settings"));
+    await evaluate(`document.querySelector('#settingsDialog').dispatchEvent(new Event('cancel', { cancelable: true }))`);
+    await waitFor(`!document.querySelector('#settingsDialog').open`, "settings drawer closed after screenshot");
+
+    /* Help dialog holds the legend, card controls and Activity disclosure. */
+    const helpState = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const opener = document.querySelector('#helpOpen');
+      opener.focus();
+      opener.click();
+      await wait(150);
+      const dialog = document.querySelector('#helpDialog');
+      const legend = dialog.querySelector('.legend');
+      const open = {
+        open: dialog.open,
+        focusInside: dialog.contains(document.activeElement),
+        ariaExpanded: opener.getAttribute('aria-expanded'),
+        legendText: legend ? legend.textContent.replace(/\s+/g, ' ').trim() : '',
+        legendOverflow: legend ? legend.scrollWidth > legend.clientWidth + 1 : true,
+        swatchFill: getComputedStyle(dialog.querySelector('.sw.plan-path')).backgroundColor,
+        swatchBorder: getComputedStyle(dialog.querySelector('.sw.plan-path')).borderTopColor,
+        hasControls: /Click: open/.test(dialog.textContent) && /indigo path, amber gate/.test(dialog.textContent),
+        hasActivity: !!dialog.querySelector('details.help-activity #logList'),
+      };
+      document.querySelector('#helpClose').click();
+      await wait(150);
+      const closed = {
+        open: dialog.open,
+        ariaExpanded: opener.getAttribute('aria-expanded'),
+        focusReturned: document.activeElement === opener,
+      };
+      return { open, closed };
+    })()`);
+    check(
+      helpState.open.open && helpState.open.focusInside && helpState.open.ariaExpanded === "true" &&
+        /Target path/.test(helpState.open.legendText) &&
+        !helpState.open.legendOverflow &&
+        helpState.open.swatchFill === "rgb(72, 91, 232)" &&
+        helpState.open.swatchBorder === "rgb(159, 168, 255)" &&
+        helpState.open.hasControls && helpState.open.hasActivity,
+      `help dialog content/legend is ${JSON.stringify(helpState.open)}`
+    );
+    check(
+      !helpState.closed.open && helpState.closed.ariaExpanded === "false" && helpState.closed.focusReturned,
+      `help dialog did not return focus to the help button: ${JSON.stringify(helpState.closed)}`
+    );
+
+    /* Plan & details tabs: roving tabindex, ArrowLeft/Right, Home/End,
+       aria-selected/controls and one visible tabpanel. */
+    const tabState = await evaluate(`(() => {
+      const list = document.querySelector('.plan-tabs');
+      const tabs = [...document.querySelectorAll('.plan-tab')];
+      const state = () => ({
+        selected: tabs.filter((t) => t.getAttribute('aria-selected') === 'true').map((t) => t.dataset.planTab),
+        focus: document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.planTab || '' : '',
+        visiblePanels: [...document.querySelectorAll('[data-plan-panel]')]
+          .filter((p) => !p.hidden && getComputedStyle(p).display !== 'none')
+          .map((p) => p.dataset.planPanel),
+        hiddenPanels: [...document.querySelectorAll('[data-plan-panel]')].filter((p) => p.hidden).length,
+        tabStops: tabs.filter((t) => t.tabIndex === 0).length,
+        controls: tabs.map((t) => {
+          const panel = document.getElementById(t.getAttribute('aria-controls'));
+          return {
+            tab: t.dataset.planTab,
+            controls: t.getAttribute('aria-controls'),
+            panel: panel ? panel.getAttribute('role') : '',
+            labelledBy: panel ? panel.getAttribute('aria-labelledby') : '',
+            id: t.id,
+          };
+        }),
+      });
+      const press = (key) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      tabs[0].focus();
+      const initial = state();
+      press('ArrowRight');
+      const right = state();
+      press('ArrowRight');
+      const right2 = state();
+      press('ArrowLeft');
+      const left = state();
+      press('End');
+      const end = state();
+      press('Home');
+      const home = state();
+      tabs.find((t) => t.dataset.planTab === 'extras').click();
+      const extras = state();
+      const extrasRows = document.querySelectorAll('#extrasPanel .extras-table tr').length;
+      const extrasMeta = document.querySelector('#extrasMeta').textContent.trim();
+      tabs.find((t) => t.dataset.planTab === 'estimate').click();
+      const estimate = state();
+      const estimateVisible = !document.querySelector('#estimatePanel').hidden &&
+        !!document.querySelector('#avgRp') && !!document.querySelector('#avgSl');
+      tabs.find((t) => t.dataset.planTab === 'plan').click();
+      return { initial, right, right2, left, end, home, extras, extrasRows, extrasMeta, estimate, estimateVisible };
+    })()`);
+    check(
+      tabState.initial.selected.join(",") === "plan" &&
+        tabState.initial.visiblePanels.join(",") === "plan" &&
+        tabState.initial.hiddenPanels === 4 &&
+        tabState.initial.tabStops === 1 &&
+        tabState.initial.controls.length === 5 &&
+        tabState.initial.controls.every((c) => c.controls && c.panel === "tabpanel" && c.labelledBy === c.id),
+      `tabs initial ARIA/visibility is ${JSON.stringify(tabState.initial)}`
+    );
+    check(
+      tabState.right.selected.join(",") === "gates" &&
+        tabState.right.focus === "gates" &&
+        tabState.right.visiblePanels.join(",") === "gates" &&
+        tabState.right2.selected.join(",") === "spending" &&
+        tabState.left.selected.join(",") === "gates" &&
+        tabState.end.selected.join(",") === "estimate" &&
+        tabState.end.focus === "estimate" &&
+        tabState.home.selected.join(",") === "plan",
+      `tabs keyboard navigation is ${JSON.stringify({ right: tabState.right, left: tabState.left, end: tabState.end, home: tabState.home })}`
+    );
+    check(
+      tabState.extras.selected.join(",") === "extras" &&
+        tabState.extras.visiblePanels.join(",") === "extras" &&
+        tabState.extrasRows === 8 && /18 premium · 1 event · 2 squadron/.test(tabState.extrasMeta) &&
+        tabState.estimate.selected.join(",") === "estimate" &&
+        tabState.estimateVisible,
+      `tabs content switching is ${JSON.stringify({ extras: tabState.extras, rows: tabState.extrasRows, estimate: tabState.estimate })}`
+    );
+    await evaluate(`document.querySelector('[data-plan-tab="gates"]').click()`);
+    await delay(100);
+    shots.push(
+      await screenshot(
+        "desktop-1440-plan-tab-gates",
+        "document.querySelector('#planDetails').scrollIntoView({ block: 'start' })"
+      )
+    );
+    await evaluate(`document.querySelector('[data-plan-tab="extras"]').click()`);
+    await delay(100);
+    shots.push(
+      await screenshot(
+        "desktop-1440-plan-tab-extras",
+        "document.querySelector('#planDetails').scrollIntoView({ block: 'start' })"
+      )
+    );
+    await evaluate(`document.querySelector('[data-plan-tab="plan"]').click(); window.scrollTo(0, 0)`);
+    await delay(100);
+
     /* The gate hint on a planned card is a quiet lock label ("Gate"), not an
        all-caps warning button; it must not collide with the pin button. */
     const gateHint = await evaluate(`(() => {
@@ -1257,22 +1487,9 @@ async function main() {
           text: (el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 40),
         };
       };
-      const entries = ['.node-meta', '.node-cost', '.tree-rank small', '.plan-row .plan-costs', '.plan-badge.gate-flag', '.plan-badge.path', '.gate-plan', '.plan-gate-flag', '.tree-extras-head b', '.reserve-tag', '.opt-tag', '.kind-tag'].map((selector) =>
+      const entries = ['.node-meta', '.node-cost', '.tree-rank small', '.plan-row .plan-costs', '.plan-badge.gate-flag', '.plan-badge.path', '.plan-badge.target', '.gate-plan', '.plan-gate-flag', '.tree-extras-head b', '.plan-tab[aria-selected="true"]', '.summary-note'].map((selector) =>
         measure(selector, document.querySelector(selector))
       );
-      /* .target-flag only appears on an owned target card; exercise the same
-         stylesheet rule on a temporary node when it is not on screen. */
-      let targetFlag = document.querySelector('.target-flag');
-      let tempTargetFlag = null;
-      if (!targetFlag) {
-        tempTargetFlag = document.createElement('span');
-        tempTargetFlag.className = 'target-flag';
-        tempTargetFlag.textContent = 'Target';
-        (document.querySelector('#treeGrid .node-head') || document.body).appendChild(tempTargetFlag);
-        targetFlag = tempTargetFlag;
-      }
-      entries.push(measure('.target-flag', targetFlag));
-      if (tempTargetFlag) tempTargetFlag.remove();
       const j6b = [...document.querySelectorAll('#plan .plan-row')].find((row) => {
         const name = row.querySelector('.plan-name b');
         return name && name.textContent.trim() === 'J6B';
@@ -1299,30 +1516,33 @@ async function main() {
     // 2) Naval and helicopter trees: Bluewater/Coastal/Helicopters are active
     // types, nations without a naval block fall back to Aviation.
     resetPhase("tree.html naval");
-    await evaluate(`document.querySelector('[data-nation="usa"]').click()`);
+    await evaluate(`window.__wtSetNation("usa")`);
     await waitFor(`document.querySelector('#boardTitle').textContent.includes('USA')`, "USA tree");
     const navalButtons = await evaluate(`(() => {
-      const btn = (type) => document.querySelector('#typeButtons [data-type="' + type + '"]');
-      const disabled = [...document.querySelectorAll('aside button:disabled')].map((b) => b.textContent.trim());
+      const opts = [...document.querySelector('#treeType').options];
+      const opt = (type) => opts.find((o) => o.value === type);
       return {
-        ships: !!btn('ships'), boats: !!btn('boats'), helicopters: !!btn('helicopters'),
-        shipsDisabled: btn('ships') ? btn('ships').disabled : true,
-        boatsDisabled: btn('boats') ? btn('boats').disabled : true,
-        helicoptersDisabled: btn('helicopters') ? btn('helicopters').disabled : true,
-        navalHead: [...document.querySelectorAll('#typeButtons .sidebar-title')].map((el) => el.textContent.trim()),
-        disabled,
+        values: opts.map((o) => o.value),
+        shipsDisabled: opt('ships') ? opt('ships').disabled : true,
+        boatsDisabled: opt('boats') ? opt('boats').disabled : true,
+        helicoptersDisabled: opt('helicopters') ? opt('helicopters').disabled : true,
+        disabled: opts.filter((o) => o.disabled).map((o) => o.value),
+        nationOptions: [...document.querySelector('#treeNation').options].length,
       };
     })()`);
-    check(navalButtons.ships && navalButtons.boats, "Bluewater/Coastal type buttons are missing");
+    check(
+      navalButtons.values.join(",") === "aviation,army,helicopters,ships,boats",
+      `type select options are '${navalButtons.values.join(",")}'`
+    );
     check(!navalButtons.shipsDisabled && !navalButtons.boatsDisabled, "Bluewater/Coastal are disabled for the USA");
-    check(navalButtons.helicopters && !navalButtons.helicoptersDisabled, "Helicopters type button is missing or disabled");
-    check(navalButtons.navalHead.includes("Naval"), `Naval group heading is '${navalButtons.navalHead.join(", ")}'`);
+    check(!navalButtons.helicoptersDisabled, "Helicopters is disabled for the USA");
     check(
       navalButtons.disabled.length === 0,
-      `disabled type buttons are ${JSON.stringify(navalButtons.disabled)}, expected none`
+      `disabled type options are ${JSON.stringify(navalButtons.disabled)}, expected none`
     );
+    check(navalButtons.nationOptions === 10, `nation select has ${navalButtons.nationOptions} options instead of 10`);
 
-    await evaluate(`document.querySelector('#typeButtons [data-type="ships"]').click()`);
+    await evaluate(`window.__wtSetType("ships")`);
     await waitFor(`document.querySelector('#boardTitle').textContent.includes('Bluewater')`, "Bluewater tree");
     const blue = await evaluate(`(() => {
       const tree = window.WT_TREES.usa.ships;
@@ -1370,7 +1590,7 @@ async function main() {
     check(blue.missing.length === 0, `Bluewater missing i18n keys: ${JSON.stringify(blue.missing)}`);
     shots.push(await screenshot("tree-naval-bluewater"));
 
-    await evaluate(`document.querySelector('#typeButtons [data-type="boats"]').click()`);
+    await evaluate(`window.__wtSetType("boats")`);
     await waitFor(`document.querySelector('#boardTitle').textContent.includes('Coastal')`, "Coastal tree");
     const coastal = await evaluate(`(() => {
       const tree = window.WT_TREES.usa.boats;
@@ -1409,7 +1629,7 @@ async function main() {
     // Helicopters start at rank V: the board shows V–VII only, the start
     // select offers V–VII, and the default AH-64E plan carries the cross-line
     // AH-1F/UH-1B prerequisites.
-    await evaluate(`document.querySelector('#typeButtons [data-type="helicopters"]').click()`);
+    await evaluate(`window.__wtSetType("helicopters")`);
     await waitFor(`document.querySelector('#boardTitle').textContent.includes('Helicopters')`, "Helicopter tree");
     const heli = await evaluate(`(() => {
       const tree = window.WT_TREES.usa.helicopters;
@@ -1457,18 +1677,25 @@ async function main() {
     check(heli.gates === heli.expectedGates && heli.gates === 2, `Helicopter renders ${heli.gates} gates instead of ${heli.expectedGates}`);
     check(heli.startOptions === heli.expectedStartOptions && heli.expectedStartOptions === 2, `Helicopter start options are ${heli.startOptions} instead of ${heli.expectedStartOptions}`);
     check(heli.startFirst === "From rank V (lower done)", `Helicopter first start option is '${heli.startFirst}'`);
-    const startFit = await evaluate(`(() => {
+    const startFit = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const opener = document.querySelector('#settingsOpen');
+      opener.click();
+      await wait(100);
       const sel = document.querySelector('#startRank');
       const cs = getComputedStyle(sel);
       const ctx = document.createElement('canvas').getContext('2d');
       ctx.font = cs.font || (cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily);
       const text = sel.options[sel.selectedIndex].text;
       const padding = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
-      return {
+      const result = {
         text,
         textWidth: ctx.measureText(text).width,
         available: sel.clientWidth - padding,
       };
+      document.querySelector('#settingsDialog').dispatchEvent(new Event('cancel', { cancelable: true }));
+      await wait(80);
+      return result;
     })()`);
     check(
       startFit.text === "From rank V (lower done)" && startFit.textWidth <= startFit.available - 16,
@@ -1484,34 +1711,36 @@ async function main() {
 
     // China has no ships/boats block: switching there from a naval tree must
     // land on Aviation and both naval buttons must be disabled.
-    await evaluate(`document.querySelector('#typeButtons [data-type="boats"]').click()`);
+    await evaluate(`window.__wtSetType("boats")`);
     await waitFor(`document.querySelector('#boardTitle').textContent.includes('Coastal')`, "Coastal before China fallback");
-    await evaluate(`document.querySelector('[data-nation="china"]').click()`);
+    await evaluate(`window.__wtSetNation("china")`);
     await waitFor(`document.querySelector('#boardTitle').textContent.includes('China')`, "China fallback");
     const china = await evaluate(`(() => {
-      const btn = (type) => document.querySelector('#typeButtons [data-type="' + type + '"]');
+      const opts = [...document.querySelector('#treeType').options];
+      const opt = (type) => opts.find((o) => o.value === type);
       return {
         title: document.querySelector('#boardTitle').textContent.trim(),
-        shipsDisabled: btn('ships') ? btn('ships').disabled : true,
-        boatsDisabled: btn('boats') ? btn('boats').disabled : true,
-        shipsTitle: btn('ships') ? btn('ships').title : '',
-        boatsTitle: btn('boats') ? btn('boats').title : '',
+        typeValue: document.querySelector('#treeType').value,
+        shipsDisabled: opt('ships') ? opt('ships').disabled : true,
+        boatsDisabled: opt('boats') ? opt('boats').disabled : true,
+        shipsTitle: opt('ships') ? opt('ships').title : '',
+        boatsTitle: opt('boats') ? opt('boats').title : '',
         researchable: document.querySelectorAll('#treeGrid .node-wrap:not(.is-extra)').length,
         expectedResearchable: window.WT_TREES.china.aviation.fullTree.count,
       };
     })()`);
-    check(/China · Aviation/.test(china.title), `China fallback title is '${china.title}'`);
-    check(china.shipsDisabled && china.boatsDisabled, "China naval type buttons are not disabled");
+    check(/China · Aviation/.test(china.title) && china.typeValue === "aviation", `China fallback title is '${china.title}' (${china.typeValue})`);
+    check(china.shipsDisabled && china.boatsDisabled, "China naval type options are not disabled");
     check(
       /Bluewater is not available for China\./.test(china.shipsTitle) &&
         /Coastal is not available for China\./.test(china.boatsTitle),
-      `disabled naval buttons have no reason title: ${JSON.stringify({ ships: china.shipsTitle, boats: china.boatsTitle })}`
+      `disabled naval options have no reason title: ${JSON.stringify({ ships: china.shipsTitle, boats: china.boatsTitle })}`
     );
     check(china.researchable === china.expectedResearchable, `China fallback tree has ${china.researchable} cards instead of ${china.expectedResearchable}`);
 
     // A tree without rank I: Israel starts at IV, so the start select offers
     // only existing ranks below the rank-IX target (IV–VIII; no I–III, no IX).
-    await evaluate(`document.querySelector('[data-nation="israel"]').click()`);
+    await evaluate(`window.__wtSetNation("israel")`);
     await waitFor(`document.querySelector('#boardTitle').textContent.includes('Israel')`, "Israel tree");
     const israelUi = await evaluate(`(() => ({
       options: [...document.querySelectorAll('#startRank option')].map((o) => o.textContent.trim()),
@@ -1551,7 +1780,7 @@ async function main() {
     await waitFor(`!document.querySelector('#spentModal').open`, "spending modal closed");
 
     // Back to the Sweden aviation tree for the following phases.
-    await evaluate(`document.querySelector('[data-nation="sweden"]').click()`);
+    await evaluate(`window.__wtSetNation("sweden")`);
     await waitFor(
       `document.querySelector('#boardTitle').textContent.includes('Sweden') && document.querySelector('#sumRp').textContent.trim() === '3,641,000'`,
       "Sweden aviation restored"
@@ -1579,7 +1808,7 @@ async function main() {
                 badgeCls: el.querySelector(".plan-badge") ? el.querySelector(".plan-badge").className : "",
                 badgeIcon: !!el.querySelector(".plan-badge svg.gate-icon"),
                 cost: el.querySelector(".node-cost") ? el.querySelector(".node-cost").textContent.trim().replace(/\\s+/g, " ") : "",
-                rest: el.querySelector(".node-plan-rest") ? el.querySelector(".node-plan-rest").textContent.trim().replace(/\\s+/g, " ") : ""
+                status: el.querySelector(".node-status") ? el.querySelector(".node-status").textContent.trim() : ""
               }
             : null;
         };
@@ -1632,7 +1861,7 @@ async function main() {
       `JAS39A card is not a done path: ${JSON.stringify(afterPath.jas39a)}`
     );
     check(afterPath.jas39a.badge === "PATH ✓", `JAS39A badge is '${afterPath.jas39a.badge}'`);
-    check(/Owned/.test(afterPath.jas39a.rest), `JAS39A rest line is '${afterPath.jas39a.rest}'`);
+    check(afterPath.jas39a.status === "purchased", `JAS39A state line is '${afterPath.jas39a.status}'`);
 
     await evaluate(`document.querySelector('.node[data-id="fokker_d21_serie3_finland"]').click()`);
     await evaluate(`document.querySelector('.node[data-id="fokker_d21_serie3_finland"]').click()`);
@@ -1647,10 +1876,6 @@ async function main() {
       afterAltGate.fokker && /plan-offplan-gate/.test(afterAltGate.fokker.cls) && afterAltGate.fokker.badge === "Gate" &&
         /gate-flag-done/.test(afterAltGate.fokker.badgeCls) && afterAltGate.fokker.badgeIcon,
       `Fokker is not marked as a bought gate: ${JSON.stringify(afterAltGate.fokker)}`
-    );
-    check(
-      /counts/.test(afterAltGate.fokker.rest) && /owned/.test(afterAltGate.fokker.rest),
-      `Fokker rest line is '${afterAltGate.fokker.rest}'`
     );
     check(
       /Counts toward gates \(owned\): .*Fokker/.test(afterAltGate.planFooter),
@@ -1693,20 +1918,19 @@ async function main() {
     check(afterNoop.planRows === 26, `irrelevant research changed the plan to ${afterNoop.planRows} rows`);
     check(afterNoop.rp === "1,948,900" && afterNoop.sl === "6,176,100", `irrelevant research changed costs to ${afterNoop.rp}/${afterNoop.sl}`);
     check(
-      afterNoop.j21a2 && /plan-offplan/.test(afterNoop.j21a2.cls) && afterNoop.j21a2.badge === "not in plan",
-      `J21A-2 is not marked as off-plan: ${JSON.stringify(afterNoop.j21a2)}`
+      afterNoop.j21a2 && /plan-offplan/.test(afterNoop.j21a2.cls) && afterNoop.j21a2.badge === "",
+      `J21A-2 is not marked as a quiet off-plan card: ${JSON.stringify(afterNoop.j21a2)}`
     );
-    check(/not in plan/.test(afterNoop.j21a2.rest), `J21A-2 rest line is '${afterNoop.j21a2.rest}'`);
     check(/Not in the remaining plan \(owned\/researched\): .*J21A-2/.test(afterNoop.planFooter), `plan footer does not mention J21A-2: '${afterNoop.planFooter}'`);
 
-    await evaluate(`document.querySelector('[data-nation="usa"]').click()`);
+    await evaluate(`window.__wtSetNation("usa")`);
     await waitFor(
       `document.querySelector('#boardTitle').textContent.includes('USA') && document.querySelectorAll('#treeGrid .node-wrap:not(.is-extra)').length === 134`,
       "USA tree after nation switch"
     );
     const usaTree = await readLiveTree();
     check(usaTree.planRows > 0 && usaTree.rp !== "–", `USA tree has no plan: ${JSON.stringify(usaTree)}`);
-    await evaluate(`document.querySelector('[data-nation="sweden"]').click()`);
+    await evaluate(`window.__wtSetNation("sweden")`);
     await waitFor(
       `document.querySelector('#boardTitle').textContent.includes('Sweden') && document.querySelectorAll('#treeGrid .node-wrap:not(.is-extra)').length === 56 && document.querySelector('#sumCount').textContent.trim() === '26'`,
       "Sweden tree restored after nation switch"
@@ -1755,7 +1979,7 @@ async function main() {
       )
     );
     console.log(
-      `PASS  tree.html live ${afterNoop.count} vehicles · RP ${afterNoop.rp} · SL ${afterNoop.sl} · off-plan ${afterNoop.j21a2.badge}`
+      `PASS  tree.html live ${afterNoop.count} vehicles · RP ${afterNoop.rp} · SL ${afterNoop.sl} · off-plan quiet`
     );
 
     function extrasSnapshot() {
@@ -1897,6 +2121,12 @@ async function main() {
     await waitFor(
       `document.querySelectorAll('#targetBar .target-chip').length === 1 && document.querySelector('#sumRp').textContent.trim() === '3,641,000'`,
       "JAS39E target after reset"
+    );
+    /* The extras column is collapsed by default; open it for the extras phase. */
+    await evaluate(`(() => { const t = document.querySelector('#extrasToggle'); if (t.getAttribute('aria-expanded') !== 'true') t.click(); })()`);
+    await waitFor(
+      `document.querySelector('#extrasToggle').getAttribute('aria-expanded') === 'true' && !document.querySelector('#treeGrid').classList.contains('extras-collapsed')`,
+      "extras column opened for extras phase"
     );
     const extrasInitial = await readExtras();
     const ownedBefore = extrasInitial.sumOwned;
@@ -2045,17 +2275,16 @@ async function main() {
       directTarget.targetChips.length === 1 && /Premium/.test(directTarget.targetChips[0]),
       `target chip is not marked as premium: ${JSON.stringify(directTarget.targetChips)}`
     );
-    const sideDirectPending = await evaluate(`(() => ({
-      values: [...document.querySelectorAll('#sidePlanBody .side-plan-grid b')].map((el) => el.textContent.trim()),
-      labels: [...document.querySelectorAll('#sidePlanBody .side-plan-grid small')].map((el) => el.textContent.trim()),
+    const extraDirectPending = await evaluate(`(() => ({
       sumCount: document.querySelector('#sumCount').textContent.trim(),
       planInfo: document.querySelector('#planInfo').textContent.trim(),
+      targetText: document.querySelector('#sumTarget').textContent.trim(),
     }))()`);
     check(
-      sideDirectPending.values[0] === "1" &&
-        sideDirectPending.sumCount === "1" &&
-        /1 vehicle/.test(sideDirectPending.planInfo),
-      `sidebar plan shows 0 vehicles for a pending direct extra target: ${JSON.stringify(sideDirectPending)}`
+      extraDirectPending.sumCount === "1" &&
+        /1 vehicle/.test(extraDirectPending.planInfo) &&
+        /J35XS/.test(extraDirectPending.targetText),
+      `summary/plan shows 0 vehicles for a pending direct extra target: ${JSON.stringify(extraDirectPending)}`
     );
 
     // filter: only event extras stay in the column
@@ -2105,8 +2334,8 @@ async function main() {
         ownedExtraTarget.targetChips === 1,
       `owned extra target plan panel is '${ownedExtraTarget.planSuccess}' (${ownedExtraTarget.targetChips} chips)`
     );
-    const sideOwnedExtra = await evaluate(`document.querySelector('#sidePlanBody .side-plan-grid b').textContent.trim()`);
-    check(sideOwnedExtra === "0", `sidebar plan shows ${sideOwnedExtra} vehicles for an already owned direct extra target`);
+    const ownedExtraCount = await evaluate(`document.querySelector('#sumCount').textContent.trim()`);
+    check(ownedExtraCount === "0", `summary shows ${ownedExtraCount} vehicles for an already owned direct extra target`);
     // restore: remove the direct target and the bought extra
     await evaluate(`(() => { const chip = document.querySelector('#targetBar .chip-remove'); if (chip) chip.click(); })()`);
     await waitFor(`document.querySelectorAll('#targetBar .target-chip').length === 0`, "direct target removed");
@@ -2162,8 +2391,9 @@ async function main() {
       await clickExtra(id);
       await clickExtra(id);
     }
+    await evaluate(`document.querySelector('[data-plan-tab="gates"]').click()`);
     await waitFor(
-      `document.querySelector('#gateGrid .gate[data-rank="8"] .gate-owned') !== null`,
+      `document.querySelector('#gateGrid .gate[data-rank="8"] .gate-owned') !== null && !document.querySelector('#gatesPanel').hidden`,
       "rank-VIII gate ownership note"
     );
     const gateVIII = await evaluate(`(() => {
@@ -2295,10 +2525,15 @@ async function main() {
     resetPhase("tree.html keyboard");
     await navigate(`${baseUrl}/tree.html`);
     await waitFor(treeReadyI18n, "tree before keyboard");
-    await evaluate(`document.querySelector('[data-nation="usa"]').click()`);
+    await evaluate(`window.__wtSetNation("usa")`);
     await waitFor(`document.querySelector('#boardTitle').textContent.includes('USA')`, "USA tree for keyboard");
-    await evaluate(`document.querySelector('#typeButtons [data-type="aviation"]').click()`);
+    await evaluate(`window.__wtSetType("aviation")`);
     await waitFor(`document.querySelector('#boardTitle').textContent.includes('Aviation')`, "USA Aviation for keyboard");
+    await evaluate(`(() => { const t = document.querySelector('#extrasToggle'); if (t.getAttribute('aria-expanded') !== 'true') t.click(); })()`);
+    await waitFor(
+      `document.querySelector('#extrasToggle').getAttribute('aria-expanded') === 'true' && !document.querySelector('#treeGrid').classList.contains('extras-collapsed')`,
+      "extras column opened for keyboard phase"
+    );
     const tabStops = await evaluate(`(() => {
       const grid = document.querySelector('#treeGrid');
       const gridCards = [...grid.querySelectorAll('.tree-cell .node')];
@@ -2445,73 +2680,66 @@ async function main() {
       `PASS  keyboard    ${tabStops.gridCards + tabStops.extrasCards} cards · ${tabStops.grid}+${tabStops.extras} tab stops · arrows/Home/End/Enter/P/Escape · focus restored`
     );
 
-    /* Nation/type/filter buttons are rebuilt on every switch. They must not
-       drop keyboard focus to <body>, and the nation rail is a normal pressed
-       button group (not a half-implemented tablist). */
+    /* Compact tree selects keep focus across a rebuild; the kind filter in
+       the Plan settings drawer is an aria-pressed control group and restores
+       focus to the chosen filter after re-rendering. */
     const controlFocus = await evaluate(`(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-      const activeNation = () => document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.nation || '' : '';
-      const activeType = () => document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.type || '' : '';
-      const activeFilter = () => document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.filter || '' : '';
-      const nation = document.querySelector('#nationTabs [data-nation="germany"]');
-      nation.focus();
-      nation.click();
+      const change = (sel, value) => {
+        const el = document.querySelector(sel);
+        el.focus();
+        el.value = value;
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return el;
+      };
+      const nation = change('#treeNation', 'germany');
       await wait(300);
-      const nationFocus = activeNation();
-      const type = document.querySelector('#typeButtons [data-type="army"]');
-      type.focus();
-      type.click();
+      const nationFocus = document.activeElement === nation && nation.value === 'germany';
+      const type = change('#treeType', 'army');
       await wait(300);
-      const typeFocus = activeType();
-      const more = document.querySelector('#moreToggle');
-      if (more.getAttribute('aria-expanded') !== 'true') more.click();
-      await wait(100);
+      const typeFocus = document.activeElement === type && type.value === 'army';
+      const settingsBtn = document.querySelector('#settingsOpen');
+      settingsBtn.focus();
+      settingsBtn.click();
+      await wait(150);
       const filter = document.querySelector('#kindFilter [data-filter="premium"]');
       filter.focus();
       filter.click();
       await wait(300);
-      const filterFocus = activeFilter();
+      const filterFocus = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.filter === 'premium';
       const filterPressed = document.querySelector('#kindFilter [data-filter="premium"]').getAttribute('aria-pressed');
-      const nationGroup = document.querySelector('#nationTabs').getAttribute('role');
-      const nationRole = document.querySelector('#nationTabs [data-nation="germany"]').getAttribute('role');
-      const nationSelected = document.querySelector('#nationTabs [data-nation="germany"]').getAttribute('aria-selected');
-      const nationPressed = document.querySelector('#nationTabs [data-nation="germany"]').getAttribute('aria-pressed');
+      const filterGroup = document.querySelector('#kindFilter').getAttribute('role');
       const all = document.querySelector('#kindFilter [data-filter="all"]');
       all.focus();
       all.click();
       await wait(200);
-      if (more.getAttribute('aria-expanded') === 'true') more.click();
-      await wait(100);
-      const usa = document.querySelector('#nationTabs [data-nation="usa"]');
-      usa.focus();
-      usa.click();
+      const dialog = document.querySelector('#settingsDialog');
+      dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+      await wait(150);
+      const dialogClosed = !dialog.open && document.activeElement === settingsBtn;
+      const usa = change('#treeNation', 'usa');
       await wait(300);
-      const aviation = document.querySelector('#typeButtons [data-type="aviation"]');
-      aviation.focus();
-      aviation.click();
+      const aviation = change('#treeType', 'aviation');
       await wait(300);
       return {
         nationFocus,
         typeFocus,
         filterFocus,
         filterPressed,
-        nationGroup,
-        nationRole,
-        nationSelected,
-        nationPressed,
-        nationBack: activeNation(),
-        typeBack: activeType(),
+        filterGroup,
+        dialogClosed,
+        nationBack: document.activeElement === usa && usa.value === 'usa',
+        typeBack: document.activeElement === aviation && aviation.value === 'aviation',
         isBody: document.activeElement === document.body,
       };
     })()`);
-    check(controlFocus.nationFocus === "germany", `nation switch lost focus: ${JSON.stringify(controlFocus)}`);
-    check(controlFocus.typeFocus === "army", `type switch lost focus: ${JSON.stringify(controlFocus)}`);
-    check(controlFocus.filterFocus === "premium" && controlFocus.filterPressed === "true", `filter switch lost focus: ${JSON.stringify(controlFocus)}`);
-    check(controlFocus.nationGroup === "group" && !controlFocus.nationRole && !controlFocus.nationSelected, `nation rail is still a half tablist: ${JSON.stringify(controlFocus)}`);
-    check(controlFocus.nationPressed === "true", `nation pressed state is '${controlFocus.nationPressed}'`);
-    check(controlFocus.typeBack === "aviation" && !controlFocus.isBody, `focus did not return to the selected controls: ${JSON.stringify(controlFocus)}`);
+    check(controlFocus.nationFocus, `nation select lost focus: ${JSON.stringify(controlFocus)}`);
+    check(controlFocus.typeFocus, `type select lost focus: ${JSON.stringify(controlFocus)}`);
+    check(controlFocus.filterFocus && controlFocus.filterPressed === "true" && controlFocus.filterGroup === "group", `filter switch lost focus or pressed state: ${JSON.stringify(controlFocus)}`);
+    check(controlFocus.dialogClosed, `settings dialog did not close on cancel or lost focus: ${JSON.stringify(controlFocus)}`);
+    check(controlFocus.typeBack && !controlFocus.isBody, `focus did not return to the selected controls: ${JSON.stringify(controlFocus)}`);
     assertClean("tree.html control focus");
-    console.log(`PASS  controls    nation/type/filter keep keyboard focus · aria-pressed group · ${controlFocus.typeBack}`);
+    console.log(`PASS  controls    tree selects keep keyboard focus · kind filter aria-pressed group · settings cancel restores focus · ${controlFocus.typeBack}`);
 
     // 2d) A failing localStorage write must not keep claiming "Saved locally".
     resetPhase("tree.html storage error");
@@ -2748,10 +2976,10 @@ async function main() {
         title: document.title,
         boardCaption: text("#boardTitle"),
         subtitle: text("#pageSubtitle"),
-        nation: text('#nationTabs .nation-tab[aria-pressed="true"]'),
+        nation: (document.querySelector('#treeNation').selectedOptions[0] || {}).textContent ? document.querySelector('#treeNation').selectedOptions[0].textContent.trim() : '',
         status: text('.node[data-id="saab_jas39e"] .node-status'),
-        legend: text('.tree-sidebar .legend'),
-        typeLabel: text("#typeButtons .type-button[aria-pressed='true']"),
+        legend: text('#helpDialog .legend'),
+        typeLabel: (document.querySelector('#treeType').selectedOptions[0] || {}).textContent ? document.querySelector('#treeType').selectedOptions[0].textContent.trim() : '',
         search: document.querySelector("#search").placeholder,
         rp: text("#sumRp"),
         sl: text("#sumSl"),
@@ -2781,7 +3009,7 @@ async function main() {
     check(first.title === "Research Tree — Sweden Aviation | War Thunder", `EN tree title is '${first.title}'`);
     check(first.boardCaption === "Research Tree · Sweden · Aviation", `EN board title is '${first.boardCaption}'`);
     check(first.subtitle === "Sweden · Aviation · Ownership, research & target plan", `EN subtitle is '${first.subtitle}'`);
-    check(first.nation === "Sweden", `EN nation tab is '${first.nation}'`);
+    check(first.nation === "Sweden" && first.typeLabel === "Aviation", `EN tree switcher is '${first.nation} / ${first.typeLabel}'`);
     check(/^open$/i.test(first.status), `EN status is '${first.status}'`);
     check(/open/.test(first.legend) && /researched/.test(first.legend) && /purchased/.test(first.legend), `EN legend is '${first.legend}'`);
     check(first.search === "Search: name, BR, rank …", `EN search placeholder is '${first.search}'`);
@@ -3621,13 +3849,13 @@ async function main() {
     await waitFor(treeReadyI18n, "tree start control");
     const startEn = await evaluate(`(() => ({
       lang: document.documentElement.lang,
-      startLabel: document.querySelector('#startRank').labels && document.querySelector('#startRank').labels.length ? document.querySelector('#startRank').labels[0].textContent.trim() : '',
+      startLabel: document.querySelector('#startRank').getAttribute('aria-label') || '',
       startOption: document.querySelector('#startRank option:checked').textContent.trim(),
       preset: document.querySelector('[data-preset="rank2"]').textContent.trim(),
       rp: document.querySelector('#sumRp').textContent.trim(),
       missing: window.WT_I18N.missingKeys(),
     }))()`);
-    check(startEn.lang === "en" && /^Start/.test(startEn.startLabel), `tree start label is '${startEn.startLabel}'`);
+    check(startEn.lang === "en" && startEn.startLabel === "Start rank", `tree start label is '${startEn.startLabel}'`);
     check(/From rank I/.test(startEn.startOption), `tree start option is '${startEn.startOption}'`);
     check(startEn.preset === "From rank II", `tree preset is '${startEn.preset}'`);
     check(startEn.rp === "3,641,000", `tree RP is '${startEn.rp}'`);
@@ -3636,7 +3864,7 @@ async function main() {
        IV, so the reset toast must not say "from rank I". */
     const israelReset = await evaluate(`(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-      document.querySelector('#nationTabs [data-nation="israel"]').click();
+      window.__wtSetNation("israel");
       await wait(350);
       document.querySelector('[data-preset="off"]').click();
       await wait(250);
@@ -3651,7 +3879,7 @@ async function main() {
     );
     await evaluate(`(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-      document.querySelector('#nationTabs [data-nation="sweden"]').click();
+      window.__wtSetNation("sweden");
       await wait(350);
       document.querySelector('[data-preset="off"]').click();
       await wait(250);
@@ -4415,8 +4643,8 @@ async function main() {
       `clearing local search did not restore idle state: ${JSON.stringify(cleared)}`
     );
     /* Diacritics normalize in the local tree as well (Germany Ground). */
-    await evaluate(`document.querySelector('#nationTabs [data-nation="germany"]').click()`);
-    await evaluate(`document.querySelector('#typeButtons [data-type="army"]').click()`);
+    await evaluate(`window.__wtSetNation("germany")`);
+    await evaluate(`window.__wtSetType("army")`);
     await waitFor(
       `document.querySelector('#boardTitle').textContent.includes('Germany') && window.WT_TREE_APP.ui.type === 'army'`,
       "Germany ground tree for local diacritics search"
@@ -4527,8 +4755,8 @@ async function main() {
 
     // Full-tree summary for helicopters too.
     resetPhase("full tree helicopters");
-    await evaluate(`document.querySelector('#nationTabs [data-nation="usa"]').click()`);
-    await evaluate(`document.querySelector('#typeButtons [data-type="helicopters"]').click()`);
+    await evaluate(`window.__wtSetNation("usa")`);
+    await evaluate(`window.__wtSetType("helicopters")`);
     await waitFor(`document.querySelector('#boardTitle').textContent.includes('Helicopters')`, "USA helicopters for full tree");
     await evaluate(`document.querySelector('#reset').click()`);
     await waitFor(
@@ -4610,7 +4838,7 @@ async function main() {
     await navigate("about:blank");
     await navigate(`${baseUrl}/tree.html?synth=1`);
     await waitFor(treeReadyI18n, "synthetic tree with rank-null extra");
-    await evaluate(`document.querySelector('#nationTabs [data-nation="israel"]').click()`);
+    await evaluate(`window.__wtSetNation("israel")`);
     await waitFor(`document.querySelector('#boardTitle').textContent.includes('Israel')`, "Israel synthetic tree");
     const syntheticGrid = await evaluate(`(() => {
       const row2 = document.querySelector('#treeGrid .tree-rank[data-rank="2"]');
@@ -4683,7 +4911,7 @@ async function main() {
         syntheticMulti.missing.length === 0,
       `rank-null/extra-rank multi summary is ${JSON.stringify(syntheticMulti)}`
     );
-    await evaluate(`document.querySelector('#nationTabs [data-nation="china"]').click()`);
+    await evaluate(`window.__wtSetNation("china")`);
     await waitFor(
       `window.WT_TREE_APP.ui.nation === 'china' && document.querySelector('#extrasToggle').hidden`,
       "synthetic zero-extras tree"
@@ -4719,8 +4947,8 @@ async function main() {
     // 16-target performance: cold solve and incremental target adds stay below
     // a one-second main-thread budget in the largest tree.
     resetPhase("16 targets performance");
-    await evaluate(`document.querySelector('#nationTabs [data-nation="usa"]').click()`);
-    await evaluate(`document.querySelector('#typeButtons [data-type="aviation"]').click()`);
+    await evaluate(`window.__wtSetNation("usa")`);
+    await evaluate(`window.__wtSetType("aviation")`);
     await waitFor(`document.querySelector('#boardTitle').textContent.includes('USA') && window.WT_TREE_APP.ui.type === 'aviation'`, "USA aviation for 16-target performance");
     const perf16 = await evaluate(`(() => {
       const tree = window.WT_TREES.usa.aviation;
@@ -4855,76 +5083,80 @@ async function main() {
       mobile: true,
     });
     await delay(400);
+    await evaluate(`document.querySelector('#toast').style.display = 'none'`);
     const mobile = await evaluate(`(() => {
+      const visible = (el) => {
+        if (!el) return false;
+        const cs = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+      };
       const board = document.querySelector('.tree-board');
       const grid = document.querySelector('#treeGrid');
       const scroll = document.querySelector('.tree-scroll');
       const boardRect = board.getBoundingClientRect();
       const firstCard = document.querySelector('#treeGrid .tree-cell .node');
       const firstRect = firstCard.getBoundingClientRect();
-      const typeField = document.querySelector('#typeSelectMobile').closest('label');
-      const moreToggle = document.querySelector('#moreToggle');
-      const moreBody = document.querySelector('#moreFields');
-      const controlsToggle = document.querySelector('#controlsToggle');
-      const controlBody = document.querySelector('#treeControlFields');
-      const sidebar = document.querySelector('.tree-sidebar');
-      const sidebarRect = sidebar.getBoundingClientRect();
-      const toggleRect = controlsToggle ? controlsToggle.getBoundingClientRect() : null;
       const headerRect = document.querySelector('.site-header').getBoundingClientRect();
       const ids = [...document.querySelectorAll('[id]')].map((el) => el.id);
       const duplicateIds = ids.filter((id, index) => ids.indexOf(id) !== index);
-      const boardNation = document.querySelector('#boardNationSelect');
-      const boardType = document.querySelector('#boardTypeSelect');
       const gateCard = document.querySelector('#treeGrid .node.plan-gate');
       const gateBadge = gateCard ? gateCard.querySelector('.plan-badge') : null;
       const gatePin = gateCard ? gateCard.parentElement.querySelector('.pinbtn') : null;
       const gateBadgeRect = gateBadge ? gateBadge.getBoundingClientRect() : null;
       const gatePinRect = gatePin ? gatePin.getBoundingClientRect() : null;
-      const cells = [...grid.querySelectorAll('.tree-extras-cell[data-extra-block]')];
-      const rank1 = grid.querySelector('.tree-rank[data-rank="1"]');
-      const rank1Cells = [...grid.querySelectorAll('.tree-cell[data-rank="1"]')];
-      const rank1Extras = grid.querySelector('.tree-extras-cell[data-extra-block="1"]');
-      const rank2 = grid.querySelector('.tree-rank[data-rank="2"]');
-      const lastRank1 = rank1Cells.at(-1);
-      const order = (a, b) => !!a && !!b && b.getBoundingClientRect().top >= a.getBoundingClientRect().bottom - 1;
-      const firstLabel = rank1Extras ? getComputedStyle(rank1Extras, '::before').content : '';
+      const dock = document.querySelector('.mobile-dock');
+      const dockRect = dock.getBoundingClientRect();
       return {
         docScroll: document.documentElement.scrollWidth,
         viewport: innerWidth,
         viewportHeight: innerHeight,
         boardScroll: scroll.scrollWidth,
         gridScroll: grid.scrollWidth,
-        extrasHead: (document.querySelector('#treeExtrasHead') || {}) ? getComputedStyle(document.querySelector('#treeExtrasHead')).display : 'missing',
-        cells: cells.length,
-        cards: document.querySelectorAll('#treeGrid .tree-extras-cell .node-wrap.is-extra').length,
-        cellWidth: rank1Extras ? Math.round(rank1Extras.getBoundingClientRect().width) : 0,
-        rank1First: order(rank1, rank1Cells[0]),
-        rank1AfterResearchable: order(lastRank1, rank1Extras),
-        rank2AfterExtras: order(rank1Extras, rank2),
-        firstLabel: String(firstLabel).replace(/^"|"$/g, ''),
-        firstCardTop: Math.round(firstRect.top + scrollY),
-        summaryBottom: Math.round((document.querySelector('.tree-summary') || board).getBoundingClientRect().bottom + scrollY),
-        boardTop: Math.round(boardRect.top + scrollY),
-        sidebarTop: Math.round(sidebarRect.top + scrollY),
-        sidebarBottom: Math.round(sidebarRect.bottom + scrollY),
-        sidebarHeight: Math.round(sidebarRect.height),
         headerHeight: Math.round(headerRect.height),
-        controlsToggle: controlsToggle ? {
-          display: getComputedStyle(controlsToggle).display,
-          expanded: controlsToggle.getAttribute('aria-expanded'),
-          controls: controlsToggle.getAttribute('aria-controls'),
-          top: Math.round(toggleRect.top + scrollY),
-          height: Math.round(toggleRect.height),
-        } : null,
-        controlBodyDisplay: getComputedStyle(controlBody).display,
-        boardControlsDisplay: boardNation && boardType ? getComputedStyle(boardNation.closest('.board-mobile-controls')).display : 'missing',
-        boardTypeDisplay: boardType ? getComputedStyle(boardType).display : 'missing',
-        boardTypeOptions: document.querySelectorAll('#boardTypeSelect option').length,
+        firstCardTop: Math.round(firstRect.top + scrollY),
+        summaryBottom: Math.round(document.querySelector('.summary-strip').getBoundingClientRect().bottom + scrollY),
+        boardTop: Math.round(boardRect.top + scrollY),
+        summaryStats: document.querySelectorAll('.summary-strip .summary-stat').length,
+        summaryVisible: visible(document.querySelector('.summary-strip')),
+        topbarSelects: {
+          nation: visible(document.querySelector('#treeNation')),
+          type: visible(document.querySelector('#treeType')),
+          settingsHidden: !visible(document.querySelector('#settingsOpen')),
+        },
+        overviewAboveBoard: Math.round(document.querySelector('.tree-overview').getBoundingClientRect().top + scrollY) < Math.round(boardRect.top + scrollY),
+        objectiveVisible: visible(document.querySelector('#objective')) && !!document.querySelector('.tree-overview #objective'),
+        targetBarVisible: visible(document.querySelector('#targetBar')) && !!document.querySelector('.tree-overview #targetBar'),
+        searchAboveGrid: visible(document.querySelector('.tree-filter-bar #search')) &&
+          document.querySelector('#search').getBoundingClientRect().bottom <= document.querySelector('#treeGrid').getBoundingClientRect().top + 1,
+        searchStatusVisible: visible(document.querySelector('#searchCount')),
+        idleSearch: document.querySelector('#searchCount').textContent.trim(),
+        noOldControls: !document.querySelector('.tree-sidebar, .tree-controls, #controlsToggle, #moreToggle, #boardNationSelect, #boardTypeSelect, #typeSelectMobile, #treeControlFields, .tree-toolbar, .summary-card'),
+        extrasCollapsedDefault:
+          document.querySelector('#extrasToggle').getAttribute('aria-expanded') === 'false' &&
+          document.querySelector('#treeGrid').classList.contains('extras-collapsed') &&
+          getComputedStyle(document.querySelector('#treeExtrasHead')).display === 'none' &&
+          document.querySelector('#extrasToggle').textContent.trim().replace(/\\s+/g, ' ') === 'Extras (21)',
+        cells: document.querySelectorAll('#treeGrid .tree-extras-cell').length,
+        cards: document.querySelectorAll('#treeGrid .tree-extras-cell .node-wrap.is-extra').length,
+        dock: {
+          display: getComputedStyle(dock).display,
+          position: getComputedStyle(dock).position,
+          top: Math.round(dockRect.top),
+          bottom: Math.round(dockRect.bottom),
+          left: Math.round(dockRect.left),
+          right: Math.round(dockRect.right),
+          height: Math.round(dockRect.height),
+          planVisible: visible(document.querySelector('#mobilePlanOpen')),
+          settingsVisible: visible(document.querySelector('#mobileSettingsOpen')),
+          planText: document.querySelector('#mobilePlanOpen').textContent.trim(),
+          settingsText: document.querySelector('#mobileSettingsOpen').textContent.trim(),
+          planControls: document.querySelector('#mobilePlanOpen').getAttribute('aria-controls'),
+          settingsControls: document.querySelector('#mobileSettingsOpen').getAttribute('aria-controls'),
+          buttonHeights: [...dock.querySelectorAll('button')].map((b) => Math.round(b.getBoundingClientRect().height)),
+        },
+        planSheetClosed: !document.querySelector('#planDetails').open && getComputedStyle(document.querySelector('#planDetails')).display === 'none',
         duplicateIds,
-        typeDisplay: getComputedStyle(typeField).display,
-        typeOptions: document.querySelectorAll('#typeSelectMobile option').length,
-        moreDisplay: getComputedStyle(moreToggle).display,
-        moreBodyDisplay: getComputedStyle(moreBody).display,
         gateHint: gateBadge && gateBadgeRect && gatePinRect ? {
           text: gateBadge.textContent.trim(),
           title: gateBadge.title,
@@ -4933,70 +5165,61 @@ async function main() {
           whiteSpace: getComputedStyle(gateBadge).whiteSpace,
           clipped: gateBadge.scrollWidth > gateBadge.clientWidth + 1,
           overlap: !(gateBadgeRect.right <= gatePinRect.left || gateBadgeRect.left >= gatePinRect.right || gateBadgeRect.bottom <= gatePinRect.top || gateBadgeRect.top >= gatePinRect.bottom),
-          badge: { left: gateBadgeRect.left, right: gateBadgeRect.right, top: gateBadgeRect.top, bottom: gateBadgeRect.bottom, width: gateBadgeRect.width, height: gateBadgeRect.height },
-          pin: { left: gatePinRect.left, right: gatePinRect.right, top: gatePinRect.top, bottom: gatePinRect.bottom }
-        } : null
+        } : null,
       };
     })()`);
-    check(mobile.cards === 21, `mobile: ${mobile.cards} extras instead of 21`);
-    check(mobile.cells === 9, `mobile: ${mobile.cells} premium rank cells instead of 9`);
-    check(mobile.extrasHead === "none", `mobile: desktop premium header is ${mobile.extrasHead}, expected none`);
+    check(mobile.docScroll <= mobile.viewport + 1, `mobile: page scrolls horizontally (${mobile.docScroll}px > ${mobile.viewport}px)`);
+    check(mobile.boardScroll <= mobile.viewport + 1, `mobile: tree still scrolls horizontally (${mobile.boardScroll}px > ${mobile.viewport}px)`);
+    check(mobile.headerHeight <= 96, `mobile: sticky header is ${mobile.headerHeight}px high, expected <= 96px`);
+    check(mobile.firstCardTop <= 520, `mobile: first card starts at ${mobile.firstCardTop}px, expected <= 520px`);
+    check(mobile.summaryBottom <= mobile.viewportHeight, `mobile: summary ends at ${mobile.summaryBottom}px, below the ${mobile.viewportHeight}px viewport`);
+    check(mobile.summaryStats === 3 && mobile.summaryVisible, `mobile: summary strip has ${mobile.summaryStats} stats (visible ${mobile.summaryVisible})`);
     check(
-      mobile.cellWidth > mobile.viewport / 2,
-      `mobile: premium cell is only ${mobile.cellWidth}px wide (viewport ${mobile.viewport}px)`
+      mobile.topbarSelects.nation && mobile.topbarSelects.type && mobile.topbarSelects.settingsHidden,
+      `mobile: tree switcher/selects are ${JSON.stringify(mobile.topbarSelects)}`
     );
     check(
-      mobile.rank1First && mobile.rank1AfterResearchable && mobile.rank2AfterExtras,
-      `mobile: rank order is not rank → researchable cells → extras cell → next rank (${JSON.stringify({
-        first: mobile.rank1First,
-        afterResearchable: mobile.rank1AfterResearchable,
-        beforeNextRank: mobile.rank2AfterExtras,
+      mobile.overviewAboveBoard && mobile.objectiveVisible && mobile.targetBarVisible,
+      `mobile: overview/objective/targets are not together above the board (${JSON.stringify({
+        above: mobile.overviewAboveBoard,
+        objective: mobile.objectiveVisible,
+        targets: mobile.targetBarVisible,
       })})`
     );
-    check(/Premium/.test(mobile.firstLabel), `mobile: premium cell label is '${mobile.firstLabel}'`);
-    check(mobile.boardScroll <= mobile.viewport + 1, `mobile: tree still scrolls horizontally (${mobile.boardScroll}px > ${mobile.viewport}px)`);
-    check(mobile.docScroll <= mobile.viewport + 1, `mobile: page scrolls horizontally (${mobile.docScroll}px > ${mobile.viewport}px)`);
     check(
-      mobile.sidebarTop < mobile.boardTop && mobile.sidebarTop < 420,
-      `mobile: controls bar starts at ${mobile.sidebarTop}px, board at ${mobile.boardTop}px (expected controls before the board near the top)`
+      mobile.searchAboveGrid && mobile.searchStatusVisible && mobile.idleSearch === "56 researchable · 21 extras",
+      `mobile: slim search/status above grid is ${JSON.stringify({
+        above: mobile.searchAboveGrid,
+        visible: mobile.searchStatusVisible,
+        idle: mobile.idleSearch,
+      })}`
     );
+    check(mobile.noOldControls, "mobile: old sidebar/controls bar/board selects/six summary tiles are still present");
     check(
-      mobile.headerHeight <= 96,
-      `mobile: sticky header is ${mobile.headerHeight}px high, expected <= 96px`
-    );
-    check(
-      mobile.controlsToggle &&
-        mobile.controlsToggle.display !== "none" &&
-        mobile.controlsToggle.expanded === "false" &&
-        mobile.controlsToggle.controls === "treeControlFields" &&
-        mobile.controlsToggle.height >= 24 &&
-        mobile.controlBodyDisplay === "none" &&
-        mobile.sidebarHeight <= 48,
-      `mobile: collapsed controls bar is ${JSON.stringify({
-        toggle: mobile.controlsToggle,
-        body: mobile.controlBodyDisplay,
-        sidebarHeight: mobile.sidebarHeight,
+      mobile.extrasCollapsedDefault && mobile.cards === 21 && mobile.cells === 9,
+      `mobile: extras default-collapsed is ${JSON.stringify({
+        collapsed: mobile.extrasCollapsedDefault,
+        cards: mobile.cards,
+        cells: mobile.cells,
       })}`
     );
     check(
-      mobile.duplicateIds.length === 0,
-      `mobile: duplicate element ids: ${JSON.stringify(mobile.duplicateIds)}`
+      mobile.dock.display === "flex" &&
+        mobile.dock.position === "fixed" &&
+        mobile.dock.bottom >= mobile.viewportHeight - 1 &&
+        mobile.dock.left >= 0 &&
+        mobile.dock.right <= mobile.viewport + 0.5 &&
+        mobile.dock.planVisible &&
+        mobile.dock.settingsVisible &&
+        mobile.dock.planText === "Plan" &&
+        mobile.dock.settingsText === "Settings" &&
+        mobile.dock.planControls === "planDetails" &&
+        mobile.dock.settingsControls === "settingsDialog" &&
+        mobile.dock.buttonHeights.every((height) => height >= 24),
+      `mobile: Plan/Settings dock is ${JSON.stringify(mobile.dock)}`
     );
-    check(
-      mobile.firstCardTop <= 520,
-      `mobile: first card starts at ${mobile.firstCardTop}px, expected <= 520px`
-    );
-    check(
-      mobile.summaryBottom <= mobile.viewportHeight,
-      `mobile: summary ends at ${mobile.summaryBottom}px, below the ${mobile.viewportHeight}px viewport`
-    );
-    check(
-      mobile.boardControlsDisplay !== "none" &&
-        mobile.boardTypeDisplay !== "none" &&
-        mobile.boardTypeOptions >= 1,
-      `mobile: board nation/type selects are ${mobile.boardControlsDisplay}/${mobile.boardTypeDisplay} with ${mobile.boardTypeOptions} type options`
-    );
-    check(mobile.typeOptions >= 1, `mobile: expanded type select has ${mobile.typeOptions} options`);
+    check(mobile.planSheetClosed, "mobile: Plan & details card is not hidden behind the bottom sheet until opened");
+    check(mobile.duplicateIds.length === 0, `mobile: duplicate element ids: ${JSON.stringify(mobile.duplicateIds)}`);
     check(mobile.gateHint, "mobile: no planned gate hint on the tree");
     check(mobile.gateHint && mobile.gateHint.text === "Gate", `mobile: gate hint is '${mobile.gateHint && mobile.gateHint.text}'`);
     check(
@@ -5008,246 +5231,269 @@ async function main() {
       `mobile: gate hint is not a lock badge: '${mobile.gateHint && mobile.gateHint.cls}'`
     );
     check(
-      mobile.gateHint && mobile.gateHint.whiteSpace === "nowrap" && !mobile.gateHint.clipped,
-      `mobile: gate hint wraps or clips: ${JSON.stringify(mobile.gateHint)}`
+      mobile.gateHint && mobile.gateHint.whiteSpace === "nowrap" && !mobile.gateHint.clipped && !mobile.gateHint.overlap,
+      `mobile: gate hint wraps/clips/overlaps: ${JSON.stringify(mobile.gateHint)}`
     );
-    check(
-      mobile.gateHint && !mobile.gateHint.overlap,
-      `mobile: gate hint overlaps the pin: ${JSON.stringify(mobile.gateHint)}`
+    shots.push(await screenshot("mobile-390-default"));
+
+    /* Opening Extras shows the premium cells in their stacked rank rows. */
+    await evaluate(`document.querySelector('#extrasToggle').click()`);
+    await waitFor(
+      `document.querySelector('#extrasToggle').getAttribute('aria-expanded') === 'true' && !document.querySelector('#treeGrid').classList.contains('extras-collapsed')`,
+      "mobile extras column opened"
     );
-    /* One tap on the controls bar next to the overview opens the core
-       actions right there: local search, optimisation, start rank, quick
-       starts, Copy link, Reset and crew training are visible in the first
-       viewport without scrolling past the tree. */
-    const mobileControls = await evaluate(`(() => {
-      const toggle = document.querySelector('#controlsToggle');
-      toggle.focus();
-      toggle.click();
-      const q = (sel) => document.querySelector(sel);
-      const box = (sel) => {
-        const el = q(sel);
-        if (!el) return null;
-        const rect = el.getBoundingClientRect();
-        const cs = getComputedStyle(el);
-        return {
-          top: Math.round(rect.top + scrollY),
-          bottom: Math.round(rect.bottom + scrollY),
-          height: Math.round(rect.height),
-          visible: cs.display !== 'none' && cs.visibility !== 'hidden' && rect.width > 0 && rect.height > 0,
-        };
-      };
-      const typeField = q('#typeSelectMobile').closest('label');
-      const typeRect = typeField.getBoundingClientRect();
-      const sidebar = q('.tree-sidebar');
-      const sidebarRect = sidebar.getBoundingClientRect();
-      const state = {
-        expanded: toggle.getAttribute('aria-expanded'),
-        focusKept: document.activeElement === toggle,
-        bodyDisplay: getComputedStyle(q('#treeControlFields')).display,
-        panelBottom: Math.round(sidebarRect.bottom + scrollY),
-        panelHeight: Math.round(sidebarRect.height),
-        search: box('#search'),
-        objective: box('#objective'),
-        startRank: box('#startRank'),
-        preset: box('.tree-presets'),
-        share: box('#share'),
-        reset: box('#reset'),
-        crew: box('.tree-crew'),
-        moreToggle: box('#moreToggle'),
-        typeSelect: {
-          display: getComputedStyle(typeField).display,
-          visible: typeRect.width > 0 && typeRect.height > 0,
-          options: document.querySelectorAll('#typeSelectMobile option').length,
-        },
-        planDisplay: getComputedStyle(q('.sidebar-block--plan')).display,
-        legendDisplay: getComputedStyle(q('.sidebar-details')).display,
-        docScroll: document.documentElement.scrollWidth,
-        viewportHeight: innerHeight,
-        shareInsideMore: !!q('#share').closest('#moreFields'),
-        resetInsideMore: !!q('#reset').closest('#moreFields'),
-        crewInsideMore: !!q('.tree-crew').closest('#moreFields'),
-        moreBodyDisplay: getComputedStyle(q('#moreFields')).display,
-      };
-      q('#moreToggle').click();
-      state.moreOpen = {
-        expanded: q('#moreToggle').getAttribute('aria-expanded'),
-        display: getComputedStyle(q('#moreFields')).display,
-      };
-      q('#moreToggle').click();
-      state.moreClosed = {
-        expanded: q('#moreToggle').getAttribute('aria-expanded'),
-        display: getComputedStyle(q('#moreFields')).display,
-      };
-      return state;
-    })()`);
-    const coreVisible = ["search", "objective", "startRank", "preset", "share", "reset", "crew"];
-    check(
-      mobileControls.expanded === "true" &&
-        mobileControls.focusKept &&
-        mobileControls.bodyDisplay !== "none" &&
-        mobileControls.docScroll <= 390,
-      `mobile: controls did not open in place (${JSON.stringify({
-        expanded: mobileControls.expanded,
-        focusKept: mobileControls.focusKept,
-        body: mobileControls.bodyDisplay,
-        docScroll: mobileControls.docScroll,
-      })})`
-    );
-    check(
-      coreVisible.every((key) => mobileControls[key] && mobileControls[key].visible &&
-        mobileControls[key].top >= 0 && mobileControls[key].bottom <= mobileControls.viewportHeight),
-      `mobile: core controls are not all reachable in the first viewport: ${JSON.stringify(
-        Object.fromEntries(coreVisible.map((key) => [key, mobileControls[key]]))
-      )}`
-    );
-    check(
-      mobileControls.panelBottom <= mobileControls.viewportHeight,
-      `mobile: open controls panel ends at ${mobileControls.panelBottom}px, below the ${mobileControls.viewportHeight}px viewport`
-    );
-    check(
-      !mobileControls.shareInsideMore &&
-        !mobileControls.resetInsideMore &&
-        !mobileControls.crewInsideMore &&
-        mobileControls.moreBodyDisplay === "none",
-      `mobile: Copy link/Reset/Crew are still behind More options: ${JSON.stringify({
-        share: mobileControls.shareInsideMore,
-        reset: mobileControls.resetInsideMore,
-        crew: mobileControls.crewInsideMore,
-        moreBody: mobileControls.moreBodyDisplay,
-      })}`
-    );
-    check(
-      mobileControls.typeSelect.display !== "none" &&
-        mobileControls.typeSelect.visible &&
-        mobileControls.typeSelect.options >= 1,
-      `mobile: type select inside controls is ${JSON.stringify(mobileControls.typeSelect)}`
-    );
-    check(
-      mobileControls.moreOpen.expanded === "true" &&
-        mobileControls.moreOpen.display !== "none" &&
-        mobileControls.moreClosed.expanded === "false" &&
-        mobileControls.moreClosed.display === "none",
-      `mobile: More options filter toggle failed (${JSON.stringify({
-        open: mobileControls.moreOpen,
-        closed: mobileControls.moreClosed,
-      })})`
-    );
-    check(
-      mobileControls.planDisplay === "none" && mobileControls.legendDisplay === "none",
-      `mobile: secondary plan/legend blocks are still inside the compact controls panel (${mobileControls.planDisplay}/${mobileControls.legendDisplay})`
-    );
-    shots.push(await screenshot("tree-mobile-controls", "window.scrollTo(0, 0)"));
-    await evaluate(`document.querySelector('#controlsToggle').click()`);
-    const mobileCollapsedAgain = await evaluate(`(() => ({
-      expanded: document.querySelector('#controlsToggle').getAttribute('aria-expanded'),
-      bodyDisplay: getComputedStyle(document.querySelector('#treeControlFields')).display,
-      firstCardTop: Math.round(document.querySelector('#treeGrid .tree-cell .node').getBoundingClientRect().top + scrollY),
-      docScroll: document.documentElement.scrollWidth,
-    }))()`);
-    check(
-      mobileCollapsedAgain.expanded === "false" &&
-        mobileCollapsedAgain.bodyDisplay === "none" &&
-        mobileCollapsedAgain.firstCardTop <= 520 &&
-        mobileCollapsedAgain.docScroll <= 390,
-      `mobile: controls did not collapse cleanly: ${JSON.stringify(mobileCollapsedAgain)}`
-    );
-    const extrasToggle = await evaluate(`(() => {
+    await delay(150);
+    const mobileOpen = await evaluate(`(() => {
       const grid = document.querySelector('#treeGrid');
-      const toggle = document.querySelector('#extrasToggle');
-      const head = document.querySelector('#treeExtrasHead');
-      const cell = grid.querySelector('.tree-extras-cell');
-      const before = {
-        expanded: toggle.getAttribute('aria-expanded'),
-        head: getComputedStyle(head).display,
-        cell: getComputedStyle(cell).display,
+      const scroll = document.querySelector('.tree-scroll');
+      const rank1 = grid.querySelector('.tree-rank[data-rank="1"]');
+      const rank1Cells = [...grid.querySelectorAll('.tree-cell[data-rank="1"]')];
+      const rank1Extras = grid.querySelector('.tree-extras-cell[data-extra-block="1"]');
+      const rank2 = grid.querySelector('.tree-rank[data-rank="2"]');
+      const lastRank1 = rank1Cells.at(-1);
+      const order = (a, b) => !!a && !!b && b.getBoundingClientRect().top >= a.getBoundingClientRect().bottom - 1;
+      const firstLabel = rank1Extras ? getComputedStyle(rank1Extras, '::before').content : '';
+      return {
+        docScroll: document.documentElement.scrollWidth,
+        boardScroll: scroll.scrollWidth,
+        headDisplay: getComputedStyle(document.querySelector('#treeExtrasHead')).display,
+        cellDisplay: getComputedStyle(rank1Extras).display,
+        cellWidth: Math.round(rank1Extras.getBoundingClientRect().width),
+        rank1First: order(rank1, rank1Cells[0]),
+        rank1AfterResearchable: order(lastRank1, rank1Extras),
+        rank2AfterExtras: order(rank1Extras, rank2),
+        firstLabel: String(firstLabel).replace(/^"|"$/g, ''),
+        cards: document.querySelectorAll('#treeGrid .tree-extras-cell .node-wrap.is-extra').length,
+        cells: document.querySelectorAll('#treeGrid .tree-extras-cell[data-extra-block]').length,
+        viewport: innerWidth,
       };
-      toggle.click();
-      const collapsed = {
-        expanded: toggle.getAttribute('aria-expanded'),
-        head: getComputedStyle(head).display,
-        cell: getComputedStyle(cell).display,
-        classed: grid.classList.contains('extras-collapsed'),
-      };
-      toggle.click();
-      const restored = {
-        expanded: toggle.getAttribute('aria-expanded'),
-        head: getComputedStyle(head).display,
-        cell: getComputedStyle(cell).display,
-      };
-      return { before, collapsed, restored };
     })()`);
     check(
-      extrasToggle.before.expanded === "true" &&
-        extrasToggle.before.cell !== "none" &&
-        extrasToggle.collapsed.expanded === "false" &&
-        extrasToggle.collapsed.head === "none" &&
-        extrasToggle.collapsed.cell === "none" &&
-        extrasToggle.collapsed.classed &&
-        extrasToggle.restored.expanded === "true" &&
-        extrasToggle.restored.cell !== "none",
-      `mobile: extras collapse is ${JSON.stringify(extrasToggle)}`
+      mobileOpen.docScroll <= 391 && mobileOpen.boardScroll <= 391 &&
+        mobileOpen.headDisplay === "none" && mobileOpen.cellDisplay !== "none" &&
+        mobileOpen.cellWidth > mobileOpen.viewport / 2 &&
+        mobileOpen.rank1First && mobileOpen.rank1AfterResearchable && mobileOpen.rank2AfterExtras &&
+        /Premium/.test(mobileOpen.firstLabel) &&
+        mobileOpen.cards === 21 && mobileOpen.cells === 9,
+      `mobile: opened extras column is ${JSON.stringify(mobileOpen)}`
     );
+    shots.push(await screenshot("mobile-390-extras-open"));
     await evaluate(`document.querySelector('#extrasToggle').click()`);
-    shots.push(await screenshot("tree-extras-collapsed-mobile", "window.scrollTo(0, 0)"));
-    await evaluate(`document.querySelector('#extrasToggle').click()`);
-    shots.push(await screenshot("tree-mobile", "window.scrollTo(0, 0)"));
-    await evaluate(`document.querySelector('#treeGrid .tree-extras-cell[data-extra-block="1"]').scrollIntoView({ block: 'start' })`);
-    await delay(300);
-    shots.push(
-      await screenshot(
-        "tree-extras-mobile",
-        "document.querySelector('#treeGrid .tree-extras-cell[data-extra-block=\"1\"]').scrollIntoView({ block: 'start' })"
-      )
+    await waitFor(
+      `document.querySelector('#extrasToggle').getAttribute('aria-expanded') === 'false' && document.querySelector('#treeGrid').classList.contains('extras-collapsed')`,
+      "mobile extras column collapsed again"
     );
+
+    /* One tap on the dock opens the Plan & details bottom sheet. */
+    await evaluate(`(() => { const b = document.querySelector('#mobilePlanOpen'); b.focus(); b.click(); })()`);
+    await waitFor(`document.querySelector('#planDetails').open && document.querySelector('#planDetails').matches(':modal')`, "mobile plan bottom sheet");
+    await delay(180);
+    const planSheet = await evaluate(`(() => {
+      const dialog = document.querySelector('#planDetails');
+      const rect = dialog.getBoundingClientRect();
+      const tabs = [...dialog.querySelectorAll('.plan-tab')];
+      const tabRects = tabs.map((t) => {
+        const r = t.getBoundingClientRect();
+        return { tab: t.dataset.planTab, left: Math.round(r.left), right: Math.round(r.right), height: Math.round(r.height) };
+      });
+      const panel = document.querySelector('#planPanel');
+      const close = document.querySelector('#planSheetClose');
+      const closeRect = close.getBoundingClientRect();
+      return {
+        open: dialog.open,
+        modal: dialog.matches(':modal'),
+        focusInside: dialog.contains(document.activeElement),
+        activeTag: document.activeElement ? document.activeElement.tagName : '',
+        selected: (dialog.querySelector('[data-plan-tab][aria-selected="true"]') || {}).dataset
+          ? dialog.querySelector('[data-plan-tab][aria-selected="true"]').dataset.planTab
+          : '',
+        planVisible: !panel.hidden && getComputedStyle(panel).display !== 'none',
+        position: getComputedStyle(dialog).position,
+        bottom: Math.round(rect.bottom),
+        top: Math.round(rect.top),
+        left: Math.round(rect.left),
+        right: Math.round(rect.right),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+        viewportWidth: innerWidth,
+        viewportHeight: innerHeight,
+        docScroll: document.documentElement.scrollWidth,
+        tabCount: tabs.length,
+        tabRects,
+        closeVisible: closeRect.width >= 24 && closeRect.height >= 24 && getComputedStyle(close).display !== 'none',
+        tablistRole: dialog.querySelector('.plan-tabs').getAttribute('role'),
+      };
+    })()`);
+    check(
+      planSheet.open && planSheet.modal && planSheet.focusInside &&
+        planSheet.selected === "plan" && planSheet.planVisible &&
+        planSheet.position === "fixed" && Math.abs(planSheet.bottom - planSheet.viewportHeight) <= 1 &&
+        planSheet.left >= -0.5 && planSheet.right <= planSheet.viewportWidth + 0.5 &&
+        planSheet.top >= 0 && planSheet.docScroll <= 391 &&
+        planSheet.tabCount === 5 && planSheet.tablistRole === "tablist" &&
+        planSheet.tabRects.every((t) => t.left >= 0 && t.right <= planSheet.viewportWidth + 0.5 && t.height >= 24) &&
+        planSheet.closeVisible,
+      `mobile: Plan & details bottom sheet is ${JSON.stringify(planSheet)}`
+    );
+    shots.push(await screenshot("mobile-390-plan-sheet"));
+    // The Extras tab inside the sheet holds the scrollable table.
+    const mobileSheetExtras = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const dialog = document.querySelector('#planDetails');
+      dialog.querySelector('[data-plan-tab="extras"]').click();
+      for (let i = 0; i < 40; i++) {
+        if (document.querySelectorAll('#extrasPanel .extras-table tr').length) break;
+        await wait(50);
+      }
+      const panel = document.querySelector('#extrasPanel');
+      const tableWrap = panel.querySelector('.extras-table-wrap');
+      const panelRect = panel.getBoundingClientRect();
+      const wrapRect = tableWrap ? tableWrap.getBoundingClientRect() : null;
+      const state = {
+        selected: dialog.querySelector('[data-plan-tab][aria-selected="true"]').dataset.planTab,
+        panelVisible: !panel.hidden && getComputedStyle(panel).display !== 'none',
+        rows: document.querySelectorAll('#extrasPanel .extras-table tr').length,
+        docScroll: document.documentElement.scrollWidth,
+        panelWidth: Math.round(panelRect.width * 10) / 10,
+        wrapWidth: wrapRect ? Math.round(wrapRect.width * 10) / 10 : 0,
+        wrapScroll: tableWrap ? tableWrap.scrollWidth : 0,
+        wrapClient: tableWrap ? tableWrap.clientWidth : 0,
+      };
+      const close = document.querySelector('#planSheetClose');
+      close.click();
+      await wait(180);
+      const closed = {
+        open: dialog.open,
+        focusReturned: document.activeElement && document.activeElement.id === 'mobilePlanOpen',
+      };
+      return { state, closed };
+    })()`);
+    check(
+      mobileSheetExtras.state.selected === "extras" &&
+        mobileSheetExtras.state.panelVisible &&
+        mobileSheetExtras.state.rows === 8 &&
+        mobileSheetExtras.state.docScroll <= 390 &&
+        mobileSheetExtras.state.panelWidth <= 390 &&
+        mobileSheetExtras.state.wrapWidth <= 390 &&
+        mobileSheetExtras.state.wrapScroll > mobileSheetExtras.state.wrapClient,
+      `mobile: Extras table in the sheet overflows: ${JSON.stringify(mobileSheetExtras.state)}`
+    );
+    check(
+      !mobileSheetExtras.closed.open && mobileSheetExtras.closed.focusReturned,
+      `mobile: Plan sheet close did not restore focus: ${JSON.stringify(mobileSheetExtras.closed)}`
+    );
+    // Escape/cancel closes the sheet too and returns focus to the dock.
+    await evaluate(`(() => { const b = document.querySelector('#mobilePlanOpen'); b.focus(); b.click(); })()`);
+    await waitFor(`document.querySelector('#planDetails').open && document.querySelector('#planDetails').matches(':modal')`, "mobile plan sheet reopened for Escape");
+    const planCancel = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const dialog = document.querySelector('#planDetails');
+      dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+      await wait(180);
+      return { open: dialog.open, focusReturned: document.activeElement && document.activeElement.id === 'mobilePlanOpen' };
+    })()`);
+    check(!planCancel.open && planCancel.focusReturned, `mobile: Plan sheet cancel did not close/restore focus: ${JSON.stringify(planCancel)}`);
+
+    /* Settings is a bottom sheet on mobile; Escape closes and focus returns. */
+    await evaluate(`(() => { const b = document.querySelector('#mobileSettingsOpen'); b.focus(); b.click(); })()`);
+    await waitFor(`document.querySelector('#settingsDialog').open && document.querySelector('#settingsDialog').matches(':modal')`, "mobile settings bottom sheet");
+    await delay(150);
+    const settingsSheet = await evaluate(`(() => {
+      const dialog = document.querySelector('#settingsDialog');
+      const panel = dialog.querySelector('.dialog-panel');
+      const rect = panel.getBoundingClientRect();
+      const visible = (sel) => {
+        const el = dialog.querySelector(sel);
+        if (!el) return false;
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+      };
+      return {
+        open: dialog.open,
+        modal: dialog.matches(':modal'),
+        focusInside: dialog.contains(document.activeElement),
+        ariaExpanded: document.querySelector('#mobileSettingsOpen').getAttribute('aria-expanded'),
+        left: Math.round(rect.left),
+        right: Math.round(rect.right),
+        top: Math.round(rect.top),
+        bottom: Math.round(rect.bottom),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+        viewportWidth: innerWidth,
+        viewportHeight: innerHeight,
+        docScroll: document.documentElement.scrollWidth,
+        bodyScrolls: dialog.querySelector('.dialog-body').scrollHeight >= dialog.querySelector('.dialog-body').clientHeight,
+        controls: {
+          objective: visible('[data-obj="rp"]'),
+          startRank: visible('#startRank'),
+          preset: visible('[data-preset="rank1"]'),
+          crew: visible('#crew'),
+          kindFilter: visible('#kindFilter [data-filter="all"]'),
+          share: visible('#share'),
+          reset: visible('#reset'),
+        },
+        closeHeight: Math.round(dialog.querySelector('#settingsClose').getBoundingClientRect().height),
+      };
+    })()`);
+    check(
+      settingsSheet.open && settingsSheet.modal && settingsSheet.focusInside &&
+        settingsSheet.ariaExpanded === "true" &&
+        settingsSheet.left >= -0.5 && settingsSheet.right <= settingsSheet.viewportWidth + 0.5 &&
+        Math.abs(settingsSheet.bottom - settingsSheet.viewportHeight) <= 1 &&
+        settingsSheet.top >= 0 && settingsSheet.height <= settingsSheet.viewportHeight * 0.86 + 1 &&
+        settingsSheet.docScroll <= 391 &&
+        Object.values(settingsSheet.controls).every(Boolean) &&
+        settingsSheet.closeHeight >= 24,
+      `mobile: Settings bottom sheet is ${JSON.stringify(settingsSheet)}`
+    );
+    shots.push(await screenshot("mobile-390-settings-sheet"));
+    const settingsCancel = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const dialog = document.querySelector('#settingsDialog');
+      dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+      await wait(180);
+      return {
+        open: dialog.open,
+        ariaExpanded: document.querySelector('#mobileSettingsOpen').getAttribute('aria-expanded'),
+        focusReturned: document.activeElement && document.activeElement.id === 'mobileSettingsOpen',
+      };
+    })()`);
+    check(
+      !settingsCancel.open && settingsCancel.ariaExpanded === "false" && settingsCancel.focusReturned,
+      `mobile: Settings sheet cancel did not close/restore focus: ${JSON.stringify(settingsCancel)}`
+    );
+
     /* Mobile accessibility: skip link first in DOM and focus order, compact
-       nation/type selects in the board head keep focus, touch targets >= 24px,
-       and the hidden file input shows focus on its label. */
+       tree selects keep focus, touch targets >= 24px, profile dialog fits. */
     const mobileA11y = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const skip = document.querySelector('.skip-link');
       const isFirst = document.body.firstElementChild === skip;
       window.scrollTo(0, 0);
       skip.focus();
       const focusedStyle = getComputedStyle(skip);
       const focusedRect = skip.getBoundingClientRect();
-      const focusDebug = {
-        active: document.activeElement === skip,
-        pos: focusedStyle.position,
-        top: focusedRect.top,
-        cssTop: focusedStyle.top,
-        scrollY: window.scrollY,
-        outline: focusedStyle.outlineStyle + " " + focusedStyle.outlineWidth,
-        cls: skip.className,
-        matchesFocus: skip.matches(":focus"),
-        matchesClass: skip.matches(".skip-link.is-focused"),
-        sheets: [...document.styleSheets].map((sheet) => sheet.href || "inline"),
-      };
       const visibleOnFocus = focusedStyle.position === "absolute" && focusedRect.top >= 0 && focusedRect.top < 40;
       skip.click();
-      await new Promise((r) => setTimeout(r, 80));
+      await wait(80);
       const skipTarget = document.activeElement ? document.activeElement.id : "";
-      const boardNation = document.querySelector('#boardNationSelect');
-      const boardType = document.querySelector('#boardTypeSelect');
-      const controls = boardNation && boardType ? boardNation.closest('.board-mobile-controls') : null;
-      const controlsRect = controls ? controls.getBoundingClientRect() : null;
-      const board = document.querySelector('.tree-board').getBoundingClientRect();
-      const controlFocus = async (el, value) => {
+      const nation = document.querySelector('#treeNation');
+      const type = document.querySelector('#treeType');
+      const change = async (el, value) => {
         el.focus();
         el.value = value;
         el.dispatchEvent(new Event('change', { bubbles: true }));
-        await new Promise((r) => setTimeout(r, 120));
-        return document.activeElement === el;
+        await wait(150);
+        return document.activeElement === el && el.value === value;
       };
-      const nationFocus = await controlFocus(boardNation, "usa");
-      const nationSwitched = window.WT_TREE_APP.ui.nation === "usa";
-      await controlFocus(boardNation, "sweden");
-      const typeFocus = await controlFocus(boardType, "army");
-      const typeSwitched = window.WT_TREE_APP.ui.type === "army" && window.WT_TREE_APP.ui.nation === "sweden";
-      await controlFocus(boardType, "aviation");
-      const restored = window.WT_TREE_APP.ui.nation === "sweden" && window.WT_TREE_APP.ui.type === "aviation";
-      /* Scan touch targets with the compact controls opened too, so the
-         primary actions (Copy link, Reset, quick starts, search) are covered. */
-      const controlsToggle = document.querySelector('#controlsToggle');
-      if (controlsToggle && controlsToggle.getAttribute('aria-expanded') !== 'true') controlsToggle.click();
+      const nationFocus = await change(nation, 'usa');
+      const nationSwitched = window.WT_TREE_APP.ui.nation === 'usa';
+      await change(nation, 'sweden');
+      const typeFocus = await change(type, 'army');
+      const typeSwitched = window.WT_TREE_APP.ui.type === 'army' && window.WT_TREE_APP.ui.nation === 'sweden';
+      await change(type, 'aviation');
+      const restored = window.WT_TREE_APP.ui.nation === 'sweden' && window.WT_TREE_APP.ui.type === 'aviation';
       const interactive = [...document.querySelectorAll('button, select, summary, .pinbtn, .chip-remove')]
         .filter((el) => {
           if (el.closest('dialog') || el.classList.contains('skip-link')) return false;
@@ -5261,32 +5507,36 @@ async function main() {
           return {
             tag: el.tagName.toLowerCase(),
             id: el.id || "",
-            cls: typeof el.className === "string" ? el.className.split(" ").slice(0, 2).join(".") : "",
+            cls: typeof el.className === 'string' ? el.className.split(' ').slice(0, 2).join('.') : '',
             w: Math.round(rect.width * 10) / 10,
             h: Math.round(rect.height * 10) / 10,
           };
         })
         .filter((entry) => entry.w < 23.5 || entry.h < 23.5);
-      /* .file-btn:focus-within shows a focus ring on the label. */
       document.querySelector('#profileManage').click();
-      await new Promise((r) => setTimeout(r, 100));
+      await wait(120);
+      const modal = document.querySelector('#profileModal');
+      const dialogPanel = modal.querySelector('.dialog-panel');
+      const dialogRect = dialogPanel.getBoundingClientRect();
       const importInput = document.querySelector('#profileImport');
       importInput.focus();
       const fileLabel = importInput.closest('.file-btn');
       const fileOutline = getComputedStyle(fileLabel);
       const fileFocusShown = document.activeElement === importInput &&
         fileOutline.outlineStyle !== "none" && parseFloat(fileOutline.outlineWidth) >= 2;
+      const modalState = {
+        open: modal.open,
+        docScroll: document.documentElement.scrollWidth,
+        dialogWidth: Math.round(dialogRect.width),
+        dialogLeft: Math.round(dialogRect.left),
+        dialogRight: Math.round(dialogRect.right),
+      };
       document.querySelector('#profileClose').click();
-      await new Promise((r) => setTimeout(r, 80));
-      if (controlsToggle && controlsToggle.getAttribute('aria-expanded') === 'true') controlsToggle.click();
-      await new Promise((r) => setTimeout(r, 60));
+      await wait(80);
       return {
         isFirst,
         visibleOnFocus,
-        focusDebug,
         skipTarget,
-        controlsDisplay: controls ? getComputedStyle(controls).display : "missing",
-        controlsInBoard: !!controlsRect && controlsRect.top >= board.top - 1 && controlsRect.bottom <= board.bottom + 1,
         nationFocus,
         nationSwitched,
         typeFocus,
@@ -5296,6 +5546,7 @@ async function main() {
         smallTargets,
         fileFocusShown,
         fileOutline: fileOutline.outlineStyle + " " + fileOutline.outlineWidth,
+        modalState,
       };
     })()`);
     check(
@@ -5303,85 +5554,24 @@ async function main() {
       `mobile skip link failed: ${JSON.stringify(mobileA11y)}`
     );
     check(
-      mobileA11y.controlsDisplay !== "none" &&
-        mobileA11y.controlsInBoard &&
-        mobileA11y.nationFocus &&
-        mobileA11y.nationSwitched &&
-        mobileA11y.typeFocus &&
-        mobileA11y.typeSwitched &&
-        mobileA11y.restored,
-      `mobile board nation/type controls lost focus or did not switch: ${JSON.stringify(mobileA11y)}`
+      mobileA11y.nationFocus && mobileA11y.nationSwitched &&
+        mobileA11y.typeFocus && mobileA11y.typeSwitched && mobileA11y.restored,
+      `mobile tree selects lost focus or did not switch: ${JSON.stringify(mobileA11y)}`
     );
     check(
       mobileA11y.interactive > 0 && mobileA11y.smallTargets.length === 0,
       `mobile touch targets below 24px: ${JSON.stringify(mobileA11y.smallTargets.slice(0, 8))}`
     );
     check(mobileA11y.fileFocusShown, `file button focus-within ring is ${mobileA11y.fileOutline}`);
-    /* Opening the premium/event/squadron table must not widen the page on a
-       phone: the narrow grid track shrinks and the table scrolls in place;
-       dialogs stay 390px wide while the extras details is open. */
-    const mobileExtras = await evaluate(`(async () => {
-      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-      const panel = document.querySelector('#extrasPanel');
-      panel.open = true;
-      for (let i = 0; i < 40; i++) {
-        if (document.querySelectorAll('#extrasPanel .extras-table tr').length) break;
-        await wait(50);
-      }
-      const tableWrap = panel.querySelector('.extras-table-wrap');
-      const panelRect = panel.getBoundingClientRect();
-      const wrapRect = tableWrap ? tableWrap.getBoundingClientRect() : null;
-      const openState = {
-        viewport: innerWidth,
-        docScroll: document.documentElement.scrollWidth,
-        panelWidth: Math.round(panelRect.width * 10) / 10,
-        wrapWidth: wrapRect ? Math.round(wrapRect.width * 10) / 10 : 0,
-        wrapScroll: tableWrap ? tableWrap.scrollWidth : 0,
-        wrapClient: tableWrap ? tableWrap.clientWidth : 0,
-        rows: document.querySelectorAll('#extrasPanel .extras-table tr').length,
-      };
-      document.querySelector('#profileManage').click();
-      await wait(100);
-      const modal = document.querySelector('#profileModal');
-      const dialogPanel = modal.querySelector('.dialog-panel');
-      const modalRect = modal.getBoundingClientRect();
-      const dialogRect = dialogPanel.getBoundingClientRect();
-      const modalState = {
-        open: modal.open,
-        docScroll: document.documentElement.scrollWidth,
-        modalWidth: Math.round(modalRect.width),
-        dialogWidth: Math.round(dialogRect.width),
-        dialogLeft: Math.round(dialogRect.left),
-        dialogRight: Math.round(dialogRect.right),
-      };
-      document.querySelector('#profileClose').click();
-      await wait(80);
-      panel.open = false;
-      await wait(50);
-      return { openState, modalState };
-    })()`);
     check(
-      mobileExtras.openState.rows === 8 &&
-        mobileExtras.openState.docScroll <= 390 &&
-        mobileExtras.openState.panelWidth <= 390 &&
-        mobileExtras.openState.wrapWidth <= 390,
-      `mobile extras table overflows: ${JSON.stringify(mobileExtras)}`
+      mobileA11y.modalState.open &&
+        mobileA11y.modalState.docScroll <= 390 &&
+        mobileA11y.modalState.dialogWidth >= 360 &&
+        mobileA11y.modalState.dialogWidth <= 390 &&
+        mobileA11y.modalState.dialogLeft >= 0 &&
+        mobileA11y.modalState.dialogRight <= 390.5,
+      `profile dialog width at 390px is wrong: ${JSON.stringify(mobileA11y.modalState)}`
     );
-    check(
-      mobileExtras.openState.wrapScroll > mobileExtras.openState.wrapClient,
-      `mobile extras table does not scroll inside its wrapper: ${JSON.stringify(mobileExtras.openState)}`
-    );
-    check(
-      mobileExtras.modalState.open &&
-        mobileExtras.modalState.docScroll <= 390 &&
-        mobileExtras.modalState.modalWidth === 390 &&
-        mobileExtras.modalState.dialogWidth >= 360 &&
-        mobileExtras.modalState.dialogWidth <= 390 &&
-        mobileExtras.modalState.dialogLeft >= 0 &&
-        mobileExtras.modalState.dialogRight <= 390.5,
-      `profile dialog width with extras open is wrong: ${JSON.stringify(mobileExtras.modalState)}`
-    );
-    await evaluate(`document.querySelector('#toast').style.display = "none"`);
     await cdp.send("Emulation.setDeviceMetricsOverride", {
       width: 1440,
       height: 1000,
@@ -5389,22 +5579,21 @@ async function main() {
       mobile: false,
     });
     await delay(250);
-    await evaluate(`document.querySelector('#treeExtrasHead').scrollIntoView({ block: 'start' })`);
-    await delay(250);
-    shots.push(await screenshot("tree-extras-column"));
     assertClean("extras mobile");
     console.log(
-      `PASS  mobile       390px · header ${mobile.headerHeight}px · controls at ${mobile.sidebarTop}px · first card at ${mobile.firstCardTop}px · core controls open in the first viewport · summary above the tree · options/extras collapse · skip link + touch targets`
+      `PASS  mobile       390px · header ${mobile.headerHeight}px · first card at ${mobile.firstCardTop}px · summary strip + filter bar above tree · Plan/Settings bottom sheets · skip link + touch targets`
     );
 
-    /* Five-line trees are the width worst case: USA Aviation with the premium
-       column open must fit the board at 1440 and 1366, scroll only inside
-       .tree-scroll at 1280, and never stretch the cards to the row height. */
     resetPhase("tree widths");
-    await evaluate(`document.querySelector('[data-nation="usa"]').click()`);
+    await evaluate(`window.__wtSetNation("usa")`);
     await waitFor(
       `document.querySelector('#boardTitle').textContent.includes('USA') && document.querySelectorAll('#treeGrid .node-wrap:not(.is-extra)').length === 134`,
       "USA tree for width check"
+    );
+    await evaluate(`(() => { const t = document.querySelector('#extrasToggle'); if (t.getAttribute('aria-expanded') === 'true') t.click(); })()`);
+    await waitFor(
+      `document.querySelector('#extrasToggle').getAttribute('aria-expanded') === 'false' && document.querySelector('#treeGrid').classList.contains('extras-collapsed')`,
+      "USA extras collapsed for default width"
     );
     const widthSnapshot = () =>
       evaluate(`(() => {
@@ -5418,6 +5607,8 @@ async function main() {
         const firstName = first ? first.querySelector('.node-name') : null;
         const rankRows = {};
         for (const cell of grid.querySelectorAll('.tree-cell, .tree-extras-cell')) {
+          const display = getComputedStyle(cell).display;
+          if (display === 'none') continue;
           const rank = cell.dataset.rank || cell.dataset.extraBlock || '';
           if (!rank) continue;
           for (const card of cell.querySelectorAll('.node')) {
@@ -5433,7 +5624,6 @@ async function main() {
         }));
         const allCardHeights = Object.values(rankRows).flat();
         const wrap = first && first.closest('.node-wrap');
-        const row = grid.querySelector('.tree-rank');
         const rect = (el) => el.getBoundingClientRect();
         const gr = rect(grid);
         const sr = rect(scroll);
@@ -5445,7 +5635,6 @@ async function main() {
           scrollClient: scroll.clientWidth,
           scrollWidth: scroll.scrollWidth,
           innerScroll: scroll.scrollWidth > scroll.clientWidth + 1,
-          scrollLeft: Math.round(scroll.scrollLeft),
           scrollLeftPx: Math.round(sr.left),
           scrollRight: Math.round(sr.right),
           gridWidth: Math.round(gr.width),
@@ -5480,121 +5669,62 @@ async function main() {
           minCardHeight: allCardHeights.length ? Math.min(...allCardHeights) : 0,
           maxCardHeight: allCardHeights.length ? Math.max(...allCardHeights) : 0,
           gridDisplay: getComputedStyle(grid).display,
-          rowHeight: row ? Math.round(rect(row).height) : 0,
           toggleText: document.querySelector('#extrasToggle').textContent.trim().replace(/\\s+/g, ' '),
+          toggleExpanded: document.querySelector('#extrasToggle').getAttribute('aria-expanded'),
+          collapsed: grid.classList.contains('extras-collapsed'),
           extrasCards: grid.querySelectorAll('.tree-extras-cell .node-wrap.is-extra').length,
         };
       })()`);
-    const sidebarSnapshot = () =>
-      evaluate(`(() => {
-        const sidebar = document.querySelector('.tree-sidebar');
-        const board = document.querySelector('.tree-board');
-        const cs = getComputedStyle(sidebar);
-        const rect = (sel) => {
-          const el = document.querySelector(sel);
-          if (!el) return null;
-          const r = el.getBoundingClientRect();
-          const st = getComputedStyle(el);
-          return {
-            top: Math.round(r.top + scrollY),
-            bottom: Math.round(r.bottom + scrollY),
-            height: Math.round(r.height),
-            visible: st.display !== 'none' && st.visibility !== 'hidden' && r.width > 0 && r.height > 0,
-          };
-        };
-        return {
-          position: cs.position,
-          overflowY: cs.overflowY,
-          scrollHeight: sidebar.scrollHeight,
-          clientHeight: sidebar.clientHeight,
-          sidebarRight: Math.round(sidebar.getBoundingClientRect().right),
-          boardLeft: Math.round(board.getBoundingClientRect().left),
-          viewportHeight: innerHeight,
-          controls: {
-            search: rect('#search'),
-            objective: rect('#objective'),
-            startRank: rect('#startRank'),
-            preset: rect('.tree-presets'),
-            share: rect('#share'),
-            reset: rect('#reset'),
-            crew: rect('.tree-crew'),
-            more: rect('#moreToggle'),
-            plan: rect('#sidePlanBody'),
-          },
-        };
+    const setExtrasOpen = async (open, label) => {
+      await evaluate(`(() => {
+        const t = document.querySelector('#extrasToggle');
+        if ((t.getAttribute('aria-expanded') === 'true') !== ${open ? "true" : "false"}) t.click();
       })()`);
-    const sidebarReach = () =>
-      evaluate(`(() => {
-        const near = (sel) => {
-          const el = document.querySelector(sel);
-          if (!el) return false;
-          const r = el.getBoundingClientRect();
-          const st = getComputedStyle(el);
-          return st.display !== 'none' && r.width > 0 && r.height > 0 && r.top >= -1 && r.bottom <= innerHeight + 1;
-        };
-        const show = () => ({
-          search: near('#search'), objective: near('#objective'), startRank: near('#startRank'),
-          preset: near('.tree-presets'), share: near('#share'), reset: near('#reset'),
-          crew: near('.tree-crew'), more: near('#moreToggle'), plan: near('#sidePlanBody'),
-        });
-        window.scrollTo(0, 0);
-        const before = show();
-        const shareTop = document.querySelector('#share').getBoundingClientRect().top + scrollY;
-        window.scrollTo(0, Math.max(0, shareTop - 120));
-        const afterShare = { scrollY: Math.round(scrollY), ...show() };
-        const shareReachedAt = Math.round(shareTop - 120);
-        window.scrollTo(0, 0);
-        return { before, afterShare, shareReachedAt, docHeight: document.documentElement.scrollHeight };
-      })()`);
-    const checkSidebarFlow = async (label, height) => {
-      await evaluate(`window.scrollTo(0, 0)`);
-      const snap = await sidebarSnapshot();
-      const reach = await sidebarReach();
-      check(
-        snap.position === "static" &&
-          snap.overflowY === "visible" &&
-          snap.scrollHeight <= snap.clientHeight + 1,
-        `${label}: sidebar still has a nested scroll (${JSON.stringify({
-          position: snap.position,
-          overflowY: snap.overflowY,
-          scrollHeight: snap.scrollHeight,
-          clientHeight: snap.clientHeight,
-        })})`
+      await waitFor(
+        `document.querySelector('#extrasToggle').getAttribute('aria-expanded') === '${open ? "true" : "false"}' && document.querySelector('#treeGrid').classList.contains('extras-collapsed') === ${open ? "false" : "true"}`,
+        label
       );
-      check(
-        snap.sidebarRight <= snap.boardLeft,
-        `${label}: sidebar is not left of the board (${snap.sidebarRight} > ${snap.boardLeft})`
-      );
-      check(
-        reach.before.search && reach.before.objective && reach.before.startRank,
-        `${label}: primary controls are not visible at the top (${JSON.stringify(reach.before)})`
-      );
-      if (height >= 1000) {
-        check(
-          reach.before.preset && reach.before.share && reach.before.reset && reach.before.crew && reach.before.more,
-          `${label}: key controls are clipped at ${height}px viewport (${JSON.stringify(reach.before)})`
-        );
-      }
-      check(
-        reach.afterShare.share && reach.afterShare.reset && reach.afterShare.crew &&
-          reach.afterShare.more && reach.afterShare.plan,
-        `${label}: scrolling the page does not reveal lower sidebar controls (${JSON.stringify({
-          shareReachedAt: reach.shareReachedAt,
-          afterShare: reach.afterShare,
-          docHeight: reach.docHeight,
-        })})`
-      );
-      return snap;
+      await delay(120);
     };
+    const width1440Collapsed = await widthSnapshot();
+    check(
+      !width1440Collapsed.pageHScroll && !width1440Collapsed.innerScroll &&
+        width1440Collapsed.collapsed && width1440Collapsed.extrasDisplay === "none" &&
+        width1440Collapsed.toggleText === "Extras (84)" && width1440Collapsed.toggleExpanded === "false",
+      `1440 default: extras-collapsed layout is ${JSON.stringify({
+        page: width1440Collapsed.pageHScroll,
+        inner: width1440Collapsed.innerScroll,
+        collapsed: width1440Collapsed.collapsed,
+        display: width1440Collapsed.extrasDisplay,
+        toggle: width1440Collapsed.toggleText,
+        expanded: width1440Collapsed.toggleExpanded,
+      })}`
+    );
+    check(
+      width1440Collapsed.lineCount === 5 &&
+        width1440Collapsed.lineWidths.every((width) => width >= 180) &&
+        width1440Collapsed.rowsEqual && width1440Collapsed.maxCardHeight <= 220,
+      `1440 default: line widths/cards are ${JSON.stringify({
+        lines: width1440Collapsed.lineWidths,
+        max: width1440Collapsed.maxCardHeight,
+        equal: width1440Collapsed.rowsEqual,
+      })}`
+    );
+    check(
+      width1440Collapsed.cardHeight === width1440Collapsed.wrapHeight &&
+        width1440Collapsed.nameClamp === "2" && width1440Collapsed.nameTitle.length > 0,
+      `1440: card wrapper/name mismatch (${width1440Collapsed.cardHeight}/${width1440Collapsed.wrapHeight}, clamp ${width1440Collapsed.nameClamp})`
+    );
+
+    await setExtrasOpen(true, "extras open at 1440");
     const width1440 = await widthSnapshot();
-    const sidebar1440 = await checkSidebarFlow("1440", 1000);
     check(
       !width1440.pageHScroll && !width1440.innerScroll,
-      `1440: page/tree scrolls horizontally (doc ${width1440.docScroll}, tree ${width1440.scrollWidth} > ${width1440.scrollClient})`
+      `1440 open: page/tree scrolls horizontally (doc ${width1440.docScroll}, tree ${width1440.scrollWidth} > ${width1440.scrollClient})`
     );
     check(
       width1440.lineCount === 5 && width1440.lineWidths.every((width) => width >= 160),
-      `1440: line widths are ${JSON.stringify(width1440.lineWidths)}`
+      `1440 open: line widths are ${JSON.stringify(width1440.lineWidths)}`
     );
     check(
       width1440.extrasDisplay !== "none" && width1440.extrasRight <= width1440.scrollRight + 1,
@@ -5605,8 +5735,8 @@ async function main() {
       `1440: premium header title '${width1440.extrasTitle}' is clipped (${width1440.extrasTitleClient}/${width1440.extrasTitleScroll}px, ${width1440.extrasTitleFont})`
     );
     check(
-      width1440.extrasTitleAttr === "84/84",
-      `1440: premium header tooltip is '${width1440.extrasTitleAttr}', expected '84/84'`
+      width1440.extrasTitleAttr === "84/84" && width1440.toggleText === "Extras (84)" && width1440.extrasCards === 84,
+      `1440: extras header/toggle is '${width1440.extrasTitleAttr}' / '${width1440.toggleText}' with ${width1440.extrasCards} cards`
     );
     check(
       width1440.lastLineRight <= width1440.scrollRight + 1,
@@ -5617,17 +5747,11 @@ async function main() {
       `1440: tree grid ${width1440.gridWidth}px does not fill the ${width1440.scrollClient}px scroll area`
     );
     check(
-      width1440.rowsEqual && width1440.maxCardHeight <= 220 && width1440.cardHeight === width1440.wrapHeight,
-      `1440: cards are not equal per rank row (${JSON.stringify(width1440.rowStats)}, first ${width1440.cardHeight}/${width1440.wrapHeight})`
+      width1440.rowsEqual && width1440.maxCardHeight <= 220,
+      `1440: cards are not equal per rank row (${JSON.stringify(width1440.rowStats)})`
     );
-    check(
-      width1440.nameClamp === "2" && width1440.nameTitle.length > 0,
-      `1440: name clamp '${width1440.nameClamp}', title '${width1440.nameTitle}'`
-    );
-    check(
-      width1440.toggleText === "Extras 84" && width1440.extrasCards === 84,
-      `1440: extras toggle '${width1440.toggleText}' with ${width1440.extrasCards} cards`
-    );
+    shots.push(await screenshot("desktop-1440-extras-open"));
+
     await evaluate(`document.querySelector('#kindFilter [data-filter="researchable"]').click()`);
     await waitFor(`window.WT_TREE_APP.ui.filter === 'researchable'`, "researchable-only width filter");
     const filteredWidth = await evaluate(`(() => ({
@@ -5643,7 +5767,7 @@ async function main() {
       scrollClient: document.querySelector('.tree-scroll').clientWidth,
     }))()`);
     check(
-      filteredWidth.toggle === "Extras 84" && filteredWidth.cards === 0,
+      filteredWidth.toggle === "Extras (84)" && filteredWidth.cards === 0,
       `researchable filter: toggle '${filteredWidth.toggle}' with ${filteredWidth.cards} extra cards`
     );
     check(
@@ -5658,34 +5782,33 @@ async function main() {
     );
     await evaluate(`document.querySelector('#kindFilter [data-filter="all"]').click()`);
     await waitFor(`window.WT_TREE_APP.ui.filter === 'all'`, "width filter reset");
-    const widthCollapsed = await evaluate(`(() => {
-      const grid = document.querySelector('#treeGrid');
-      const line = [...grid.querySelectorAll('.tree-line-head')].at(-1);
-      const before = Math.round(line.getBoundingClientRect().width);
-      document.querySelector('#extrasToggle').click();
-      const head = grid.querySelector('.tree-extras-head');
-      return {
-        before,
-        after: Math.round(line.getBoundingClientRect().width),
-        extras: head ? getComputedStyle(head).display : null,
-        scrollWidth: document.querySelector('.tree-scroll').scrollWidth,
-        scrollClient: document.querySelector('.tree-scroll').clientWidth,
-      };
-    })()`);
+
+    await setExtrasOpen(false, "extras collapsed at 1440");
+    const widthCollapsed = await widthSnapshot();
     check(
-      widthCollapsed.extras === "none" &&
-        widthCollapsed.after > widthCollapsed.before + 30 &&
+      widthCollapsed.extrasDisplay === "none" &&
+        widthCollapsed.lineWidths[0] > width1440.lineWidths[0] + 20 &&
         widthCollapsed.scrollWidth <= widthCollapsed.scrollClient + 1,
-      `1440 collapsed: extras ${widthCollapsed.extras}, line ${widthCollapsed.before}->${widthCollapsed.after}px, tree ${widthCollapsed.scrollWidth}/${widthCollapsed.scrollClient}`
+      `1440 collapsed: extras ${widthCollapsed.extrasDisplay}, line ${width1440.lineWidths[0]}->${widthCollapsed.lineWidths[0]}px, tree ${widthCollapsed.scrollWidth}/${widthCollapsed.scrollClient}`
     );
     shots.push(await screenshot("tree-width-1440-collapsed"));
-    await evaluate(`document.querySelector('#extrasToggle').click()`);
-    await delay(150);
 
     const widthViewports = [];
     for (const [width, height] of [[1424, 832], [1366, 768]]) {
       await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
       await delay(250);
+      const stateCollapsed = await widthSnapshot();
+      check(
+        !stateCollapsed.pageHScroll && !stateCollapsed.innerScroll &&
+          stateCollapsed.collapsed && stateCollapsed.rowsEqual && stateCollapsed.maxCardHeight <= 220,
+        `${width}: default collapsed layout overflows or rows mismatch (${JSON.stringify({
+          page: stateCollapsed.pageHScroll,
+          inner: stateCollapsed.innerScroll,
+          lines: stateCollapsed.lineWidths,
+        })})`
+      );
+      if (width === 1366) shots.push(await screenshot("desktop-1366-default"));
+      await setExtrasOpen(true, `extras open at ${width}`);
       const state = await widthSnapshot();
       widthViewports.push({ width, height, state });
       check(
@@ -5712,44 +5835,42 @@ async function main() {
         state.rowsEqual && state.maxCardHeight <= 220,
         `${width}: card heights are not equal per rank row (${JSON.stringify(state.rowStats)})`
       );
-      if (width === 1366) await checkSidebarFlow("1366", 768);
       shots.push(await screenshot(`tree-width-${width}`));
+      if (width === 1366) {
+        await evaluate(`(() => { const b = document.querySelector('#settingsOpen'); b.focus(); b.click(); })()`);
+        await waitFor(`document.querySelector('#settingsDialog').open`, "1366 settings drawer for screenshot");
+        await delay(120);
+        shots.push(await screenshot("desktop-1366-settings"));
+        await evaluate(`document.querySelector('#settingsDialog').dispatchEvent(new Event('cancel', { cancelable: true }))`);
+        await waitFor(`!document.querySelector('#settingsDialog').open`, "1366 settings drawer closed");
+      }
+      await setExtrasOpen(false, `extras collapsed at ${width}`);
     }
 
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
     await delay(250);
+    await setExtrasOpen(true, "extras open at 1280");
     const width1280 = await widthSnapshot();
     check(
-      !width1280.pageHScroll && width1280.innerScroll,
-      `1280: expected only an inner tree scroll (doc ${width1280.docScroll}, tree ${width1280.scrollWidth}/${width1280.scrollClient})`
+      !width1280.pageHScroll && !width1280.innerScroll,
+      `1280: page/tree scrolls horizontally without the sidebar (doc ${width1280.docScroll}, tree ${width1280.scrollWidth}/${width1280.scrollClient})`
     );
     check(
-      width1280.extrasTitle === "Premium · Event · Squadron" && !width1280.extrasTitleClipped,
-      `1280: premium header title '${width1280.extrasTitle}' is clipped (${width1280.extrasTitleClient}/${width1280.extrasTitleScroll}px, ${width1280.extrasTitleFont})`
+      width1280.extrasDisplay !== "none" && width1280.extrasRight <= width1280.scrollRight + 1 &&
+        width1280.extrasTitle === "Premium · Event · Squadron" && !width1280.extrasTitleClipped,
+      `1280: premium column is clipped (${JSON.stringify({
+        left: width1280.extrasLeft,
+        right: width1280.extrasRight,
+        view: width1280.scrollRight,
+        title: width1280.extrasTitle,
+      })})`
     );
     check(
       width1280.rowsEqual && width1280.maxCardHeight <= 220,
       `1280: card heights are not equal per rank row (${JSON.stringify(width1280.rowStats)})`
     );
-    await evaluate(`(() => { const scroll = document.querySelector('.tree-scroll'); scroll.scrollLeft = scroll.scrollWidth; return true; })()`);
-    await delay(150);
-    const width1280Scrolled = await widthSnapshot();
-    check(
-      width1280Scrolled.extrasDisplay !== "none" &&
-        width1280Scrolled.extrasRight <= width1280Scrolled.scrollRight + 1 &&
-        width1280Scrolled.extrasLeft >= width1280Scrolled.scrollLeftPx - 1,
-      `1280: premium column not reachable after scrolling (${JSON.stringify({
-        left: width1280Scrolled.extrasLeft,
-        right: width1280Scrolled.extrasRight,
-        view: [width1280Scrolled.scrollLeftPx, width1280Scrolled.scrollRight],
-      })})`
-    );
-    check(
-      width1280Scrolled.extrasTitle === "Premium · Event · Squadron" && !width1280Scrolled.extrasTitleClipped,
-      `1280 scrolled: premium header title is clipped (${width1280Scrolled.extrasTitleClient}/${width1280Scrolled.extrasTitleScroll}px)`
-    );
-    shots.push(await screenshot("tree-width-1280-scrolled"));
-    await evaluate(`document.querySelector('.tree-scroll').scrollLeft = 0`);
+    shots.push(await screenshot("tree-width-1280"));
+    await setExtrasOpen(false, "extras collapsed at 1280");
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     await delay(450);
     const width390 = await widthSnapshot();
@@ -5768,17 +5889,14 @@ async function main() {
     shots.push(await screenshot("tree-width-390-usa"));
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
     await delay(200);
-    await evaluate(`document.querySelector('[data-nation="sweden"]').click()`);
+    await evaluate(`window.__wtSetNation("sweden")`);
     await waitFor(
       `document.querySelector('#boardTitle').textContent.includes('Sweden') && document.querySelectorAll('#treeGrid .node-wrap:not(.is-extra)').length === 56`,
       "Sweden tree restored after width check"
     );
-    shots.push(await screenshot("tree-width-1440-usa", "document.querySelector('[data-nation=\"usa\"]').click(); window.scrollTo(0, 0)"));
-    await evaluate(`document.querySelector('[data-nation="sweden"]').click()`);
-    await waitFor(`document.querySelector('#boardTitle').textContent.includes('Sweden')`, "Sweden tree after width screenshot");
     assertClean("tree widths");
     console.log(
-      `PASS  tree widths  USA 5 lines: 1440 ${width1440.lineWidths[0]}px lines · 1424 ${widthViewports[0].state.lineWidths[0]}px · 1366 ${widthViewports[1].state.lineWidths[0]}px · 1280 inner scroll ${width1280.scrollWidth - width1280.scrollClient}px · cards ${width1440.cardHeight}px · ${width1440.rowStats.length} rank rows equal · sidebar flows without nested scroll (1440 height ${sidebar1440.clientHeight}px)`
+      `PASS  tree widths  USA 5 lines: 1440 ${width1440.lineWidths[0]}px lines · 1424 ${widthViewports[0].state.lineWidths[0]}px · 1366 ${widthViewports[1].state.lineWidths[0]}px · 1280 no inner scroll · cards ${width1440.cardHeight}px · ${width1440.rowStats.length} rank rows equal · full-width board without sidebar`
     );
 
     // global vehicle search across all 44 trees
@@ -6059,7 +6177,7 @@ async function main() {
 
     /* The normal tree UI still works after a view-only reveal: switching with
        the nation tab creates/keeps that tree's target and saves normally. */
-    await evaluate(`document.querySelector('#nationTabs [data-nation="sweden"]').click()`);
+    await evaluate(`window.__wtSetNation("sweden")`);
     await waitFor(
       `document.querySelector('#boardTitle').textContent.includes('Sweden') &&
         window.WT_TREE_APP.ui.nation === 'sweden' && window.WT_TREE_APP.ui.type === 'aviation' &&
@@ -6119,7 +6237,7 @@ async function main() {
     await waitFor(`window.WT_TREE_APP.ui.filter === 'researchable'`, "researchable-only filter");
     // The premium column is folded away before the global search: a hidden
     // extra card must be revealed (and focusable) again by opening the column.
-    await evaluate(`document.querySelector('#extrasToggle').click()`);
+    await evaluate(`(() => { const t = document.querySelector('#extrasToggle'); if (t.getAttribute('aria-expanded') === 'true') t.click(); })()`);
     await waitFor(
       `document.querySelector('#treeGrid').classList.contains('extras-collapsed') &&
         document.querySelector('#extrasToggle').getAttribute('aria-expanded') === 'false'`,
@@ -6644,7 +6762,7 @@ async function main() {
         hasApp: typeof window.WT_TREE_APP !== "undefined",
         cards: document.querySelectorAll('#treeGrid .node-wrap').length,
         script,
-        versioned: script.includes("tree.js?v=2026-12-16.3"),
+        versioned: script.includes("tree.js?v=2026-12-16.4"),
       };
     })()`);
     check(

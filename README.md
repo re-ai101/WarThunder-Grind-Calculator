@@ -82,10 +82,10 @@ Cache strategy:
   the offline notice) passes through unchanged. Successful 200 responses still
   update the cache.
 - **Code assets:** the HTML loads the CSS/JS/manifest files with a version
-  query (`?v=2026-12-16.3`). JS/CSS/manifest requests are network-first with the
+  query (`?v=2026-12-16.4`). JS/CSS/manifest requests are network-first with the
   cache only as an offline/5xx fallback (4xx passes through; the cache key
   drops the query, so the precached shell still matches offline or a proxy/
-  server error). Bump the query, `CACHE_VERSION` (`2026-12-16.3` now) and the
+  server error). Bump the query, `CACHE_VERSION` (`2026-12-16.4` now) and the
   Dockerfile `APP_VERSION` when runtime files change.
 - **Icons and other static assets:** stale-while-revalidate. The cached file
   is returned immediately and refreshed in the background, so a deployment is
@@ -115,15 +115,16 @@ two stylesheets as the container.
   for errors), the typography scale, the shared layout width and the shared
   components: buttons, text/select/check inputs, panels, tags, notices,
   dialogs, the toast, profile rows and the landing page.
-- `tree.css` owns the research-tree interface: the compact control sidebar/
-  collapsible mobile controls bar, the target/summary overview directly above
-  the tree, the board with the integrated collapsible premium column, the
-  plan/gates dashboard, the collapsible match estimate and extras table, the
-  research grid, vehicle cards and status line, the spending table and the
-  global search dialog.
+- `tree.css` owns the research-tree interface: the compact tree-switcher
+  topbar (`#treeNation`/`#treeType`, Plan settings), the three-number summary
+  strip with inline objective toggle, the slim local-search filter bar above
+  the full-width board, quiet cards, the default-collapsed **Extras (N)**
+  column, the tabbed Plan & details card (desktop) / bottom sheet (mobile:
+  Plan · Rank gates · Spending · Extras · Match estimate), the Plan settings
+  drawer, the help dialog and the global search dialog.
 - Markup and generated markup use semantic classes (`button`, `panel`, `tag`,
-  `notice`, `tree-board`, `summary-card`, `gate`, `plan-line`, …), not utility
-  soup. IDs, data attributes, ARIA and event wiring are unchanged.
+  `notice`, `tree-topbar`, `summary-strip`, `tree-board`, `plan-details`,
+  `plan-tab`, `gate`, `plan-line`, …), not utility soup.
 - There are no external assets or fonts; icons are inline SVG and the CSS uses
   local files and `data:` URIs only.
 
@@ -167,7 +168,7 @@ switch:
 ### Implementation
 
 - `i18n.js` is the central module (`window.WT_I18N`): the English `DICT`
-  (496 keys), `t(key, params)` with `{placeholders}`, `n()` for numbers,
+  (474 keys), `t(key, params)` with `{placeholders}`, `n()` for numbers,
   `roman()` for ranks, `formatPrice()`, `dateTime()`, `timeOnly()`,
   `kindLabel()` and the diagnostics `missingKeys()`/`resetMissing()`. There is
   no `getLang`, `setLang`, `onChange` or `browserLang`. Plural phrases are
@@ -182,7 +183,7 @@ switch:
   `WT_I18N.missingKeys()`. The browser proof fails when anything is listed
   there.
 - **The keys are tested:** `node tools/test-tree.js` runs 88 English-only i18n
-  checks: the 496-key dictionary has no German values, its static HTML mirror
+  checks: the 474-key dictionary has no German values, its static HTML mirror
   copy matches the normalized page text and markup, no page carries
   `data-i18n*` attributes or a language switch, `boot-i18n.js` is gone, every
   `t()`/`callMessage()` key exists and none is orphaned (including dynamic/error
@@ -216,84 +217,88 @@ lives in the header tooltip/accessible name so the narrow column never clips
 the title) and one cell per rank row. The rank label, the researchable cells
 of all lines and that rank's premium cards therefore share one grid row; the
 rows stay aligned without a second panel or a height sync. A vertical divider
-separates the premium column; the cards keep their kind badge, pin, price and
-status. Ranks without extras keep an empty cell (with the gate hint) so the
-rank order stays complete; extras without a rank in the datamine get one
-**No rank** row below the tiers and count for no gate. An extra whose rank lies
-above the highest researchable rank would get its own rank row (from the union
-of researchable and extra ranks) and never changes the solver's `maxRank`, gates
-or spent RP/SL totals; the UI/core still handle such synthetic payloads, while
-the builder validator rejects newly built extras above `maxRank` (see
-[Validation before publishing](#data-datamine-names-brs-and-ranks)). The **Extras** toggle
-in the board head folds the whole premium column (header + cells) away and
-gives the researchable columns the width back; its number is the tree total
-and stays unchanged when a filter hides the cards. On narrow screens (< 820
-px) the grid is one column: rank
-label, researchable cells with their `Line N` label, then that rank's premium
-cell. The researchable chains, gates and costs are untouched by the layout.
+separates the premium column; cards stay neutral with name, rank/BR, cost and
+subtle state (pins work as before; kind and price stay in the cost/accessible
+name, no always-on kind/opt/reserve tag clutter). Ranks without extras keep an
+empty cell (with the gate hint) so the rank order stays complete; extras
+without a rank in the datamine get one **No rank** row below the tiers and count
+for no gate. An extra whose rank lies above the highest researchable rank would
+get its own rank row (from the union of researchable and extra ranks) and never
+changes the solver's `maxRank`, gates or spent RP/SL totals; the UI/core still
+handle such synthetic payloads, while the builder validator rejects newly built
+extras above `maxRank` (see
+[Validation before publishing](#data-datamine-names-brs-and-ranks)). The
+**Extras (N)** toggle in the board head starts collapsed by default (calm
+board), opens the whole premium column (header + cells) and gives the
+researchable columns the width back; its number is the tree total and stays
+unchanged when a filter hides the cards. The secondary extras table lives in
+the Extras tab of the Plan & details card. On narrow screens (< 820 px) the
+grid is one column: rank label, researchable cells with their `Line N` label,
+then that rank's premium cell. The researchable chains, gates and costs are
+untouched by the layout.
 
 **Layout:** the header is one slim row (brand, profile, data/storage status,
 global search, Home); at <= 520 px it is compact (smaller padding, a 6.75rem
 profile select and `#updateBadge` hidden — the data date stays in the footer).
-The primary controls sit in a responsive sidebar (`clamp(220px, 17vw, 250px)`)
-left of the tree on desktop: nation, type, local search, optimisation, start
-rank, quick starts, compact plan echo and the always-visible **Copy link**,
-**Reset** and **Crew training** actions; **More options** now hides only the
-kind filter, while legend and activity are `<details>`. The sidebar flows with
-the page (`position: static`, `overflow-y: visible`, no sticky inner scroll or
-`max-height`), so lower controls stay reachable by normal page scrolling. The
-target chips and the six summary tiles (RP left, SL left, vehicles, owned,
-targets, rank gates) sit in one overview panel directly above the tree, so
-they are visible without scrolling past the tree. The plan (wide) and rank
-gates (narrow) form the dashboard below the board; the match estimate and the
-extras table are collapsed `<details>`. The extras table (up to 84 rows) is
-built only when its `<details>` is opened; every render marks it dirty and the
-next open rebuilds it. The local-storage hint is in the footer notes.
+There is no tall control sidebar any more. A compact top bar holds the tree
+switcher selects (`#treeNation`/`#treeType`), the **Plan settings** button and
+(on mobile) the fixed bottom **Plan / Settings** dock. The overview panel above
+the board keeps the target chips/Add target/Undo row and one compact summary
+strip with three headline numbers (RP left, SL left, Vehicles) plus the inline
+**Min. RP / Min. SL** objective toggle; GE appears only when targets/extras
+involve it. The detailed Owned/Targets/Rank gates breakdown sits in the Plan
+tab. The local tree search is a slim filter bar directly above the grid with
+the visible, live `#searchCount`/no-match status. The board head has the title,
+`Extras (N)` toggle and a `?` help button; legend, card controls and the
+activity disclosure live in the help dialog. The **Plan settings** drawer
+(native dialog; right-side drawer on desktop, bottom sheet on mobile) contains
+optimisation, start rank, quick starts, crew training, the kind filter,
+**Copy link** and **Reset** with focus management, Escape/cancel close and
+focus return. Below the board the **Plan & details** card is one tabbed panel
+(`Plan · Rank gates · Spending · Extras · Match estimate`) with ARIA
+tablist/tab/tabpanel wiring, roving tabindex, ArrowLeft/Right/Home/End and lazy
+extras-table building; on mobile it becomes a native bottom-sheet dialog opened
+by the dock's **Plan** button and **Settings** opens the settings bottom sheet.
+The local-storage hint is in the footer notes.
 
-At <= 1180 px the workspace order is overview, a **collapsible controls bar**,
-board, dashboard, estimate and extras table. The same panel becomes the
-controls bar and starts collapsed with **Search & controls**
-(`#controlsToggle`, `aria-expanded="false"`, `aria-controls="treeControlFields"`);
-one tap opens the core actions in place near the top — type select, local
-search, optimisation, start rank, quick starts, Copy link, Reset, Crew and
-More options — while nation/plan/legend/activity move below the tree or to the
-board selects, and the open panel fits in the first viewport. At <= 820 px the
-rank header becomes a full-width row, the desktop line heads/corner and
-premium header are hidden and the cells stack, so no horizontal page or tree
-scroll is needed; the board head shows compact
-`#boardNationSelect`/`#boardTypeSelect` controls and hides `#treeBoardMeta`.
-The premium/event/squadron table stays inside a 390 px viewport when opened
-(the narrow grid track shrinks and the table scrolls in its wrapper; the
-profile dialog stays 390 px wide). Measured on the 2026-12-09 pin at 1440x1000
-the first tree card starts at **409 px** (smoke ceiling <= 420 px); at 390x844
-the compact header is **83 px** (smoke ceiling <= 96 px), the controls bar
-starts at **307 px** (previously ~10,243 px below the tree), and the first card
-starts at **514 px** (smoke ceiling <= 520 px); all six summary tiles are
-visible above the first card. Pin/chip-remove buttons are 24 px (`1.5rem`) with
-visible keyboard focus on the file button (`.file-btn:focus-within`).
-`tree.html` starts with a focusable skip link (`Skip to tree` → `#boardTitle`)
-as the first DOM child. The five-line USA Aviation tree fits at 1440x1000 and
-1424x832 with the premium column open: a 58 px rank column, five equal line
-columns (175 px at 1440, 172 px at 1424, 165 px at 1366) and a 216 px extras
-column share the board without an empty strip. At 1280 the grid keeps its
-minimums and scrolls inside `.tree-scroll`; the page itself never scrolls
-horizontally. Every card in one rank row shares the height of the tallest card
-content in that row (researchable cells and the premium cell together), so the
-row stays compact without ragged card bottoms; long names clamp to two lines
-and keep the full name in their tooltip/accessible name.
+At <= 820 px the header stays compact, the topbar becomes two full-width
+selects, the summary strip hides long notes and stacks the objective row, the
+filter bar stays slim above the grid, and the rank header becomes full-width
+with stacked cells (researchable then premium per rank) so no horizontal page
+or tree scroll is needed; the desktop line heads/corner and premium header are
+hidden. The extras table stays inside a 390 px viewport when opened in the
+Extras tab of the Plan sheet (the table scrolls in its wrapper; the profile
+dialog stays 390 px wide). Measured on the 2026-12-09 pin at 1440x1000 the
+first tree card starts at about **389 px** (smoke ceiling <= 420 px); at
+390x844 the compact header is **83 px** (smoke ceiling <= 96 px) and the first
+card starts at **438 px** (smoke ceiling <= 520 px), with the summary strip and
+targets above it and the Plan/Settings dock at the bottom. Pin/chip-remove
+buttons are 24 px (`1.5rem`) with visible keyboard focus on the file button
+(`.file-btn:focus-within`). `tree.html` starts with a focusable skip link
+(`Skip to tree` → `#boardTitle`) as the first DOM child. Without the sidebar
+the five-line USA Aviation tree fits at 1440x1000, 1424x832, 1366x768 and
+1280x800 with the premium column open or collapsed (226 px line columns at
+1440, 224 px at 1424, 214 px at 1366; grid `width: 100%` with a 760 px lower
+bound and a 58 px rank column + `minmax(160px, 1fr)` lines +
+`clamp(200px, 15vw, 220px)` extras), with no page or tree horizontal scroll.
+Every card in one rank row shares the height of the tallest card content in that
+row (researchable cells and the premium cell together), so the row stays compact
+without ragged card bottoms; long names clamp to two lines and keep the full
+name in their tooltip/accessible name.
 
-- **Nation/type:** the ten nation tabs and the type buttons Aviation, Ground
-  (Army), Helicopters, Bluewater and Coastal are active. Naval is a group
-  heading over its two trees; China, Sweden and Israel have no naval block, so
-  their Bluewater/Coastal buttons are disabled with an explanatory title
-  (`<type> is not available for <nation>.`) and switching to such a nation
-  falls back to Aviation. Helicopter trees start at rank V and show only the
-  ranks that exist (V–VII).
-- **Local search:** the controls search input dims non-matching cards of the
-  active tree with the same field syntax as the global search (`rank N`/`rank
-  VII`, `BR 4.7`, `line N`, nation/type/kind words and free terms; diacritics
-  are normalized). `#searchCount` is visible in a `.tree-search-status` block
-  in the board head above the grid (`role="status"`/`aria-live="polite"`): it
+- **Nation/type:** the top bar has a nation select and a type select
+  (Aviation, Ground (Army), Helicopters, Bluewater, Coastal); both keep focus
+  across switches. China, Sweden and Israel have no naval block, so their
+  Bluewater/Coastal options are disabled with an explanatory title (`<type> is
+  not available for <nation>.`) and switching to such a nation falls back to
+  Aviation. Helicopter trees start at rank V and show only the ranks that exist
+  (V–VII).
+- **Local search:** the slim filter-bar search input directly above the grid
+  dims non-matching cards of the active tree with the same field syntax as the
+  global search (`rank N`/`rank VII`, `BR 4.7`, `line N`, nation/type/kind
+  words and free terms; diacritics are normalized). `#searchCount` is visible
+  in a `.tree-search-status` block beside/below the input above the grid
+  (`role="status"`/`aria-live="polite"`): it
   shows the active tree's researchable/extras count while empty,
   `hits/total matches` while filtering and a warning-coloured no-match message
   (`No vehicles match "…" (N cards in this tree). Clear the search to show all
@@ -325,7 +330,7 @@ and keep the full name in their tooltip/accessible name.
   filter that would hide the card, scrolls to it, focuses it and shows a short
   highlight. This reveal is **view-only**: it does not create the tree's
   default target, mutate/save targets or status, or rewrite the share hash (a
-  normal sidebar/navigation switch keeps the per-tree default-target
+  normal tree-switch/navigation keeps the per-tree default-target
   behaviour). If the revealed card is not a target (including a gate-only
   vehicle), an info toast says it was only shown and how to add it with P or
   the pin: “Showing <name> in <nation> · <type> – not set as target. Press P
@@ -339,8 +344,8 @@ and keep the full name in their tooltip/accessible name.
 - **Target list per tree:** every nation/type combination remembers its own
   list of targets and its optimisation. Switching loses no targets. A fresh
   tree starts with its `targetDefault`; **Reset** empties the target list of
-  the active tree completely. With no target the RP/SL/vehicle summary tiles
-  show the payload's `fullTree` totals with the note “Full tree, list prices,
+  the active tree completely. With no target the RP/SL/vehicle summary strip
+  shows the payload's `fullTree` totals with the note “Full tree, list prices,
   no crew”; the plan and gate summary stay empty.
 - **State is global:** ownership/research are shared across all trees; the
   prerequisite normalisation runs per tree. Researched/purchased marks all
@@ -408,56 +413,54 @@ and keep the full name in their tooltip/accessible name.
   “From rank V” / “From rank VI”), set the tree's own default target and
   optimisation, Min. SL sets the default target with minimum SL, Default
   restores the tree's default target, min. RP and its first rank.
-- **Plan in the tree:** the combined remaining plan becomes visible directly
-  on the cards. **Target** uses the accent (also several), **target path** the
-  royal/indigo info tone and **rank gate** the warning tone. Path cards carry an info-toned
-  surface and outline plus a filled **PATH** pill (researched/purchased path
-  cards keep their green status wash; the info border and pill stay). Every
-  plan card shows its remaining costs (open = RP
-  + SL, researched = 0 RP + purchase SL, purchased = “Owned” 0/0); with
-  exactly one target the target card also shows the total remainder. Already
-  completed prerequisites stay visibly marked as path. Purchased or researched
-  vehicles outside the remaining plan are marked **Gate ✓** (counts for a
-  rank gate) or **not in plan**; the plan list names them in a footnote. So a
-  correct no-op stays distinguishable from a stale plan. The legend names
-  open/researched/purchased, target and **Target path**. The order follows
-  the plan list only. The summary names the combined remaining RP/SL, the
-  vehicle count, gates and the status per target (open/researched/purchased).
-  Everything updates live on the click cycle, target toggle, target change,
-  min. RP/min. SL, start rank, quick start, crew toggle, nation/type switch,
-  reset and reload. If all targets are purchased the remaining costs are 0;
-  if only some are purchased the plan contains only the remaining targets.
-- **Controls:** nation, type and the extras filter are ordinary buttons with
-  `aria-pressed` (the nation rail is a labelled `role="group"`, not a
-  half-implemented tablist). A switch rebuilds the group but returns keyboard
-  focus to the selected button; the tree cards keep their own roving
-  tabindex.
+- **Plan in the tree:** cards stay quiet by default: name, rank/BR, base
+  cost and a subtle state line; only **target**, **target path** and
+  **rank-gate** cards carry badges/accent borders, plus the green owned-gate
+  check where meaningful. Path cards keep the royal/indigo info tone, info
+  surface and filled **PATH** pill (researched/purchased path cards keep their
+  green status wash; the info border and pill stay). Remaining RP/SL, plan
+  totals, per-line sums and off-plan notes live in the **Plan** tab of the
+  Plan & details card (the plan list names owned/researched cards outside the
+  remaining plan); there is no per-card remaining/total line anymore. Owned
+  gate cards still show **Gate ✓**; other off-plan cards stay visually quiet
+  (class/aria-label still mark them off-plan, so a correct no-op stays
+  distinguishable from a stale plan). The help dialog names
+  open/researched/purchased, target and **Target path**. The order follows the
+  plan list only, and everything updates live on the click cycle, target
+  toggle, target change, min. RP/min. SL, start rank, quick start, crew toggle,
+  nation/type switch, reset and reload. If all targets are purchased the
+  remaining costs are 0; if only some are purchased the plan contains only the
+  remaining targets.
+- **Controls:** the nation/type selects and objective/kind-filter
+  `aria-pressed` groups keep keyboard focus across rebuilds; the Plan settings
+  drawer is a native modal dialog with focus return, and the five Plan tabs
+  form an ARIA tablist with roving tabindex and ArrowLeft/Right/Home/End
+  navigation. Tree cards keep their own roving tabindex.
 - **Direct target:** premium/event/squadron can be set as a **direct target**
   with pin/right-click/selector. The plan then contains only the purchase (no
   RP, no path, no gate); with mixed targets the extra appears as its own
   “direct purchase” section and the RP/SL sum stays that of the researchable
   plan. If the extra is owned it is “target already owned”. A pending direct
-  extra target counts as one vehicle in the compact sidebar plan echo; an
-  already owned target shows 0.
-- **Match estimate:** in the collapsible **Match estimate** panel below the
-  plan/gates dashboard you can enter **average RP** and **average SL per
-  match**. The planner divides the currently shown remaining
-  costs (including the chosen optimisation and crew training) by the
-  averages, rounds up and takes the maximum, because both resources are
-  earned at the same time per match. Both values and the limiting resource
-  are shown; empty, 0 or negative inputs are ignored. The values survive a
-  reload and `file://` in `localStorage` (`wt-tree-estimate-v1`), are not part
-  of the profile payload or the share link, and are not cleared by reset.
-- **Spending:** the summary shows, compactly, the active tree's “Spent: X RP
-  / Y SL”. The compact line computes only the active tree; the button
-  **Spending** opens an overview of all 44 trees with
-  nation, type, owned, researched, **extras (GE)** and spent RP and SL, a
-  total row and the highlighted active tree. Nations without a naval tree have
-  no naval row (no empty rows). The table scrolls on narrow
-  screens. Formula: **RP = researched + purchased; SL = purchased**; crew,
-  modules and partial research do not count, list prices apply. The values
-  are computed from the current states every time the dialog opens
-  (`WTTreeCore.computeSpent`), never stored.
+  extra target counts as one vehicle in the summary/plan info; an already
+  owned target shows 0.
+- **Match estimate:** the **Match estimate** tab of the Plan & details card
+  lets you enter **average RP** and **average SL per match**. The planner
+  divides the currently shown remaining costs (including the chosen
+  optimisation and crew training) by the averages, rounds up and takes the
+  maximum, because both resources are earned at the same time per match. Both
+  values and the limiting resource are shown; empty, 0 or negative inputs are
+  ignored. The values survive a reload and `file://` in `localStorage`
+  (`wt-tree-estimate-v1`), are not part of the profile payload or the share
+  link, and are not cleared by reset.
+- **Spending:** the **Spending** tab shows the active tree's “Spent: X RP /
+  Y SL” line compactly (computed for the active tree only) and its **Open
+  spending table** button opens an overview of all 44 trees with nation, type,
+  owned, researched, **extras (GE)** and spent RP and SL, a total row and the
+  highlighted active tree. Nations without a naval tree have no naval row (no
+  empty rows). The table scrolls on narrow screens. Formula: **RP = researched
+  + purchased; SL = purchased**; crew, modules and partial research do not
+  count, list prices apply. The values are computed from the current states
+  every time the dialog opens (`WTTreeCore.computeSpent`), never stored.
 - **Reset:** empties only the active tree (status, **target list**,
   optimisation, start rank, crew, search), not the other nations.
 - **Share link:** the hash contains the active tree, all target lists (IDs,
@@ -772,7 +775,7 @@ that actually exist, not by a hard-coded I–IX.
 | USA | 12 | 3,739,000 | 10,330,000 | 0/0/0/0/1/1 | AH-64E |
 | Germany | 9 | 2,570,000 | 7,360,000 | 0/0/0/0/1/1 | H145M |
 | USSR | 12 | 3,760,000 | 10,430,000 | 0/0/0/0/1/1 | Mi-28NM |
-| Great Britain | 7 | 2,090,000 | 5,930,000 | 0/0/0/0/1/1 | AH-64E |
+| Great Britain | 7 | 2,093,000 | 5,930,000 | 0/0/0/0/1/1 | AH-64E |
 | Japan | 6 | 1,910,000 | 5,410,000 | 0/0/0/0/1/1 | AH-64E (Indonesia) |
 | China | 10 | 3,250,000 | 8,960,000 | 0/0/0/0/1/1 | AH-64E |
 | Italy | 7 | 2,130,000 | 5,980,000 | 0/0/0/0/1/1 | AW249 |
@@ -792,11 +795,11 @@ fully taken over:
 | Former calculator | Today in the tree |
 | --- | --- |
 | Choose a target (default JAS39E) | Pin, right-click or “Add target”; up to 16 targets per tree (128 per profile), default is the tree's `targetDefault` |
-| Optimisation minimum RP / minimum SL | **Min. RP / Min. SL** switch in the control sidebar (stored per tree) |
+| Optimisation minimum RP / minimum SL | **Min. RP / Min. SL** toggle in the summary strip or Plan settings drawer (stored per tree) |
 | Start from rank I or rank II | **Start** choice (“From rank I (full tree)” up to the tree's highest rank) and the quick starts |
 | Quick start for one tree | Quick starts **From rank I**, **From rank II**, **Min. SL**, **Default** act on the active tree (no tree switch) |
 | Optional crew training | **Crew training** checkbox (SL sum incl. crew) |
-| RP/SL/vehicles/gates summary | Summary tiles **RP left**, **SL left**, **Vehicles**, **Rank gates** (plus targets/owned) in the overview directly above the tree |
+| RP/SL/vehicles/gates summary | Three-number summary strip (**RP left**, **SL left**, **Vehicles**) above the tree; owned/targets/rank gates in the Plan tab |
 | “By rank” table | rank and gate tiles (dynamic from `rank.blkx`), plan grouped by lines and rank |
 | Research plan by lines | plan panel with target/path/gate markers directly in the tree |
 | Whole tree vs target path vs plan | plan footer and remaining costs per card; without a target the tree shows the full tree costs |
@@ -882,7 +885,7 @@ clone safety, and 17 DOM-free UI helper checks (plus 1 result-hash check).
 The 2026-12-12 UI pass additionally removes boot-time waste: status
 normalization creates cores only for trees that actually contain stored ids
 (all 44 first-create 29.9 ms vs one active core 6.4 ms; warm 0.5–0.9 ms), and
-the extras table is built only when its `<details>` is opened (Sweden 8 rows /
+the extras table is built only when the Extras tab is opened (Sweden 8 rows /
 2 body children before -> 0/0; opening builds 8). In local headless Chromium,
 three runs of USA Aviation after the switch: first-card boot median 491.3 ->
 334.0 ms and a five-click render median 308.6 -> 281.4 ms with the table
@@ -905,7 +908,7 @@ are shown, is scheduled in a following `setTimeout(0)` task instead of the
 critical render, cancels pending timers on state changes, keys its cache with
 the full status (so changing extras invalidates the saved value) and patches
 the summary note when it finishes. The compact spending line computes only the
-active tree (`computeSpent([activeData()], …)`); the modal still computes all
+active tree in the Spending tab (`computeSpent([activeData()], …)`); the modal still computes all
 44 trees. Reproducible benchmark (`node tools/bench_perf.js`; the table numbers
 are the historical medians from the earlier 3-run script, before values from
 the start of this round). The current benchmark defaults to **5 interleaved
@@ -1321,7 +1324,7 @@ tools/run_tests.sh
 
 python3 tools/test_update_data.py  # 98 tests: parser, classification + extras (rank <= maxRank or null), exact gate length, ranks I–IX, duplicate IDs incl. extras, all 44 trees, catalogue from datamine, FORMAT 14/WT_META/WT_SUMMARY, serialisation/diff, backup prefixes/retention/order, publish-status actions (noop/align/publish), log-free update_once.sh contract, --first-seed read-only conflicts, mocked HTTP retries/backoff/redirects, compare path/discovery fallbacks, volume-wins carry-over tests, fixture-helper env checks; no network
 python3 tools/test_name_cache.py   # 43 tests: BR/rank/name validation, economy-rank formula, carry/reject rules, volume-wins carry-over, fixture-helper checks, first start, unchanged commit (no download/write), new commit, empty/broken volume, seed/error paths, update_sync.py (size/semanticHash refresh), status file (no network)
-node tools/test-tree.js            # 2090 checks: 131 snapshot, 13 live, 1257 tree, 61 spending, 84 plan-card, 98 multi-target/share, 41 extras, 121 rank-gate/extras-rank, 27 start-rank, 22 solver/core, 17 UI helpers, 1 result hash, 41 global-search, 88 English-only i18n, 46 PWA/manifest/service-worker and 42 UI checks; --filter/--only/--help; WT_STRICT_PERF / WT_PERF_* timing overrides
+node tools/test-tree.js            # 2093 checks: 131 snapshot, 13 live, 1257 tree, 61 spending, 84 plan-card, 98 multi-target/share, 41 extras, 121 rank-gate/extras-rank, 27 start-rank, 22 solver/core, 17 UI helpers, 1 result hash, 41 global-search, 88 English-only i18n, 46 PWA/manifest/service-worker and 45 UI checks; --filter/--only/--help; WT_STRICT_PERF / WT_PERF_* timing overrides
 node tools/bench_perf.js           # structured benchmark (default 5 interleaved rounds + 1 warmup, result validation, --json/--samples/--baseline/--tolerance/--min-delta-ms/--help); no browser/network
 tools/test_docker.sh               # manual container suite: build, HTTP, /api 404, headers, gzip, healthcheck probes, PWA manifest/icons/SW headers, first start (datamine fixture -> webroot + catalogue/work volumes), no-op/error/UPDATE_INTERVAL=0/recreate pending retry, summary/CSP/dotfile checks, browser smoke incl. offline/HTTP-error PWA; explicit skip flags/final summary
 ```
@@ -1350,7 +1353,7 @@ turns a missing fixture into a hard error, while without it a loud WARNING
 explains how to fetch it / set `WT_DATAMINE_DIR` and the live tests
 `skipTest`; `tools/run_tests.sh` defaults strict and fails on any skipped test.
 
-The **2,090** checks in `test-tree.js` include the frozen snapshot, live
+The **2,093** checks in `test-tree.js` include the frozen snapshot, live
 `grind-data.js` invariants, all 44 trees (14 naval and 10 helicopter pins,
 cross-line prerequisites, minimum rank V), solver/plans, re-solve after
 deviations, off-plan markers, spent overview, share links (old v1/v2/v3 plus
@@ -1369,16 +1372,16 @@ single-target reuse when adding/removing targets, clone safety and status/
 objective/start-rank invalidation, cross-line closure and the 105-node deep
 `normalizeStatus` worklist), 17 DOM-free UI helper checks (profile names/slugs/
 duplicate display suffix/ids/scratch detection, local profile selection,
-hash-change actions, start-rank limits, sidebar plan metrics incl. pending
+hash-change actions, start-rank limits, planSummaryMetrics incl. pending
 direct extra = 1/owned = 0, `index.js` fallback) and the **1 result-hash
 check** over the 44 trees × 9-case = 396-case matrix pinning SHA-256
 `fc342442eb1191ed9eac75d07007a5cd122c1adfc638bfce5ebf01d4a666ef16`; 41
 global-search checks (lazy boot index, 100 ms debounce/cancel/flush wiring),
-the 496-key English dictionary (including plural target paths and `timeOnly`),
+the 474-key English dictionary (including plural target paths and `timeOnly`),
 the short footer and the redirect. The **46 PWA checks** cover the manifest
 fields, real PNG icon dimensions (192/512/maskable/Apple 180), the versioned
-cache (`2026-12-16.3`) and precache list, network-first data/navigation and
-JS/CSS code assets (with `?v=2026-12-16.3` queries), a functional sandbox
+cache (`2026-12-16.4`) and precache list, network-first data/navigation and
+JS/CSS code assets (with `?v=2026-12-16.4` queries), a functional sandbox
 probe of `sw.js` for HTTP-error cache fallback (data 503/404 with cache,
 network response pass-through without cache, navigation 503/502 cached page and
 landing-page fallback, unknown 404 pass-through, JS/CSS 503 cached code/404
@@ -1386,27 +1389,32 @@ pass-through/503 no-cache pass-through, network-first cache refresh and offline
 fallback), stale-while-revalidate icons, cache cleanup,
 `skipWaiting`/`clients.claim` without a reload loop, the http(s) registration
 guard, the offline banner, the nginx MIME/cache/CSP rules and the Dockerfile
-runtime files. The **42 UI checks** cover behavior/static structural invariants
-of the plain-CSS system: removed Tailwind/DaisyUI/pnpm sources, no
-utility/DaisyUI classes in HTML/JS, dark palette/semantic components,
-local-only assets, visible focus, Dockerfile without Node stage,
-service-worker precache, `site-summary.js`, CSP/no inline script, nginx dotfile
-order, Compose hardening, `su-exec nginx`, contrast/size, `[hidden]` rule,
-`aria-pressed` group markup/CSS, primary actions outside More options, mobile
-collapsible controls bar/compact header CSS, desktop sidebar flow/no nested
-scroll CSS, mobile extras-table containment, integrated premium column
+runtime files. The **45 UI checks** cover behavior/static structural invariants of the
+plain-CSS system: removed Tailwind/DaisyUI/pnpm sources, no utility/DaisyUI
+classes in HTML/JS, dark palette/semantic components, local-only assets, visible
+focus, Dockerfile without Node stage, service-worker precache,
+`site-summary.js`, CSP/no inline script, nginx dotfile order, Compose hardening,
+`su-exec nginx`, contrast/size (no font size below 0.75rem; quiet cards without
+tag clutter; card/path/gate/plan-tab styles >= 12 px), `[hidden] { display: none
+!important }`, `aria-pressed` objective/kind-filter groups plus one Plan
+tablist, topbar selects + Plan settings drawer/help dialog markup and focus and
+Escape wiring, three-number summary strip with objective inline and breakdown
+in the Plan tab (no sidebar echo), tabbed Plan & details card ARIA/keyboard
+wiring and old stacked panels removed, default-collapsed Extras column with
+toggle count, mobile dock with Plan/Settings bottom sheets + compact header,
+mobile extras-table containment, integrated premium column
 (markup/collapse/title CSS, labels, hidden mobile header), responsive tree
-widths (`clamp(220px, 17vw, 250px)` sidebar, 58 px rank, `minmax(160px, 1fr)`
-lines, `width: 100%` grid with 760 px lower bound, equal card heights via
-`equalizeRowCardHeights()`, names clamped to two lines), skip-link CSS, mobile
-board controls, 24 px touch targets, visible local-search status/no-match
-warning/dim opacity 0.4, target-path styling/legend, full-width scrollable
-global-search dialog; interactive behavior (keyboard, modal guards, focus,
-share Back/hashchange, duplicate profile display names, hidden zero-extras
-toggle, mobile controls, etc.) is pinned by the browser smoke. The extras
-header keeps its full title at 0.75rem with a 0.2rem gap; the shown/total
-counter lives in the header tooltip/accessible name, so it cannot clip the
-title.
+widths (full-width workspace, 58 px rank, `minmax(160px, 1fr)` lines,
+`width: 100%` grid with 760 px lower bound, equal card heights via
+`equalizeRowCardHeights()`, names clamped to two lines), skip-link CSS, compact
+topbar selects + filter bar, 24 px touch targets, visible local-search
+status/no-match warning/dim opacity 0.4, target-path styling/legend,
+full-width scrollable global-search dialog; interactive behavior (keyboard,
+modal guards, focus return, settings drawer and mobile sheets, tabs, share
+Back/hashchange, duplicate profile display names, hidden zero-extras toggle,
+etc.) is pinned by the browser smoke. The extras header keeps its full title at
+0.75rem with a 0.2rem gap; the shown/total counter lives in the header
+tooltip/accessible name, so it cannot clip the title.
 
 For a local browser check without a container (static preview) there is a
 standalone mode with a status stub for `update-status.json`:
@@ -1434,28 +1442,31 @@ phases check the roving tabindex (USA Aviation: 218 cards = 134 researchable +
 a simulated storage quota/security failure (**Not saved** toast, then recovery
 to **Saved locally**), the modal shortcut guard (Profiles dialog blocks `/`,
 Ctrl/Cmd+K and Ctrl/Cmd+Z; undo works again after closing), contrast/size
-(>= 4.5:1 and >= 12 px for node meta/cost, rank labels, plan costs, tag badges
-and the extras header) and the layout: desktop first card <= 420 px with all
-six summary tiles above it, sidebar flows with the page (`position: static`,
-no nested scroll; lower controls reachable by page scroll at 1440/1366) and
-Copy link/Reset/Crew visible outside More options while More options only
-toggles the kind filter; 390x844 compact header 83 px (ceiling <= 96 px),
-controls bar at 307 px before the board, first card at 514 px (ceiling
-<= 520 px), one tap on **Search & controls** opens the core controls within the
-first viewport (panel bottom <= 844 px), overview before controls before
-board, stacked rank cells, type select, skip link and 24 px touch targets with
-visible file-input focus, the **More options** and **Extras** toggles, plus an
-open extras table that stays within 390 px and scrolls in its wrapper while
-the profile dialog stays 390 px wide. The premium column sits inside the tree
-grid with sticky header and rank-aligned cells; collapsing it hides header and
+(>= 4.5:1 and >= 12 px for node meta/cost, rank labels, plan costs, plan
+badges/tabs, summary notes and the extras header), the compact tree-switcher
+topbar, the three-number summary strip with inline objective and target chips
+above the full-width board, the Plan settings drawer focus/Escape/focus-return
+and all actions inside it, the help dialog legend/controls/Activity, the
+five-tab Plan & details card keyboard/ARIA switching and lazy Extras table, the
+default-collapsed extras column (`Extras (21)`, header/cells hidden) with its
+open/close alignment and width change, quiet cards (no tag clutter, neutral
+open card) and desktop first card <= 420 px; 390x844 compact header 83 px
+(ceiling <= 96 px), first card 438 px (ceiling <= 520 px), three-number
+summary + objective + slim filter bar above the board, no sidebar/controls bar,
+stacked rank cells, 0 duplicate ids, skip link and 24 px touch targets with
+visible file-input focus, the fixed **Plan/Settings** dock, Plan & details
+bottom sheet (focused modal, tabs within viewport, Extras table contained and
+scrollable, close/Escape focus return) and Settings bottom sheet (anchored to
+the viewport bottom, all controls reachable, cancel focus return), plus the
+profile dialog staying within 390 px. The premium column sits inside the tree
+grid with sticky header and rank-aligned cells; toggling it hides header and
 cells and widens the researchable columns. A dedicated width phase switches to
-the five-line USA Aviation tree and checks that 1440x1000, 1424x832 and
-1366x768 fit without a page or tree scroll (line 5 and the premium column fully
-visible, grid filling the board), that 1280x800 keeps the page still and
-scrolls only `.tree-scroll` until the premium column is reachable, that the
-Extras count stays 84 under the researchable filter, that collapsing widens
-the lines, and that all cards in each rank row are equally high (the tallest
-content of the row, not the full row height) with names clamped to two lines.
+the five-line USA Aviation tree and checks that 1440x1000, 1424x832, 1366x768
+and 1280x800 fit without a page or tree scroll (line 5 and the premium column
+fully visible, grid filling the board), that the Extras count stays 84 under
+the researchable filter, that collapsing widens the lines, and that all cards
+in each rank row are equally high (the tallest content of the row, not the full
+row height) with names clamped to two lines.
 The global-search phase first checks that the index is not built at boot
 (size 0) and that the scope counter still names all 3,384 vehicles, then opens
 the dialog with Ctrl/Cmd+K, checks the lazily built index, the 100 ms debounce
@@ -1492,7 +1503,7 @@ delete profiles, two targets in one tree, combined plan, reload,
 export/import roundtrip incl. name-conflict suffix, full backup, v2/v3 share
 link, reset persistence and migration of the old `wt-tree-v1` single state to
 `default`. The smoke also checks that nation/type/filter switches keep
-keyboard focus, that the extras table is built only when opened, that a
+keyboard focus, that the extras table is built only when its Extras tab is opened, that a
 multi-profile import with a bad item creates nothing, that a >16 MiB import is
 rejected without changing the store, that duplicate profile names are suffixed
 and no raw ids leak into the selector/list, that a blocked storage write
@@ -1632,7 +1643,7 @@ named above.
 For static hosting there is a lean nginx image with a built-in data updater.
 Its base is digest-pinned `nginx:1.30.8-alpine` with `python3`,
 `ca-certificates` and `su-exec`; OCI title is **War Thunder Planner** and
-`APP_VERSION` is `2026-12-16.3`. It contains the runtime files (`index.html`,
+`APP_VERSION` is `2026-12-16.4`. It contains the runtime files (`index.html`,
 `tree.html`, `grind.html` as a redirect with `grind-redirect.js`, `style.css`,
 `tree.css`, the JS including `i18n.js`/`index.js`, `grind-data.js`,
 `site-summary.js`, `pwa.js`, `sw.js`, `manifest.webmanifest`, `icons/`,
@@ -2021,21 +2032,21 @@ inspection unless `CLEAN_IMAGE=1` is set.
 index.html        landing page; loads only i18n.js, site-summary.js, pwa.js and index.js
 grind.html        redirect (meta refresh + link + external grind-redirect.js); no calculator
 tree.html         research trees of all nations (loads grind-data.js, tree-core.js, tree.js)
-i18n.js           the English dictionary (496 keys), t()/n()/timeOnly(), en-US numbers/timestamps, plural target paths; no language switch
+i18n.js           the English dictionary (474 keys), t()/n()/timeOnly(), en-US numbers/timestamps, plural target paths; no language switch
 pwa.js            PWA bootstrap: http(s)-only service-worker registration, offline banner, file:// guard
-sw.js             service worker: versioned cache 2026-12-16.3, shell/data precache, network-first data/navigation/code assets (5xx/offline cache fallback for code, query-stripped keys), SWR icons
+sw.js             service worker: versioned cache 2026-12-16.4, shell/data precache, network-first data/navigation/code assets (5xx/offline cache fallback for code, query-stripped keys), SWR icons
 manifest.webmanifest  installable PWA manifest (standalone, dark theme, 192/512 + maskable icons)
 icons/             local PNG icons: 192, 512, maskable 512, Apple touch 180 (+ SVG sources)
 site-summary.js   generated window.WT_SUMMARY for the landing page (~253 B)
 grind-redirect.js external location.replace("tree.html") fallback for grind.html (CSP-safe)
 index.js          landing-page counts from WT_SUMMARY (en-US formatting)
 style.css         dark palette, typography, shared components and `[hidden]` rule (plain CSS)
-tree.css          research-tree layout (desktop flowing sidebar, collapsible mobile controls bar, extras table containment), cards, plan, gates, extras, global search
+tree.css          research-tree layout (tree-switcher topbar, summary strip, filter bar, full-width board, default-collapsed extras column, tabbed Plan & details / mobile sheets, settings/help dialogs), quiet cards, plan, gates, extras, global search
 tree.js           tree UI, status cycle, view-only global search reveal, local search status/dim, start rank/quick start, undo (modal guard), persistence, profiles (duplicate display names/no raw ids), import/export/restore, share link (Back restore, view reset), plan overlay
 tree-core.js      sparse-DP solver (single and multi-target union, start rank), worklist prefix normalisation, DOM-free UI policy helpers, spending derivation, plan card roles, share codec with encoder limits/legacy fallback (also usable in Node)
 grind-data.js     generated FORMAT 14 payload: window.WT_META + window.WT_TREES + window.WT_GRIND alias (383,772 bytes)
 data/datamine/    local datamine cache (gitignored): units.csv, shop/wpcost/rank.blkx, state.json. The only name/BR/rank source; no catalogue is versioned
-Dockerfile        nginx:1.30.8-alpine digest-pinned + python3/ca-certificates/su-exec, title War Thunder Planner, ARG APP_VERSION=2026-12-16.3, plain CSS/JS runtime files, updater, EXPOSE 80, python3 healthcheck.py
+Dockerfile        nginx:1.30.8-alpine digest-pinned + python3/ca-certificates/su-exec, title War Thunder Planner, ARG APP_VERSION=2026-12-16.4, plain CSS/JS runtime files, updater, EXPOSE 80, python3 healthcheck.py
 nginx.conf        gzip, large_client_header_buffers 4 128k for legacy share links, no-cache for HTML/JS/JSON/CSS/manifest/sw.js, 30d icons, security headers/CSP (worker-src/manifest-src), dotfile deny (also nested under /icons/), /healthz, /update-status.json, /api -> 404
 docker-compose.yml  build, loopback port 127.0.0.1:8080:80, restart, UPDATE_INTERVAL, cap_drop ALL + 7 caps, no-new-privileges, four named volumes (work/cache/backups/name-cache), healthcheck.py
 .dockerignore     keeps .git, most tools, caches, raw data, backups/proofs, secrets/env, certificates and archives out of the build context
@@ -2054,7 +2065,7 @@ tools/name_cache.py         name/BR/rank catalogue from datamine files (validati
 tools/build_name_cache.py   optional catalogue build outside the publication path (inspection, --seed-cache)
 tools/test_update_data.py   tests for parser/validation invariants, extras, updater CLI modes, first-seed conflicts, retries/compare/carry-over, publish contract, network mocks
 tools/test_name_cache.py    tests for the catalogue, carry-over volume wins, fixture helper, first start/commit check, sync metadata, error paths
-tools/test-tree.js          Node checks (2090: solver/tree/share/extras/start/helpers/result hash/search/i18n/PWA/UI; --filter/--only/--help; timing overrides)
+tools/test-tree.js          Node checks (2093: solver/tree/share/extras/start/helpers/result hash/search/i18n/PWA/UI; --filter/--only/--help; timing overrides)
 tools/bench_perf.js         reproducible structured Node benchmark (5 interleaved samples + warmup, validation, --json/--baseline/tolerance/min-delta)
 tools/fixtures/grind-data-snapshot.js  frozen 55-node regression
 tools/test_docker.sh        container build, static config, host probes (healthcheck/entrypoint/recreate), HTTP/header/healthcheck/PWA/update/summary/CSP/dotfile/browser test
