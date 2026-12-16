@@ -69,6 +69,12 @@ body {
   margin: 0;
 }
 
+/* Author display rules (e.g. .button { display: inline-flex }) must never
+ * override the hidden attribute on controls or panels. */
+[hidden] {
+  display: none !important;
+}
+
 body {
   min-height: 100vh;
   background: var(--bg);

@@ -22,7 +22,7 @@
 # soon as old package revisions leave the mirror).
 FROM docker.io/nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
 
-ARG APP_VERSION=2026-12-16.1
+ARG APP_VERSION=2026-12-16.3
 
 LABEL org.opencontainers.image.title="War Thunder Planner" \
       org.opencontainers.image.description="Static War Thunder research-tree and target planner (Aviation, Ground, Naval, Helicopters) with offline PWA support and a 24h datamine auto-updater (localStorage only)" \

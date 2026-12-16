@@ -2580,6 +2580,12 @@
     return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
   }
 
+  /* True while any modal dialog (Profiles, spending overview, global search)
+     is open; document shortcuts must not stack dialogs or act behind them. */
+  function anyModalOpen() {
+    return !!document.querySelector("dialog[open]");
+  }
+
   function bindGlobalSearch() {
     const dialog = $("#globalSearchModal");
     const input = $("#globalSearchInput");
@@ -2650,9 +2656,11 @@
     document.addEventListener("keydown", (e) => {
       const key = String(e.key || "").toLowerCase();
       const modifier = e.ctrlKey || e.metaKey;
+      const searchOpen = !!(dialog && dialog.open);
+      if (!searchOpen && anyModalOpen()) return;
       if (modifier && !e.altKey && key === "k") {
         e.preventDefault();
-        if (dialog && dialog.open) {
+        if (searchOpen) {
           if (input) {
             input.focus();
             input.select();
@@ -4955,6 +4963,7 @@
       const key = String(e.key || "").toLowerCase();
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && key === "z") {
         if (isTypingTarget(e.target)) return;
+        if (anyModalOpen()) return;
         e.preventDefault();
         undoLastChange();
       }

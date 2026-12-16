@@ -1406,19 +1406,24 @@
         next[id] = Math.max(0, Math.min(2, next[id] | 0));
         if (!next[id]) delete next[id];
       }
-      let changed = true;
-      let guard = 0;
-      while (changed && guard++ < 100) {
-        changed = false;
-        for (const n of nodes) {
-          if (n._extra) continue;
-          const childLevel = next[n.id] || 0;
-          if (!childLevel) continue;
-          for (const parentId of n.prereq) {
-            if (childLevel > (next[parentId] || 0)) {
-              next[parentId] = childLevel;
-              changed = true;
-            }
+      /* Deterministic worklist propagation: each raised node pushes its
+       * prerequisites until the whole prefix closure is owned/researched.
+       * No fixed pass cap, so arbitrarily deep lines normalize completely. */
+      const queue = [];
+      for (const n of nodes) {
+        if (!n._extra && (next[n.id] || 0) > 0) queue.push(n.id);
+      }
+      let head = 0;
+      while (head < queue.length) {
+        const id = queue[head++];
+        const childLevel = next[id] || 0;
+        if (!childLevel) continue;
+        const node = byId.get(id);
+        if (!node || node._extra) continue;
+        for (const parentId of node.prereq || []) {
+          if (childLevel > (next[parentId] || 0)) {
+            next[parentId] = childLevel;
+            queue.push(parentId);
           }
         }
       }
@@ -2727,6 +2732,8 @@
   const COMPACT_SHARE_PREFIX = "4.";
   const SHARE_OLD_BASE64 = /^[A-Za-z0-9_-]+$/;
   const SHARE_NEW_BASE64 = /^[A-Za-z0-9_-]+$/;
+  const SHARE_MAX_VARINT = 0x3fffffff;
+  const SHARE_MAX_STRING_BYTES = 4096;
 
   function shareTreesFromOptions(options) {
     if (!options) return null;
@@ -2774,6 +2781,7 @@
     let v = Number(value);
     if (!Number.isFinite(v) || v < 0) throw new Error("share: invalid number");
     v = Math.trunc(v);
+    if (v > SHARE_MAX_VARINT) throw new Error("share: number too large");
     while (v >= 128) {
       out.push((v % 128) | 128);
       v = Math.floor(v / 128);
@@ -2783,6 +2791,7 @@
 
   function shareWriteString(out, value) {
     const bytes = shareEncodeUtf8(String(value == null ? "" : value));
+    if (bytes.length > SHARE_MAX_STRING_BYTES) throw new Error("share: string too long");
     shareWriteVarint(out, bytes.length);
     for (let i = 0; i < bytes.length; i++) out.push(bytes[i]);
   }
@@ -2804,7 +2813,7 @@
         for (;;) {
           const b = this.byte();
           value += (b & 127) * mul;
-          if (value > 0x3fffffff) fail();
+          if (value > SHARE_MAX_VARINT) fail();
           if (!(b & 128)) return value;
           mul *= 128;
           if (++count > 5) fail();
@@ -2818,7 +2827,7 @@
       },
       string() {
         const length = this.varint();
-        if (length > 4096) fail();
+        if (length > SHARE_MAX_STRING_BYTES) fail();
         return shareDecodeUtf8(this.raw(length));
       },
       done() {

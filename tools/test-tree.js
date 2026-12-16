@@ -2002,6 +2002,54 @@ multiEq("Payload: Export-Startrang startRank", foreignRanks["israel:aviation"].s
       coreLib.decodeShare(fallbackShare).s.no_such_vehicle_id === 1,
     `${fallbackShare.length} Zeichen`
   );
+  const hugeRankShare = {
+    v: 3,
+    tree: "sweden:aviation",
+    t: "saab_jas39e",
+    r: 1e300,
+    trees: { "sweden:aviation": { ids: ["saab_jas39e"], o: "rp", r: 2 } },
+    s: {},
+  };
+  const hugeRankLink = coreLib.encodeShare(hugeRankShare, { trees: TREES });
+  let hugeRankDecoded = null;
+  try {
+    hugeRankDecoded = coreLib.decodeShare(hugeRankLink);
+  } catch (err) {
+    hugeRankDecoded = null;
+  }
+  multiOk(
+    "Share: r:1e300 (Varint-Limit) faellt auf Legacy-JSON zurueck und dekodiert",
+    !hugeRankLink.startsWith("4.") &&
+      !!hugeRankDecoded &&
+      hugeRankDecoded.r === 1e300 &&
+      hugeRankDecoded.trees["sweden:aviation"].r === 2,
+    `${hugeRankLink.length} Zeichen`
+  );
+  const longKey = "k".repeat(5000);
+  const longKeyShare = {
+    v: 3,
+    tree: "sweden:aviation",
+    t: "saab_jas39e",
+    trees: {
+      "sweden:aviation": { ids: ["saab_jas39e"], o: "rp" },
+      [longKey]: { ids: [], o: "rp" },
+    },
+    s: {},
+  };
+  const longKeyLink = coreLib.encodeShare(longKeyShare, { trees: TREES });
+  let longKeyDecoded = null;
+  try {
+    longKeyDecoded = coreLib.decodeShare(longKeyLink);
+  } catch (err) {
+    longKeyDecoded = null;
+  }
+  multiOk(
+    "Share: 5000-Zeichen-Tree-Key (String-Limit 4096) faellt auf Legacy zurueck und dekodiert",
+    !longKeyLink.startsWith("4.") &&
+      !!longKeyDecoded &&
+      Object.prototype.hasOwnProperty.call(longKeyDecoded.trees, longKey),
+    `${longKeyLink.length} Zeichen`
+  );
   const treeShareSource = fs.readFileSync(path.join(ROOT, "tree.js"), "utf8");
   const nginxShareSource = fs.readFileSync(path.join(ROOT, "nginx.conf"), "utf8");
   multiOk(
@@ -3481,6 +3529,50 @@ let stressFailures = 0;
     "Cross-Line-Plan geschlossen: AH-6M plant UH-1B mit",
     !ah6.error && ah6Closed && ah6Ids.has("uh_1b") && ah6.total.rp === 469000 && ah6.plan.length === 3,
     ah6.error || `${ah6.total.rp} RP · ${ah6.plan.length} Fahrzeuge`
+  );
+
+  /* Deep synthetic line: the old fixed 100-pass normalizeStatus guard left
+     ancestors of a 105-node line open. The worklist must close every prefix
+     deterministically while still dropping unknown IDs and preserving extras. */
+  const deepLine = coreLib.create({
+    segments: [
+      {
+        line: 0,
+        main: Array.from({ length: 105 }, (_, index) => ({
+          id: `deep_${index}`,
+          name: `Deep ${index}`,
+          rank: 1,
+          br: "1.0",
+          rp: 1000,
+          sl: 1000,
+          train: 0,
+        })),
+        optional: [],
+      },
+    ],
+    rankRequirements: [],
+    extras: [
+      { id: "deep_extra", name: "Deep Extra", kind: "premium", rank: 1, priceType: "ge", price: 100 },
+    ],
+  });
+  const deepOwned = deepLine.normalizeStatus({ deep_104: 2, deep_extra: 2, unknown_id: 2 });
+  const deepOpened = deepLine.normalizeStatus({ deep_104: 1 });
+  const deepOwnedClosed = Array.from(
+    { length: 105 },
+    (_, index) => deepOwned[`deep_${index}`] === 2
+  ).every(Boolean);
+  const deepOpenedClosed = Array.from(
+    { length: 105 },
+    (_, index) => deepOpened[`deep_${index}`] === 1
+  ).every(Boolean);
+  stressOk(
+    "normalizeStatus: 105-Knoten-Linie hebt alle Vorfahren an (kein 100-Pass-Limit)",
+    deepOwnedClosed &&
+      deepOpenedClosed &&
+      !("unknown_id" in deepOwned) &&
+      deepOwned.deep_extra === 2 &&
+      Object.keys(deepOwned).filter((id) => id !== "deep_extra").length === 105,
+    `deep_0=${deepOwned.deep_0} · deep_104=${deepOwned.deep_104} · ${Object.keys(deepOwned).length} IDs`
   );
 }
 
@@ -4990,6 +5082,34 @@ const I18N_KEYS = {
   i18nEq("en-US: Typ Army", I18N.t("type.army"), "Ground (Army)");
   i18nEq("en-US: Römisch IX", I18N.roman(9), "IX");
   i18nOk("en-US: Datum MM/DD/YYYY", /^\d{2}\/\d{2}\/\d{4}/.test(I18N.dateTime("2026-12-09T14:30:00Z")), I18N.dateTime("2026-12-09T14:30:00Z"));
+  i18nOk(
+    "en-US: partPath Plural (1 target path / 2 target paths)",
+    I18N.t("summary.partPath", { n: I18N.n(1), raw: 1 }) === "1 target path" &&
+      I18N.t("summary.partPath", { n: I18N.n(2), raw: 2 }) === "2 target paths" &&
+      I18N.t("summary.partPath", { n: "1" }) === "1 target path" &&
+      I18N.t("summary.partPath", { n: "2" }) === "2 target paths",
+    I18N.t("summary.partPath", { n: "2", raw: 2 })
+  );
+  const sampleTime = new Date(2026, 11, 9, 14, 30, 0);
+  const formattedSampleTime = I18N.getFormats().time.format(sampleTime);
+  i18nOk(
+    "en-US: timeOnly parst Date, ISO-String und Timestamp",
+    I18N.timeOnly(sampleTime) === formattedSampleTime &&
+      I18N.timeOnly(sampleTime.toISOString()) === formattedSampleTime &&
+      I18N.timeOnly(sampleTime.getTime()) === formattedSampleTime &&
+      /^\d{2}:\d{2}\s[AP]M$/.test(formattedSampleTime),
+    `${formattedSampleTime} · ${I18N.timeOnly(sampleTime.toISOString())}`
+  );
+  i18nOk(
+    "en-US: timeOnly behandelt null/undefined/ungueltig wie dateTime",
+    I18N.timeOnly(null) === "–" &&
+      I18N.timeOnly(undefined) === "–" &&
+      I18N.timeOnly("") === "–" &&
+      I18N.timeOnly("not-a-date") === "not-a-date" &&
+      I18N.timeOnly("not-a-date") === I18N.dateTime("not-a-date") &&
+      I18N.timeOnly(new Date(NaN)) === String(new Date(NaN)),
+    `${JSON.stringify([I18N.timeOnly(null), I18N.timeOnly("not-a-date")])}`
+  );
   i18nEq("priceText default ohne n()", coreLib.priceText({ priceType: "ge", price: 9270 }, { t: I18N.t }), "9,270 GE");
 
   /* Unknown keys are reported, never printed as a raw key. */
@@ -5207,11 +5327,11 @@ function pngSize(file) {
     "isCodeAsset -> networkFirstCode vor SWR + 5xx-Fallback"
   );
   pwaOk(
-    "HTML: versionierte Asset-Queries ?v=2026-12-16.2",
+    "HTML: versionierte Asset-Queries ?v=2026-12-16.3",
     ["index.html", "tree.html", "grind.html"].every((file) =>
-      /\?v=2026-12-16\.2/.test(fs.readFileSync(path.join(ROOT, file), "utf8"))
+      /\?v=2026-12-16\.3/.test(fs.readFileSync(path.join(ROOT, file), "utf8"))
     ),
-    "?v=2026-12-16.2"
+    "?v=2026-12-16.3"
   );
   pwaOk(
     "Worker: alte Caches werden gelöscht",
@@ -5493,7 +5613,7 @@ function reply(status, body) {
     const s = createSandbox();
     s.put("tree.js", "cached-code");
     s.setFetch(async () => reply(503, "proxy error"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.2"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.3"));
     add("code_503_cached", (await response.text()) === "cached-code" && response.status === 200,
       "5xx fuer JS/CSS nutzt den Cache");
   }
@@ -5501,14 +5621,14 @@ function reply(status, body) {
     const s = createSandbox();
     s.put("tree.js", "cached-code");
     s.setFetch(async () => reply(404, "not found"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.2"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.3"));
     add("code_404_passthrough", (await response.text()) === "not found" && response.status === 404,
       "4xx bleibt die Netzwerkantwort");
   }
   {
     const s = createSandbox();
     s.setFetch(async () => reply(503, "network-503"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.2"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.3"));
     add("code_503_miss", (await response.text()) === "network-503" && response.status === 503,
       "5xx ohne Cache wird durchgereicht");
   }
@@ -5516,7 +5636,7 @@ function reply(status, body) {
     const s = createSandbox();
     s.put("tree.js", "old-code");
     s.setFetch(async () => reply(200, "new-code"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.2"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.3"));
     const body = await response.text();
     const cached = await (await s.cache.match(SCOPE + "tree.js")).text();
     add("code_ok_refresh", body === "new-code" && cached === "new-code",
@@ -5526,7 +5646,7 @@ function reply(status, body) {
     const s = createSandbox();
     s.put("style.css", "cached-css");
     s.setFetch(async () => { throw new TypeError("offline"); });
-    const response = await s.dispatch(codeRequest("style.css?v=2026-12-16.2"));
+    const response = await s.dispatch(codeRequest("style.css?v=2026-12-16.3"));
     add("code_offline_cached", (await response.text()) === "cached-css" && response.status === 200,
       "Offline-Cache mit ?v=-Query");
   }
@@ -5690,6 +5810,14 @@ let uiFailures = 0;
   );
 
   uiOk(
+    "hidden-Attribut bleibt wirksam: .button-dargestellte Toggles werden nicht überstimmt",
+    /(?:^|\n)\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/.test(styleCss) &&
+      /\.button\s*\{[\s\S]*?display:\s*inline-flex/.test(styleCss) &&
+      /toggle\.hidden = !core\.extras\.length/.test(treeJs),
+    "[hidden] { display: none !important } im style.css"
+  );
+
+  uiOk(
     "Dark-Theme-Token und eine Akzentfarbe in :root",
     /:root\s*\{[\s\S]*?--bg:\s*#1d232a;[\s\S]*?--accent:\s*#7aa7ff;/.test(styleCss) &&
       /--success:\s*#6fd39a;/.test(styleCss) &&
@@ -5753,8 +5881,8 @@ let uiFailures = 0;
     /"\.\/style\.css"/.test(swSource) &&
       /"\.\/tree\.css"/.test(swSource) &&
       !/assets\/app\.css/.test(swSource) &&
-      /const CACHE_VERSION = "2026-12-16\.2"/.test(swSource),
-    "CACHE_VERSION 2026-12-16.2"
+      /const CACHE_VERSION = "2026-12-16\.3"/.test(swSource),
+    "CACHE_VERSION 2026-12-16.3"
   );
 
   /* Small landing-page summary: index.html must not load the full data file. */

@@ -376,17 +376,20 @@ async function main() {
   fs.mkdirSync(outDir, { recursive: true });
   const chrome = findChrome();
   const debugPort = await freePort();
-  // A writable, project-local scratch profile: hosts that leave old headless
-  // profiles behind can fill /tmp, and a full mount makes Chromium's GPU
-  // helper exit. Without a .cache directory os.tmpdir() is used.
-  let profileDir;
-  try {
-    const scratchRoot = path.join(process.cwd(), ".cache", "smoke");
-    fs.mkdirSync(scratchRoot, { recursive: true });
-    profileDir = fs.mkdtempSync(path.join(scratchRoot, "chrome-"));
-  } catch (error) {
-    profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "wt-wiki-chrome-"));
-  }
+  // Headless profiles live in the OS temp dir, never in the checkout. The
+  // finally block and the exit hook remove them on normal and error exits.
+  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "wt-wiki-chrome-"));
+  let profileRemoved = false;
+  const removeProfileDir = () => {
+    if (profileRemoved) return;
+    try {
+      fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 3 });
+      profileRemoved = true;
+    } catch {
+      /* temp profile cleanup is best effort */
+    }
+  };
+  process.once("exit", removeProfileDir);
 
   const args = [
     "--headless=new",
@@ -4225,6 +4228,57 @@ async function main() {
       inputGuard.unchanged && inputGuard.changed && inputGuard.restored,
       `undo keyboard handling failed: ${JSON.stringify(inputGuard)}`
     );
+    /* Modal guard: "/" and Ctrl/Cmd+K must not stack the global search over
+       the Profiles dialog, and Ctrl/Cmd+Z must not undo behind it. After the
+       dialog closes, undo works normally again. */
+    const modalGuard = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const card = document.querySelector('#treeGrid .node[data-id="saab_ja37d"]');
+      const beforeStatus = JSON.stringify(window.WT_TREE_APP.status());
+      const beforeDepth = window.WT_TREE_APP.undoDepth();
+      card.click();
+      await wait(120);
+      const changedStatus = JSON.stringify(window.WT_TREE_APP.status());
+      const changedDepth = window.WT_TREE_APP.undoDepth();
+      document.querySelector('#profileManage').click();
+      await wait(80);
+      const profileOpen = document.querySelector('#profileModal').open;
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+      await wait(180);
+      const guarded = {
+        searchClosed: !document.querySelector('#globalSearchModal').open,
+        profileStillOpen: document.querySelector('#profileModal').open,
+        statusUnchanged: JSON.stringify(window.WT_TREE_APP.status()) === changedStatus,
+        depthUnchanged: window.WT_TREE_APP.undoDepth() === changedDepth,
+      };
+      document.querySelector('#profileClose').click();
+      await wait(80);
+      const closed = !document.querySelector('#profileModal').open;
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+      await wait(240);
+      const restored = JSON.stringify(window.WT_TREE_APP.status()) === beforeStatus &&
+        window.WT_TREE_APP.undoDepth() === beforeDepth;
+      return {
+        profileOpen,
+        changed: changedStatus !== beforeStatus && changedDepth > beforeDepth,
+        guarded,
+        closed,
+        restored,
+      };
+    })()`);
+    check(
+      modalGuard.profileOpen &&
+        modalGuard.changed &&
+        modalGuard.closed &&
+        modalGuard.restored &&
+        modalGuard.guarded.searchClosed &&
+        modalGuard.guarded.profileStillOpen &&
+        modalGuard.guarded.statusUnchanged &&
+        modalGuard.guarded.depthUnchanged,
+      `modal shortcut guard failed: ${JSON.stringify(modalGuard)}`
+    );
     /* Start rank is part of the snapshot (objective/startRank live in targets). */
     await evaluate(`(() => {
       const sel = document.querySelector('#startRank');
@@ -4235,7 +4289,7 @@ async function main() {
     await evaluate(`document.querySelector('#undoBtn').click()`);
     await waitFor(`document.querySelector('#startRank').value === '1'`, "start rank restored by undo");
     assertClean("undo");
-    console.log("PASS  undo · target path bought → predecessor opened → Undo restores status · Ctrl/Cmd+Z · input guard · start rank");
+    console.log("PASS  undo · target path bought → predecessor opened → Undo restores status · Ctrl/Cmd+Z · input guard · modal guard · start rank");
 
     // Local search syntax, idle count, aria-live and dim-focus visibility.
     resetPhase("local search");
@@ -4539,6 +4593,11 @@ async function main() {
     });
     syntheticIsrael.extraCounts.premium += 2;
     syntheticMeta.extras += 2;
+    /* China Aviation has no extras in this synthetic payload, so the hidden
+       Extras toggle is exercised with a real zero-extras tree. */
+    syntheticMeta.extras -= syntheticTrees.china.aviation.extras.length;
+    syntheticTrees.china.aviation.extras = [];
+    syntheticTrees.china.aviation.extraCounts = { premium: 0, event: 0, squadron: 0 };
     syntheticDataBody = `/* synthetic data for the rank-null / extra-rank UI test */\nwindow.WT_META = ${JSON.stringify(syntheticMeta)};\nwindow.WT_TREES = ${JSON.stringify(syntheticTrees)};\nwindow.WT_GRIND = window.WT_TREES.sweden.aviation;\n`;
     await cdp.send("Network.setBypassServiceWorker", { bypass: true }).catch(() => {});
     await cdp.send("Network.setCacheDisabled", { cacheDisabled: true }).catch(() => {});
@@ -4623,6 +4682,27 @@ async function main() {
         /Synthetic Rank II Extra/.test(syntheticMulti.sumTitle) &&
         syntheticMulti.missing.length === 0,
       `rank-null/extra-rank multi summary is ${JSON.stringify(syntheticMulti)}`
+    );
+    await evaluate(`document.querySelector('#nationTabs [data-nation="china"]').click()`);
+    await waitFor(
+      `window.WT_TREE_APP.ui.nation === 'china' && document.querySelector('#extrasToggle').hidden`,
+      "synthetic zero-extras tree"
+    );
+    const zeroExtras = await evaluate(`(() => {
+      const toggle = document.querySelector('#extrasToggle');
+      return {
+        hidden: toggle.hidden,
+        disabled: toggle.disabled,
+        display: getComputedStyle(toggle).display,
+        visible: toggle.offsetParent !== null,
+      };
+    })()`);
+    check(
+      zeroExtras.hidden &&
+        zeroExtras.disabled &&
+        zeroExtras.display === "none" &&
+        !zeroExtras.visible,
+      `zero-extras tree still shows the hidden Extras toggle: ${JSON.stringify(zeroExtras)}`
     );
     assertClean("synthetic rank null and extra rank");
     syntheticDataBody = null;
@@ -6564,7 +6644,7 @@ async function main() {
         hasApp: typeof window.WT_TREE_APP !== "undefined",
         cards: document.querySelectorAll('#treeGrid .node-wrap').length,
         script,
-        versioned: script.includes("tree.js?v=2026-12-16.2"),
+        versioned: script.includes("tree.js?v=2026-12-16.3"),
       };
     })()`);
     check(
@@ -6737,11 +6817,7 @@ async function main() {
       }
       await waitForExit(browser, 1000);
     }
-    try {
-      fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 3 });
-    } catch {
-      /* temp profile cleanup is best effort */
-    }
+    removeProfileDir();
   }
 }
 

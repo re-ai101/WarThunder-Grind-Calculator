@@ -291,7 +291,7 @@
   "summary.crewIncluded": "incl. crew {crew}",
   "summary.slNoCrew": "purchase SL without crew",
   "summary.geSuffix": " · + {ge} GE",
-  "summary.partPath": (p) => (Number(p.raw ?? p.n) === 1 ? "1 target path" : `${p.n} target path`),
+  "summary.partPath": (p) => (Number(p.raw ?? p.n) === 1 ? "1 target path" : `${p.n} target paths`),
   "summary.partGates": (p) =>
     (Number(p.raw) === 1 ? "1 gate" : `${p.n} gates`) + (p.extra || "") + (p.saved || ""),
   "summary.extraSuffix": " · {n} covered by extras",
@@ -698,11 +698,13 @@
   }
 
   function timeOnly(value) {
-    const date = value instanceof Date ? value : new Date();
+    if (!value) return "–";
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) return String(value);
     try {
       return formats.time.format(date);
     } catch (err) {
-      return "";
+      return String(value);
     }
   }
 
