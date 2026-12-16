@@ -2111,10 +2111,13 @@ def build_parser() -> argparse.ArgumentParser:
     # --first-seed is a publish mode of its own *and* combines with --apply
     # (docker/update_once.sh calls "--first-seed --apply"); it is therefore not
     # part of the mutually exclusive --check/--dry-run/--apply/--status group.
+    # main() rejects it together with the read-only modes so it can never
+    # bypass their "nothing is written" guarantee.
     parser.add_argument(
         "--first-seed",
         action="store_true",
-        help="erster Start: kompletter Stand aus dem Datamine, Namen/BR nur aus der Quelle",
+        help="erster Start: kompletter Stand aus dem Datamine, Namen/BR nur aus der Quelle "
+        "(nicht mit --check, --dry-run oder --status kombinierbar)",
     )
     group.add_argument(
         "--status",
@@ -2174,6 +2177,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.first_seed and (args.check or args.dry_run or args.status):
+        parser.error(
+            "--first-seed kann nicht mit --check, --dry-run oder --status kombiniert werden"
+        )
     try:
         return run(args)
     except cache.CacheError as exc:

@@ -1340,6 +1340,59 @@ class CliTest(unittest.TestCase):
             self.assertFalse((tmp / "backups").exists())
             self.assertFalse((tmp / "cache").exists())
 
+    def test_first_seed_conflicts_are_usage_errors_and_write_nothing(self):
+        for flag in ("--check", "--dry-run", "--status"):
+            with self.subTest(flag=flag), tempfile.TemporaryDirectory() as tmp:
+                tmp = Path(tmp)
+                source = multi_source(tmp)
+                output = tmp / "grind-data.js"
+                output.write_text("/* sentinel */\n", encoding="utf-8")
+                before = output.read_bytes()
+                stderr = io.StringIO()
+                with redirect_stdout(io.StringIO()), redirect_stderr(stderr):
+                    with self.assertRaises(SystemExit) as ctx:
+                        updater.main(
+                            [
+                                "--source-dir", str(source),
+                                "--first-seed", flag,
+                                "--output", str(output),
+                                "--backup-dir", str(tmp / "backups"),
+                                "--cache-dir", str(tmp / "cache"),
+                                "--name-cache", str(tmp / "volume" / "name_cache.json"),
+                                "--publish-status", str(tmp / "publish.json"),
+                            ]
+                        )
+                self.assertEqual(ctx.exception.code, 2)
+                self.assertEqual(output.read_bytes(), before)
+                self.assertFalse((tmp / "backups").exists())
+                self.assertFalse((tmp / "cache").exists())
+                self.assertFalse((tmp / "volume").exists())
+                self.assertFalse((tmp / "publish.json").exists())
+                message = stderr.getvalue()
+                self.assertIn("--first-seed", message)
+                self.assertIn(flag, message)
+
+    def test_valid_first_seed_modes_still_publish(self):
+        for flags in (("--first-seed",), ("--first-seed", "--apply")):
+            with self.subTest(flags=flags), tempfile.TemporaryDirectory() as tmp:
+                tmp = Path(tmp)
+                source = multi_source(tmp)
+                output = tmp / "grind-data.js"
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    code = updater.main(
+                        [
+                            "--source-dir", str(source),
+                            *flags,
+                            "--output", str(output),
+                            "--backup-dir", str(tmp / "backups"),
+                            "--cache-dir", str(tmp / "cache"),
+                            "--name-cache", str(tmp / "volume" / "name_cache.json"),
+                        ]
+                    )
+                self.assertEqual(code, 0)
+                self.assertTrue(output.is_file())
+                self.assertTrue((tmp / "volume" / "name_cache.json").is_file())
+
     def test_apply_backs_up_and_replaces_atomically(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)

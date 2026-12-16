@@ -59,6 +59,7 @@
 
 .tree-extras {
   grid-area: extrasTable;
+  min-width: 0;
 }
 
 .noscript-wrap {
@@ -1907,6 +1908,7 @@
 }
 
 .extras-panel-body {
+  min-width: 0;
   padding: 0 0.8rem 0.8rem;
 }
 
@@ -1928,6 +1930,8 @@
 }
 
 .extras-table-wrap {
+  min-width: 0;
+  max-width: 100%;
   overflow-x: auto;
 }
 
@@ -2308,7 +2312,7 @@ html.global-search-open body {
 
 @media (max-width: 1180px) {
   .tree-workspace {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
       "overview"
       "board"

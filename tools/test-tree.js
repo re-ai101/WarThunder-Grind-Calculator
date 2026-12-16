@@ -5283,6 +5283,14 @@ let uiFailures = 0;
     "overview/board before controls, stacked rank cells, typeSelectMobile, moreToggle"
   );
   uiOk(
+    "Mobil: offene Extras-Tabelle bleibt in der 390px-Seite und scrollt im Wrapper",
+    /@media \(max-width: 1180px\)[\s\S]*?\.tree-workspace\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\);/.test(treeCss) &&
+      /\.tree-extras\s*\{\s*grid-area:\s*extrasTable;\s*min-width:\s*0;\s*\}/.test(treeCss) &&
+      /\.extras-panel-body\s*\{[\s\S]*?min-width:\s*0;/.test(treeCss) &&
+      /\.extras-table-wrap\s*\{[\s\S]*?max-width:\s*100%;[\s\S]*?overflow-x:\s*auto;/.test(treeCss),
+    "minmax(0,1fr) + min-width:0 auf .tree-extras/.extras-panel-body + overflow-x:auto"
+  );
+  uiOk(
     "Globale Suche: mobiler Vollbreiten-Dialog, scrollbare Liste und Reveal-Highlight",
     /\.global-search-box\s*\{[\s\S]*?max-width:\s*42rem/.test(treeCss) &&
       /\.global-search-list\s*\{[\s\S]*?overflow-y:\s*auto/.test(treeCss) &&

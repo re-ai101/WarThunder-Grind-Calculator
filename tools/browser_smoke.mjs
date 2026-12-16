@@ -4555,6 +4555,70 @@ async function main() {
       `mobile touch targets below 24px: ${JSON.stringify(mobileA11y.smallTargets.slice(0, 8))}`
     );
     check(mobileA11y.fileFocusShown, `file button focus-within ring is ${mobileA11y.fileOutline}`);
+    /* Opening the premium/event/squadron table must not widen the page on a
+       phone: the narrow grid track shrinks and the table scrolls in place;
+       dialogs stay 390px wide while the extras details is open. */
+    const mobileExtras = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const panel = document.querySelector('#extrasPanel');
+      panel.open = true;
+      for (let i = 0; i < 40; i++) {
+        if (document.querySelectorAll('#extrasPanel .extras-table tr').length) break;
+        await wait(50);
+      }
+      const tableWrap = panel.querySelector('.extras-table-wrap');
+      const panelRect = panel.getBoundingClientRect();
+      const wrapRect = tableWrap ? tableWrap.getBoundingClientRect() : null;
+      const openState = {
+        viewport: innerWidth,
+        docScroll: document.documentElement.scrollWidth,
+        panelWidth: Math.round(panelRect.width * 10) / 10,
+        wrapWidth: wrapRect ? Math.round(wrapRect.width * 10) / 10 : 0,
+        wrapScroll: tableWrap ? tableWrap.scrollWidth : 0,
+        wrapClient: tableWrap ? tableWrap.clientWidth : 0,
+        rows: document.querySelectorAll('#extrasPanel .extras-table tr').length,
+      };
+      document.querySelector('#profileManage').click();
+      await wait(100);
+      const modal = document.querySelector('#profileModal');
+      const dialogPanel = modal.querySelector('.dialog-panel');
+      const modalRect = modal.getBoundingClientRect();
+      const dialogRect = dialogPanel.getBoundingClientRect();
+      const modalState = {
+        open: modal.open,
+        docScroll: document.documentElement.scrollWidth,
+        modalWidth: Math.round(modalRect.width),
+        dialogWidth: Math.round(dialogRect.width),
+        dialogLeft: Math.round(dialogRect.left),
+        dialogRight: Math.round(dialogRect.right),
+      };
+      document.querySelector('#profileClose').click();
+      await wait(80);
+      panel.open = false;
+      await wait(50);
+      return { openState, modalState };
+    })()`);
+    check(
+      mobileExtras.openState.rows === 8 &&
+        mobileExtras.openState.docScroll <= 390 &&
+        mobileExtras.openState.panelWidth <= 390 &&
+        mobileExtras.openState.wrapWidth <= 390,
+      `mobile extras table overflows: ${JSON.stringify(mobileExtras)}`
+    );
+    check(
+      mobileExtras.openState.wrapScroll > mobileExtras.openState.wrapClient,
+      `mobile extras table does not scroll inside its wrapper: ${JSON.stringify(mobileExtras.openState)}`
+    );
+    check(
+      mobileExtras.modalState.open &&
+        mobileExtras.modalState.docScroll <= 390 &&
+        mobileExtras.modalState.modalWidth === 390 &&
+        mobileExtras.modalState.dialogWidth >= 360 &&
+        mobileExtras.modalState.dialogWidth <= 390 &&
+        mobileExtras.modalState.dialogLeft >= 0 &&
+        mobileExtras.modalState.dialogRight <= 390.5,
+      `profile dialog width with extras open is wrong: ${JSON.stringify(mobileExtras.modalState)}`
+    );
     await evaluate(`document.querySelector('#toast').style.display = "none"`);
     await cdp.send("Emulation.setDeviceMetricsOverride", {
       width: 1440,
