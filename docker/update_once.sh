@@ -1,13 +1,15 @@
 #!/bin/sh
 # One update attempt.
 #
-# First start (no data file or no name/BR catalogue in the volumes):
+# First start (no usable data/catalogue pair in the volumes, or a broken/incomplete volume):
 #   run the updater with --first-seed: it loads the datamine once and builds
 #   the complete grind-data.js *and* the complete name/BR catalogue from it
 #   (names from units.csv, BR/rank from wpcost.blkx), then publishes both.
-#   If the download or the build fails, the image data file stays online and
-#   the volume keeps whatever complete state it already had; the site then
-#   reports "still loading" instead of showing a partial tree.
+#   If the download or the build fails, the baked image data file and summary
+#   stay online and the volume keeps whatever complete state it already had;
+#   the page keeps rendering that complete baked stand with the updater's
+#   starting/error status instead of a partial tree. The "Data is still
+#   loading" notice only appears if the payload/scripts themselves fail to load.
 #
 # Normal run (every UPDATE_INTERVAL): the updater asks GitHub for the head
 #   commit. Unchanged -> nothing is downloaded or written. New commit -> the
@@ -301,11 +303,12 @@ retry_pending() {
 }
 
 keep_complete_state() {
-  # Last resort for a failed first start: the catalogues are published as one
-  # pair (data file + catalogue), so only a complete pair stays online.  A
-  # partly written catalogue is backed up and dropped together with its data
-  # file, so the site reports "still loading" instead of rendering raw ids
-  # from a half-built stand.  Without --seed-cache nothing is invented.
+  # Failed first start: the baked image data file/summary stay served. Restore
+  # the optional seed catalogue if the volume has none, or copy a catalogue
+  # that does not validate into the backup directory for inspection. Without
+  # --seed-cache nothing is invented. The page keeps rendering the baked stand;
+  # the "Data is still loading" notice only applies if the payload/scripts
+  # themselves fail to load.
   log "keeping the previous complete stand; a partial catalogue is backed up"
   mkdir -p "$(dirname "$NAME_CACHE")" "$BACKUP_DIR" 2>/dev/null || true
   if [ -n "$SEED_CACHE" ] && [ -s "$SEED_CACHE" ] && [ ! -s "$NAME_CACHE" ]; then
@@ -318,7 +321,7 @@ import name_cache
 name_cache.validate_units(name_cache.load_document(sys.argv[1]).get("units"))
 ' "$NAME_CACHE" >/dev/null 2>&1; then
     cp "$NAME_CACHE" "$BACKUP_DIR/name-cache-partial-$(date -u +%Y%m%dT%H%M%S%fZ).json" 2>/dev/null || true
-    log "WARN: catalogue does not belong to the published stand; site reports 'still loading'"
+    log "WARN: catalogue does not belong to the published stand; keeping the served stand"
   fi
 }
 

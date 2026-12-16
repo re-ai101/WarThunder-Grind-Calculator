@@ -81,7 +81,7 @@ rm -f "$WEBROOT/.write-test.$$"
 # is no baked-in catalogue to copy in.  Say so, so a slow first start is
 # visible in the container log.
 if [ ! -s "$NAME_CACHE" ]; then
-  log "name/BR volume is empty: the first update builds it from the datamine (site shows 'still loading' until then)"
+  log "name/BR volume is empty: the first update builds it from the datamine (the baked image data stand stays served until then)"
 fi
 
 # Seed the staging copy so a no-op update and the first fast path have a file
