@@ -32,7 +32,6 @@
     "All research trees with target plans, optimisation and RP/SL costs up to the target vehicle: offline, without login, progress stays in your browser.",
   "meta.tree.title": "Research Tree — {nation} {type} | War Thunder",
   "meta.tree.titleFallback": "Research Tree — All Nations | War Thunder",
-  "meta.header.title": "Research Tree",
   "type.aviation": "Aviation",
   "type.army": "Ground (Army)",
   "type.helicopters": "Helicopters",
@@ -51,14 +50,7 @@
   "nation.france": "France",
   "nation.sweden": "Sweden",
   "nation.israel": "Israel",
-  "brand.planer": "War Thunder Planner",
-  "brand.tagline": "Research trees, targets and RP/SL costs",
   "pwa.offline": "You are offline. The last loaded tree and search are available; progress stays in this browser.",
-  "brand.groundTagline": "Ground (Army) · ownership, research & target plan",
-  "brand.helicopterTagline": "Helicopters · ownership, research & target plan",
-  "brand.navalTagline": "Naval · ownership, research & target plan",
-  "nav.home": "Home",
-  "nav.tree": "Research Tree",
   "index.tree.li1": "{count} researchable vehicles",
   "index.tree.trees": "{count} researchable trees",
   "index.tree.li2": "Optimise for minimum RP or minimum SL",
@@ -77,9 +69,10 @@
   "tree.profile.manage": "Profiles…",
   "tree.profile.manageTitle": "Create, rename, delete, import and export profiles",
   "tree.profile.manageTitleActive": "Active profile: {name} · manage profiles",
-  "tree.update.badgeTitle": "Data date",
-  "tree.update.badge": "Data <b id=\"dataDateTop\">–</b>",
-  "tree.update.stale": "Data date {date}; the automatic refresh failed last time.",
+  "tree.update.badgeTitle":
+    "Data date {date}: vehicle names, ranks, battle ratings and costs reflect the game data of that date.",
+  "tree.update.badge": "<span class=\"status-prefix\">Data </span><b id=\"dataDateTop\">–</b>",
+  "tree.update.stale": "Showing data from {date}; the automatic refresh failed last time.",
   "tree.store.title": "Progress stays in this browser; export regularly.",
   "tree.store.text": "Saved locally",
   "tree.store.checking": "Checking storage…",
@@ -90,10 +83,8 @@
   "tree.store.reason.security": "browser storage is blocked",
   "tree.store.reason.unavailable": "browser storage is unavailable",
   "tree.store.reason.unknown": "the browser refused the write",
-  "tree.hint": "Progress stays in this browser; export it via Profiles… regularly.",
 
   /* ---- tree: toolbar ---- */
-  "tree.toolbar.aria": "Tree controls",
   "tree.nation.aria": "Nation",
   "tree.search.placeholder": "Search: name, BR, rank …",
   "tree.search.aria": "Search the tree",
@@ -133,7 +124,7 @@
   "tree.start": "Start",
   "tree.start.aria": "Start from rank",
   "tree.start.rank1": "From rank I (full tree)",
-  "tree.start.rankN": "From rank {rank} (lower ranks done)",
+  "tree.start.rankN": "From rank {rank} (lower done)",
   "tree.presets": "Quick start",
   "tree.preset.rank1": "From rank I",
   "tree.preset.rank2": "From rank II",
@@ -141,15 +132,15 @@
   "tree.preset.sl": "Min. SL",
   "tree.preset.reset": "Default",
   "tree.startNote": "Starting at rank {rank}: the gates below count as done.",
+  "tree.start.limited": "Only ranks below the highest open target (rank {rank}) are selectable.",
+  "tree.start.noOpen": "No open researchable target – the start rank is ignored.",
   "tree.crew": "Crew training",
   "tree.share": "Copy link",
   "tree.reset": "Reset",
 
   /* ---- tree: sidebar ---- */
-  "tree.sidebar.aria": "Types and legend",
   "tree.sidebar.type": "Type",
-  "tree.sidebar.naval": "Naval",
-  "tree.sidebar.legend": "Legend",
+  "tree.type.unavailable": "{type} is not available for {nation}.",
   "tree.sidebar.plan": "Plan",
   "tree.sidebar.activity": "Activity",
   "legend.open": "open",
@@ -166,18 +157,19 @@
   /* ---- tree: board ---- */
   "tree.board.aria": "Research tree {nation} {type}",
   "tree.board.title": "Research Tree · {nation} · {type}",
-  "tree.board.meta": "{count} researchable vehicles · ranks {first}–{last} · {lines} lines{extras} · {key}",
+  "tree.board.meta": "{count} researchable vehicles · ranks {first}–{last} · {lines} lines{extras}",
   "tree.board.metaExtras": " · {count} premium/event/squadron (no RP)",
   "tree.extras.aria": "Premium, event and squadron vehicles",
-  "tree.board.foot":
-    "Click: open → researched → purchased · right-click or pin: add/remove target · plan: gold target, blue path, orange gate · premium/event/squadron: no RP, prerequisite or gate",
-  "tree.meta.researchableSpecials": "{researchable} researchable · {count} extras",
+  "tree.meta.researchableSpecials": (p) =>
+    `${p.researchable} researchable · ${p.count} ${Number(p.count) === 1 ? "extra" : "extras"}`,
   "tree.meta.researchable": "{count} researchable",
   "tree.line": "Line {n}",
   "tree.rankCorner": "Rank",
   "tree.rankNeeded": "{n} needed",
   "tree.rankNoGate": "no gate",
   "tree.searchCount": "{hits}/{total} matches",
+  "tree.searchNoMatch":
+    "No vehicles match “{query}” ({total} cards in this tree). Clear the search to show all cards.",
 
   /* ---- tree: cards ---- */
   "node.rank": "Rank {rank}",
@@ -193,8 +185,6 @@
   "node.planDone": ", already done",
   "node.gateOwnedCount": "counts toward rank gate {rank} (owned)",
   "node.offPlan": "not in plan",
-  "node.reserveTag": "Reserve",
-  "node.optionalTag": "optional",
   "node.owned": "owned",
   "node.reserveCost": "Reserve · 0 RP / 0 SL",
   "node.costResearched": "0 RP · {sl} SL",
@@ -208,49 +198,31 @@
   "node.badgeReadyTitle": "Direct target without prerequisite",
   "node.badgePathTitle": "Target path",
   "node.badgeGateOwnedTitle": "Already owned · counts toward rank gate {rank}",
-  "node.badgeOffTitleResearched": "Researched · purchase not part of the current remaining plan",
-  "node.badgeOffTitleOwned": "Owned · not needed for the current remaining plan",
-  "node.badgeOff": "not in plan",
   "node.badgeGateOwned": "Gate",
-  "node.restBuy": "Buy",
-  "node.restRest": "Left",
-  "node.planOwned": "<span class=\"plan-rest-label\">Buy</span><b>Owned</b><span class=\"plan-rest-zero\">0 RP · 0 SL</span>",
-  "node.planDirect": "<span class=\"plan-rest-label\">Buy</span><b>{price}</b><span class=\"plan-rest-zero\">direct · no RP</span>",
-  "node.planRestOwned": "<span class=\"plan-rest-label\">Left</span><b>Owned</b><span class=\"plan-rest-zero\">0 RP · 0 SL</span>",
-  "node.planRest": "<span class=\"plan-rest-rp\"><b>{rp}</b> RP</span><span class=\"plan-rest-sl\"><b>{sl}</b> SL</span>",
-  "node.planTotal": "Plan total: <b>{rp}</b> RP · <b>{sl}</b> SL{crew}",
-  "node.planTotalCrew": " · incl. crew",
-  "node.planGateCounts": "<span class=\"plan-rest-label\">Gate</span><b>counts</b><span class=\"plan-rest-zero\">owned</span>",
-  "node.planOff": "<span class=\"plan-rest-label\">Plan</span><b>not in plan</b><span class=\"plan-rest-zero\">{state}</span>",
-  "node.offBuyNotPlanned": "purchase not planned",
-  "node.offOwnedNotNeeded": "owned, not needed",
   "node.pinRemove": "Remove target",
   "node.pinAdd": "Add as target",
   "node.pinRemoveAria": "Remove {name} as target",
   "node.pinAddAria": "Add {name} as target",
 
   /* ---- tree: extras ---- */
-  "extras.group": "{kind} <small>{count}</small>",
   "extras.meta": "{premium} premium · {event} event · {squadron} squadron · 0 RP, no gates",
-  "extras.panelHead":
-    "<b>Premium · Event · Squadron</b><span class=\"muted\">no RP tree and no rank gate · click the card in the tree or here to purchase/remove</span>",
-  "extras.chipTitle": "{name} · rank {rank} · {kind} · {price}",
   "extras.columnTitle": "Premium · Event · Squadron",
-  "extras.columnMeta": "{shown}/{total} shown",
+  "extras.columnMeta": "{shown}/{total}",
   "extras.blockAria": "Rank {rank}: {n} premium/event/squadron",
-  "extras.blockCount": " · {n} extras",
+  "extras.blockCount": (p) =>
+    Number(p.raw ?? p.n) === 1 ? " · 1 extra" : ` · ${p.n} extras`,
   "extras.noRankNote": "no rank",
   "extras.noGateNote": "no gate",
   "extras.gateHint": "counts for the gate ({required} needed)",
   "extras.gateCount": "{owned} owned · {required} needed",
-  "extras.tableTitle": "Premium · Event · Squadron",
-  "extras.tableIntro": "{count} of {total} extras in this tree",
+  "extras.tableIntro": (p) =>
+    `${p.count} of ${p.total} ${Number(p.total) === 1 ? "extra" : "extras"} in this tree`,
   "extras.tableLegend":
     "Every premium, event and squadron card stands in the right-hand column on its rank row. This overview groups the same vehicles by rank; owning them counts for that rank's gate.",
   "extras.noRankRow": "No rank",
   "extras.noRankRowNote": "no rank",
-  "extras.noRankSummary":
-    "{count} extras without a rank: listed separately, placed in no rank and no gate effect.",
+  "extras.noRankSummary": (p) =>
+    `${p.count} ${Number(p.count) === 1 ? "extra" : "extras"} without a rank: listed separately, placed in no rank and no gate effect.`,
   "extras.label": "Extras",
   "extras.targetAddGroup": "Premium · Event · Squadron",
   "extras.researchable": "Researchable",
@@ -265,12 +237,18 @@
   "summary.targets": "Targets",
   "summary.gates": "Rank gates",
   "summary.ownedNote": "of {researchable} researchable{extras}",
-  "summary.ownedNoteExtras": " + {owned}/{count} extras",
+  "summary.ownedNoteExtras": (p) =>
+    ` + ${p.owned}/${p.count} ${Number(p.count) === 1 ? "extra" : "extras"}`,
   "summary.noTargets": "no targets",
+  "summary.fullTreeNote": "Full tree, list prices, no crew",
+  "summary.fullTreeCount": "all researchable vehicles",
   "summary.targetLabel": "{count} targets",
   "summary.targetTitle": "{name} · rank {rank} · BR {br}",
+  "summary.targetTitleNoRank": "{name} · BR {br}",
   "summary.targetTitleMulti": "{name} · rank {rank} · {status}",
+  "summary.targetTitleMultiNoRank": "{name} · {status}",
   "summary.targetNote": "Rank {rank} · {status}",
+  "summary.targetNoteNoRank": "{status} · no rank",
   "summary.targetOpen": "{n} open",
   "summary.targetResearched": "{n} researched",
   "summary.targetOwned": "{n} purchased",
@@ -293,12 +271,12 @@
   "summary.crewIncluded": "incl. crew {crew}",
   "summary.slNoCrew": "purchase SL without crew",
   "summary.geSuffix": " · + {ge} GE",
-  "summary.partPath": (p) => (p.n === 1 ? "1 target path" : `${p.n} target path`),
+  "summary.partPath": (p) => (Number(p.raw ?? p.n) === 1 ? "1 target path" : `${p.n} target paths`),
   "summary.partGates": (p) =>
     (Number(p.raw) === 1 ? "1 gate" : `${p.n} gates`) + (p.extra || "") + (p.saved || ""),
   "summary.extraSuffix": " · {n} covered by extras",
   "summary.savedSuffix": " · {rp} RP saved",
-  "summary.partDirect": (p) => (p.n === 1 ? "1 direct" : `${p.n} direct`),
+  "summary.partDirect": (p) => (Number(p.raw ?? p.n) === 1 ? "1 direct" : `${p.n} direct`),
   "summary.partDirectOne": "1 direct",
   "summary.noVehicle": "no vehicle",
   "summary.targetsDone": (p) => ` · ${p.n} targets done`,
@@ -313,26 +291,28 @@
   "spent.open": "Spending",
   "spent.label": "Spent: <b>{rp}</b> RP / <b>{sl}</b> SL",
   "spent.note": "{owned} purchased · {researched} researched{extras}",
-  "spent.noteExtras": (p) => ` · ${p.count} ${p.count === 1 ? "extra" : "extras"}${p.ge}${p.unknown}`,
+  "spent.noteExtras": (p) =>
+    ` · ${p.count} ${Number(p.count) === 1 ? "extra" : "extras"}${p.ge || ""}${p.sl || ""}${p.unknown || ""}`,
   "spent.noteGe": " ({ge} GE)",
   "spent.noteUnknown": " ({n} without price)",
   "spent.title": "Spending",
   "spent.intro":
-    "RP = researched + purchased; SL = purchased; without crew/mods; no partial research; list prices. Extras (premium/event/squadron) have no RP/SL – the <b>Extras</b> column counts them and their known GE prices.",
+    "RP = researched + purchased; SL = purchased; without crew/mods; no partial research; list prices. Extras (premium/event/squadron) stay outside the RP/SL tree totals; the <b>Extras</b> column counts them and their known GE/SL prices.",
   "spent.close": "Close spending",
   "spent.closeBtn": "Close",
   "spent.colNation": "Nation",
   "spent.colType": "Type",
   "spent.colOwned": "Owned",
   "spent.colResearched": "Researched",
-  "spent.colExtras": "Extras (GE)",
+  "spent.colExtras": "Extras (GE/SL)",
   "spent.colRp": "RP spent",
   "spent.colSl": "SL spent",
   "spent.active": "active",
   "spent.total": "Total ({n} trees)",
-  "spent.meta": (p) => `${p.trees} trees · ${p.owned} purchased · ${p.researched} researched · ${p.extras} extras without RP/SL${p.ge}${p.unknown} · list prices, without crew/mods`,
+  "spent.meta": (p) =>
+    `${p.trees} trees · ${p.owned} purchased · ${p.researched} researched · ${p.extras} extras outside RP/SL${p.ge || ""}${p.sl || ""}${p.unknown || ""} · list prices, without crew/mods`,
   "spent.metaGe": " · {ge} GE",
-  "spent.metaUnknown": (p) => ` · ${p.n} ${p.n === 1 ? "extra" : "extras"} without price`,
+  "spent.metaUnknown": (p) => ` · ${p.n} ${Number(p.n) === 1 ? "extra" : "extras"} without price`,
   "spent.unknownShort": "{n} ?",
 
   /* ---- tree: estimate ---- */
@@ -348,7 +328,6 @@
   "estimate.noTargets": "No targets",
   "estimate.noTargetsDetail": "Pin, right-click or the selector adds targets.",
   "estimate.noRp": "no RP",
-  "estimate.zeroGames": "0 matches",
   "estimate.direct": "(direct purchase without RP)",
   "estimate.ownedOne": "(target already owned)",
   "estimate.ownedAll": "(all targets owned)",
@@ -358,7 +337,6 @@
   "estimate.noPlanDetail": "Check the target or the plan.",
   "estimate.enterPositive": "Please enter averages greater than 0",
   "estimate.ignored": "Empty or 0 is ignored.",
-  "estimate.games": (p) => `${p.n} ${Number(p.raw) === 1 ? "match" : "matches"}`,
   "estimate.gamesUnit": (p) => (Number(p.raw) === 1 ? "match" : "matches"),
   "estimate.gamesEmpty": "matches",
   "estimate.noteBoth": "(RP & SL tie)",
@@ -375,39 +353,43 @@
   "targets.aria": "{count} targets: {names}{rest}",
   "targets.ariaOne": "1 target: {names}{rest}",
   "targets.chipTitle": "{name} · rank {rank} · BR {br}{price} · {status}",
+  "targets.chipTitleNoRank": "{name} · BR {br}{price} · {status}",
   "targets.removeAria": "Remove {name} as target",
   "targets.remove": "Remove target",
   "targets.label": "Targets",
-  "targets.direct": (p) => `Direct purchase: <b>${p.count}</b> ${p.count === 1 ? "vehicle" : "vehicles"}${p.ge} · no RP`,
-  "targets.directAria": (p) => `${p.count} direct ${p.count === 1 ? "purchase" : "purchases"}${p.ge}`,
+  "targets.direct": (p) => `Direct purchase: <b>${p.count}</b> ${Number(p.count) === 1 ? "vehicle" : "vehicles"}${p.ge} · no RP`,
+  "targets.directAria": (p) => `${p.count} direct ${Number(p.count) === 1 ? "purchase" : "purchases"}${p.ge}`,
   "targets.directAriaOne": (p) => `1 direct purchase${p.ge}`,
   "targets.directGe": " · <b>{ge} GE</b>",
   "targets.directAriaGe": ", {ge} GE",
   "targets.restOwned": "Total left: <b>0 RP</b> · <b>0 SL</b> · owned",
   "targets.restOwnedAria": "all targets owned, 0 RP, 0 SL",
-  "targets.rest": "Total left: <b>{rp} RP</b> · <b>{sl} SL</b>{ge} · {count} vehicles",
-  "targets.restAria": "Total left {rp} RP, {sl} SL{ge}, {count} vehicles",
+  "targets.rest": (p) =>
+    `Total left: <b>${p.rp} RP</b> · <b>${p.sl} SL</b>${p.ge} · ${p.count} ${Number(p.count) === 1 ? "vehicle" : "vehicles"}`,
+  "targets.restAria": (p) =>
+    `Total left ${p.rp} RP, ${p.sl} SL${p.ge}, ${p.count} ${Number(p.count) === 1 ? "vehicle" : "vehicles"}`,
   "targets.restAriaGe": ", {ge} GE",
 
   /* ---- tree: gates ---- */
   "gates.aria": "Rank gates",
   "gates.title": "Rank gates",
   "gates.note":
-    "A rank gate counts <b>purchased researchable vehicles plus owned premium/event/squadron vehicles of that rank</b>. Three owned premiums in rank I reduce the six purchases needed to three. Extras at rank I or in a rank without a gate count for nothing, extras beyond the requirement are capped. Researched vehicles cost 0 RP, but the purchase SL remain and they only count after purchase.",
+    "A rank gate counts <b>purchased researchable vehicles plus owned premium/event/squadron vehicles of that rank</b>. Three owned premiums in rank I reduce the six purchases needed to three. Extras at rank I or in a rank without a gate count for nothing, and extras beyond the requirement are capped. Researched vehicles cost 0 RP, but the purchase SL remain and they only count after purchase.",
   "gates.ownedNote": "Owned {owned}/{required}{extra}",
   "gates.ownedNoteReduced": " · {extra} premium/event/squadron count, {need} left",
   "gates.titleAttr": "Rank {rank}: {current} of {required} owned ({bought} researchable{owned}), plan +{added}",
-  "gates.titleOwned": ", incl. {extras} extras",
+  "gates.titleOwned": (p) => `, incl. ${p.extras} ${Number(p.extras) === 1 ? "extra" : "extras"}`,
   "gates.extraOne": "1 extra",
   "gates.extraMany": "{n} extras",
   "gates.extraPart": "{n} {kind} count ({extra})",
   "gates.planAdded": "→ plan +{n}{extra}",
-  "gates.planAddedReduced": " · {extra} extras count",
-  "gates.infoExtra": " · {extra} gate slots from extras",
+  "gates.planAddedReduced": (p) =>
+    ` · ${p.extra} ${Number(p.extra) === 1 ? "extra counts" : "extras count"}`,
+  "gates.infoExtra": (p) =>
+    ` · ${p.extra} gate ${Number(p.extra) === 1 ? "slot" : "slots"} from extras`,
   "gates.ariaOne": "Rank {rank}: {count} counted ({extra}), {plan}",
   "gates.noTargets": "no targets",
   "gates.met": "met",
-  "gates.ownedCovers": "covered by ownership",
   "gates.missing": "missing {n}",
   "gates.notNeeded": "not needed",
   "gates.infoOwned": "targets owned · gates not needed",
@@ -415,8 +397,6 @@
   "gates.info": "{met}/{needed} gates per plan · highest open target rank {rank}{extra}",
 
   /* ---- tree: plan ---- */
-  "plan.aria": "Research plan",
-  "plan.title": "Research plan",
   "plan.empty": "No targets selected – pin, right-click or the selector above adds targets.",
   "plan.noPlanTargets": "No valid plan was found for these targets.",
   "plan.noPlan": "No plan available.",
@@ -424,13 +404,14 @@
   "plan.ownedOne": "Target already owned.",
   "plan.ownedAll": "All targets already owned.",
   "plan.ownedDetail": "No remaining plan needed – 0 RP / 0 SL.",
-  "plan.info": (p) => `${p.count === 1 ? `${p.count} vehicle` : `${p.count} vehicles`} · ${p.rp} RP · ${p.sl} SL${p.ge} · ${p.targets}${p.offPlan}`,
+  "plan.info": (p) => `${Number(p.count) === 1 ? `${p.count} vehicle` : `${p.count} vehicles`} · ${p.rp} RP · ${p.sl} SL${p.ge} · ${p.targets}${p.offPlan}`,
   "plan.ge": " · {ge} GE",
   "plan.targetOne": "1 target",
-  "plan.targetMany": (p) => (p.n === 1 ? "1 target" : `${p.n} targets`),
-  "plan.offPlan": (p) => (p.n === 1 ? " · 1 outside the plan" : ` · ${p.n} outside the plan`),
-  "plan.lineHead": "<b>Line {n}</b>{name}",
-  "plan.lineSum": "{count} vehicles · {rp} RP · {sl} SL",
+  "plan.targetMany": (p) => (Number(p.n) === 1 ? "1 target" : `${p.n} targets`),
+  "plan.offPlan": (p) => (Number(p.n) === 1 ? " · 1 outside the plan" : ` · ${p.n} outside the plan`),
+  "plan.lineHead": "<b>Line {n}</b>",
+  "plan.lineSum": (p) =>
+    `${p.count} ${Number(p.count) === 1 ? "vehicle" : "vehicles"} · ${p.rp} RP · ${p.sl} SL`,
   "plan.rankLabel": "Rank {rank} <span>{n}</span>",
   "plan.tagTarget": "Target",
   "plan.tagPath": "Target path",
@@ -441,7 +422,8 @@
   "plan.subOptional": " · optional",
   "plan.crew": "+{n} crew",
   "plan.extrasHead": "<b>Premium · Event · Squadron</b> · direct purchase without RP and without gate",
-  "plan.extrasSum": "{count} vehicles{ge}{sl}{unknown}",
+  "plan.extrasSum": (p) =>
+    `${p.count} ${Number(p.count) === 1 ? "vehicle" : "vehicles"}${p.ge}${p.sl}${p.unknown}`,
   "plan.extrasSl": " · {sl} SL",
   "plan.extrasUnknown": " · {n} without price",
   "plan.offPlanExtraGateNote": "Extras counting for a rank gate ({ranks}): {names}",
@@ -461,7 +443,7 @@
   "notes.dataSource":
     "War Thunder Datamine",
   "notes.privacy":
-    "Progress, targets and profiles stay in this browser only. Clearing browser data or using another device starts empty, so export regularly via Profiles…",
+    "<span id=\"localHint\">Progress stays in this browser only; export it via Profiles… regularly.</span> Clearing browser data or using another device starts empty.",
   "notes.legal":
     "Not an official Gaijin Entertainment offering. War Thunder and related trademarks are property of Gaijin Entertainment.",
 
@@ -475,7 +457,7 @@
   /* ---- tree: profiles ---- */
   "profile.title": "Profiles",
   "profile.intro":
-    "Each profile stores ownership, research, targets and optimisation separately. <b>default</b> is kept; import creates a new profile.",
+    "Each profile stores ownership, research, targets and optimisation separately. <b>default</b> is kept; a single-profile import creates a new profile and a full profiles file replaces all profiles after confirmation.",
   "profile.close": "Close profiles",
   "profile.nameLabel": "Profile name",
   "profile.namePlaceholder": "e.g. main account",
@@ -485,11 +467,12 @@
   "profile.export": "Export active profile",
   "profile.exportAll": "Export all profiles",
   "profile.import": "Import profile",
-  "profile.foot": "The JSON import is validated; no code is executed. Name conflicts get a suffix.",
+  "profile.foot": "The JSON import is validated; no code is executed. Profile imports create new profiles and suffix name conflicts; full profiles files restore the saved profile list after confirmation.",
   "profile.closeBtn": "Close",
   "profile.none": "No profiles loaded.",
   "profile.switchTitle": "Switch to {name}",
-  "profile.notDeletable": " · cannot be deleted",
+  "profile.notDeletable": "cannot be deleted",
+  "profile.duplicateSuffix": " ({n})",
   "profile.active": "active",
   "profile.delete": "Delete",
   "profile.defaultStays": "default is kept",
@@ -502,6 +485,8 @@
   "err.defaultDelete": "default cannot be deleted.",
   "err.nameRequired": "Please enter a profile name.",
   "err.nameTooLong": "The profile name may have at most 64 characters.",
+  "err.nameControl": "The profile name must not contain control characters.",
+  "err.nameReserved": "The name “default” is reserved for the default profile.",
   "err.createFailed": "The profile could not be created.",
   "err.renameFailed": "The profile could not be renamed.",
   "err.deleteFailed": "The profile could not be deleted.",
@@ -513,15 +498,16 @@
   "msg.profileDeleted": "Profile “{name}” deleted.",
   "msg.profileDeletedToast": "Profile deleted: {name}.",
   "msg.profileSwitched": "Profile switched: {name}.",
+  "msg.profileNotSaved": "The profile could not be saved in this browser.",
   "msg.exported": "Active profile “{name}” exported.",
   "msg.exportedAll": "All {count} profiles exported.",
   "msg.stateLoaded": "State loaded from local storage.",
   "msg.shareLoaded": "State loaded from share link.",
+  "share.profile": "Shared link",
   "msg.prefixLoad": "{n} prerequisites added automatically while loading.",
 
   /* import validation */
   "imp.objectExpected": "Profile import: object expected.",
-  "imp.nameTooLong": "Profile import: name too long (max. 64).",
   "imp.ownedArray": "Profile import: owned must be an array.",
   "imp.researchedArray": "Profile import: researched must be an array.",
   "imp.idStrings": "Profile import: owned/researched may only contain strings.",
@@ -536,12 +522,16 @@
   "imp.noProfiles": "Profile import: no profiles in the file.",
   "imp.tooManyProfiles": "Profile import: too many profiles (max. 50).",
   "imp.tooManyTotal": "Profile import: at most 50 profiles in total.",
-  "imp.tooLarge": "Profile import: file is larger than 1 MiB.",
+  "imp.tooLarge": "Profile import: file is larger than 16 MiB.",
   "imp.badJson": "Profile import: invalid JSON.",
   "imp.failed": "Profile import failed.",
-  "imp.summaryOne": "{name}: {owned} purchased, {researched} researched, {targets} targets",
+  "imp.storageFailed": "Profile import: browser storage is full or blocked; nothing was imported.",
+  "imp.summaryOne": (p) =>
+    `${p.name}: ${p.owned} purchased, ${p.researched} researched, ${p.targets} ${Number(p.targets) === 1 ? "target" : "targets"}`,
   "imp.done": "Imported: {summary}",
   "imp.toast": "Profile imported: {name}.",
+  "imp.confirmRestore": "Replace all current profiles with the {count} profiles from this file?",
+  "imp.restoreToast": "Profiles restored: {count}.",
   "imp.importName": "Import",
   "imp.suffixImport": " (Import)",
   "imp.suffixImportN": " (Import {n})",
@@ -572,17 +562,21 @@
   "toast.targetRemovedNone": " · no targets",
   "toast.targetMaxTree": "At most {n} targets per tree.",
   "toast.targetMaxTotal": "At most {n} targets per profile.",
-  "toast.targetAdded": "Target added: {name} · {count} targets.",
+  "toast.targetAdded": (p) =>
+    `Target added: ${p.name} · ${Number(p.count) === 1 ? "1 target" : `${p.count} targets`}.`,
   "toast.reset": "Active tree reset: nothing owned, no targets, min. RP.",
   "toast.shareCopied": "Share link copied.",
-  "toast.shareManual": "The share link is in the address bar – please copy it manually.",
+  "toast.shareManual": "Copying the share link failed – allow clipboard access and try again.",
+  "toast.undo": "Undone.",
   "toast.storageError":
     "Progress is NOT saved: {reason}. Export your profile via Profiles…, free browser storage or allow local storage, then change a vehicle again.",
   "toast.storageRecovered": "Progress is saved in this browser again.",
   "toast.alreadyTarget": "{name} is already a target.",
+  "toast.searchReveal":
+    "Showing {name} in {nation} · {type} – not set as target. Press P or pin it to add it.",
   "toast.start": "Start: nothing owned, {targets}, min. RP.",
   "toast.preset": "Quick start: {name} from rank {start} · {objective}.",
-  "toast.presetReset": "Default restored: the tree's target, min. RP, from rank I.",
+  "toast.presetReset": "Default restored: the tree's target, min. RP, from rank {rank}.",
 
   /* ---- data labels (kind tags, price) ---- */
   "kind.premium": "Premium",
@@ -682,11 +676,13 @@
   }
 
   function timeOnly(value) {
-    const date = value instanceof Date ? value : new Date();
+    if (!value) return "–";
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) return String(value);
     try {
       return formats.time.format(date);
     } catch (err) {
-      return "";
+      return String(value);
     }
   }
 

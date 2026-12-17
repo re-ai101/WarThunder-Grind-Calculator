@@ -6,16 +6,9 @@
 .cache_*/
 .cache_ground/
 
-# Node build tooling: the builder stage installs from the lockfile.  The
-# compiled assets/app.css is produced inside the image and never copied from
-# the build context.
-#
-# PWA runtime files are deliberately NOT ignored: manifest.webmanifest, sw.js,
-# pwa.js and icons/ are copied into the runtime image by the Dockerfile.
-node_modules/
-assets/
-pnpm-store/
-.npm/
+# Node/build tooling is gone: the site is plain HTML/CSS/JS. PWA runtime
+# files are deliberately NOT ignored: manifest.webmanifest, sw.js, pwa.js and
+# icons/ are copied into the runtime image by the Dockerfile.
 *.log
 
 # Python/tooling and tests: only the updater modules are runtime.
@@ -39,8 +32,28 @@ Dockerfile
 docker-compose.yml
 .dockerignore
 
+# Local secrets, environment files and certificates (mirrors .gitignore).
+# Nothing under these patterns is a runtime image input.
+.env
+.env.*
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.p8
+
+# Local container exports and archives.
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+
 # Editor/OS noise
+.vscode/
+.idea/
 .DS_Store
 Thumbs.db
 *.swp
+*.tmp
 *~

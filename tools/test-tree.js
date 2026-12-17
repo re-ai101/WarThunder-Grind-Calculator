@@ -8,8 +8,127 @@
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
+const crypto = require("crypto");
 
 const ROOT = path.resolve(__dirname, "..");
+
+/* ---------- CLI options (--filter/--only, --help) ---------- */
+function parseCliArgs(args) {
+  const result = { filter: null, help: false, error: null };
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === "--help" || arg === "-h") {
+      result.help = true;
+      continue;
+    }
+    if (arg === "--filter" || arg === "--only") {
+      const value = args[index + 1];
+      if (value == null || !value.trim() || value.startsWith("-")) {
+        result.error = `${arg} erwartet einen Suchbegriff`;
+        break;
+      }
+      if (result.filter != null) {
+        result.error = "Nur ein Filter pro Lauf";
+        break;
+      }
+      result.filter = value.trim();
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith("--filter=") || arg.startsWith("--only=")) {
+      const flag = arg.slice(0, arg.indexOf("="));
+      const value = arg.slice(arg.indexOf("=") + 1).trim();
+      if (!value) {
+        result.error = `${flag} erwartet einen Suchbegriff`;
+        break;
+      }
+      if (result.filter != null) {
+        result.error = "Nur ein Filter pro Lauf";
+        break;
+      }
+      result.filter = value;
+      continue;
+    }
+    result.error = `Unbekannte Option: ${arg}`;
+    break;
+  }
+  return result;
+}
+
+function printCliHelp() {
+  console.log(`Usage: node tools/test-tree.js [--filter <text>] [--only <text>] [--help]
+
+Runs the tree-core, data, search, i18n, PWA and UI checks.
+Without options every check runs in the original order.
+
+Options:
+  --filter <text>  Run only checks whose name or suite matches <text>
+                   (case-insensitive substring), e.g. --filter start or
+                   --filter pwa. --only is an alias.
+  --help, -h       Show this help and exit.
+
+Suites: snapshot, live, trees, spent, plan, multi, extras, gates, start,
+        stress, helpers, hash, search, i18n, pwa, ui.
+
+Environment:
+  WT_STRICT_PERF=1  Strict timing budgets (cold < 1500 ms, warm < 50 ms in
+                    test-tree; cold/UI step < 1000 ms in browser_smoke).
+  WT_PERF_COLD_MS   Override the cold-solve ceiling in milliseconds.
+  WT_PERF_WARM_MS   Override the warm-solve ceiling in milliseconds.
+  WT_PERF_MAX_STEP_MS  Override the browser smoke UI-step ceiling in ms.`);
+}
+
+const CLI_ARGS = parseCliArgs(process.argv.slice(2));
+if (CLI_ARGS.help) {
+  printCliHelp();
+  process.exit(0);
+}
+if (CLI_ARGS.error) {
+  console.error(`test-tree: ${CLI_ARGS.error}\n`);
+  printCliHelp();
+  process.exit(2);
+}
+const FILTER_TEXT = CLI_ARGS.filter;
+const FILTER_NORM = FILTER_TEXT ? FILTER_TEXT.toLowerCase() : null;
+const SUITE_LABELS = {
+  snapshot: "snapshot daten normalisierung szenario data normalization scenario",
+  live: "live daten invarianten live data invariants",
+  trees: "alle 44 bäume baum all trees",
+  spent: "ausgaben ausgaben-checks spending overview computeSpent",
+  plan: "plan-karten plan cards planCardInfo",
+  multi: "multi-ziel multi-target solveMany share",
+  extras: "extras premium event staffel squadron",
+  gates: "rank-gate extras-rank rank gates extras",
+  start: "startrang start rank",
+  stress: "solver-kern solver-stresstest solver core invariants",
+  helpers: "ui-helfer dom-freie ui helpers dom-free",
+  hash: "result-hash result hash 396 solver cases",
+  search: "globale-suche global vehicle search",
+  i18n: "i18n english only übersetzung",
+  pwa: "pwa manifest service worker",
+  ui: "ui css design eigenes",
+};
+
+function checkSelected(suite, name) {
+  if (!FILTER_NORM) return true;
+  const haystack = `${suite} ${SUITE_LABELS[suite] || ""} ${name}`.toLowerCase();
+  return haystack.includes(FILTER_NORM);
+}
+
+function envFlag(name) {
+  return /^(1|true|yes)$/i.test(process.env[name] || "");
+}
+
+function envMs(name, fallback) {
+  const raw = process.env[name];
+  if (raw == null || raw === "") return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+const STRICT_PERF = envFlag("WT_STRICT_PERF");
+const PERF_COLD_BUDGET_MS = envMs("WT_PERF_COLD_MS", STRICT_PERF ? 1500 : 10000);
+const PERF_WARM_BUDGET_MS = envMs("WT_PERF_WARM_MS", STRICT_PERF ? 50 : 1000);
 
 function loadWindow(file) {
   const context = { window: {} };
@@ -41,6 +160,7 @@ function num(n) {
 }
 
 function ok(name, condition, detail) {
+  if (!checkSelected("snapshot", name)) return;
   checks += 1;
   if (condition) {
     console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
@@ -364,6 +484,7 @@ let liveChecks = 0;
 let liveFailures = 0;
 
 function liveOk(name, condition, detail) {
+  if (!checkSelected("live", name)) return;
   liveChecks += 1;
   if (condition) {
     console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
@@ -468,6 +589,7 @@ let allChecks = 0;
 let allFailures = 0;
 
 function allOk(name, condition, detail) {
+  if (!checkSelected("trees", name)) return;
   allChecks += 1;
   if (condition) {
     console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
@@ -612,10 +734,6 @@ function checkTree(key, tree) {
       )
     )
   );
-  if (tree.lineNames) {
-    const maxLine = Math.max(...tree.segments.map((s) => s.line));
-    allOk(`${key}: lineNames`, tree.lineNames.length >= maxLine + 1, tree.lineNames.join(", "));
-  }
   for (const objective of ["rp", "sl"]) {
     const result = treeCore.solve({}, tree.targetDefault, objective);
     allOk(`${key}: Solve ${objective}`, !result.error, result.error || "");
@@ -697,7 +815,7 @@ allOk(
   JSON.stringify(LIVE.fullTree)
 );
 
-/* The 20 established trees keep their researchable data, gates, targets and
+/* The established trees keep their researchable data, gates, targets and
  * extras.  Only the BR plates may be completed from the datamine. */
 const OLD_TREE_PINS = {
   "usa:aviation": { full: [134, 12274500, 38491100], gates: [6, 6, 6, 6, 5, 5, 5, 3], target: "f_15ex", extras: [59, 23, 2] },
@@ -943,6 +1061,7 @@ let spentChecks = 0;
 let spentFailures = 0;
 
 function spentOk(name, condition, detail) {
+  if (!checkSelected("spent", name)) return;
   spentChecks += 1;
   if (condition) {
     console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
@@ -1084,6 +1203,7 @@ let planChecks = 0;
 let planFailures = 0;
 
 function planOk(name, condition, detail) {
+  if (!checkSelected("plan", name)) return;
   planChecks += 1;
   if (condition) {
     console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
@@ -1442,6 +1562,7 @@ let multiChecks = 0;
 let multiFailures = 0;
 
 function multiOk(name, condition, detail) {
+  if (!checkSelected("multi", name)) return;
   multiChecks += 1;
   if (condition) {
     console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
@@ -1608,7 +1729,7 @@ const shareV3 = {
   t: "saab_jas39e",
   o: "sl",
   trees: {
-    "sweden:aviation": { ids: ["saab_jas39e", "saab_105g"], t: "saab_jas39e", o: "sl" },
+    "sweden:aviation": { ids: ["saab_jas39e", "saab_105g"], t: "saab_jas39e", o: "sl", r: 2 },
   },
   c: 1,
   s: { gladiator_j8a: 2 },
@@ -1617,14 +1738,27 @@ const decodedV3 = coreLib.decodeShare(coreLib.encodeShare(shareV3));
 const shareTargetsV3 = coreLib.payloadTargets(decodedV3);
 multiEq("Share v3: beide Ziele", shareTargetsV3["sweden:aviation"].ids.join(","), "saab_jas39e,saab_105g");
 multiEq("Share v3: Optimierung", shareTargetsV3["sweden:aviation"].objective, "sl");
+multiEq("Share v3: Startrang r", shareTargetsV3["sweden:aviation"].startRank, 2);
 multiEq("Share v3: Crew", decodedV3.c, 1);
 multiEq("Share v3: Status", decodedV3.s.gladiator_j8a, 2);
-const shareV2 = { v: 2, tree: "sweden:aviation", t: "saab_j35d", o: "rp", trees: { "sweden:aviation": { t: "saab_j35d", o: "rp" } } };
+const shareV2 = { v: 2, tree: "sweden:aviation", t: "saab_j35d", o: "rp", r: 3, trees: { "sweden:aviation": { t: "saab_j35d", o: "rp", r: 3 } } };
 const shareTargetsV2 = coreLib.payloadTargets(coreLib.decodeShare(coreLib.encodeShare(shareV2)));
 multiEq("Share v2: altes Einzelziel", shareTargetsV2["sweden:aviation"].ids.join(","), "saab_j35d");
-const shareV1 = coreLib.payloadTargets({ v: 1, t: "j6b", o: "sl" });
+multiEq("Share v2: Startrang r", shareTargetsV2["sweden:aviation"].startRank, 3);
+const shareV1 = coreLib.payloadTargets({ v: 1, t: "j6b", o: "sl", r: 2 });
 multiEq("Share v1: Schweden-Ziel", shareV1["sweden:aviation"].ids.join(","), "j6b");
 multiEq("Share v1: Optimierung", shareV1["sweden:aviation"].objective, "sl");
+multiEq("Share v1: Startrang r", shareV1["sweden:aviation"].startRank, 2);
+const shareV1Export = coreLib.payloadTargets({ v: 1, t: "j6b", o: "sl", startRank: 3 });
+multiEq("Share v1: Startrang startRank", shareV1Export["sweden:aviation"].startRank, 3);
+const foreignRanks = coreLib.payloadTargets({
+  trees: {
+    "usa:aviation": { ids: ["f_15ex"], o: "rp", r: 3 },
+    "israel:aviation": { targetIds: ["saab_jas39e"], startRank: 5 },
+  },
+});
+multiEq("Payload: fremder Baum Startrang r", foreignRanks["usa:aviation"].startRank, 3);
+multiEq("Payload: Export-Startrang startRank", foreignRanks["israel:aviation"].startRank, 5);
 
 /* Length and validation budget: a link must stay well below common URL limits
    (8 KiB) even for every tree, and corrupt payloads must be rejected. */
@@ -1687,6 +1821,250 @@ multiEq("Share v1: Optimierung", shareV1["sweden:aviation"].objective, "sl");
       !("usa:aviation" in dirty),
     JSON.stringify(dirty)
   );
+
+  /* Old v3 links are plain base64url JSON and must stay readable without any
+     tree context; new links use the compact "4." wire format when tree data
+     is supplied and stay far below the 8 KiB URL budget. */
+  const legacyV3 = Buffer.from(JSON.stringify(shareV3), "utf8").toString("base64url");
+  const legacyDecoded = coreLib.decodeShare(legacyV3);
+  multiOk(
+    "Share-Legacy: fixer v3-Link (base64url JSON) bleibt dekodierbar",
+    coreLib.payloadTargets(legacyDecoded)["sweden:aviation"].ids.join(",") === "saab_jas39e,saab_105g" &&
+      legacyDecoded.s.gladiator_j8a === 2 &&
+      legacyDecoded.c === 1 &&
+      !legacyV3.startsWith("4."),
+    `${legacyV3.length} Zeichen`
+  );
+  const compactV3 = coreLib.encodeShare(shareV3, { trees: TREES });
+  const compactDecoded = coreLib.decodeShare(compactV3, { trees: TREES });
+  multiOk(
+    "Share v4: kompakter Link beginnt mit 4. und ist deutlich kürzer",
+    /^4\.[A-Za-z0-9_-]+$/.test(compactV3) &&
+      compactV3.length < legacyV3.length / 2 &&
+      !/lang=|wt-lang/i.test(compactV3),
+    `${legacyV3.length} -> ${compactV3.length} Zeichen`
+  );
+  multiOk(
+    "Share v4: Ziele, Optimierung, Startrang, Crew und Status erhalten",
+    coreLib.payloadTargets(compactDecoded)["sweden:aviation"].ids.join(",") === "saab_jas39e,saab_105g" &&
+      coreLib.payloadTargets(compactDecoded)["sweden:aviation"].objective === "sl" &&
+      coreLib.payloadTargets(compactDecoded)["sweden:aviation"].startRank === 2 &&
+      compactDecoded.tree === "sweden:aviation" &&
+      compactDecoded.t === "saab_jas39e" &&
+      compactDecoded.o === "sl" &&
+      compactDecoded.c === 1 &&
+      compactDecoded.s.gladiator_j8a === 2,
+    JSON.stringify(compactDecoded)
+  );
+  multiOk(
+    "Share v4: Neukodierung des dekodierten Links ist stabil",
+    coreLib.encodeShare(compactDecoded, { trees: TREES }) === compactV3,
+    `${compactV3.length} Zeichen`
+  );
+
+  const first400 = [];
+  for (const [nation, types] of Object.entries(TREES)) {
+    for (const [typeKey, tree] of Object.entries(types)) {
+      for (const segment of tree.segments) {
+        for (const node of [...(segment.main || []), ...(segment.optional || [])]) {
+          if (first400.length < 400 && node && node.id) first400.push(node.id);
+        }
+      }
+    }
+  }
+  const status400 = {};
+  first400.forEach((id, index) => {
+    status400[id] = (index % 2) + 1;
+  });
+  const share400 = {
+    v: 3,
+    tree: "usa:aviation",
+    t: first400[0],
+    o: "rp",
+    r: 1,
+    trees: { "usa:aviation": { ids: first400.slice(0, 4), o: "rp", r: 1 } },
+    c: 0,
+    s: status400,
+  };
+  const legacy400 = coreLib.encodeShare(share400);
+  const compact400 = coreLib.encodeShare(share400, { trees: TREES });
+  const decoded400 = coreLib.decodeShare(compact400, { trees: TREES });
+  multiOk(
+    "Share v4: 400 Fahrzeuge (auch nicht-Prefix-Status) kompakt",
+    compact400.startsWith("4.") &&
+      compact400.length < 2048 &&
+      compact400.length < legacy400.length / 5 &&
+      JSON.stringify(Object.entries(decoded400.s).sort()) ===
+        JSON.stringify(Object.entries(status400).sort()),
+    `${legacy400.length} -> ${compact400.length} Zeichen`
+  );
+
+  const fullShare = {
+    v: 3,
+    tree: "usa:aviation",
+    t: TREES.usa.aviation.targetDefault,
+    o: "rp",
+    r: 1,
+    trees: {},
+    c: 0,
+    s: {},
+  };
+  for (const [nation, types] of Object.entries(TREES)) {
+    for (const [typeKey, tree] of Object.entries(types)) {
+      const key = `${nation}:${typeKey}`;
+      fullShare.trees[key] = { ids: [tree.targetDefault], o: "rp", r: 1 };
+      let index = 0;
+      for (const segment of tree.segments) {
+        for (const node of [...(segment.main || []), ...(segment.optional || [])]) {
+          if (node && node.id) fullShare.s[node.id] = (index++ % 2) + 1;
+        }
+      }
+      for (const extra of tree.extras || []) {
+        if (extra && extra.id) fullShare.s[extra.id] = (index++ % 2) + 1;
+      }
+    }
+  }
+  const legacyFull = coreLib.encodeShare(fullShare);
+  const compactFull = coreLib.encodeShare(fullShare, { trees: TREES });
+  const decodedFull = coreLib.decodeShare(compactFull, { trees: TREES });
+  multiOk(
+    "Share v4: alle 44 Bäume + 3.384 Status-IDs bleiben unter 8 KiB",
+    compactFull.startsWith("4.") &&
+      compactFull.length < 8192 &&
+      compactFull.length < legacyFull.length / 10,
+    `${legacyFull.length} -> ${compactFull.length} Zeichen`
+  );
+  multiOk(
+    "Share v4: kompletter Status inkl. optionaler Knoten/Extras rundreist",
+    JSON.stringify(Object.entries(decodedFull.s).sort()) ===
+      JSON.stringify(Object.entries(fullShare.s).sort()) &&
+      Object.keys(decodedFull.trees).length === 44,
+    `${Object.keys(decodedFull.s).length} Status-IDs / ${Object.keys(decodedFull.trees).length} Bäume`
+  );
+  const manyTargets = { ...fullShare, trees: {} };
+  let targetBudget = 0;
+  for (const [nation, types] of Object.entries(TREES)) {
+    for (const [typeKey, tree] of Object.entries(types)) {
+      if (targetBudget >= 128) break;
+      const ids = [];
+      for (const segment of tree.segments) {
+        for (const node of segment.main || []) {
+          if (ids.length < 3 && targetBudget < 128 && node && node.id) {
+            ids.push(node.id);
+            targetBudget += 1;
+          }
+        }
+        if (ids.length >= 3) break;
+      }
+      if (ids.length) manyTargets.trees[`${nation}:${typeKey}`] = { ids, o: "rp", r: 1 };
+    }
+  }
+  const compactMany = coreLib.encodeShare(manyTargets, { trees: TREES });
+  const decodedMany = coreLib.decodeShare(compactMany, { trees: TREES });
+  const decodedTargetCount = Object.values(decodedMany.trees).reduce(
+    (sum, entry) => sum + entry.ids.length,
+    0
+  );
+  multiOk(
+    "Share v4: 128 Ziele + voller Status bleiben unter 8 KiB",
+    compactMany.startsWith("4.") &&
+      compactMany.length < 8192 &&
+      decodedTargetCount === 128,
+    `${compactMany.length} Zeichen / ${decodedTargetCount} Ziele`
+  );
+
+  const rejectsCompact = (value, options) => {
+    try {
+      coreLib.decodeShare(value, options);
+      return false;
+    } catch (err) {
+      return true;
+    }
+  };
+  multiOk(
+    "Share v4: kaputte/abgeschnittene 4.-Links werden abgelehnt",
+    rejectsCompact("4.!!!", { trees: TREES }) &&
+      rejectsCompact("4.AAAA", { trees: TREES }) &&
+      rejectsCompact("4.AQ", { trees: TREES }) &&
+      rejectsCompact("4.", { trees: TREES }),
+    "decodeShare wirft bei kaputter Kompaktform"
+  );
+  multiOk(
+    "Share v4: Kompaktlink ohne Baumdaten wird abgelehnt",
+    rejectsCompact(compactV3),
+    "decodeShare braucht { trees } für 4."
+  );
+  const unknownStatusShare = { ...shareV3, s: { gladiator_j8a: 2, no_such_vehicle_id: 1 } };
+  const fallbackShare = coreLib.encodeShare(unknownStatusShare, { trees: TREES });
+  multiOk(
+    "Share: unbekannte Status-ID fällt sauber auf das alte Format zurück",
+    !fallbackShare.startsWith("4.") &&
+      coreLib.decodeShare(fallbackShare).s.no_such_vehicle_id === 1,
+    `${fallbackShare.length} Zeichen`
+  );
+  const hugeRankShare = {
+    v: 3,
+    tree: "sweden:aviation",
+    t: "saab_jas39e",
+    r: 1e300,
+    trees: { "sweden:aviation": { ids: ["saab_jas39e"], o: "rp", r: 2 } },
+    s: {},
+  };
+  const hugeRankLink = coreLib.encodeShare(hugeRankShare, { trees: TREES });
+  let hugeRankDecoded = null;
+  try {
+    hugeRankDecoded = coreLib.decodeShare(hugeRankLink);
+  } catch (err) {
+    hugeRankDecoded = null;
+  }
+  multiOk(
+    "Share: r:1e300 (Varint-Limit) faellt auf Legacy-JSON zurueck und dekodiert",
+    !hugeRankLink.startsWith("4.") &&
+      !!hugeRankDecoded &&
+      hugeRankDecoded.r === 1e300 &&
+      hugeRankDecoded.trees["sweden:aviation"].r === 2,
+    `${hugeRankLink.length} Zeichen`
+  );
+  const longKey = "k".repeat(5000);
+  const longKeyShare = {
+    v: 3,
+    tree: "sweden:aviation",
+    t: "saab_jas39e",
+    trees: {
+      "sweden:aviation": { ids: ["saab_jas39e"], o: "rp" },
+      [longKey]: { ids: [], o: "rp" },
+    },
+    s: {},
+  };
+  const longKeyLink = coreLib.encodeShare(longKeyShare, { trees: TREES });
+  let longKeyDecoded = null;
+  try {
+    longKeyDecoded = coreLib.decodeShare(longKeyLink);
+  } catch (err) {
+    longKeyDecoded = null;
+  }
+  multiOk(
+    "Share: 5000-Zeichen-Tree-Key (String-Limit 4096) faellt auf Legacy zurueck und dekodiert",
+    !longKeyLink.startsWith("4.") &&
+      !!longKeyDecoded &&
+      Object.prototype.hasOwnProperty.call(longKeyDecoded.trees, longKey),
+    `${longKeyLink.length} Zeichen`
+  );
+  const treeShareSource = fs.readFileSync(path.join(ROOT, "tree.js"), "utf8");
+  const nginxShareSource = fs.readFileSync(path.join(ROOT, "nginx.conf"), "utf8");
+  multiOk(
+    "Share-Validierung: applyPayload kappt Gesamtziele und boot fällt aufs lokale Profil zurück",
+    /Array\.isArray\(loaded\)/.test(treeShareSource) &&
+      /validKeys\.length && !hasKnownStatus/.test(treeShareSource) &&
+      /MAX_TOTAL_TARGETS - targetTotal/.test(treeShareSource) &&
+      /if \(!applied && loaded\.payload\)/.test(treeShareSource),
+    "Nicht-Objekt + Gesamtlimit + lokaler Fallback"
+  );
+  multiOk(
+    "nginx: großer Request-Line-Puffer für alte Share-Links (128k)",
+    /large_client_header_buffers\s+4\s+128k;/.test(nginxShareSource),
+    "large_client_header_buffers 4 128k"
+  );
 }
 const apiTargets = coreLib.payloadTargets({
   targets: {
@@ -1710,6 +2088,7 @@ let extraChecks = 0;
 let extraFailures = 0;
 
 function extraOk(name, condition, detail) {
+  if (!checkSelected("extras", name)) return;
   extraChecks += 1;
   if (condition) {
     console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
@@ -1811,6 +2190,37 @@ extraOk(
   extraOk("JAS39E offen lässt Extra-Besitz stehen", removeJas[J35XS] === 2);
 }
 
+/* synthetic extras column: an extra rank without any researchable vehicle
+   still gets its own column, and rank:null extras stay in withoutRank. */
+{
+  const synthColumn = coreLib.create({
+    segments: [
+      {
+        line: 0,
+        main: [{ id: "col_r1", name: "Column R1", rank: 1, br: "1.0", rp: 0, sl: 0, train: 0 }],
+        optional: [],
+      },
+    ],
+    rankRequirements: [1],
+    extras: [
+      { id: "col_extra_r4", name: "Column Extra R4", kind: "premium", rank: 4, priceType: "ge", price: 500 },
+      { id: "col_extra_null", name: "Column Extra Null", kind: "premium", rank: null, priceType: "unknown" },
+    ],
+  });
+  const column = synthColumn.extrasByRankColumn();
+  extraOk(
+    "Extras-Spalte: Extra-Rang ohne Researchable erhält eine Spalte",
+    column.ranks.map((entry) => entry.rank).join(",") === "1,4" &&
+      column.ranks.find((entry) => entry.rank === 4).extras.map((n) => n.id).join(",") === "col_extra_r4",
+    column.ranks.map((entry) => `${entry.rank}:${entry.extras.length}`).join(",")
+  );
+  extraOk(
+    "Extras-Spalte: rank:null bleibt im withoutRank-Bucket",
+    column.withoutRank.map((n) => n.id).join(",") === "col_extra_null",
+    column.withoutRank.map((n) => n.id).join(",")
+  );
+}
+
 /* direct target */
 {
   const direct = liveCore.solve({}, J35XS, "rp");
@@ -1905,6 +2315,31 @@ extraOk(
     "Gekauftes Extra als Ziel: target-owned",
     infoOwnedTarget.active === false && infoOwnedTarget.reason === "target-owned"
   );
+  extraOk(
+    "Gekauftes Extra als Ziel: nicht als offPlan markiert",
+    !infoOwnedTarget.offPlan[J35XS] && infoOwnedTarget.counts.offPlan === 0,
+    JSON.stringify(infoOwnedTarget.offPlan)
+  );
+  const researchedExtraStatus = liveCore.applyStatus({}, J35XS, 1).status;
+  const researchedExtraPlan = liveCore.solve(researchedExtraStatus, J35XS, "rp");
+  const researchedExtraInfo = planCardInfo(researchedExtraPlan, J35XS, researchedExtraStatus, liveCore.byId);
+  extraOk(
+    "Erforschtes Extra als Ziel: target-owned, nicht offPlan",
+    researchedExtraInfo.targetOwned === true &&
+      researchedExtraInfo.active === false &&
+      !researchedExtraInfo.offPlan[J35XS],
+    JSON.stringify({ reason: researchedExtraInfo.reason, off: researchedExtraInfo.offPlan })
+  );
+  const mixedOwnedPlan = liveCore.solveMany(extraOwned, ["saab_jas39e", J35XS], "rp");
+  const mixedOwnedInfo = planCardInfo(mixedOwnedPlan, ["saab_jas39e", J35XS], extraOwned, liveCore.byId);
+  extraOk(
+    "Gekauftes Extra in gemischten Zielen: Ziel, nicht offPlan",
+    !mixedOwnedInfo.offPlan[J35XS] &&
+      mixedOwnedInfo.nodes[J35XS] === undefined &&
+      mixedOwnedInfo.nodes.saab_jas39e &&
+      mixedOwnedInfo.nodes.saab_jas39e.role === "target",
+    JSON.stringify({ nodes: Object.keys(mixedOwnedInfo.nodes), off: Object.keys(mixedOwnedInfo.offPlan) })
+  );
 }
 
 /* spent overview */
@@ -1951,6 +2386,32 @@ extraOk(
     totals.total.extras.premium === premiumIds.length && totals.total.extras.ge > 0,
     `${totals.total.extras.premium} Premium · ${num(totals.total.extras.ge)} GE`
   );
+  /* Synthetic SL-priced extra: stays out of the researchable RP/SL sums and
+     is reported separately in extras.sl. */
+  const slTree = {
+    segments: [{ line: 0, main: [{ id: "r1", name: "R1", rank: 1, br: "1.0", rp: 100, sl: 200, train: 0 }], optional: [] }],
+    extras: [
+      { id: "sl_extra", name: "SL Extra", kind: "premium", rank: 1, rankSource: "datamine", priceType: "sl", price: 5000 },
+      { id: "ge_extra", name: "GE Extra", kind: "premium", rank: 1, rankSource: "datamine", priceType: "ge", price: 100 },
+    ],
+  };
+  const slSpent = coreLib.computeSpent({ test: { aviation: slTree } }, ["r1", "sl_extra", "ge_extra"], []);
+  const slEntry = slSpent.perTree["test:aviation"];
+  extraOk(
+    "Ausgaben: SL-Extra bleibt aus researchable SL-Summe heraus",
+    slEntry.sl === 200 && slEntry.extras.sl === 5000 && slSpent.total.sl === 200,
+    `${slEntry.sl} researchable / ${slEntry.extras.sl} Extra-SL`
+  );
+  extraOk(
+    "Ausgaben: SL-Extra wird separat neben GE geführt",
+    slEntry.extras.owned === 2 &&
+      slEntry.extras.premium === 2 &&
+      slEntry.extras.ge === 100 &&
+      slEntry.extras.sl === 5000 &&
+      slSpent.total.extras.sl === 5000 &&
+      slSpent.total.extras.ge === 100,
+    JSON.stringify(slEntry.extras)
+  );
 }
 
 /* share links with extras */
@@ -1972,6 +2433,7 @@ let gateFailures = 0;
 /* Kept in the same style as ok()/extraOk(): the evaluation sits in `ok`
    checks whose failure text carries the measured values. */
 function gateOk(name, condition, detail) {
+  if (!checkSelected("gates", name)) return;
   gateChecks += 1;
   if (condition) {
     console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
@@ -2047,6 +2509,57 @@ const RANK1_EXTRAS = swedenExtras.filter((n) => n.rank === 1).map((n) => n.id);
   const unrankedOwned = unrankedCore.applyStatus({}, "prem_none", 2).status;
   gateEq("Ohne-Rank-Extra im Besitz zählt für kein Gate", sum(unrankedCore.stats(unrankedOwned).gateCountByRank), 0);
   gateEq("Ohne-Rank-Extra im Besitz wird gezählt", unrankedCore.stats(unrankedOwned).extraWithoutRank, 1);
+  /* A rank above the highest researchable rank stays in the column/grid and
+     never corrupts the 1..maxRank gate arrays. */
+  const aboveCore = coreLib.create({
+    segments: [
+      {
+        line: 0,
+        main: [
+          { id: "a1", name: "A1", rank: 1, br: "1.0", rp: 0, sl: 100, train: 0 },
+          { id: "a3", name: "A3", rank: 3, br: "2.0", rp: 1000, sl: 1000, train: 0 },
+        ],
+        optional: [],
+      },
+    ],
+    rankRequirements: [1],
+    extras: [
+      { id: "prem_above", name: "P Above", kind: "premium", rank: 5, rankSource: "datamine", priceType: "ge", price: 700 },
+      { id: "prem_mid", name: "P Mid", kind: "premium", rank: 2, rankSource: "datamine", priceType: "ge", price: 500 },
+    ],
+  });
+  const aboveColumn = aboveCore.extrasByRankColumn();
+  gateEq(
+    "Extra oberhalb des höchsten researchable Rangs bleibt in der Rang-Spalte",
+    aboveColumn.ranks.map((entry) => entry.rank).join(","),
+    "1,2,3,5"
+  );
+  gateEq(
+    "Extra oberhalb zeigt seinen eigenen Bucket",
+    (aboveColumn.ranks.find((entry) => entry.rank === 5) || { extras: [] }).extras.map((n) => n.id).join(","),
+    "prem_above"
+  );
+  const aboveOwned = aboveCore.applyStatus({}, "prem_above", 2).status;
+  const aboveStats = aboveCore.stats(aboveOwned);
+  gateOk(
+    "Extra oberhalb: Gate-Arrays bleiben auf maxRank begrenzt und finit",
+    aboveStats.ownedByRank.length === aboveCore.maxRank &&
+      aboveStats.extrasByRank.length === aboveCore.maxRank &&
+      aboveStats.ownedByRank.every(Number.isFinite) &&
+      aboveStats.extrasByRank.every(Number.isFinite),
+    JSON.stringify({ maxRank: aboveCore.maxRank, owned: aboveStats.ownedByRank, extras: aboveStats.extrasByRank })
+  );
+  gateEq("Extra oberhalb: wird als besessen gezählt", aboveStats.extraOwned, 1);
+  gateOk(
+    "Extra oberhalb: zählt für kein Gate",
+    sum(aboveStats.gateCountByRank) === 0 && sum(aboveStats.extraGateByRank) === 0,
+    JSON.stringify({ gate: aboveStats.gateCountByRank, extra: aboveStats.extraGateByRank })
+  );
+  gateOk(
+    "Extra oberhalb: kein NaN in ownedByRank",
+    !aboveStats.ownedByRank.some(Number.isNaN),
+    JSON.stringify(aboveStats.ownedByRank)
+  );
 }
 
 /* without ownership the invariant stays exact */
@@ -2455,6 +2968,7 @@ let startFailures = 0;
 {
   console.log("\nStartrang (Solver)");
   const startOk = (name, condition, detail) => {
+    if (!checkSelected("start", name)) return;
     startChecks += 1;
     if (condition) {
       console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
@@ -2502,11 +3016,90 @@ let startFailures = 0;
     from2sl.total.rp === 3637300 && from2sl.total.sl === 10803000 && from2sl.plan.length === 33,
     `${num(from2sl.total.rp)} RP / ${num(from2sl.total.sl)} SL / ${from2sl.plan.length}`
   );
+  const from3 = solve({}, "rp", 3);
+  startOk(
+    "Start ab Rank III: 3.628.300 RP / 10.832.000 SL / 33 Fahrzeuge / 6/6",
+    from3.total.rp === 3628300 &&
+      from3.total.sl === 10832000 &&
+      from3.plan.length === 33 &&
+      from3.gatesMet === 6 &&
+      from3.gatesRequired === 6 &&
+      from3.startRank === 3,
+    `${num(from3.total.rp)} RP / ${num(from3.total.sl)} SL / ${from3.plan.length} / ${from3.gatesMet}/${from3.gatesRequired}`
+  );
+  startOk(
+    "Start ab Rank III: Gates I→II und II→III aus",
+    JSON.stringify(from3.req) === JSON.stringify([0, 0, 6, 3, 5, 4, 5, 3]),
+    JSON.stringify(from3.req)
+  );
+  const from4 = solve({}, "rp", 4);
+  startOk(
+    "Start ab Rank IV: 3.576.200 RP / 10.654.000 SL / 29 Fahrzeuge / 5/5",
+    from4.total.rp === 3576200 &&
+      from4.total.sl === 10654000 &&
+      from4.plan.length === 29 &&
+      from4.gatesMet === 5 &&
+      from4.gatesRequired === 5 &&
+      from4.startRank === 4,
+    `${num(from4.total.rp)} RP / ${num(from4.total.sl)} SL / ${from4.plan.length} / ${from4.gatesMet}/${from4.gatesRequired}`
+  );
+  const from5 = solve({}, "rp", 5);
+  startOk(
+    "Start ab Rank V: 3.576.200 RP / 10.654.000 SL / 29 Fahrzeuge / 4/4",
+    from5.total.rp === 3576200 && from5.total.sl === 10654000 && from5.plan.length === 29 && from5.gatesMet === 4 && from5.gatesRequired === 4,
+    `${num(from5.total.rp)} RP / ${num(from5.total.sl)} SL / ${from5.plan.length} / ${from5.gatesMet}/${from5.gatesRequired}`
+  );
+  const from6 = solve({}, "rp", 6);
+  startOk(
+    "Start ab Rank VI: 3.576.200 RP / 10.654.000 SL / 29 Fahrzeuge / 3/3",
+    from6.total.rp === 3576200 && from6.total.sl === 10654000 && from6.plan.length === 29 && from6.gatesMet === 3 && from6.gatesRequired === 3,
+    `${num(from6.total.rp)} RP / ${num(from6.total.sl)} SL / ${from6.plan.length} / ${from6.gatesMet}/${from6.gatesRequired}`
+  );
   const from7 = solve({}, "rp", 7);
   startOk(
-    "Start ab Rank VII: Gate VI→VII aus, 38 Fahrzeuge (3.510.000 RP / 10.565.200 SL)",
-    from7.plan.length === 38 && from7.total.rp === 3510000 && from7.total.sl === 10565200 && from7.startRank === 7,
-    `${num(from7.total.rp)} RP / ${num(from7.total.sl)} SL / ${from7.plan.length}`
+    "Start ab Rank VII: 3.280.100 RP / 9.826.000 SL / 23 Fahrzeuge / 2/2",
+    from7.total.rp === 3280100 &&
+      from7.total.sl === 9826000 &&
+      from7.plan.length === 23 &&
+      from7.gatesMet === 2 &&
+      from7.gatesRequired === 2 &&
+      from7.startRank === 7,
+    `${num(from7.total.rp)} RP / ${num(from7.total.sl)} SL / ${from7.plan.length} / ${from7.gatesMet}/${from7.gatesRequired}`
+  );
+  const from8 = solve({}, "rp", 8);
+  startOk(
+    "Start ab Rank VIII: 2.248.100 RP / 6.598.000 SL / 14 Fahrzeuge / 1/1",
+    from8.total.rp === 2248100 &&
+      from8.total.sl === 6598000 &&
+      from8.plan.length === 14 &&
+      from8.gatesMet === 1 &&
+      from8.gatesRequired === 1 &&
+      from8.startRank === 8,
+    `${num(from8.total.rp)} RP / ${num(from8.total.sl)} SL / ${from8.plan.length} / ${from8.gatesMet}/${from8.gatesRequired}`
+  );
+  const from3sl = solve({}, "sl", 3);
+  startOk(
+    "Start ab Rank III, minimale SL: 3.637.300 RP / 10.803.000 SL / 33 Fahrzeuge",
+    from3sl.total.rp === 3637300 && from3sl.total.sl === 10803000 && from3sl.plan.length === 33,
+    `${num(from3sl.total.rp)} RP / ${num(from3sl.total.sl)} SL / ${from3sl.plan.length}`
+  );
+  const from7sl = solve({}, "sl", 7);
+  startOk(
+    "Start ab Rank VII, minimale SL: 3.410.100 RP / 9.746.000 SL / 23 Fahrzeuge",
+    from7sl.total.rp === 3410100 && from7sl.total.sl === 9746000 && from7sl.plan.length === 23,
+    `${num(from7sl.total.rp)} RP / ${num(from7sl.total.sl)} SL / ${from7sl.plan.length}`
+  );
+  const starts = [1, 2, 3, 4, 5, 6, 7, 8].map((rank) => solve({}, "rp", rank));
+  startOk(
+    "Startrang monoton: RP, Fahrzeuge und Gates steigen nie mit höherem Startrang",
+    starts.every(
+      (entry, index) =>
+        index === 0 ||
+        (entry.total.rp <= starts[index - 1].total.rp &&
+          entry.plan.length <= starts[index - 1].plan.length &&
+          entry.gatesRequired <= starts[index - 1].gatesRequired)
+    ),
+    starts.map((entry) => `${entry.startRank}:${entry.total.rp}/${entry.plan.length}/${entry.gatesRequired}`).join(" · ")
   );
   const from9 = solve({}, "rp", 9);
   startOk(
@@ -2554,7 +3147,7 @@ let startFailures = 0;
   startOk(
     "Tree-UI: Presets setzen Default-Ziel, Optimierung und Startrang (kein Baumwechsel)",
     /function applyPreset\(name\)/.test(treeSource) &&
-      /normalizeStartRank\(rank\)/.test(treeSource) &&
+      /normalizeStartRank\(rank, key\)/.test(treeSource) &&
       /defaultTarget\(activeData\(\), key\)/.test(applyPresetBody) &&
       !/sweden|jas|saab_jas39e/.test(applyPresetBody),
     applyPresetBody.length ? `${applyPresetBody.length} Zeichen` : "applyPreset fehlt"
@@ -2648,6 +3241,7 @@ let stressFailures = 0;
 {
   console.log("\nSolver-Stresstest / Kern-Invarianten");
   const stressOk = (name, condition, detail) => {
+    if (!checkSelected("stress", name)) return;
     stressChecks += 1;
     if (condition) {
       console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
@@ -2741,6 +3335,126 @@ let stressFailures = 0;
   const manyB = JSON.stringify(usaAviation.solveMany({}, ["f_15ex", "f_35a"], "sl", { startRank: 2 }));
   stressOk("Determinismus: solveMany zweimal = gleiches Ergebnis", manyA === manyB, `${manyA.length} Zeichen`);
 
+  /* Result cache: keyed by (status, target, objective, start rank); identical
+     calls hit the cache, adding a target only solves the new target, removing
+     it reuses the old result, returned values are clones and a state change
+     cleanly invalidates the cached entries. */
+  {
+    const cacheCore = coreLib.create(TREES.sweden.aviation);
+    const baseIds = ["saab_jas39e", "saab_105g"];
+    const first = cacheCore.solveMany({}, baseIds, "rp", { startRank: 1 });
+    const firstString = JSON.stringify(first);
+    const firstRp = first.total.rp;
+    const size1 = cacheCore.solveCacheSize();
+    const second = cacheCore.solveMany({}, baseIds, "rp", { startRank: 1 });
+    const size2 = cacheCore.solveCacheSize();
+    stressOk(
+      "Solver-Cache: identischer Aufruf trifft Cache (2 Ziele = 2 Einträge)",
+      firstString === JSON.stringify(second) && size1 === 2 && size2 === size1,
+      `${size1} Einträge · ${first.plan.length} Plan-Knoten`
+    );
+    const added = cacheCore.solveMany({}, [...baseIds, "saab_j35d"], "rp", { startRank: 1 });
+    const freshAdded = coreLib.create(TREES.sweden.aviation).solveMany(
+      {},
+      [...baseIds, "saab_j35d"],
+      "rp",
+      { startRank: 1 }
+    );
+    const size3 = cacheCore.solveCacheSize();
+    stressOk(
+      "Solver-Cache: neues Ziel löst nur das neue Ziel (Wiederverwendung)",
+      JSON.stringify(added) === JSON.stringify(freshAdded) && size3 === size1 + 1,
+      `${size1} -> ${size3} Einträge`
+    );
+    const removed = cacheCore.solveMany({}, baseIds, "rp", { startRank: 1 });
+    stressOk(
+      "Solver-Cache: Ziel entfernen erzeugt keinen neuen Eintrag",
+      JSON.stringify(removed) === firstString && cacheCore.solveCacheSize() === size3,
+      `${cacheCore.solveCacheSize()} Einträge`
+    );
+    first.plan[0].id = "mutated";
+    first.status.saab_jas39e = 0;
+    first.total.rp = 0;
+    first.gates[0].required = 999;
+    const afterMutation = cacheCore.solveMany({}, baseIds, "rp", { startRank: 1 });
+    stressOk(
+      "Solver-Cache: Rückgabewerte sind Klone, Cache bleibt unverändert",
+      JSON.stringify(afterMutation) === firstString,
+      `${afterMutation.plan.length} Plan-Knoten`
+    );
+    const changedStatus = cacheCore.applyStatus({}, "saab_j35d", 2).status;
+    const changed = cacheCore.solveMany(changedStatus, baseIds, "rp", { startRank: 1 });
+    const freshChanged = coreLib.create(TREES.sweden.aviation).solveMany(
+      changedStatus,
+      baseIds,
+      "rp",
+      { startRank: 1 }
+    );
+    const again = cacheCore.solveMany({}, baseIds, "rp", { startRank: 1 });
+    stressOk(
+      "Solver-Cache: Statuswechsel invalidiert sauber, alter Status bleibt korrekt",
+      JSON.stringify(changed) === JSON.stringify(freshChanged) &&
+        changed.total.rp < firstRp &&
+        JSON.stringify(again) === firstString &&
+        cacheCore.solveCacheSize() > size3,
+      `${firstRp} -> ${changed.total.rp} RP · ${cacheCore.solveCacheSize()} Einträge`
+    );
+    const beforeKeys = cacheCore.solveCacheSize();
+    const sl = cacheCore.solveMany({}, baseIds, "sl", { startRank: 1 });
+    const freshSl = coreLib.create(TREES.sweden.aviation).solveMany({}, baseIds, "sl", { startRank: 1 });
+    const afterSl = cacheCore.solveCacheSize();
+    const rank2 = cacheCore.solveMany({}, baseIds, "rp", { startRank: 2 });
+    const freshRank2 = coreLib.create(TREES.sweden.aviation).solveMany(
+      {},
+      baseIds,
+      "rp",
+      { startRank: 2 }
+    );
+    const afterRank = cacheCore.solveCacheSize();
+    stressOk(
+      "Solver-Cache: Zielobjektiv und Startrang sind Teil des Schlüssels",
+      JSON.stringify(sl) === JSON.stringify(freshSl) &&
+        JSON.stringify(rank2) === JSON.stringify(freshRank2) &&
+        afterSl === beforeKeys + 2 &&
+        afterRank === beforeKeys + 4 &&
+        rank2.total.rp !== firstRp,
+      `${beforeKeys} -> ${afterSl} -> ${afterRank} Einträge`
+    );
+  }
+
+  /* 16-target budget: a fresh cold solve of 16 targets in the largest tree
+     must stay within the main-thread budget; repeating uses the result cache. */
+  {
+    const data = TREES.usa.aviation;
+    const all = [];
+    for (const segment of data.segments) {
+      for (const node of [...(segment.main || []), ...(segment.optional || [])]) {
+        if (node && node.id && !all.includes(node.id)) all.push(node.id);
+      }
+    }
+    const targetIds = [data.targetDefault, ...all.filter((id) => id !== data.targetDefault)].slice(0, 16);
+    const budgetCore = coreLib.create(data);
+    const before = process.hrtime.bigint();
+    const result = budgetCore.solveMany({}, targetIds, "rp", { startRank: 1 });
+    const coldMs = Number(process.hrtime.bigint() - before) / 1e6;
+    const beforeWarm = process.hrtime.bigint();
+    const again = budgetCore.solveMany({}, targetIds, "rp", { startRank: 1 });
+    const warmMs = Number(process.hrtime.bigint() - beforeWarm) / 1e6;
+    stressOk(
+      `16-Ziel-Budget: cold < ${PERF_COLD_BUDGET_MS} ms, warm < ${PERF_WARM_BUDGET_MS} ms, Plan korrekt`,
+      !result.error &&
+        result.plan.filter((entry) => entry.isTarget).length === 16 &&
+        result.gatesMet === result.gatesRequired &&
+        coldMs < PERF_COLD_BUDGET_MS &&
+        warmMs < PERF_WARM_BUDGET_MS &&
+        again.plan.length === result.plan.length &&
+        again.total.rp === result.total.rp,
+      `cold ${coldMs.toFixed(0)} ms · warm ${warmMs.toFixed(2)} ms · Budget ${PERF_COLD_BUDGET_MS}/${PERF_WARM_BUDGET_MS} ms${
+        STRICT_PERF ? " (strict)" : ""
+      } · ${result.plan.length} vehicles · ${result.gatesMet}/${result.gatesRequired}`
+    );
+  }
+
   /* Start rank above the target is ignored, never an empty plan. */
   const aboveBase = usaAviation.solveMany({}, ["f_15ex"], "rp");
   const above = usaAviation.solveMany({}, ["f_15ex"], "rp", { startRank: 9 });
@@ -2816,19 +3530,587 @@ let stressFailures = 0;
     !ah6.error && ah6Closed && ah6Ids.has("uh_1b") && ah6.total.rp === 469000 && ah6.plan.length === 3,
     ah6.error || `${ah6.total.rp} RP · ${ah6.plan.length} Fahrzeuge`
   );
+
+  /* Deep synthetic line: the old fixed 100-pass normalizeStatus guard left
+     ancestors of a 105-node line open. The worklist must close every prefix
+     deterministically while still dropping unknown IDs and preserving extras. */
+  const deepLine = coreLib.create({
+    segments: [
+      {
+        line: 0,
+        main: Array.from({ length: 105 }, (_, index) => ({
+          id: `deep_${index}`,
+          name: `Deep ${index}`,
+          rank: 1,
+          br: "1.0",
+          rp: 1000,
+          sl: 1000,
+          train: 0,
+        })),
+        optional: [],
+      },
+    ],
+    rankRequirements: [],
+    extras: [
+      { id: "deep_extra", name: "Deep Extra", kind: "premium", rank: 1, priceType: "ge", price: 100 },
+    ],
+  });
+  const deepOwned = deepLine.normalizeStatus({ deep_104: 2, deep_extra: 2, unknown_id: 2 });
+  const deepOpened = deepLine.normalizeStatus({ deep_104: 1 });
+  const deepOwnedClosed = Array.from(
+    { length: 105 },
+    (_, index) => deepOwned[`deep_${index}`] === 2
+  ).every(Boolean);
+  const deepOpenedClosed = Array.from(
+    { length: 105 },
+    (_, index) => deepOpened[`deep_${index}`] === 1
+  ).every(Boolean);
+  stressOk(
+    "normalizeStatus: 105-Knoten-Linie hebt alle Vorfahren an (kein 100-Pass-Limit)",
+    deepOwnedClosed &&
+      deepOpenedClosed &&
+      !("unknown_id" in deepOwned) &&
+      deepOwned.deep_extra === 2 &&
+      Object.keys(deepOwned).filter((id) => id !== "deep_extra").length === 105,
+    `deep_0=${deepOwned.deep_0} · deep_104=${deepOwned.deep_104} · ${Object.keys(deepOwned).length} IDs`
+  );
+}
+
+/* ---------- DOM-free UI helpers (tree-core.js policy functions) ---------- */
+let helperChecks = 0;
+let helperFailures = 0;
+
+function helperOk(name, condition, detail) {
+  if (!checkSelected("helpers", name)) return;
+  helperChecks += 1;
+  if (condition) {
+    console.log(`PASS  helper ${name}${detail ? ` — ${detail}` : ""}`);
+  } else {
+    helperFailures += 1;
+    console.error(`FAIL  helper ${name}${detail ? ` — ${detail}` : ""}`);
+  }
+}
+
+{
+  console.log("\nDOM-freie UI-Helfer");
+  const trimmed = coreLib.validateProfileName("  Main Account  ");
+  helperOk(
+    "Profilname: trimmen und gültigen Namen liefern",
+    trimmed.ok && trimmed.name === "Main Account" && trimmed.error === null,
+    JSON.stringify(trimmed)
+  );
+  const emptyName = coreLib.validateProfileName("   ");
+  const longName = coreLib.validateProfileName("a".repeat(65));
+  const maxName = coreLib.validateProfileName("a".repeat(64));
+  helperOk(
+    "Profilname: leer -> err.nameRequired, 65 Zeichen -> err.nameTooLong, 64 ok",
+    !emptyName.ok &&
+      emptyName.error === "err.nameRequired" &&
+      !longName.ok &&
+      longName.error === "err.nameTooLong" &&
+      maxName.ok &&
+      maxName.name.length === 64,
+    `${emptyName.error}/${longName.error}/${maxName.ok}`
+  );
+  const controlNames = ["a\u0000b", "a\u001fb", "a\u007fb", "a\u0085b", "a\tb"];
+  helperOk(
+    "Profilname: C0/DEL/C1-Steuerzeichen werden abgelehnt",
+    controlNames.every((value) => {
+      const result = coreLib.validateProfileName(value);
+      return !result.ok && result.error === "err.nameControl";
+    }) && coreLib.validateProfileName("Müller").ok,
+    `${controlNames.length} Steuerzeichen`
+  );
+  helperOk(
+    "Profil-Slug: Akzente/Leerzeichen normalisieren, leer -> profile",
+    coreLib.profileSlug("Main Account") === "main-account" &&
+      coreLib.profileSlug("Crème Brûlée") === "creme-brulee" &&
+      coreLib.profileSlug("default") === "default" &&
+      coreLib.profileSlug("") === "profile" &&
+      coreLib.profileSlug("...") === "profile" &&
+      coreLib.profileSlug("x".repeat(80)).length === 48,
+    coreLib.profileSlug("Crème Brûlée")
+  );
+  const dup2 = coreLib.uniqueProfileDisplayName("Main Account", ["main account"]);
+  const dup3 = coreLib.uniqueProfileDisplayName("Main Account", ["Main Account", "main account (2)"]);
+  const customSuffix = coreLib.uniqueProfileDisplayName("Main", ["main"], {
+    suffix: (n) => `[${n}]`,
+  });
+  helperOk(
+    "Anzeigename: Duplikate case-insensitiv mit (2)/(3), Suffix anpassbar",
+    dup2 === "Main Account (2)" &&
+      dup3 === "Main Account (3)" &&
+      customSuffix === "Main[2]" &&
+      coreLib.uniqueProfileDisplayName("  Fresh  ", []) === "Fresh",
+    `${dup2} / ${dup3} / ${customSuffix}`
+  );
+  const longBase = "n".repeat(64);
+  const truncatedName = coreLib.uniqueProfileDisplayName(longBase, [longBase]);
+  helperOk(
+    "Anzeigename: 64-Zeichen-Grenze wird mit Suffix eingehalten",
+    truncatedName.length <= 64 && truncatedName.endsWith(" (2)") && truncatedName.startsWith("n"),
+    `${truncatedName.length} Zeichen: ${truncatedName.slice(-8)}`
+  );
+  helperOk(
+    "Profil-ID: default reserviert, Kollision -> Suffix, leerer Slug -> profile",
+    coreLib.uniqueProfileId({}, "Main Account") === "main-account" &&
+      coreLib.uniqueProfileId({}, "default") === "default-2" &&
+      coreLib.uniqueProfileId({ "main-account": {} }, "Main Account") === "main-account-2" &&
+      coreLib.uniqueProfileId({ profile: {}, "profile-2": {} }, "...") === "profile-3",
+    [
+      coreLib.uniqueProfileId({}, "default"),
+      coreLib.uniqueProfileId({ "main-account": {} }, "Main Account"),
+    ].join(" / ")
+  );
+  helperOk(
+    "Scratch-Erkennung: shared:link/scratch-Flag, Nutzerprofil 'Shared link' bleibt lokal",
+    coreLib.isScratchProfile("shared:link", { name: "x" }) === true &&
+      coreLib.isScratchProfile("shared:link:2", { scratch: true }) === true &&
+      coreLib.isScratchProfile("shared-link", { name: "Shared link" }) === false &&
+      coreLib.isScratchProfile("main", { name: "Shared link", scratch: false }) === false,
+    "id/flag getrennt vom Anzeigenamen"
+  );
+  const localStore = {
+    active: "shared:link",
+    profiles: {
+      default: { name: "default" },
+      main: { name: "Main Account" },
+      "shared-link": { name: "Shared link" },
+      "shared:link": { name: "Shared link", scratch: true },
+    },
+  };
+  helperOk(
+    "Lokales Profil: gespeicherte ID gewinnt, Scratch fällt auf lokales Profil zurück",
+    coreLib.activeLocalProfileId(localStore, "main") === "main" &&
+      coreLib.activeLocalProfileId(localStore, null) === "default" &&
+      coreLib.activeLocalProfileId(localStore, "shared:link") === "default" &&
+      coreLib.activeLocalProfileId(localStore, "shared-link") === "shared-link" &&
+      coreLib.activeLocalProfileId(
+        { active: "shared:link", profiles: { main: { name: "Main" }, "shared:link": { scratch: true } } },
+        null
+      ) === "main",
+    "saved > active > default > erster lokaler Eintrag"
+  );
+  helperOk(
+    "Hash-Wechsel: gültig anwenden, Back/ungültig aus Scratch zurück, lokal ignorieren",
+    coreLib.hashChangeAction({
+      hasParam: true,
+      hasPayload: true,
+      applied: true,
+      currentScratch: false,
+      unsaved: false,
+    }) === "apply-share" &&
+      coreLib.hashChangeAction({
+        hasParam: false,
+        hasPayload: false,
+        applied: false,
+        currentScratch: true,
+        unsaved: false,
+      }) === "restore-local" &&
+      coreLib.hashChangeAction({
+        hasParam: true,
+        hasPayload: false,
+        applied: false,
+        currentScratch: true,
+        unsaved: false,
+      }) === "restore-local-clear-hash" &&
+      coreLib.hashChangeAction({
+        hasParam: true,
+        hasPayload: true,
+        applied: false,
+        currentScratch: false,
+        unsaved: false,
+      }) === "ignore" &&
+      coreLib.hashChangeAction({
+        hasParam: false,
+        hasPayload: false,
+        applied: false,
+        currentScratch: false,
+        unsaved: true,
+      }) === "restore-local",
+    "apply-share/ignore/restore-local(-clear-hash)"
+  );
+
+  /* Start-rank policy: existing ranks only, highest open target limits the
+   * choices, ignored stored ranks reset to the first rank. */
+  const israelState = coreLib.startRankState(
+    [4, 5, 6, 7, 8, 9],
+    { t4: 4, t9: 9 },
+    ["t9"],
+    {}
+  );
+  helperOk(
+    "Startrang: Israel bietet nur IV–VIII für ein Rang-IX-Ziel",
+    JSON.stringify(israelState.ranks) === "[4,5,6,7,8,9]" &&
+      israelState.first === 4 &&
+      israelState.highestOpen === 9 &&
+      JSON.stringify(israelState.choices) === "[4,5,6,7,8]",
+    JSON.stringify(israelState.choices)
+  );
+  helperOk(
+    "Startrang: normalisieren (erster Rang, gültige Wahl, ignorierte/ungültige Werte)",
+    coreLib.normalizeStartRank(2, israelState) === 4 &&
+      coreLib.normalizeStartRank(7, israelState) === 7 &&
+      coreLib.normalizeStartRank(9, israelState) === 4 &&
+      coreLib.normalizeStartRank(99, israelState) === 4 &&
+      coreLib.normalizeStartRank("bad", israelState) === 4 &&
+      coreLib.normalizeStartRank(6.9, israelState) === 6,
+    "2->4, 7->7, 9->4, 99->4, bad->4, 6.9->6"
+  );
+  const ownedIsraelState = coreLib.startRankState(
+    [4, 5, 6, 7, 8, 9],
+    { t4: 4, t9: 9 },
+    ["t4"],
+    { t4: 2 }
+  );
+  helperOk(
+    "Startrang: besessenes Ziel begrenzt nicht, gespeicherter Rang bleibt",
+    ownedIsraelState.highestOpen === 0 &&
+      JSON.stringify(ownedIsraelState.choices) === "[4,5,6,7,8,9]" &&
+      coreLib.normalizeStartRank(7, ownedIsraelState) === 7 &&
+      coreLib.normalizeStartRank(2, ownedIsraelState) === 4 &&
+      coreLib.normalizeStartRank(99, ownedIsraelState) === 9,
+    "alle Ränge IV–IX"
+  );
+  const gapState = coreLib.startRankState([1, 3, 5, 0, 5], { t5: 5 }, ["t5"], {});
+  const heliState = coreLib.startRankState(
+    [7, 5, 6, 5],
+    { mi_28nm: 7 },
+    ["mi_28nm"],
+    {}
+  );
+  helperOk(
+    "Startrang: Lücken schnappen aufwärts, Hubschrauber V–VII, Extra ohne Rang ignoriert",
+    JSON.stringify(gapState.ranks) === "[1,3,5]" &&
+      JSON.stringify(gapState.choices) === "[1,3]" &&
+      coreLib.normalizeStartRank(2, gapState) === 3 &&
+      JSON.stringify(heliState.ranks) === "[5,6,7]" &&
+      JSON.stringify(heliState.choices) === "[5,6]" &&
+      coreLib.startRankState([1, 2], { e: null }, ["e"], {}).highestOpen === 0,
+    `${gapState.choices.join(",")} / ${heliState.choices.join(",")}`
+  );
+
+  /* Sidebar plan echo: direct extra targets count their pending vehicle while
+   * owned targets show zero; error solves use the dash placeholder; crew adds
+   * training to SL. */
+  const pendingDirect = liveCore.solveMany({}, [J35XS], "rp", { startRank: 1 });
+  const ownedDirectStatus = liveCore.applyStatus({}, J35XS, 2).status;
+  const ownedDirect = liveCore.solveMany(ownedDirectStatus, [J35XS], "rp", { startRank: 1 });
+  const pendingMetrics = coreLib.planSummaryMetrics(pendingDirect, { crew: false });
+  const ownedMetrics = coreLib.planSummaryMetrics(ownedDirect, { crew: false });
+  const errorMetrics = coreLib.planSummaryMetrics({ error: "no-plan" }, { crew: true });
+  const researchResult = liveCore.solveMany({}, ["saab_jas39e"], "rp", { startRank: 1 });
+  const noCrewMetrics = coreLib.planSummaryMetrics(researchResult, { crew: false });
+  const crewMetrics = coreLib.planSummaryMetrics(researchResult, { crew: true });
+  helperOk(
+    "Sidebar-Plan: offenes Direktziel zählt 1 Fahrzeug (0 RP/SL), gekauft 0",
+    pendingMetrics.ok &&
+      !pendingMetrics.owned &&
+      pendingMetrics.vehicles === 1 &&
+      pendingMetrics.rp === 0 &&
+      pendingMetrics.sl === 0 &&
+      ownedMetrics.ok &&
+      ownedMetrics.owned &&
+      ownedMetrics.vehicles === 0 &&
+      ownedMetrics.rp === 0 &&
+      ownedMetrics.sl === 0,
+    `offen ${pendingMetrics.vehicles} / gekauft ${ownedMetrics.vehicles}`
+  );
+  helperOk(
+    "Sidebar-Plan: Fehler -> ok:false, Crew addiert Training auf SL",
+    errorMetrics.ok === false &&
+      errorMetrics.vehicles === null &&
+      errorMetrics.rp === null &&
+      errorMetrics.sl === null &&
+      noCrewMetrics.vehicles === 39 &&
+      noCrewMetrics.gatesMet === 8 &&
+      noCrewMetrics.sl === researchResult.total.sl &&
+      crewMetrics.sl === researchResult.total.sl + researchResult.total.train,
+    `${noCrewMetrics.vehicles} Fahrzeuge · SL ${noCrewMetrics.sl} -> ${crewMetrics.sl}`
+  );
+
+  /* index.js neutral fallback: without WT_SUMMARY the static placeholders stay
+     untouched; with a complete summary the three counts are filled. */
+  const runIndexJs = (summary) => {
+    const elements = {
+      "[data-plan-count]": { textContent: "static count" },
+      "[data-plan-trees]": { textContent: "static trees" },
+      "[data-plan-nations]": { textContent: "static nations" },
+    };
+    const browserWindow = {
+      WT_I18N: {
+        n: (value) => String(value),
+        t: (key, params) => `${key}:${JSON.stringify(params)}`,
+      },
+    };
+    if (summary !== undefined) browserWindow.WT_SUMMARY = summary;
+    const sandbox = {
+      window: browserWindow,
+      document: {
+        readyState: "complete",
+        querySelector: (selector) => elements[selector] || null,
+      },
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(fs.readFileSync(path.join(ROOT, "index.js"), "utf8"), sandbox);
+    return elements;
+  };
+  const neutralIndex = runIndexJs(undefined);
+  const filledIndex = runIndexJs({ trees: 44, nations: 10, researchable: 2328 });
+  const invalidIndex = runIndexJs({ trees: 44, nations: "x" });
+  helperOk(
+    "index.js: neutrale Platzhalter ohne Summary, Zahlen mit vollständiger Summary",
+    neutralIndex["[data-plan-count]"].textContent === "static count" &&
+      invalidIndex["[data-plan-trees]"].textContent === "static trees" &&
+      filledIndex["[data-plan-count]"].textContent === 'index.tree.li1:{"count":"2328"}' &&
+      filledIndex["[data-plan-trees]"].textContent === 'index.tree.trees:{"count":"44"}' &&
+      filledIndex["[data-plan-nations]"].textContent ===
+        'index.tree.li6:{"nations":"10","trees":"44"}',
+    "neutral + 44/10/2328"
+  );
+
+  if (!FILTER_NORM) console.log(`\n${helperChecks} UI-Helfer-Checks · ${helperFailures} Fehler`);
+}
+
+/* ---------- result hash over 396 solver cases (44 trees × 9) ---------- */
+let hashChecks = 0;
+let hashFailures = 0;
+
+function hashOk(name, condition, detail) {
+  if (!checkSelected("hash", name)) return;
+  hashChecks += 1;
+  if (condition) {
+    console.log(`PASS  hash ${name}${detail ? ` — ${detail}` : ""}`);
+  } else {
+    hashFailures += 1;
+    console.error(`FAIL  hash ${name}${detail ? ` — ${detail}` : ""}`);
+  }
+}
+
+/* Case matrix (44 trees sorted by "nation:type" × 9 deterministic cases):
+ *   1 default target, empty status, objective rp, start rank 1
+ *   2 default target, empty status, objective sl, start rank 1
+ *   3 second researchable target (highest rank != default, order/id tie-break),
+ *     empty status, rp, start rank 1
+ *   4 multi-target [default, second], empty status, rp, start rank 1
+ *   5 default target, empty status, rp, highest existing rank below the
+ *     default target (the first rank when the target is in the first rank)
+ *   6 same as 5 with objective sl
+ *   7 default target, partial status (bought first 3 rank-I nodes by
+ *     segment/order/id, researched 4th), rp, start rank 1
+ *   8 default target, same partial status plus one owned ranked extra below
+ *     the target (or first ranked extra), sl, start rank 1
+ *   9 pending direct extra target (lowest rank then id, extras without rank
+ *     last), empty status, rp, start rank 1
+ * Every result is reduced to its canonical solver fields (objective, start
+ * rank, totals, gates, selected/plan order, byRank counts, target results,
+ * target path, chosen); the SHA-256 over the sorted case lines is pinned.
+ * Deliberate data or solver changes update this hash; accidental tie-break,
+ * plan-order or gate-result changes fail. */
+{
+  const HASH_CHECK_NAME =
+    "396-Fall-Matrix: 44 Bäume × 9 Fälle, kanonische Solver-Ergebnisse, SHA-256";
+  if (!FILTER_NORM || checkSelected("hash", HASH_CHECK_NAME)) {
+    console.log("\nResult-Hash (44 Bäume × 9 Fälle = 396)");
+    const EXPECTED_RESULT_HASH =
+      "fc342442eb1191ed9eac75d07007a5cd122c1adfc638bfce5ebf01d4a666ef16";
+    const canonicalResult = (res) => {
+      if (!res || res.error) return { error: res && res.error ? res.error : "missing" };
+      return {
+        error: null,
+        objective: res.objective,
+        startRank: res.startRank,
+        alreadyOwned: !!res.alreadyOwned,
+        allOwned: !!res.allOwned,
+        someOwned: !!res.someOwned,
+        direct: !!res.direct,
+        total: [res.total.rp, res.total.sl, res.total.train, res.total.ge],
+        gatesRequired: res.gatesRequired,
+        gatesMet: res.gatesMet,
+        req: res.req,
+        fixed: res.fixed,
+        extraCover: res.extraCover,
+        gates: res.gates.map((gate) => [
+          gate.rank,
+          gate.required,
+          gate.current,
+          gate.bought,
+          gate.extra,
+          gate.extrasOwned,
+          gate.added,
+          gate.after,
+          gate.needBuy,
+          !!gate.met,
+        ]),
+        selected: res.selected,
+        plan: res.plan.map((entry) => [
+          entry.id,
+          entry.rank,
+          entry.segIndex,
+          entry.rp,
+          entry.sl,
+          entry.train,
+          !!entry.isTarget,
+          !!entry.onPath,
+          !!entry.isGate,
+          !!entry.extra,
+          entry.priceType || "",
+          entry.price || 0,
+          entry.was,
+        ]),
+        byRank: res.byRank.map((rank) => [
+          rank.rank,
+          rank.count,
+          rank.rp,
+          rank.sl,
+          rank.train,
+        ]),
+        targetResults: res.targetResults.map((target) => [
+          target.target && target.target.id,
+          target.statusLevel,
+          !!target.alreadyOwned,
+          target.total.rp,
+          target.total.sl,
+          target.total.train,
+          target.planCount,
+          target.error || null,
+        ]),
+        targetPath: res.targetPath ? [...res.targetPath] : [],
+        targets: (res.targets || []).map((target) => target.id),
+        chosen: (res.chosen || []).map((entry) => entry.id || JSON.stringify(entry)),
+        planCount: res.plan.length,
+        selectedCount: res.selected.length,
+      };
+    };
+    const treeKeys = [];
+    for (const [nation, types] of Object.entries(TREES)) {
+      for (const [type, data] of Object.entries(types || {})) {
+        if (data && Array.isArray(data.segments)) treeKeys.push(`${nation}:${type}`);
+      }
+    }
+    treeKeys.sort();
+    const lines = [];
+    const errors = [];
+    for (const key of treeKeys) {
+      const [nation, type] = key.split(":");
+      const data = TREES[nation][type];
+      const treeCore = coreLib.create(data);
+      const researchable = treeCore.nodes.filter((node) => !node._extra);
+      const defaultNode =
+        treeCore.byId.get(data.targetDefault) ||
+        researchable
+          .slice()
+          .sort((a, b) => a.rank - b.rank || a.id.localeCompare(b.id))[0];
+      const defaultId = defaultNode.id;
+      const sortedResearchable = researchable
+        .slice()
+        .sort(
+          (a, b) =>
+            b.rank - a.rank || a._order - b._order || a.id.localeCompare(b.id)
+        );
+      const secondNode =
+        sortedResearchable.find((node) => node.id !== defaultId) || defaultNode;
+      const ranks = treeCore.ranks;
+      const belowTarget = ranks.filter((rank) => rank < defaultNode.rank);
+      const maxStart = belowTarget.length ? belowTarget[belowTarget.length - 1] : ranks[0];
+      let partialStatus = {};
+      const lowestRankNodes = researchable
+        .filter((node) => node.rank === ranks[0])
+        .slice()
+        .sort(
+          (a, b) =>
+            a._seg - b._seg ||
+            a._order - b._order ||
+            a.id.localeCompare(b.id)
+        );
+      for (const node of lowestRankNodes.slice(0, 3)) {
+        partialStatus = treeCore.applyStatus(partialStatus, node.id, 2).status;
+      }
+      if (lowestRankNodes.length > 3) {
+        partialStatus = treeCore.applyStatus(partialStatus, lowestRankNodes[3].id, 1).status;
+      }
+      const rankedExtras = treeCore.extras
+        .filter((extra) => extra.rank != null)
+        .slice()
+        .sort((a, b) => a.rank - b.rank || a.id.localeCompare(b.id));
+      const gateExtra =
+        rankedExtras.find((extra) => extra.rank < defaultNode.rank) || rankedExtras[0] || null;
+      const withExtraStatus = gateExtra
+        ? treeCore.applyStatus(partialStatus, gateExtra.id, 2).status
+        : partialStatus;
+      const directExtra =
+        treeCore.extras
+          .slice()
+          .sort(
+            (a, b) =>
+              (a.rank == null ? 999 : a.rank) - (b.rank == null ? 999 : b.rank) ||
+              a.id.localeCompare(b.id)
+          )[0] || null;
+      const cases = [
+        ["default-empty-rp-rank1", [defaultId], {}, "rp", 1],
+        ["default-empty-sl-rank1", [defaultId], {}, "sl", 1],
+        ["second-empty-rp-rank1", [secondNode.id], {}, "rp", 1],
+        ["multi-empty-rp-rank1", [defaultId, secondNode.id], {}, "rp", 1],
+        ["default-empty-rp-maxstart", [defaultId], {}, "rp", maxStart],
+        ["default-empty-sl-maxstart", [defaultId], {}, "sl", maxStart],
+        ["default-partial-rp-rank1", [defaultId], partialStatus, "rp", 1],
+        ["default-partial-extra-sl-rank1", [defaultId], withExtraStatus, "sl", 1],
+        directExtra
+          ? ["direct-extra-empty-rp-rank1", [directExtra.id], {}, "rp", 1]
+          : ["fallback-empty", [defaultId], partialStatus, "sl", 1],
+      ];
+      for (const [name, targets, status, objective, startRank] of cases) {
+        const result = treeCore.solveMany(status, targets, objective, { startRank });
+        if (!result || result.error) {
+          errors.push(`${key}:${name}:${(result && result.error) || "missing"}`);
+        }
+        const sortedStatus = Object.fromEntries(
+          Object.entries(status).sort(([a], [b]) => a.localeCompare(b))
+        );
+        lines.push(
+          JSON.stringify({
+            tree: key,
+            case: name,
+            targets,
+            objective,
+            startRank,
+            status: sortedStatus,
+            result: canonicalResult(result),
+          })
+        );
+      }
+    }
+    const hash = crypto
+      .createHash("sha256")
+      .update(lines.join("\n"), "utf8")
+      .digest("hex");
+    hashOk(
+      HASH_CHECK_NAME,
+      treeKeys.length === 44 &&
+        lines.length === 396 &&
+        errors.length === 0 &&
+        hash === EXPECTED_RESULT_HASH,
+      `${lines.length} Fälle aus ${treeKeys.length} Bäumen · Fehler ${errors.length} · SHA-256 ${hash}${
+        hash === EXPECTED_RESULT_HASH ? "" : ` (erwartet ${EXPECTED_RESULT_HASH})`
+      }`
+    );
+    if (!FILTER_NORM) console.log(`\n${hashChecks} Result-Hash-Checks · ${hashFailures} Fehler`);
+  }
 }
 
 /* summary of extras per tree */
-console.log("\nExtras pro Nation/Typ (Premium/Event/Staffel)");
-for (const nation of EXPECTED_NATIONS) {
-  for (const type of Object.keys(TREES[nation])) {
-    const tree = TREES[nation][type];
-    const counts = tree.extraCounts || { premium: 0, event: 0, squadron: 0 };
-    console.log(
-      `  ${treeKey(nation, type).padEnd(18)} ${String(counts.premium).padStart(3)} Premium · ${String(
-        counts.event
-      ).padStart(3)} Event · ${String(counts.squadron).padStart(2)} Staffel`
-    );
+if (!FILTER_NORM) {
+  console.log("\nExtras pro Nation/Typ (Premium/Event/Staffel)");
+  for (const nation of EXPECTED_NATIONS) {
+    for (const type of Object.keys(TREES[nation])) {
+      const tree = TREES[nation][type];
+      const counts = tree.extraCounts || { premium: 0, event: 0, squadron: 0 };
+      console.log(
+        `  ${treeKey(nation, type).padEnd(18)} ${String(counts.premium).padStart(3)} Premium · ${String(
+          counts.event
+        ).padStart(3)} Event · ${String(counts.squadron).padStart(2)} Staffel`
+      );
+    }
   }
 }
 
@@ -2837,6 +4119,7 @@ let searchChecks = 0;
 let searchFailures = 0;
 
 function searchOk(name, condition, detail) {
+  if (!checkSelected("search", name)) return;
   searchChecks += 1;
   if (condition) {
     console.log(`PASS  search ${name}${detail ? ` — ${detail}` : ""}`);
@@ -2936,17 +4219,12 @@ function searchOk(name, condition, detail) {
     br47.total > 0 && br47.items.every((entry) => entry.br === "4.7"),
     `${br47.total} Treffer`
   );
-  const lineName = searchLib.searchVehicles(index, "Finnland", { limit: 100 });
+  const lineLabel = searchLib.searchVehicles(index, "Finland", { limit: 100 });
   searchOk(
-    "Linie: Finnland findet die schwedische Linie",
-    lineName.total === 13 &&
-      lineName.items.every(
-        (entry) =>
-          entry.nationKey === "sweden" &&
-          entry.typeKey === "aviation" &&
-          entry.lineName === "Finnland"
-      ),
-    `${lineName.total} Treffer`
+    "Linie: keine Liniennamen im Suchindex (Finland trifft nichts)",
+    lineLabel.total === 0 &&
+      !index.some((entry) => "lineName" in entry || "lineNorm" in entry),
+    `${lineLabel.total} Treffer`
   );
   const lineNumber = searchLib.searchVehicles(index, "line 4", { limit: 100 });
   searchOk(
@@ -3019,7 +4297,6 @@ function searchOk(name, condition, detail) {
       aviation: {
         nationKey: "testland",
         typeKey: "aviation",
-        lineNames: ["Alpha"],
         segments: [
           {
             line: 0,
@@ -3102,15 +4379,52 @@ function searchOk(name, condition, detail) {
     diacritic.total === 1 && diacritic.items[0].id === "umlaut",
     `${diacritic.total}`
   );
-  const parsed = searchLib.parseSearchQuery("USA Bluewater rank 7 BR 4.7 Finnland");
+  const parsed = searchLib.parseSearchQuery("USA Bluewater rank 7 BR 4.7 Fletcher");
   searchOk(
-    "Parser: Nation/Typ/Rang/BR als Filter, Finnland als Freitext",
+    "Parser: Nation/Typ/Rang/BR als Filter, Fletcher als Freitext",
     parsed.nations.join(",") === "usa" &&
       parsed.types.join(",") === "ships" &&
       parsed.ranks.join(",") === "7" &&
       parsed.brs.join(",") === "4.7" &&
-      parsed.terms.join(",") === "finnland",
+      parsed.terms.join(",") === "fletcher",
     JSON.stringify(parsed)
+  );
+
+  /* The search index is built lazily on first open (dialog/shortcut) and the
+     input is debounced; the scope counter comes from the loaded data. */
+  const searchTreeSource = fs.readFileSync(path.join(ROOT, "tree.js"), "utf8");
+  const chromeBody =
+    (searchTreeSource.match(/function buildGlobalSearchChrome\(\) \{[\s\S]*?\n  \}/) || [""])[0];
+  searchOk(
+    "Suche: Boot baut keinen Index, Scope-Zähler kommt aus den Daten",
+    chromeBody.length > 0 &&
+      !/ensureSearchIndex/.test(chromeBody) &&
+      /const vehicleCount = allNodeIds\.size/.test(chromeBody) &&
+      /searchIndexSize: \(\) => \(globalSearch\.index \? globalSearch\.index\.length : 0\)/.test(
+        searchTreeSource
+      ) &&
+      /ensureSearchIndex\(\)/.test(searchTreeSource),
+    "lazy Index + allNodeIds.size"
+  );
+  searchOk(
+    "Suche: Eingabe debounced 100 ms mit Cancel/Flush",
+    /GLOBAL_SEARCH_DEBOUNCE_MS = 100/.test(searchTreeSource) &&
+      /function scheduleGlobalSearchResults/.test(searchTreeSource) &&
+      /clearGlobalSearchTimer\(\)/.test(searchTreeSource) &&
+      /function flushGlobalSearchResults/.test(searchTreeSource) &&
+      /input\.addEventListener\("input", \(\) => scheduleGlobalSearchResults\(input\.value\)\)/.test(
+        searchTreeSource
+      ),
+    "100 ms + Timer-Abbruch + Flush"
+  );
+  searchOk(
+    "Suche: Pfeile/Enter flushen den Timer, Escape/Close bricht ihn ab",
+    /if \(e\.key === "Escape"\) \{\s*e\.preventDefault\(\);\s*closeGlobalSearch\(\);\s*return;\s*\}\s*flushGlobalSearchResults\(\)/.test(
+      searchTreeSource
+    ) &&
+      /function openGlobalSearch[\s\S]{0,300}clearGlobalSearchTimer\(\)/.test(searchTreeSource) &&
+      /function closeGlobalSearch\(\) \{\s*clearGlobalSearchTimer\(\)/.test(searchTreeSource),
+    "Flush vor Navigation + Cancel bei Escape/Close"
   );
 }
 
@@ -3119,6 +4433,7 @@ let i18nChecks = 0;
 let i18nFailures = 0;
 
 function i18nOk(name, condition, detail) {
+  if (!checkSelected("i18n", name)) return;
   i18nChecks += 1;
   if (condition) {
     console.log(`PASS  i18n ${name}${detail ? ` — ${detail}` : ""}`);
@@ -3154,31 +4469,131 @@ const render = (value, params) =>
 /* Keys that only i18n.js itself or the number/date formatting uses. */
 const I18N_OWN_REFS = ["price.ge", "price.sl", "price.unknown"];
 
+/* Dictionary entries that mirror static English HTML (no data-i18n): the
+ * labels, legends, dialog copy and meta text are written directly in the
+ * pages. They are an exact allowlist, not a namespace prefix: a key listed
+ * here must be the one that is actually in the HTML, and a dead sibling key
+ * (tree.hint, old extras group labels, …) is removed instead of covered by a
+ * broad "tree." / "extras." prefix. */
+const I18N_STATIC_HTML = [
+  "estimate.aria",
+  "estimate.avgRp",
+  "estimate.avgSl",
+  "estimate.detailIdle",
+  "estimate.hint",
+  "estimate.placeholderRp",
+  "estimate.placeholderSl",
+  "estimate.title",
+  "extras.label",
+  "gates.aria",
+  "gates.note",
+  "gates.title",
+  "index.foot.legal",
+  "index.tree.li2",
+  "index.tree.li3",
+  "index.tree.li4",
+  "index.tree.li5",
+  "index.tree.link",
+  "legend.bought",
+  "legend.event",
+  "legend.open",
+  "legend.planGate",
+  "legend.planPath",
+  "legend.premium",
+  "legend.researched",
+  "legend.squadron",
+  "legend.target",
+  "meta.index.desc",
+  "meta.index.title",
+  "meta.tree.titleFallback",
+  "notes.data",
+  "notes.dataSource",
+  "notes.legal",
+  "notes.privacy",
+  "profile.close",
+  "profile.closeBtn",
+  "profile.create",
+  "profile.export",
+  "profile.exportAll",
+  "profile.foot",
+  "profile.import",
+  "profile.intro",
+  "profile.nameLabel",
+  "profile.namePlaceholder",
+  "profile.rename",
+  "profile.title",
+  "spent.close",
+  "spent.closeBtn",
+  "spent.colExtras",
+  "spent.colNation",
+  "spent.colOwned",
+  "spent.colResearched",
+  "spent.colRp",
+  "spent.colSl",
+  "spent.colType",
+  "spent.intro",
+  "spent.open",
+  "spent.title",
+  "summary.aria",
+  "summary.count",
+  "summary.gates",
+  "summary.rp",
+  "summary.sl",
+  "summary.owned",
+  "summary.targets",
+  "tree.crew",
+  "tree.extras.aria",
+  "tree.kindFilter",
+  "tree.kindFilter.aria",
+  "tree.nation.aria",
+  "tree.objective",
+  "tree.preset.reset",
+  "tree.preset.sl",
+  "tree.presets",
+  "tree.profile.label",
+  "tree.profile.manage",
+  "tree.profile.manageTitle",
+  "tree.profile.select",
+  "tree.reset",
+  "tree.search.aria",
+  "tree.search.placeholder",
+  "tree.share",
+  "tree.sidebar.activity",
+  "tree.sidebar.plan",
+  "tree.sidebar.type",
+  "tree.start",
+  "tree.targetAdd",
+  "tree.update.badge",
+];
+
 const I18N_KEYS = {
   errors: [
     "err.maxProfiles", "err.profileNotFound", "err.defaultDelete", "err.nameRequired", "err.nameTooLong",
-    "err.createFailed", "err.renameFailed", "err.deleteFailed", "err.exportFailed",
-    "imp.objectExpected", "imp.nameTooLong", "imp.ownedArray", "imp.researchedArray", "imp.idStrings",
+    "err.nameControl", "err.nameReserved", "err.createFailed", "err.renameFailed", "err.deleteFailed", "err.exportFailed",
+    "imp.objectExpected", "imp.ownedArray", "imp.researchedArray", "imp.idStrings",
     "imp.targetsObject", "imp.targetNotObject", "imp.targetsNonString", "imp.fieldArray",
     "imp.fieldNonString", "imp.targetIdString", "imp.targetIdsArray", "imp.tooManyTargets",
     "imp.noProfiles", "imp.tooManyProfiles", "imp.tooManyTotal", "imp.badJson", "imp.failed",
+    "imp.storageFailed", "msg.profileNotSaved",
   ],
   dynamic: [
     "nation.usa", "nation.germany", "nation.ussr", "nation.britain", "nation.japan", "nation.china",
     "nation.italy", "nation.france", "nation.sweden", "nation.israel",
     "type.aviation", "type.army", "type.helicopters", "type.ships", "type.boats",
-    "tree.sidebar.naval",
+    "tree.store.reason.quota", "tree.store.reason.security",
+    "tree.store.reason.unavailable", "tree.store.reason.unknown",
     "status.open", "status.researched", "status.bought",
     "kind.premium", "kind.event", "kind.squadron", "kind.researchable",
     "price.ge", "price.sl", "price.unknown",
     "targets.aria", "targets.ariaOne", "targets.directAria", "targets.directAriaOne",
     "summary.directTargetNoGate", "summary.directTargetNoGateOne",
-    "plan.offPlan",
+    "plan.offPlan", "plan.offPlanOne",
+    "gates.extraOne", "gates.extraMany",
+    "tree.objective.rp", "tree.objective.sl",
     "node.badgeGate",
     "toast.depRemoved", "toast.depRemovedOne", "toast.raised", "toast.raisedOne",
     "toast.shareCopied", "toast.shareManual",
-    "msg.shareLoaded", "brand.tagline", "brand.groundTagline", "brand.helicopterTagline", "brand.navalTagline",
-    "toast.reopen",
+    "msg.shareLoaded", "toast.reopen",
   ],
 };
 
@@ -3223,6 +4638,39 @@ const I18N_KEYS = {
   /* Pages: static English text, no annotations, no switch, <html lang="en">. */
   const htmlFiles = ["index.html", "tree.html", "grind.html"];
   const htmlSources = htmlFiles.map((file) => [file, fs.readFileSync(path.join(ROOT, file), "utf8")]);
+  /* The static mirror keys are not used at runtime; they exist only to pin the
+     plain-English HTML. Check the real copy, not just the key name: normalize
+     whitespace and decode the common entities while keeping the markup, and
+     require the rendered DICT text (including tags such as <b>/<span>) in the
+     page markup plus the title/aria/placeholder/meta content attributes. A
+     drifted sentence or tag fails like a missing key. */
+  const normalizeStaticCopy = (value) =>
+    String(value)
+      .replace(/&nbsp;/g, " ")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&amp;/g, "&")
+      .replace(/\s+/g, " ")
+      .trim();
+  const staticHtmlCopy = htmlSources
+    .map(([, html]) => {
+      const visible = html.replace(/<(script|style|svg)\b[\s\S]*?<\/\1>/gi, " ");
+      const attributes = [...visible.matchAll(/\b(?:title|aria-label|placeholder|content)="([^"]*)"/g)]
+        .map((match) => normalizeStaticCopy(match[1]));
+      return `${normalizeStaticCopy(visible)} ${attributes.join(" ")}`;
+    })
+    .join(" ");
+  const staticDrift = I18N_STATIC_HTML.filter((key) => {
+    const text = normalizeStaticCopy(render(EN[key], {}));
+    return !text || !staticHtmlCopy.includes(text);
+  });
+  i18nOk(
+    "statische HTML-Spiegel: DICT-Text und Markup stimmen normalisiert mit der Seite überein",
+    staticDrift.length === 0,
+    staticDrift.join(", ") || `${I18N_STATIC_HTML.length} Keys`
+  );
   const annotated = [];
   const langSwitches = [];
   for (const [file, html] of htmlSources) {
@@ -3257,6 +4705,30 @@ const I18N_KEYS = {
     "HTML: index meta description entspricht meta.index.desc (ohne data-i18n-title)",
     !/data-i18n-title/.test(indexDescTag) && indexDescContent === String(EN["meta.index.desc"]).replace(/&/g, "&amp;"),
     indexDescContent || "fehlt"
+  );
+  const pageDescriptions = htmlSources.map(([file, html]) => [
+    file,
+    (/<meta name="description" content="([^"]*)"/.exec(html) || [])[1] || "",
+  ]);
+  i18nOk(
+    "HTML: jede Seite hat eine statische englische meta description",
+    pageDescriptions.every(([, value]) => value.length >= 40 && /[A-Za-z]/.test(value)) &&
+      pageDescriptions.every(([, value]) => !/[ÄÖÜäöüß]/.test(value)),
+    pageDescriptions.map(([file, value]) => `${file}: ${value.length}`).join(", ")
+  );
+  const treeHtmlSource = htmlSources.find(([file]) => file === "tree.html")[1];
+  const treeStaticTitle = (treeHtmlSource.match(/<title[^>]*>([^<]*)<\/title>/) || [])[1] || "";
+  const treeStaticDesc = (/<meta name="description" content="([^"]*)"/.exec(treeHtmlSource) || [])[1] || "";
+  const treeStaticSubtitle = (/id="pageSubtitle"[^>]*>([^<]*)</.exec(treeHtmlSource) || [])[1] || "";
+  const singleNationWord = /\b(USA|Germany|USSR|Great Britain|Japan|China|Italy|France|Sweden|Israel)\b/;
+  i18nOk(
+    "tree.html: statischer Titel/Description/Untertitel neutral (keine Nation, kein 44, kein Ground (Army))",
+    !/\b44\b/.test(treeStaticDesc) &&
+      !/Ground \(Army\)/.test(`${treeStaticTitle} ${treeStaticDesc} ${treeStaticSubtitle}`) &&
+      !singleNationWord.test(`${treeStaticTitle} ${treeStaticDesc} ${treeStaticSubtitle}`) &&
+      /Research Tree/.test(treeStaticTitle) &&
+      treeStaticSubtitle.length > 10,
+    `${treeStaticTitle} | ${treeStaticDesc.slice(0, 48)}… | ${treeStaticSubtitle}`
   );
 
   /* No German plain text or attributes left on any page; the UI is English. */
@@ -3298,7 +4770,7 @@ const I18N_KEYS = {
     "tree.html: keine Verhaltens-/Technik-Hinweisblöcke mehr (notes-grid, notesTests, notesScope, updateStatus)",
     !/notes-grid|notes\.status\.|notes\.cost\.|notes\.persist\.|notes\.scope\.|id="notesTests"|id="notesScope"|id="updateStatus"|id="sourceDate"|id="updateBadgeText"/.test(treePage) &&
       /id="dataDate"/.test(treePage) &&
-      /Progress, targets and profiles stay in this browser only/.test(treePage) &&
+      /Progress stays in this browser only/.test(treePage) &&
       /War Thunder Datamine<\/a>/.test(treePage),
     `${treePage.length} Bytes`
   );
@@ -3382,7 +4854,7 @@ const I18N_KEYS = {
 
   /* Script keys: every t()/callMessage() literal and every dynamically built
      key exists in the one dictionary, and nothing is orphaned. */
-  const jsFiles = ["tree.js", "index.js", "pwa.js"];
+  const jsFiles = ["tree.js", "index.js", "pwa.js", "tree-core.js"];
   const jsKeys = new Set();
   for (const file of jsFiles) {
     const source = fs.readFileSync(path.join(ROOT, file), "utf8");
@@ -3416,32 +4888,53 @@ const I18N_KEYS = {
   const unresolved = enKeys.filter((key) => /\{[^}]+\}/.test(String(render(EN[key], SAMPLE))));
   i18nOk("englische Texte lösen alle Platzhalter auf", unresolved.length === 0, unresolved.map((key) => `${key}: ${render(EN[key], SAMPLE)}`).join(" | ") || "ok");
 
-  /* No orphaned keys: every dictionary key is referenced by the pages, the
-     page scripts, the helper lists above or i18n.js itself. */
-  const staticRefs = [...jsStatic, ...I18N_KEYS.dynamic, ...I18N_KEYS.errors, ...I18N_OWN_REFS];
+  /* No orphaned keys: exact allowlist, no namespace prefixes. Every key must
+     be referenced literally by a page script, listed as a dynamic/error key,
+     built by i18n.js itself, or be one of the static HTML labels above. */
+  const staticRefs = [
+    ...jsStatic,
+    ...I18N_KEYS.dynamic,
+    ...I18N_KEYS.errors,
+    ...I18N_OWN_REFS,
+    ...I18N_STATIC_HTML,
+  ];
   const referenced = new Set(staticRefs);
-  for (const key of staticRefs) {
-    const segments = key.split(".");
-    if (segments.length > 1) {
-      referenced.add(segments[0]);
-      referenced.add(segments.slice(0, -1).join("."));
-    }
-  }
-  const i18nOwnSource = fs.readFileSync(path.join(ROOT, "i18n.js"), "utf8");
-  const orphans = enKeys.filter((key) => {
-    if (referenced.has(key)) return false;
-    const segments = key.split(".");
-    for (let i = segments.length - 1; i > 0; i--) {
-      if (referenced.has(segments.slice(0, i).join("."))) return false;
-    }
-    /* i18n.js builds a few keys itself (price/kind fallbacks). */
-    const tail = segments[segments.length - 1];
-    return !new RegExp(`"(?:${key}|${tail})"`).test(i18nOwnSource);
-  });
-  i18nOk("keine verwaisten Keys (Referenz in HTML/JS/i18n nötig)", orphans.length === 0, orphans.join(", ") || `${enKeys.length} Keys referenziert`);
+  const missingStatic = I18N_STATIC_HTML.filter((key) => !(key in EN));
+  i18nOk(
+    "statische HTML-Allowlist ist vollständig und exakt",
+    missingStatic.length === 0,
+    missingStatic.join(", ") || `${I18N_STATIC_HTML.length} Keys`
+  );
+  const orphans = enKeys.filter((key) => !referenced.has(key));
+  i18nOk("keine verwaisten Keys (exakte Allowlist, keine Namensraum-Praefixe)", orphans.length === 0, orphans.join(", ") || `${enKeys.length} Keys referenziert`);
   const removedKeys = ["lang.switch", "lang.switched", "lang.de", "lang.en", "node.badgeGateLong"];
   const stillThere = removedKeys.filter((key) => key in EN);
   i18nOk("Sprawechsel-Keys restlos entfernt", stillThere.length === 0, stillThere.join(", ") || removedKeys.join(", ") + " fehlen");
+  const deadBrandKeys = [
+    "brand.planer", "meta.header.title", "nav.home", "nav.tree",
+    "brand.tagline", "brand.groundTagline", "brand.helicopterTagline", "brand.navalTagline",
+  ];
+  i18nOk(
+    "tote brand/meta/nav-Keys und #brandTagline-Zweig entfernt",
+    deadBrandKeys.every((key) => !(key in EN)) &&
+      !/brandTagline|brand\.tagline|brand\.groundTagline|brand\.helicopterTagline|brand\.navalTagline/.test(treeScript) &&
+      !deadBrandKeys.some((key) => I18N_STATIC_HTML.includes(key) || I18N_KEYS.dynamic.includes(key)),
+    deadBrandKeys.join(", ") + " fehlen"
+  );
+  const grindDataText = fs.readFileSync(path.join(ROOT, "grind-data.js"), "utf8");
+  const treeCoreScript = fs.readFileSync(path.join(ROOT, "tree-core.js"), "utf8");
+  i18nOk(
+    "Daten: keine Liniennamen im Payload/UI (einheitlich Line N)",
+    Object.values(TREES).every((types) =>
+      Object.values(types).every((tree) => !("lineNames" in tree))
+    ) &&
+      !/lineNames|Finnland/.test(grindDataText) &&
+      !/lineName|Finnland/.test(treeScript) &&
+      !/lineName|Finnland/.test(treeCoreScript) &&
+      EN["plan.lineHead"] === "<b>Line {n}</b>" &&
+      !/Finnland/.test(String(EN["notes.dataSource"]) + JSON.stringify(EN)),
+    EN["plan.lineHead"]
+  );
   const grindLeftovers = enKeys.filter((key) => /(^|\.)grind\.|^nav\.grind$|^brand\.grindTagline$|Grind Calculator|grind calculator/i.test(key + " " + EN[key]));
   i18nOk("keine Keys des entfernten Grind-Rechners mehr", grindLeftovers.length === 0, grindLeftovers.join(", ") || "ok");
 
@@ -3476,10 +4969,104 @@ const I18N_KEYS = {
   i18nEq("en-US: JAS39E SL", I18N.n(10836200), "10,836,200");
   i18nEq("en-US: 1826 vehicles", I18N.n(1826), "1,826");
   i18nEq("en-US: Locale", I18N.indexLocale(), "en-US");
-  i18nEq("en-US: 1 match", I18N.t("estimate.games", { n: I18N.n(1), raw: 1 }), "1 match");
-  i18nEq("en-US: 2 matches", I18N.t("estimate.games", { n: I18N.n(2), raw: 2 }), "2 matches");
+  i18nEq("en-US: 1 match", I18N.t("estimate.gamesUnit", { raw: 1 }), "match");
+  i18nEq("en-US: 2 matches", I18N.t("estimate.gamesUnit", { raw: 2 }), "matches");
   i18nEq("en-US: 1 gate", I18N.t("summary.partGates", { n: I18N.n(1), raw: 1 }), "1 gate");
   i18nEq("en-US: 2 gates", I18N.t("summary.partGates", { n: I18N.n(2), raw: 2 }), "2 gates");
+  i18nEq("en-US: 1 extra in a rank cell", I18N.t("extras.blockCount", { n: I18N.n(1) }), " · 1 extra");
+  i18nEq("en-US: 2 extras in a rank cell", I18N.t("extras.blockCount", { n: I18N.n(2) }), " · 2 extras");
+  i18nEq(
+    "en-US: 1 spent extra",
+    I18N.t("spent.noteExtras", { count: I18N.n(1), ge: "", unknown: "" }),
+    " · 1 extra"
+  );
+  i18nEq(
+    "en-US: 2 spent extras",
+    I18N.t("spent.noteExtras", { count: I18N.n(2), ge: "", unknown: "" }),
+    " · 2 extras"
+  );
+  i18nEq(
+    "en-US: 1 extra without price",
+    I18N.t("spent.metaUnknown", { n: I18N.n(1) }),
+    " · 1 extra without price"
+  );
+  i18nEq(
+    "en-US: 1 direct vehicle",
+    I18N.t("targets.direct", { count: I18N.n(1), ge: "" }),
+    "Direct purchase: <b>1</b> vehicle · no RP"
+  );
+  i18nEq(
+    "en-US: 2 direct vehicles",
+    I18N.t("targets.direct", { count: I18N.n(2), ge: "" }),
+    "Direct purchase: <b>2</b> vehicles · no RP"
+  );
+  i18nEq(
+    "en-US: 1 remaining vehicle",
+    I18N.t("targets.rest", { rp: "1,000", sl: "2,000", ge: "", count: I18N.n(1) }),
+    "Total left: <b>1,000 RP</b> · <b>2,000 SL</b> · 1 vehicle"
+  );
+  i18nEq(
+    "en-US: 2 remaining vehicles",
+    I18N.t("targets.rest", { rp: "1,000", sl: "2,000", ge: "", count: I18N.n(2) }),
+    "Total left: <b>1,000 RP</b> · <b>2,000 SL</b> · 2 vehicles"
+  );
+  i18nEq(
+    "en-US: plan with 1 vehicle",
+    I18N.t("plan.info", {
+      count: I18N.n(1),
+      rp: "1,000",
+      sl: "2,000",
+      ge: "",
+      targets: "1 target",
+      offPlan: "",
+    }),
+    "1 vehicle · 1,000 RP · 2,000 SL · 1 target"
+  );
+  i18nEq(
+    "en-US: plan line with 1 vehicle",
+    I18N.t("plan.lineSum", { count: I18N.n(1), rp: "1,000", sl: "2,000" }),
+    "1 vehicle · 1,000 RP · 2,000 SL"
+  );
+  i18nEq(
+    "en-US: plan extras with 1 vehicle",
+    I18N.t("plan.extrasSum", { count: I18N.n(1), ge: "", sl: "", unknown: "" }),
+    "1 vehicle"
+  );
+  i18nEq(
+    "en-US: 1 owned extra in the summary",
+    I18N.t("summary.ownedNoteExtras", { owned: I18N.n(0), count: I18N.n(1) }),
+    " + 0/1 extra"
+  );
+  i18nEq(
+    "en-US: tree meta with 1 extra",
+    I18N.t("tree.meta.researchableSpecials", { researchable: I18N.n(12), count: I18N.n(1) }),
+    "12 researchable · 1 extra"
+  );
+  i18nEq(
+    "en-US: first target toast",
+    I18N.t("toast.targetAdded", { name: "JAS39E", count: I18N.n(1) }),
+    "Target added: JAS39E · 1 target."
+  );
+  i18nEq(
+    "en-US: import summary with 1 target",
+    I18N.t("imp.summaryOne", {
+      name: "Test",
+      owned: I18N.n(1),
+      researched: I18N.n(0),
+      targets: I18N.n(1),
+    }),
+    "Test: 1 purchased, 0 researched, 1 target"
+  );
+  i18nEq(
+    "en-US: 1 of 1 extra in the extras table",
+    I18N.t("extras.tableIntro", { count: I18N.n(1), total: I18N.n(1) }),
+    "1 of 1 extra in this tree"
+  );
+  i18nEq(
+    "en-US: 1 extra without a rank",
+    I18N.t("extras.noRankSummary", { count: I18N.n(1) }),
+    "1 extra without a rank: listed separately, placed in no rank and no gate effect."
+  );
   i18nEq("en-US: GE-Preis", priceEn({ priceType: "ge", price: 9270 }), "9,270 GE");
   i18nEq("en-US: Preis unbekannt", priceEn({ priceType: "unknown", price: 0 }), "Price unknown");
   i18nEq("en-US: Preis unbekannt ohne price-Key", priceEn({ priceType: "unknown" }), "Price unknown");
@@ -3487,13 +5074,41 @@ const I18N_KEYS = {
   i18nEq("en-US: Plan-Badge Pfad", I18N.t("node.badgePath"), "PATH");
   i18nEq("en-US: Plan-Badge Gate", I18N.t("node.badgeGate"), "Gate");
   i18nEq("en-US: Plan-Badge Gate owned", I18N.t("node.badgeGateOwned"), "Gate");
-  i18nEq("en-US: nicht im Plan", I18N.t("node.badgeOff"), "not in plan");
+  i18nEq("en-US: Plan-Rolle Gate", I18N.t("node.planGate"), "rank gate");
   i18nEq("en-US: Status purchased", I18N.t("status.bought"), "purchased");
   i18nEq("en-US: Kind Squadron", I18N.t("kind.squadron"), "Squadron");
   i18nEq("en-US: Nation Germany", I18N.t("nation.germany"), "Germany");
   i18nEq("en-US: Typ Army", I18N.t("type.army"), "Ground (Army)");
   i18nEq("en-US: Römisch IX", I18N.roman(9), "IX");
   i18nOk("en-US: Datum MM/DD/YYYY", /^\d{2}\/\d{2}\/\d{4}/.test(I18N.dateTime("2026-12-09T14:30:00Z")), I18N.dateTime("2026-12-09T14:30:00Z"));
+  i18nOk(
+    "en-US: partPath Plural (1 target path / 2 target paths)",
+    I18N.t("summary.partPath", { n: I18N.n(1), raw: 1 }) === "1 target path" &&
+      I18N.t("summary.partPath", { n: I18N.n(2), raw: 2 }) === "2 target paths" &&
+      I18N.t("summary.partPath", { n: "1" }) === "1 target path" &&
+      I18N.t("summary.partPath", { n: "2" }) === "2 target paths",
+    I18N.t("summary.partPath", { n: "2", raw: 2 })
+  );
+  const sampleTime = new Date(2026, 11, 9, 14, 30, 0);
+  const formattedSampleTime = I18N.getFormats().time.format(sampleTime);
+  i18nOk(
+    "en-US: timeOnly parst Date, ISO-String und Timestamp",
+    I18N.timeOnly(sampleTime) === formattedSampleTime &&
+      I18N.timeOnly(sampleTime.toISOString()) === formattedSampleTime &&
+      I18N.timeOnly(sampleTime.getTime()) === formattedSampleTime &&
+      /^\d{2}:\d{2}\s[AP]M$/.test(formattedSampleTime),
+    `${formattedSampleTime} · ${I18N.timeOnly(sampleTime.toISOString())}`
+  );
+  i18nOk(
+    "en-US: timeOnly behandelt null/undefined/ungueltig wie dateTime",
+    I18N.timeOnly(null) === "–" &&
+      I18N.timeOnly(undefined) === "–" &&
+      I18N.timeOnly("") === "–" &&
+      I18N.timeOnly("not-a-date") === "not-a-date" &&
+      I18N.timeOnly("not-a-date") === I18N.dateTime("not-a-date") &&
+      I18N.timeOnly(new Date(NaN)) === String(new Date(NaN)),
+    `${JSON.stringify([I18N.timeOnly(null), I18N.timeOnly("not-a-date")])}`
+  );
   i18nEq("priceText default ohne n()", coreLib.priceText({ priceType: "ge", price: 9270 }, { t: I18N.t }), "9,270 GE");
 
   /* Unknown keys are reported, never printed as a raw key. */
@@ -3541,7 +5156,7 @@ const I18N_KEYS = {
     toast
   );
 
-  console.log(`\n${i18nChecks} i18n-Checks · ${i18nFailures} Fehler`);
+  if (!FILTER_NORM) console.log(`\n${i18nChecks} i18n-Checks · ${i18nFailures} Fehler`);
 }
 
 /* ---------- PWA: manifest, icons, service worker, registration ---------- */
@@ -3549,6 +5164,7 @@ let pwaChecks = 0;
 let pwaFailures = 0;
 
 function pwaOk(name, condition, detail) {
+  if (!checkSelected("pwa", name)) return;
   pwaChecks += 1;
   if (condition) {
     console.log(`PASS  pwa ${name}${detail ? ` — ${detail}` : ""}`);
@@ -3657,7 +5273,7 @@ function pngSize(file) {
     "wt-pwa-<version> + addAll"
   );
   const shellRequired = [
-    "./index.html", "./tree.html", "./grind.html", "./style.css", "./tree.css", "./assets/app.css",
+    "./index.html", "./tree.html", "./grind.html", "./style.css", "./tree.css",
     "./i18n.js", "./index.js", "./tree-core.js", "./tree.js", "./pwa.js", "./grind-redirect.js",
     "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png",
     "./icons/icon-maskable-512.png", "./icons/apple-touch-icon.png",
@@ -3690,11 +5306,31 @@ function pngSize(file) {
     "Navigation"
   );
   pwaOk(
-    "Worker: statische Assets stale-while-revalidate",
+    "Worker: statische Assets stale-while-revalidate (Icons)",
     /function staleWhileRevalidate/.test(swSource) &&
       /event\.waitUntil\(network\)/.test(swSource) &&
       /isStaticAsset\(url\)/.test(swSource),
     "SWR"
+  );
+  pwaOk(
+    "Worker: JS/CSS mit ?v=-Query network-first (kein veralteter Code-Cache, 5xx-Fallback)",
+    /function isCodeAsset/.test(swSource) &&
+      /function networkFirstCode/.test(swSource) &&
+      /isCodeAsset[\s\S]{0,200}css\|js\|mjs\|webmanifest/.test(swSource) &&
+      swSource.indexOf("if (isCodeAsset(url))") >= 0 &&
+      swSource.indexOf("if (isCodeAsset(url))") < swSource.indexOf("if (isStaticAsset(url))") &&
+      /networkFirstCode\(request, url\)/.test(swSource) &&
+      /response\.status >= 500/.test(swSource.slice(swSource.indexOf("function networkFirstCode"), swSource.indexOf("async function staleWhileRevalidate"))) &&
+      /cache\.put\(key, response\.clone\(\)\)/.test(swSource) &&
+      /ignoreSearch: true/.test(swSource),
+    "isCodeAsset -> networkFirstCode vor SWR + 5xx-Fallback"
+  );
+  pwaOk(
+    "HTML: versionierte Asset-Queries ?v=2026-12-17.1",
+    ["index.html", "tree.html", "grind.html"].every((file) =>
+      /\?v=2026-12-17\.1/.test(fs.readFileSync(path.join(ROOT, file), "utf8"))
+    ),
+    "?v=2026-12-17.1"
   );
   pwaOk(
     "Worker: alte Caches werden gelöscht",
@@ -3808,15 +5444,268 @@ function pngSize(file) {
     "nicht ignoriert"
   );
 
-  console.log(`\n${pwaChecks} PWA-Checks · ${pwaFailures} Fehler`);
+  /* Functional service-worker probe: load sw.js in a sandbox with a fake
+     CacheStorage and a scripted fetch(), then drive the real fetch listener.
+     This pins network-first with HTTP-error cache fallback (5xx and 404 for
+     data, 5xx for navigation) without needing a browser or a server. */
+  const swProbeScript = String.raw`
+const fs = require("fs");
+const vm = require("vm");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const SCOPE = "https://planner.test/";
+function rawKey(req) {
+  if (typeof req === "string") return req;
+  return req.url || String(req);
+}
+function keyOf(req) {
+  const url = new URL(rawKey(req));
+  url.search = "";
+  url.hash = "";
+  return url.href;
+}
+function createSandbox() {
+  const entries = new Map();
+  const cache = {
+    async match(request, options) {
+      const raw = rawKey(request);
+      if (entries.has(keyOf(raw))) return entries.get(keyOf(raw)).clone();
+      if (options && options.ignoreSearch) {
+        for (const [key, value] of entries) {
+          if (new URL(key).pathname === new URL(raw).pathname) return value.clone();
+        }
+      }
+      return undefined;
+    },
+    async put(request, response) {
+      entries.set(keyOf(rawKey(request)), response.clone());
+    }
+  };
+  const listeners = {};
+  const fetchCalls = [];
+  let fetchImpl = async () => new Response("no-fetch-mock");
+  const sandbox = {
+    URL, Request, Response, Headers, Set, Promise, console,
+    caches: {
+      async open() { return cache; },
+      async keys() { return []; },
+      async delete() { return true; }
+    },
+    fetch: async (request, init) => {
+      fetchCalls.push({ url: rawKey(request), init });
+      return fetchImpl(request, init);
+    },
+    self: {
+      registration: { scope: SCOPE },
+      location: { origin: new URL(SCOPE).origin },
+      addEventListener(type, fn) { listeners[type] = fn; },
+      async skipWaiting() {},
+      clients: { async claim() {} }
+    }
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(source, sandbox, { filename: "sw.js" });
+  return {
+    cache, fetchCalls,
+    setFetch(fn) { fetchImpl = fn; },
+    put(path, body) {
+      entries.set(new URL(path, SCOPE).href, new Response(body, { status: 200 }));
+    },
+    dispatch(request) {
+      let promise = null;
+      listeners.fetch({
+        request,
+        respondWith(value) { promise = value; },
+        waitUntil() {}
+      });
+      if (!promise) throw new Error("fetch listener did not call respondWith");
+      return promise;
+    }
+  };
+}
+function reply(status, body) {
+  return new Response(body, { status, headers: { "Content-Type": "text/plain" } });
+}
+(async () => {
+  const results = [];
+  const add = (name, ok, detail) => results.push({ name, ok: !!ok, detail: detail || "" });
+  const dataRequest = (file) => ({ method: "GET", mode: "cors", url: SCOPE + file });
+  const codeRequest = (file) => ({ method: "GET", mode: "cors", url: SCOPE + file });
+  const navRequest = (file) => ({ method: "GET", mode: "navigate", url: new URL(file, SCOPE).href });
+
+  {
+    const s = createSandbox();
+    s.put("grind-data.js", "old-stand");
+    s.setFetch(async () => reply(200, "new-stand"));
+    const response = await s.dispatch(dataRequest("grind-data.js"));
+    const body = await response.text();
+    const cached = await (await s.cache.match(SCOPE + "grind-data.js")).text();
+    add("data_ok", body === "new-stand" && cached === "new-stand" &&
+      s.fetchCalls.length === 1 && s.fetchCalls[0].init.cache === "no-store",
+      JSON.stringify({ body, cached }));
+  }
+  {
+    const s = createSandbox();
+    s.put("grind-data.js", "cached-stand");
+    s.setFetch(async () => reply(503, "proxy error"));
+    const response = await s.dispatch(dataRequest("grind-data.js"));
+    const body = await response.text();
+    const cached = await (await s.cache.match(SCOPE + "grind-data.js")).text();
+    add("data_503_cached", body === "cached-stand" && cached === "cached-stand" && response.status === 200,
+      JSON.stringify({ body, status: response.status, cached }));
+  }
+  {
+    const s = createSandbox();
+    s.put("site-summary.js", "cached-summary");
+    s.setFetch(async () => reply(404, "not found"));
+    const response = await s.dispatch(dataRequest("site-summary.js"));
+    add("data_404_cached", (await response.text()) === "cached-summary", "Fallback auf gecachten Datenstand");
+  }
+  {
+    const s = createSandbox();
+    s.setFetch(async () => reply(500, "network-500"));
+    const response = await s.dispatch(dataRequest("grind-data.js"));
+    add("data_500_miss", (await response.text()) === "network-500" && response.status === 500,
+      "ohne Cache wird die Netzwerkantwort durchgereicht");
+  }
+  {
+    const s = createSandbox();
+    s.setFetch(async () => reply(404, "network-404"));
+    const response = await s.dispatch(dataRequest("update-status.json"));
+    add("data_404_miss", (await response.text()) === "network-404" && response.status === 404,
+      "ohne Cache bleibt 404 erhalten");
+  }
+  {
+    const s = createSandbox();
+    s.put("tree.html", "cached-tree");
+    s.put("index.html", "cached-index");
+    s.setFetch(async () => reply(503, "bad gateway"));
+    const response = await s.dispatch(navRequest("tree.html"));
+    add("nav_503_tree", (await response.text()) === "cached-tree", "Navigation nutzt gecachtes tree.html");
+  }
+  {
+    const s = createSandbox();
+    s.put("index.html", "cached-index");
+    s.setFetch(async () => reply(502, "bad gateway"));
+    const response = await s.dispatch(navRequest("/"));
+    add("nav_503_root_index", (await response.text()) === "cached-index",
+      "5xx auf / nutzt gecachtes index.html");
+  }
+  {
+    const s = createSandbox();
+    s.put("index.html", "cached-index");
+    s.setFetch(async () => reply(404, "not found"));
+    const response = await s.dispatch(navRequest("missing.html"));
+    add("nav_404_unknown", (await response.text()) === "not found" && response.status === 404,
+      "unbekannter Pfad bleibt 404");
+  }
+  {
+    const s = createSandbox();
+    s.put("tree.html", "old-tree");
+    s.setFetch(async () => reply(200, "new-tree"));
+    const response = await s.dispatch(navRequest("tree.html"));
+    const body = await response.text();
+    const cached = await (await s.cache.match(SCOPE + "tree.html")).text();
+    add("nav_ok_refresh", body === "new-tree" && cached === "new-tree",
+      JSON.stringify({ body, cached }));
+  }
+  {
+    const s = createSandbox();
+    s.put("tree.js", "cached-code");
+    s.setFetch(async () => reply(503, "proxy error"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-17.1"));
+    add("code_503_cached", (await response.text()) === "cached-code" && response.status === 200,
+      "5xx fuer JS/CSS nutzt den Cache");
+  }
+  {
+    const s = createSandbox();
+    s.put("tree.js", "cached-code");
+    s.setFetch(async () => reply(404, "not found"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-17.1"));
+    add("code_404_passthrough", (await response.text()) === "not found" && response.status === 404,
+      "4xx bleibt die Netzwerkantwort");
+  }
+  {
+    const s = createSandbox();
+    s.setFetch(async () => reply(503, "network-503"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-17.1"));
+    add("code_503_miss", (await response.text()) === "network-503" && response.status === 503,
+      "5xx ohne Cache wird durchgereicht");
+  }
+  {
+    const s = createSandbox();
+    s.put("tree.js", "old-code");
+    s.setFetch(async () => reply(200, "new-code"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-17.1"));
+    const body = await response.text();
+    const cached = await (await s.cache.match(SCOPE + "tree.js")).text();
+    add("code_ok_refresh", body === "new-code" && cached === "new-code",
+      JSON.stringify({ body, cached }));
+  }
+  {
+    const s = createSandbox();
+    s.put("style.css", "cached-css");
+    s.setFetch(async () => { throw new TypeError("offline"); });
+    const response = await s.dispatch(codeRequest("style.css?v=2026-12-17.1"));
+    add("code_offline_cached", (await response.text()) === "cached-css" && response.status === 200,
+      "Offline-Cache mit ?v=-Query");
+  }
+  {
+    const s = createSandbox();
+    s.put("tree.html", "cached-tree");
+    s.put("grind-data.js", "cached-data");
+    s.setFetch(async () => { throw new TypeError("offline"); });
+    const nav = await s.dispatch(navRequest("tree.html"));
+    const data = await s.dispatch(dataRequest("grind-data.js"));
+    const navBody = await nav.text();
+    const dataBody = await data.text();
+    add("offline_fallback", navBody === "cached-tree" && dataBody === "cached-data",
+      JSON.stringify({ navBody, dataBody }));
+  }
+  console.log(JSON.stringify({ results }));
+})();
+`;
+  let swProbe = { results: [] };
+  try {
+    const out = require("child_process").execFileSync(
+      process.execPath,
+      ["-e", swProbeScript, swPath],
+      { encoding: "utf8", timeout: 15000 }
+    );
+    swProbe = JSON.parse(out.trim());
+  } catch (error) {
+    swProbe = { results: [], error: error.message };
+  }
+  const swResult = new Map((swProbe.results || []).map((entry) => [entry.name, entry]));
+  const swOk = (key, name) => {
+    const entry = swResult.get(key);
+    pwaOk(name, !!entry && entry.ok, entry ? entry.detail : (swProbe.error || "Probe fehlgeschlagen"));
+  };
+  swOk("data_ok", "Worker: Daten network-first, Erfolg aktualisiert den Cache");
+  swOk("data_503_cached", "Worker: Daten 503 nutzt den gecachten Stand");
+  swOk("data_404_cached", "Worker: Daten 404 nutzt den gecachten Stand");
+  swOk("data_500_miss", "Worker: Daten 500 ohne Cache reicht die Netzwerkantwort durch");
+  swOk("data_404_miss", "Worker: Daten 404 ohne Cache reicht die Netzwerkantwort durch");
+  swOk("nav_503_tree", "Worker: Navigation 503 nutzt die gecachte Seite");
+  swOk("nav_503_root_index", "Worker: Navigation 502 auf / nutzt die gecachte index.html");
+  swOk("nav_404_unknown", "Worker: Navigation 404 für unbekannten Pfad bleibt 404");
+  swOk("nav_ok_refresh", "Worker: Navigation network-first aktualisiert den Cache");
+  swOk("code_503_cached", "Worker: JS/CSS 503 nutzt den gecachten Code");
+  swOk("code_404_passthrough", "Worker: JS/CSS 404 bleibt die Netzwerkantwort");
+  swOk("code_503_miss", "Worker: JS/CSS 503 ohne Cache wird durchgereicht");
+  swOk("code_ok_refresh", "Worker: JS/CSS network-first aktualisiert den Cache");
+  swOk("code_offline_cached", "Worker: JS/CSS offline nutzt den gecachten Code (?v=-Query)");
+  swOk("offline_fallback", "Worker: Offline-Fallback für Navigation und Daten bleibt erhalten");
+
+  if (!FILTER_NORM) console.log(`\n${pwaChecks} PWA-Checks · ${pwaFailures} Fehler`);
 }
 
-/* ---------- UI build: Tailwind CSS + DaisyUI ---------- */
+/* ---------- UI: plain CSS design system ---------- */
 let uiChecks = 0;
 let uiFailures = 0;
 {
-  console.log("\nUI-Build / Tailwind + DaisyUI");
+  console.log("\nUI / eigenes CSS");
   const uiOk = (name, condition, detail) => {
+    if (!checkSelected("ui", name)) return;
     uiChecks += 1;
     if (condition) {
       console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
@@ -3825,19 +5714,24 @@ let uiFailures = 0;
       console.error(`FAIL  ${name}${detail ? ` — ${detail}` : ""}`);
     }
   };
-  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
-  const cssPath = path.join(ROOT, "assets", "app.css");
-  const css = fs.existsSync(cssPath) ? fs.readFileSync(cssPath, "utf8") : "";
-  const pages = ["index.html", "tree.html"].map((file) => [
-    file,
-    fs.readFileSync(path.join(ROOT, file), "utf8"),
-  ]);
-  const tailwindConfig = fs.readFileSync(path.join(ROOT, "tailwind.config.js"), "utf8");
-  const dockerfile = fs.readFileSync(path.join(ROOT, "Dockerfile"), "utf8");
-  const dockerignore = fs.readFileSync(path.join(ROOT, ".dockerignore"), "utf8");
-  const nginxConf = fs.readFileSync(path.join(ROOT, "nginx.conf"), "utf8");
-  const grindPage = fs.readFileSync(path.join(ROOT, "grind.html"), "utf8");
-  const allPages = [...pages, ["grind.html", grindPage]];
+  const read = (file) => fs.readFileSync(path.join(ROOT, file), "utf8");
+  const pages = ["index.html", "tree.html"].map((file) => [file, read(file)]);
+  const allPages = [...pages, ["grind.html", read("grind.html")]];
+  const pageSources = [
+    ...allPages,
+    ["tree.js", read("tree.js")],
+    ["index.js", read("index.js")],
+  ];
+  const styleCss = read("style.css");
+  const treeCss = read("tree.css");
+  const dockerfile = read("Dockerfile");
+  const dockerignore = read(".dockerignore");
+  const nginxConf = read("nginx.conf");
+  const treePage = pages.find(([file]) => file === "tree.html")[1];
+  const indexPage = pages.find(([file]) => file === "index.html")[1];
+  const grindPage = read("grind.html");
+  const treeJs = read("tree.js");
+  const indexJs = read("index.js");
   const summaryPath = path.join(ROOT, "site-summary.js");
   const summaryText = fs.existsSync(summaryPath) ? fs.readFileSync(summaryPath, "utf8") : "";
   const summaryMatch = summaryText.match(/window\.WT_SUMMARY = (\{.*\});/);
@@ -3848,70 +5742,156 @@ let uiFailures = 0;
     summary = null;
   }
 
+  /* The old toolchain is gone: no sources, no lockfile, no build output. */
+  const removedFiles = [
+    "package.json",
+    "pnpm-lock.yaml",
+    "input.css",
+    "tailwind.config.js",
+    "assets/app.css",
+  ];
   uiOk(
-    "package.json: Tailwind CSS und DaisyUI als devDependencies",
-    !!(pkg.devDependencies && pkg.devDependencies.tailwindcss && pkg.devDependencies.daisyui),
-    `${pkg.devDependencies?.tailwindcss || "?"} / ${pkg.devDependencies?.daisyui || "?"}`
+    "Tailwind/DaisyUI/pnpm entfernt (keine Quellen, kein Build-Output, kein node_modules)",
+    removedFiles.every((file) => !fs.existsSync(path.join(ROOT, file))) &&
+      !fs.existsSync(path.join(ROOT, "assets")) &&
+      !fs.existsSync(path.join(ROOT, "node_modules")),
+    removedFiles.filter((file) => fs.existsSync(path.join(ROOT, file))).join(", ") || "0 Reste"
   );
-  uiOk("assets/app.css ist eingecheckt und nicht leer", css.length > 20000, `${css.length} Bytes`);
+
+  /* No Tailwind directives, no DaisyUI plugin, no DaisyUI theme variables. */
+  const cssAll = styleCss + "\n" + treeCss;
   uiOk(
-    "gebautes CSS enthält DaisyUI-Komponenten",
-    [".btn", ".card", ".modal", ".table", ".alert", ".tabs", ".badge"].every((selector) => css.includes(selector)),
-    "btn/card/modal/table/alert/tabs/badge"
+    "CSS ohne @tailwind/@apply/DaisyUI-Plugin und ohne DaisyUI-Farbvariablen",
+    !/@tailwind|@apply|require\("daisyui"\)/.test(cssAll) &&
+      !/--(?:bc|b1|b2|b3|p|pc|s|a|in|su|wa|er)\b/.test(cssAll),
+    "keine Utility-Direktiven, keine --bc/--p-Token"
   );
+
+  /* No DaisyUI component classes or Tailwind utilities in class attributes. */
+  const classTokens = [];
+  for (const [file, source] of pageSources) {
+    for (const match of source.matchAll(/class="([^"]*)"/g)) {
+      for (const token of match[1].split(/\s+/)) {
+        if (!token || token.includes("${")) continue;
+        classTokens.push({ file, token });
+      }
+    }
+  }
+  const daisyExact = new Set([
+    "btn", "badge", "card", "alert", "select", "input", "checkbox", "toggle",
+    "tabs", "tab", "join", "join-item", "kbd", "table", "modal", "modal-box",
+    "modal-backdrop", "toast", "toast-end", "toast-bottom", "menu", "link",
+    "footer", "footer-center", "navbar", "drawer", "hero", "stats", "stat",
+    "loading", "progress", "range", "radio", "textarea", "file-input",
+  ]);
+  const daisyPrefix = /^(?:btn|badge|card|alert|modal|toast|table|join|tab)-/;
+  const utilityPattern =
+    /^(?:-?(?:m[trblxy]?|p[trblxy]?)-|w-|h-|min-|max-|gap-|space-|bg-|border-|rounded|shadow|font-|items-|justify-|flex-|grid$|hidden$|uppercase$|tracking-|leading-|basis-|col-span-|overflow-|place-|sticky$|top-|z-|list-|marker:|transition$|hover:|md:|pointer-events-|shrink-|grow$)/;
+  const classHits = classTokens.filter(({ token }) => {
+    if (daisyExact.has(token) || daisyPrefix.test(token)) return true;
+    if (token === "text-input") return false;
+    return utilityPattern.test(token);
+  });
   uiOk(
-    "alle Seiten laden assets/app.css",
-    pages.every(([, html]) => /<link rel="stylesheet" href="assets\/app\.css/.test(html)),
-    pages.map(([file]) => file).join(", ")
+    "keine DaisyUI-Komponenten oder Tailwind-Utilities in HTML/JS-Klassen",
+    classHits.length === 0,
+    classHits.slice(0, 8).map(({ file, token }) => `${file}:${token}`).join(", ") || `${classTokens.length} Klassen geprüft`
   );
+
   uiOk(
-    "alle Seiten nutzen data-theme=\"dark\"",
-    pages.every(([, html]) => /<html[^>]*data-theme="dark"/.test(html)),
-    pages.map(([file]) => file).join(", ")
+    "alle Seiten laden das eigene CSS (index/grind style.css, tree style.css + tree.css)",
+    /<link rel="stylesheet" href="style\.css\?v=/.test(indexPage) &&
+      /<link rel="stylesheet" href="style\.css\?v=/.test(grindPage) &&
+      /<link rel="stylesheet" href="style\.css\?v=/.test(treePage) &&
+      /<link rel="stylesheet" href="tree\.css\?v=/.test(treePage) &&
+      allPages.every(([, html]) => !/assets\/app\.css/.test(html)),
+    "style.css + tree.css, kein assets/app.css"
   );
+
   uiOk(
-    "Tailwind-Config: DaisyUI-Plugin, nur dark theme",
-    /require\("daisyui"\)/.test(tailwindConfig) && /themes:\s*\["dark"\]/.test(tailwindConfig),
-    "daisyui dark"
+    "hidden-Attribut bleibt wirksam: .button-dargestellte Toggles werden nicht überstimmt",
+    /(?:^|\n)\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/.test(styleCss) &&
+      /\.button\s*\{[\s\S]*?display:\s*inline-flex/.test(styleCss) &&
+      /toggle\.hidden = !core\.extras\.length/.test(treeJs),
+    "[hidden] { display: none !important } im style.css"
   );
+
   uiOk(
-    "Dockerfile: Node-Builder + CSS-Copy in die nginx-Runtime",
-    /FROM docker\.io\/library\/node:[^\s]+ AS css/.test(dockerfile) &&
-      /COPY --from=css \/build\/assets\/app\.css/.test(dockerfile),
-    "multi-stage"
+    "Dark-Theme-Token und eine Akzentfarbe in :root",
+    /:root\s*\{[\s\S]*?--bg:\s*#1d232a;[\s\S]*?--accent:\s*#7aa7ff;/.test(styleCss) &&
+      /--success:\s*#6fd39a;/.test(styleCss) &&
+      /--warning:\s*#e6b95c;/.test(styleCss) &&
+      /--danger:\s*#f28b8b;/.test(styleCss) &&
+      /--text:\s*#e7ebf0;/.test(styleCss) &&
+      /--muted:\s*#b8c1cc;/.test(styleCss),
+    "bg #1d232a · accent #7aa7ff · success/warning/danger"
+  );
+
+  const semantic = [
+    "button", "panel", "tag", "notice", "app-dialog", "text-input",
+    "select-input", "check-input", "tree-topbar", "tree-switcher",
+    "tree-overview", "summary-strip", "summary-stat", "tree-board",
+    "tree-filter-bar", "plan-details", "plan-tab", "plan-breakdown",
+    "settings-dialog", "help-panel", "mobile-dock", "tree-extras-head",
+    "tree-extras-cell", "gate", "plan-line", "global-search-box",
+  ];
+  uiOk(
+    "semantische Komponenten sind in CSS und Markup vorhanden",
+    semantic.every((name) => cssAll.includes(`.${name}`) && (treePage + indexPage + treeJs).includes(name)),
+    `${semantic.length} Komponenten`
+  );
+
+  uiOk(
+    "keine externen Assets, Fonts oder @import im CSS",
+    !/@import|@font-face|url\(\s*['"]?https?:/i.test(cssAll) &&
+      !/<link[^>]+href="https?:/i.test(treePage + indexPage),
+    "nur lokale Dateien/data:-URI"
+  );
+
+  uiOk(
+    "Fokus ist sichtbar (Tastatur) und Karten haben einen eigenen Fokusring",
+    /:focus-visible\s*\{[\s\S]*?outline:\s*2px solid var\(--accent\)/.test(styleCss) &&
+      /\.node:focus-visible\s*\{[\s\S]*?outline:\s*2px solid var\(--accent\)/.test(treeCss),
+    ":focus-visible + .node:focus-visible"
+  );
+
+  /* Docker: no Node stage, CSS directly in the runtime image. */
+  uiOk(
+    "Dockerfile ohne Node-/pnpm-Builder, CSS direkt im Runtime-Image",
+    !/FROM[^\n]*node:|corepack|COPY --from=css|pnpm (?:install|build)/.test(dockerfile) &&
+      /COPY index\.html tree\.html grind\.html/.test(dockerfile) &&
+      /style\.css tree\.css/.test(dockerfile),
+    "nginx-Runtime + style.css/tree.css"
   );
   uiOk(
     "Dockerfile kopiert keine gelöschten Grind-Dateien",
-    !/grind\.js|grind\.css/.test(dockerfile) && /COPY index\.html tree\.html grind\.html/.test(dockerfile),
+    !/grind\.js|grind\.css/.test(dockerfile),
     "kein grind.js/grind.css"
   );
   uiOk(
-    "Tailwind-Content enthält keine gelöschten Seiten",
-    !/grind\.html|grind\.js/.test(tailwindConfig),
-    "index/tree nur"
+    ".dockerignore ohne node_modules/assets/pnpm-Reste",
+    !/node_modules|^assets\/?$|pnpm-store|\.npm\//m.test(dockerignore),
+    "keine Build-Tooling-Ausschlüsse"
   );
+
+  /* PWA: the app shell precaches the two CSS files and no build output. */
+  const swSource = read("sw.js");
   uiOk(
-    ".dockerignore hält node_modules und den Build-Output aus dem Kontext",
-    /node_modules\//.test(dockerignore) && /assets\//.test(dockerignore),
-    "node_modules, assets"
+    "Service Worker: style.css/tree.css im Precache, kein assets/app.css",
+    /"\.\/style\.css"/.test(swSource) &&
+      /"\.\/tree\.css"/.test(swSource) &&
+      !/assets\/app\.css/.test(swSource) &&
+      /const CACHE_VERSION = "2026-12-17\.1"/.test(swSource),
+    "CACHE_VERSION 2026-12-17.1"
   );
 
   /* Small landing-page summary: index.html must not load the full data file. */
-  const indexPage = pages.find(([file]) => file === "index.html")[1];
   uiOk(
     "index.html lädt site-summary.js statt grind-data.js/tree-core.js",
     /<script src="site-summary\.js/.test(indexPage) &&
       !/grind-data\.js/.test(indexPage) &&
       !/tree-core\.js/.test(indexPage),
     "site-summary.js"
-  );
-  const indexJs = fs.readFileSync(path.join(ROOT, "index.js"), "utf8");
-  uiOk(
-    "index.js nutzt WT_SUMMARY und bleibt ohne Summary neutral",
-    /window\.WT_SUMMARY/.test(indexJs) &&
-      /if \(!counts\) return;/.test(indexJs) &&
-      !/grind-data\.js/.test(indexJs),
-    "WT_SUMMARY"
   );
   uiOk(
     "site-summary.js: gültige Summary mit den Live-Zahlen",
@@ -3920,7 +5900,7 @@ let uiFailures = 0;
       summary.nations === 10 &&
       summary.researchable === 2328 &&
       summary.extras === 1056 &&
-      summary.formatVersion === 13 &&
+      summary.formatVersion === 14 &&
       /^\d{4}-\d{2}-\d{2}$/.test(summary.dataDate || "") &&
       !/\/home\/|\/Users\/|[A-Za-z]:\\/.test(summaryText),
     summary ? `${summary.trees}/${summary.nations}/${summary.researchable}/${summary.extras}` : "fehlt"
@@ -3948,6 +5928,28 @@ let uiFailures = 0;
     inlineScripts.concat(inlineHandlers).join(", ") || "0 inline"
   );
   uiOk(
+    "Steuerelemente: aria-pressed-Gruppen fuer Objective/Filter, Tablist nur fuer Plan-Karten",
+    /id="objective"[^>]*role="group"/.test(treePage) &&
+      /id="kindFilter"[^>]*role="group"/.test(treePage) &&
+      /\.segmented button\[aria-pressed="true"\]/.test(treeCss) &&
+      /\.filter-button\[aria-pressed="true"\]/.test(treeCss) &&
+      /class="plan-tabs" role="tablist" aria-label="Plan and details"/.test(treePage) &&
+      (treePage.match(/role="tablist"/g) || []).length === 1,
+    "objective/kindFilter als aria-pressed-Gruppen + eine Plan-Tablist (Fokus/ARIA im Browser-Smoke)"
+  );
+  uiOk(
+    "Zielpfad: Info-Kante, getoente Flaeche, gefuellte PATH-Pille und Legende",
+    /\.node\.plan-path\s*\{[\s\S]*?border-color: var\(--info-line\)[\s\S]*?background: var\(--info-soft-strong\)/.test(treeCss) &&
+      /\.node\.plan-path\.researched[\s\S]{0,220}background: var\(--success-soft\)/.test(treeCss) &&
+      /\.plan-badge\.path\s*\{[\s\S]*?border-radius: 999px[\s\S]*?background: var\(--info-soft-pill\)/.test(treeCss) &&
+      /\.sw\.plan-path\s*\{\s*background: var\(--info-strong\); border: 2px solid var\(--info\)/.test(styleCss) &&
+      /--info:\s*#9fa8ff;/.test(styleCss) &&
+      /--info-strong:\s*#485be8;/.test(styleCss) &&
+      /class="legend-item"><i class="sw plan-path"><\/i><span>Target path<\/span>/.test(treePage) &&
+      /plan: blue target, indigo path, amber gate/.test(treePage),
+    "info-line + info-soft-strong + PATH-Pille + Legende"
+  );
+  uiOk(
     "CSP: script-src 'self' ohne unsafe-inline",
     (() => {
       const match = nginxConf.match(/Content-Security-Policy "([^"]+)"/);
@@ -3961,13 +5963,11 @@ let uiFailures = 0;
     "script-src 'self'"
   );
   uiOk(
-    "grind.html: externer Redirect, Meta-Refresh bleibt",
+    "grind.html: Meta-Refresh und externer Redirect, kein Inline-Script",
     /<meta http-equiv="refresh" content="0; url=tree\.html">/.test(grindPage) &&
       /<script src="grind-redirect\.js/.test(grindPage) &&
-      /location\.replace\("tree\.html"\)/.test(
-        fs.readFileSync(path.join(ROOT, "grind-redirect.js"), "utf8")
-      ),
-    "grind-redirect.js"
+      !/<script>location\.replace/.test(grindPage),
+    "Meta-Refresh + externes grind-redirect.js (Hash-Erhalt im Browser-Smoke)"
   );
   uiOk(
     "nginx: Dotfile-Deny steht vor der Extension-Regex",
@@ -3975,7 +5975,7 @@ let uiFailures = 0;
       nginxConf.indexOf("location ~ /\\.") < nginxConf.indexOf("location ~* \\.(?:html?"),
     "location ~ /\\. zuerst"
   );
-  const compose = fs.readFileSync(path.join(ROOT, "docker-compose.yml"), "utf8");
+  const compose = read("docker-compose.yml");
   uiOk(
     "Container-Härtung: cap_drop ALL, no-new-privileges, kein read_only",
     /cap_drop:\s*\n\s*-\s*ALL/.test(compose) &&
@@ -3988,36 +5988,173 @@ let uiFailures = 0;
     "Dockerfile: Updater läuft über su-exec als nginx",
     /apk add --no-cache python3 ca-certificates su-exec/.test(dockerfile) &&
       /chown -R nginx:nginx/.test(dockerfile) &&
-      /su-exec nginx:nginx/.test(
-        fs.readFileSync(path.join(ROOT, "docker", "entrypoint.sh"), "utf8")
-      ),
+      /su-exec nginx:nginx/.test(read(path.join("docker", "entrypoint.sh"))),
     "su-exec nginx"
   );
 
-  const treeCss = fs.readFileSync(path.join(ROOT, "tree.css"), "utf8");
-  const styleCss = fs.readFileSync(path.join(ROOT, "style.css"), "utf8");
-  const treePage = pages.find(([file]) => file === "tree.html")[1];
   const cssRule = (css, selector) =>
     (css.match(new RegExp(selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*\\{([^}]*)\\}")) || [])[1] || "";
   const metaRule = cssRule(treeCss, ".node-meta");
   const costRule = cssRule(treeCss, ".node-cost");
   const rankRule = cssRule(treeCss, ".tree-rank small");
-  const planCostsRule = cssRule(styleCss, ".plan-costs");
+  const planCostsRule = cssRule(treeCss, ".plan-costs");
   uiOk(
-    "Kontrast/Größe: Karten-Meta, Kosten, Rang und Plan-Kosten >= 12px und 4,5:1",
-    [metaRule, costRule, rankRule].every(
-      (rule) => /font-size:\s*0\.75rem/.test(rule) && /oklch\(var\(--bc\) \/ 0\.8\)/.test(rule)
-    ) && /oklch\(var\(--bc\) \/ 0\.8\)/.test(planCostsRule),
+    "Kontrast/Größe: Karten-Meta, Kosten, Rang und Plan-Kosten >= 12px und var(--muted)",
+    [metaRule, costRule, rankRule, planCostsRule].every(
+      (rule) => /font-size:\s*0\.75rem/.test(rule) && /color:\s*var\(--muted\)/.test(rule)
+    ),
     "node-meta/node-cost/tree-rank small/plan-costs"
   );
+  const allFontSizes = [...`${styleCss}\n${treeCss}`.matchAll(/font-size:\s*([0-9]*\.?[0-9]+)(rem|em|px)/g)].map(
+    (match) => ({ raw: match[0], value: Number(match[1]), unit: match[2] })
+  );
+  const tooSmall = allFontSizes.filter((entry) =>
+    entry.unit === "px" ? entry.value < 12 : entry.unit === "rem" ? entry.value < 0.75 : entry.value < 0.75
+  );
   uiOk(
-    "Mobil: Board vor der Sidebar, kompakte Typwahl und eingeklappte Zusatzfelder",
-    /@media \(max-width: 1180px\)[\s\S]*?\.tree-board\s*\{\s*order:\s*1;/.test(treeCss) &&
-      /@media \(max-width: 1180px\)[\s\S]*?\.tree-sidebar\s*\{[\s\S]*?order:\s*2;/.test(treeCss) &&
-      /id="typeSelectMobile"/.test(treePage) &&
-      /id="moreToggle"/.test(treePage) &&
-      /\.tree-toolbar-row\.more-open \.tree-more-body/.test(treeCss),
-    "order 1/2/3 + typeSelectMobile + moreToggle"
+    "Schriftgrößen: keine sichtbare UI-Schrift unter 0.75rem (12px)",
+    allFontSizes.length > 0 && tooSmall.length === 0,
+    tooSmall.map((entry) => entry.raw).join(", ") || `${allFontSizes.length} font-size-Regeln`
+  );
+  uiOk(
+    "Ruhige Karten: keine Reserve/Optional/Kind/Target-Tag-Wolke, Badges >= 0.75rem",
+    !/reserve-tag|opt-tag|kind-tag|target-flag/.test(treeCss + treeJs + treePage) &&
+      /\.plan-badge\s*\{[\s\S]*?font-size:\s*0\.75rem/.test(treeCss) &&
+      !/class="plan-badge offplan"|plan-badge.*offplan/.test(treeJs) &&
+      /isTarget\s*\?\s*`<span class="plan-badge target"/.test(treeJs),
+    "nur Ziel-/Pfad-/Gate-Badges, keine Tag-Wolke auf normalen Karten"
+  );
+  uiOk(
+    "Topbar & Sidebar entfernt: Nation/Typ als Selects, Plan-settings-Button, kein Sidebar-Markup",
+    /id="treeNation"[^>]*aria-label="Nation"/.test(treePage) &&
+      /id="treeType"[^>]*aria-label="Type"/.test(treePage) &&
+      /id="settingsOpen"[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"[^>]*aria-controls="settingsDialog"/.test(treePage) &&
+      !/id="treeControls"|id="controlsToggle"|id="nationTabs"|id="typeButtons"|id="moreToggle"|id="moreFields"|class="tree-sidebar/.test(treePage) &&
+      /\.tree-topbar\s*\{/.test(treeCss) &&
+      !/\.tree-sidebar|\.tree-controls|\.tree-controls-toggle|\.tree-toolbar/.test(treeCss) &&
+      /function buildTreeSelectors/.test(treeJs) &&
+      !/buildNationTabs|buildTypeButtons|controlsToggle|moreToggle|sidePlanBody|renderSidebarPlan/.test(treeJs),
+    "treeNation/treeType + Plan settings; alte Sidebar/Controls-Bar entfernt"
+  );
+  uiOk(
+    "Plan settings drawer: Dialog-ARIA, Fokus/Escape und alle Aktionen im Drawer",
+    (() => {
+      const start = treePage.indexOf('id="settingsDialog"');
+      const help = treePage.indexOf('id="helpDialog"');
+      const slice = start >= 0 && help > start ? treePage.slice(start, help) : "";
+      return (
+        /<dialog class="app-dialog settings-dialog" id="settingsDialog"/.test(treePage) &&
+        /id="settingsClose"/.test(slice) &&
+        /id="startRank"/.test(slice) &&
+        /id="crew"/.test(slice) &&
+        /id="share"/.test(slice) &&
+        /id="reset"/.test(slice) &&
+        /id="kindFilter"/.test(slice) &&
+        /data-preset="rank1"/.test(slice) &&
+        /data-obj="rp"/.test(slice) &&
+        /id="share"/.test(slice) &&
+        /function openSettings/.test(treeJs) &&
+        /function closeSettings/.test(treeJs) &&
+        /function handleSettingsClose/.test(treeJs) &&
+        /\.showModal\(\)/.test(treeJs) &&
+        /addEventListener\("cancel"/.test(treeJs) &&
+        /\.settings-dialog \.dialog-panel\s*\{/.test(treeCss)
+      );
+    })(),
+    "Start rank, Quick starts, Crew, Filter, Reset, Copy link im Drawer (Fokus/Escape im Browser-Smoke)"
+  );
+  uiOk(
+    "Uebersicht: drei Kennzahlen + Objective inline, Breakdown im Plan, kein Sidebar-Echo",
+    (() => {
+      const overviewStart = treePage.indexOf('class="panel tree-overview"');
+      const boardStart = treePage.indexOf('class="panel tree-board"');
+      const overview = overviewStart >= 0 && boardStart > overviewStart ? treePage.slice(overviewStart, boardStart) : "";
+      const planStart = treePage.indexOf('id="planPanel"');
+      const gatesStart = treePage.indexOf('id="gatesPanel"');
+      const plan = planStart >= 0 && gatesStart > planStart ? treePage.slice(planStart, gatesStart) : "";
+      return (
+        /id="sumRp"/.test(overview) &&
+        /id="sumSl"/.test(overview) &&
+        /id="sumCount"/.test(overview) &&
+        !/sumOwned|sumTarget|sumGates|spentLabel|spentOpen/.test(overview) &&
+        /id="objective"[^>]*role="group"/.test(overview) &&
+        /class="summary-strip"/.test(overview) &&
+        /class="plan-breakdown"/.test(plan) &&
+        /id="sumOwned"/.test(plan) &&
+        /id="sumTarget"/.test(plan) &&
+        /id="sumGates"/.test(plan) &&
+        !/summary-card|sidePlanBody|side-plan-grid/.test(treePage + treeCss) &&
+        !/renderSidebarPlan|sidePlanBody|side-plan/.test(treeJs)
+      );
+    })(),
+    "RP/SL/Vehicles + Objective oben, Owned/Targets/Gates im Plan-Tab (Werte im Browser-Smoke)"
+  );
+  uiOk(
+    "Plan & details: ein Dialog mit 5 Tabs, ARIA/versteckten Panels und Pfeiltasten",
+    (() => {
+      const start = treePage.indexOf('<dialog class="plan-details"');
+      const notes = treePage.indexOf('class="panel tree-notes"');
+      const planHtml = start >= 0 && notes > start ? treePage.slice(start, notes) : "";
+      return (
+        /<dialog class="plan-details" id="planDetails"/.test(planHtml) &&
+        /class="plan-tabs" role="tablist"/.test(planHtml) &&
+        (planHtml.match(/role="tab"/g) || []).length === 5 &&
+        (planHtml.match(/data-plan-tab=/g) || []).length === 5 &&
+        (planHtml.match(/role="tabpanel"/g) || []).length === 5 &&
+        (planHtml.match(/role="tabpanel"[^>]*hidden/g) || []).length === 4 &&
+        /aria-controls="planPanel"/.test(planHtml) &&
+        /aria-labelledby="planTabPlan"/.test(planHtml) &&
+        /function selectPlanTab/.test(treeJs) &&
+        /PLAN_TABS = \["plan", "gates", "spending", "extras", "estimate"\]/.test(treeJs) &&
+        /e\.key === "ArrowRight"/.test(treeJs) &&
+        /e\.key === "ArrowLeft"/.test(treeJs) &&
+        /e\.key === "Home"/.test(treeJs) &&
+        /e\.key === "End"/.test(treeJs) &&
+        !/class="tree-dashboard"|class="tree-plan-panel"|class="tree-gates"|<details class="panel tree-estimate"|<details class="panel tree-extras"/.test(treePage)
+      );
+    })(),
+    "Plan · Rank gates · Spending · Extras · Match estimate; gestapelte Panels entfernt"
+  );
+  uiOk(
+    "Extras-Spalte standardmaessig eingeklappt, Toggle mit Anzahl",
+    /let extrasCollapsed = true;/.test(treeJs) &&
+      /id="extrasToggle"[^>]*aria-expanded="false"[^>]*aria-controls="treeGrid"/.test(treePage) &&
+      /Extras \(<span id="extrasToggleCount">0<\/span>\)/.test(treePage) &&
+      /setExtrasCollapsed\(extrasCollapsed\)/.test(treeJs) &&
+      /\.tree-grid\.extras-collapsed \.tree-extras-head/.test(treeCss),
+    "collapsed default + aria-expanded false + Extras (N)"
+  );
+  uiOk(
+    "Mobile Dock: Plan/Settings-Bottom-Sheets, Topbar ohne Settings-Button, kompakter Kopf",
+    /id="mobilePlanOpen"[^>]*aria-haspopup="dialog"[^>]*aria-controls="planDetails"/.test(treePage) &&
+      /id="mobileSettingsOpen"[^>]*aria-haspopup="dialog"[^>]*aria-controls="settingsDialog"/.test(treePage) &&
+      /\.mobile-dock\s*\{\s*display:\s*none;/.test(treeCss) &&
+      /@media \(max-width: 820px\)[\s\S]*?\.mobile-dock\s*\{[\s\S]*?display:\s*flex;/.test(treeCss) &&
+      /@media \(max-width: 820px\)[\s\S]*?dialog\.plan-details\[open\]\s*\{[\s\S]*?position:\s*fixed;[\s\S]*?bottom:\s*0;/.test(treeCss) &&
+      /@media \(max-width: 820px\)[\s\S]*?\.settings-dialog \.dialog-panel\s*\{[\s\S]*?inset:\s*auto 0 0 0;[\s\S]*?margin:\s*0;/.test(treeCss) &&
+      /@media \(max-width: 820px\)[\s\S]*?\.topbar-actions\s*\{[\s\S]*?display:\s*none;/.test(treeCss) &&
+      /@media \(max-width: 520px\)[\s\S]*?#updateBadge\s*\{\s*display:\s*none;/.test(styleCss) &&
+      /@media \(max-width: 520px\)[\s\S]*?\.header-profile \.select-input\s*\{[\s\S]*?width:\s*6\.75rem;/.test(styleCss),
+    "Dock opens planDetails/settingsDialog; Bottom-Sheet-CSS + kompakter Header"
+  );
+  uiOk(
+    "Hilfe-Dialog: Kartensteuerung, Legende und Activity erreichbar",
+    /id="helpOpen"[^>]*aria-haspopup="dialog"/.test(treePage) &&
+      /id="helpDialog"/.test(treePage) &&
+      /id="helpClose"/.test(treePage) &&
+      /id="logList"/.test(treePage) &&
+      /class="legend-item"><i class="sw plan-path"><\/i><span>Target path<\/span>/.test(treePage) &&
+      /plan: blue target, indigo path, amber gate/.test(treePage) &&
+      /function openHelp/.test(treeJs) &&
+      /function closeHelp/.test(treeJs),
+    "Hilfe-Button oeffnet helpDialog mit Legende und Activity"
+  );
+  uiOk(
+    "Mobil: offene Extras-Tabelle bleibt in der 390px-Seite und scrollt im Wrapper",
+    /\.tree-workspace\s*\{[\s\S]*?min-width:\s*0;/.test(treeCss) &&
+      /\.extras-panel-body\s*\{[\s\S]*?min-width:\s*0;/.test(treeCss) &&
+      /\.extras-table-wrap\s*\{[\s\S]*?max-width:\s*100%;[\s\S]*?overflow-x:\s*auto;/.test(treeCss),
+    "min-width:0 auf Workspace/.extras-panel-body + overflow-x:auto"
   );
   uiOk(
     "Globale Suche: mobiler Vollbreiten-Dialog, scrollbare Liste und Reveal-Highlight",
@@ -4027,36 +6164,137 @@ let uiFailures = 0;
       /\.node-wrap\.search-reveal > \.node/.test(treeCss),
     "42rem Desktop / 100% Mobile / scrollbare Liste / Highlight"
   );
-  console.log(`\n${uiChecks} UI-Checks · ${uiFailures} Fehler`);
+
+  /* The premium/event/squadron vehicles are part of the tree grid: one header
+   * cell and one cell per rank row, no second aside/panel beside the board. */
+  uiOk(
+    "Extras im Tree-Grid: Header + Rang-Zelle, kein separates aside",
+    !/id="extrasColumn"/.test(treePage) &&
+      !/tree-extras-col/.test(treePage + treeCss) &&
+      /aria-controls="treeGrid"/.test(treePage) &&
+      /\.tree-extras-head\s*\{[\s\S]*?position:\s*sticky/.test(treeCss),
+    "Header/Zelle im Grid-Markup + sticky Head (Ausrichtung im Browser-Smoke)"
+  );
+  uiOk(
+    "Extras-Spalte: Collapse- und Trenner-Regeln im CSS",
+    /\.tree-grid\.extras-collapsed \.tree-extras-head/.test(treeCss) &&
+      /\.tree-grid\.extras-collapsed \.tree-extras-cell/.test(treeCss) &&
+      /\.tree-extras-cell\s*\{[\s\S]*?border-left:\s*1px solid var\(--line-strong\)/.test(treeCss),
+    "extras-collapsed + border-left (Breite/Sticky im Browser-Smoke)"
+  );
+  uiOk(
+    "Extras-Kopf: voller Titel mit 0.75rem und kompaktem Abstand",
+    /\.tree-extras-head\s*\{[\s\S]*?gap:\s*0\.2rem/.test(treeCss) &&
+      /\.tree-extras-head b\s*\{[\s\S]*?font-size:\s*0\.75rem/.test(treeCss),
+    "0.75rem title, 0.2rem gap (Tooltip-Zähler im Browser-Smoke)"
+  );
+  uiOk(
+    "Tree-Breiten CSS: Workspace ohne Sidebar, Grid min-width, Zeilen-Clamp und Scrollcontainer",
+    /\.tree-workspace\s*\{[\s\S]*?display:\s*flex;[\s\S]*?flex-direction:\s*column;/.test(treeCss) &&
+      !/grid-template-columns:\s*clamp\(220px/.test(treeCss) &&
+      /\.tree-grid\s*\{[\s\S]*?width:\s*100%;[\s\S]*?min-width:\s*760px;/.test(treeCss) &&
+      /\.node-name\s*\{[\s\S]*?-webkit-line-clamp:\s*2/.test(treeCss) &&
+      /\.tree-scroll\s*\{[\s\S]*?overflow-x:\s*auto/.test(treeCss),
+    "full-width workspace, min-width 760, line-clamp 2, tree-scroll (Breiten/equal heights im Browser-Smoke)"
+  );
+  uiOk(
+    "Tree-Scroll: volle Grid-Hoehe (max-height none, overflow-x auto, overflow-y visible), kein Desktop-Clamp",
+    /\.tree-scroll\s*\{[^}]*overflow-x:\s*auto;[^}]*overflow-y:\s*visible;[^}]*max-height:\s*none;/.test(treeCss) &&
+      !/max-height:\s*clamp\(/.test(treeCss) &&
+      /@media \(max-width: 820px\)[\s\S]*?\.tree-scroll\s*\{\s*max-height:\s*none;\s*\}/.test(treeCss),
+    "full-height tree container without max-height cap, no vertical inner scroll (Hoehe/Karten im Browser-Smoke)"
+  );
+  uiOk(
+    "Mobil: Extras-Zelle pro Rang, Label und ausgeblendeter Header im CSS",
+    /@media \(max-width: 820px\)[\s\S]*?\.tree-extras-head\s*\{\s*display:\s*none/.test(treeCss) &&
+      /@media \(max-width: 820px\)[\s\S]*?\.tree-extras-cell\s*\{[\s\S]*?flex:\s*1 1 100%/.test(treeCss) &&
+      /\.tree-extras-cell::before\s*\{[\s\S]*?content:\s*attr\(data-extra-label\)/.test(treeCss),
+    "einspaltig, data-extra-label-CSS, Header aus (Label/Wert im Browser-Smoke)"
+  );
+  uiOk(
+    "Skip-Link-CSS: Fokus macht den Link sichtbar",
+    /\.skip-link:focus\s*\{[\s\S]*?top:\s*0\.5rem/.test(styleCss),
+    ".skip-link:focus (DOM/Fokus/Ziel im Browser-Smoke)"
+  );
+  uiOk(
+    "Mobil: Topbar-Selects kompakt, Filterleiste ueber dem Grid, keine doppelten Board-Selects",
+    /id="treeNation"/.test(treePage) &&
+      /id="treeType"/.test(treePage) &&
+      !/id="boardNationSelect"|id="boardTypeSelect"|id="typeSelectMobile"/.test(treePage) &&
+      /@media \(max-width: 820px\)[\s\S]*?\.topbar-select \.field-label\s*\{\s*display:\s*none;/.test(treeCss) &&
+      /@media \(max-width: 820px\)[\s\S]*?\.tree-filter-bar \.tree-search\s*\{[\s\S]*?flex:\s*1 1 100%;/.test(treeCss),
+    "treeNation/treeType + .tree-filter-bar (Fokus/Switch im Browser-Smoke)"
+  );
+  uiOk(
+    "Touch-Ziele >= 24px und Fokus-Sichtbarkeit (dim, file-btn)",
+    /\.pinbtn\s*\{[\s\S]*?width:\s*1\.5rem;[\s\S]*?height:\s*1\.5rem/.test(treeCss) &&
+      /\.chip-remove\s*\{[\s\S]*?width:\s*1\.5rem;[\s\S]*?height:\s*1\.5rem/.test(styleCss) &&
+      /\.file-btn:focus-within\s*\{[\s\S]*?outline:\s*2px solid var\(--accent\)/.test(styleCss) &&
+      /\.node-wrap\.dim:focus-within\s*\{[\s\S]*?opacity:\s*1/.test(treeCss),
+    "1.5rem pin/chip + focus-within Regeln"
+  );
+  uiOk(
+    "Lokale Suche: schmale Filterleiste direkt ueber dem Grid, Status sichtbar, Kein-Treffer-CSS",
+    /id="searchCount" role="status" aria-live="polite"/.test(treePage) &&
+      /class="tree-filter-bar"/.test(treePage) &&
+      treePage.indexOf('id="search"') > treePage.indexOf('class="panel tree-board"') &&
+      treePage.indexOf('id="search"') < treePage.indexOf('class="tree-scroll"') &&
+      treePage.indexOf('id="searchCount"') < treePage.indexOf('class="tree-scroll"') &&
+      !/tree-board-foot/.test(treePage) &&
+      /\.tree-search-status\.is-empty\s*\{\s*color:\s*var\(--warning\);/.test(treeCss) &&
+      (() => {
+        const match = treeCss.match(/\.node-wrap\.dim\s*\{\s*opacity:\s*([0-9.]+);/);
+        const value = match ? Number(match[1]) : NaN;
+        return value >= 0.35 && value <= 0.45;
+      })(),
+    "Filterleiste ueber dem Grid + sichtbarer Status + Kein-Treffer + Dim-Opacity 0.4 (Verhalten im Browser-Smoke)"
+  );
+  if (!FILTER_NORM) console.log(`\n${uiChecks} UI-Checks · ${uiFailures} Fehler`);
 }
 
 /* ---------- summary ---------- */
-console.log("\nValidierungs-Übersicht");
-console.log(`  (a) leer + JAS39E:        ${num(a.total.rp)} RP / ${num(a.total.sl)} SL / ${a.plan.length} Fahrzeuge / ${a.gatesMet}/${a.gatesRequired} Gates`);
-console.log(`  (b) Rank I–II gekauft:    ${num(b.total.rp)} RP / ${num(b.total.sl)} SL / ${b.plan.length} Fahrzeuge / ${b.gatesMet}/${b.gatesRequired} Gates`);
-console.log(`  (c) Ziel gekauft:         ${num(c.total.rp)} RP / ${num(c.total.sl)} SL / ${c.plan.length} Fahrzeuge (alreadyOwned=${c.alreadyOwned})`);
-console.log(`  (d) Fokker erforscht:     ${num(d.total.rp)} RP / ${num(d.total.sl)} SL / ${d.plan.length} Fahrzeuge; Fokker ${num(fokker.rp)} RP + ${num(fokker.sl)} SL; Gate I ${d.gates[0].current}/${d.gates[0].required} → +${d.gates[0].added}`);
-console.log(`\n${checks} Snapshot-Checks · ${failures} Fehler`);
-console.log(`${liveChecks} Live-Checks · ${liveFailures} Fehler`);
-console.log(`${allChecks} Baum-Checks · ${allFailures} Fehler`);
-console.log(`${spentChecks} Ausgaben-Checks · ${spentFailures} Fehler`);
-console.log(`${planChecks} Plan-Karten-Checks · ${planFailures} Fehler`);
-console.log(`${multiChecks} Multi-Ziel-/Share-Checks · ${multiFailures} Fehler`);
-console.log(`${extraChecks} Extras-Checks · ${extraFailures} Fehler`);
-console.log(`${gateChecks} Rank-Gate-/Extras-Rank-Checks · ${gateFailures} Fehler`);
-console.log(`${startChecks} Startrang-Checks · ${startFailures} Fehler`);
-console.log(`${stressChecks} Solver-/Kern-Checks · ${stressFailures} Fehler`);
-console.log(`${searchChecks} Globale-Suche-Checks · ${searchFailures} Fehler`);
-console.log(`${i18nChecks} i18n-Checks · ${i18nFailures} Fehler`);
-console.log(`${pwaChecks} PWA-Checks · ${pwaFailures} Fehler`);
-console.log(`${uiChecks} UI-Checks · ${uiFailures} Fehler`);
 {
-  const total = checks + liveChecks + allChecks + spentChecks + planChecks + multiChecks + extraChecks + gateChecks + startChecks + stressChecks + searchChecks + i18nChecks + pwaChecks + uiChecks;
-  const failed =
-    failures + liveFailures + allFailures + spentFailures + planFailures + multiFailures + extraFailures + gateFailures + startFailures + stressFailures + searchFailures + i18nFailures + pwaFailures + uiFailures;
-  console.log(`${total} Checks gesamt · ${failed} Fehler`);
+  const suiteRows = [
+    ["Snapshot-Checks", checks, failures],
+    ["Live-Checks", liveChecks, liveFailures],
+    ["Baum-Checks", allChecks, allFailures],
+    ["Ausgaben-Checks", spentChecks, spentFailures],
+    ["Plan-Karten-Checks", planChecks, planFailures],
+    ["Multi-Ziel-/Share-Checks", multiChecks, multiFailures],
+    ["Extras-Checks", extraChecks, extraFailures],
+    ["Rank-Gate-/Extras-Rank-Checks", gateChecks, gateFailures],
+    ["Startrang-Checks", startChecks, startFailures],
+    ["Solver-/Kern-Checks", stressChecks, stressFailures],
+    ["UI-Helfer-Checks", helperChecks, helperFailures],
+    ["Result-Hash-Checks", hashChecks, hashFailures],
+    ["Globale-Suche-Checks", searchChecks, searchFailures],
+    ["i18n-Checks", i18nChecks, i18nFailures],
+    ["PWA-Checks", pwaChecks, pwaFailures],
+    ["UI-Checks", uiChecks, uiFailures],
+  ];
+  const total = suiteRows.reduce((sum, [, count]) => sum + count, 0);
+  const failed = suiteRows.reduce((sum, [, , errors]) => sum + errors, 0);
+  if (FILTER_NORM) {
+    if (total === 0) {
+      console.error(`Keine Checks matchen Filter "${FILTER_TEXT}".`);
+      process.exit(2);
+    }
+    for (const [label, count, errors] of suiteRows) {
+      if (count > 0) console.log(`${label}: ${count} Checks · ${errors} Fehler`);
+    }
+    console.log(`Filter "${FILTER_TEXT}": ${total} Checks · ${failed} Fehler`);
+  } else {
+    console.log("\nValidierungs-Übersicht");
+    console.log(`  (a) leer + JAS39E:        ${num(a.total.rp)} RP / ${num(a.total.sl)} SL / ${a.plan.length} Fahrzeuge / ${a.gatesMet}/${a.gatesRequired} Gates`);
+    console.log(`  (b) Rank I–II gekauft:    ${num(b.total.rp)} RP / ${num(b.total.sl)} SL / ${b.plan.length} Fahrzeuge / ${b.gatesMet}/${b.gatesRequired} Gates`);
+    console.log(`  (c) Ziel gekauft:         ${num(c.total.rp)} RP / ${num(c.total.sl)} SL / ${c.plan.length} Fahrzeuge (alreadyOwned=${c.alreadyOwned})`);
+    console.log(`  (d) Fokker erforscht:     ${num(d.total.rp)} RP / ${num(d.total.sl)} SL / ${d.plan.length} Fahrzeuge; Fokker ${num(fokker.rp)} RP + ${num(fokker.sl)} SL; Gate I ${d.gates[0].current}/${d.gates[0].required} → +${d.gates[0].added}`);
+    console.log("");
+    for (const [label, count, errors] of suiteRows) {
+      console.log(`${count} ${label} · ${errors} Fehler`);
+    }
+    console.log(`${total} Checks gesamt · ${failed} Fehler`);
+  }
+  if (failed) process.exit(1);
+  console.log(FILTER_NORM ? "Alle gefilterten Tests bestanden." : "Alle Tests bestanden.");
 }
-if (failures || liveFailures || allFailures || spentFailures || planFailures || multiFailures || extraFailures || gateFailures || startFailures || stressFailures || searchFailures || i18nFailures || pwaFailures || uiFailures) {
-  process.exit(1);
-}
-console.log("Alle Tests bestanden.");

@@ -40,6 +40,7 @@ _HERE = os.environ.get("TEST_ROOT") or os.path.dirname(os.path.abspath(__file__)
 for _candidate in (os.path.join(_HERE, "tools"), _HERE):
     if os.path.isdir(_candidate) and _candidate not in sys.path:
         sys.path.append(_candidate)
+import grind_build  # noqa: E402
 import name_cache  # noqa: E402
 
 
@@ -101,6 +102,16 @@ def catalogue_usable(path: str) -> tuple[bool, dict]:
     if not units:
         return False, {}
     return True, document
+
+
+def staged_semantic_hash(path: str) -> str | None:
+    """Semantic hash of the staged tree data, or None if it is not parseable."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            trees = grind_build.parse_trees_text(fh.read())
+        return grind_build.semantic_hash_trees(trees)
+    except (OSError, UnicodeDecodeError, grind_build.GrindError):
+        return None
 
 
 def write_atomic(path: str, payload: dict) -> None:
@@ -190,8 +201,12 @@ def sync(args: argparse.Namespace) -> int:
     output = state.get("output") if isinstance(state.get("output"), dict) else {}
     output["sha256"] = served_sha
     output["sourceCommit"] = staged_commit
-    if not output.get("size"):
-        output["size"] = os.path.getsize(args.staged)
+    output["size"] = os.path.getsize(args.staged)
+    semantic_hash = staged_semantic_hash(args.staged)
+    if semantic_hash is not None:
+        output["semanticHash"] = semantic_hash
+    else:
+        output.pop("semanticHash", None)
     state["output"] = output
     state["catalogue"] = {
         "path": os.path.basename(args.name_cache),

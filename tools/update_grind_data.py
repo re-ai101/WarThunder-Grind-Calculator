@@ -168,7 +168,8 @@ EXIT_WRITE = 5
 #      wpcost economicRankHistorical), not from the previously served file.
 # 11 = Bluewater/Coastal trees (ships/boats), optional per nation.
 # 12 = Helicopter trees (all 10 nations), cross-line prereq field.
-FORMAT_VERSION = 13
+# 14 = uniform Line N labels; the optional lineNames field is gone.
+FORMAT_VERSION = 14
 CATALOGUE_FORMAT_VERSION = cache.FORMAT_VERSION
 ONE_LINE_LIMIT = 400
 
@@ -246,7 +247,6 @@ class HttpClient:
             request = urllib.request.Request(url, headers=self._headers(accept))
             try:
                 response = urllib.request.urlopen(request, timeout=self.timeout)
-                return response
             except urllib.error.HTTPError as exc:
                 # 5xx and 429 are transient on GitHub (the tree API answers
                 # 500 for a busy large repository); retry twice with a pause.
@@ -261,11 +261,11 @@ class HttpClient:
                 raise SourceError(f"Netzwerkfehler bei {url}: {exc.reason}") from exc
             except (TimeoutError, OSError) as exc:
                 raise SourceError(f"Netzwerkfehler bei {url}: {exc}") from exc
-        final_url = response.geturl()
-        if not final_url.startswith("https://"):
-            response.close()
-            raise SourceError(f"Weiterleitung auf eine unsichere URL: {final_url}")
-        return response
+            final_url = response.geturl()
+            if not isinstance(final_url, str) or not final_url.startswith("https://"):
+                response.close()
+                raise SourceError(f"Weiterleitung auf eine unsichere URL: {final_url}")
+            return response
 
     @staticmethod
     def _raise_http_error(exc: urllib.error.HTTPError, url: str) -> None:
@@ -347,16 +347,18 @@ class HttpClient:
         finally:
             response.close()
 
-    def commit_since(self, repo: str, commit: str) -> dict:
-        """Rich compare data for *commit* (used from the previous commit).
+    def commit_since(self, repo: str, previous_commit: str, commit: str) -> dict:
+        """Rich compare data for ``previous_commit...commit``.
 
-        The ``.../compare/<sha>...<sha>`` endpoint applies the same file
-        filters and ``truncated`` flag as the tree API, so an unchanged commit
-        costs one request instead of a full repository walk.
+        The compare endpoint applies the same file filters and ``truncated``
+        flag as the tree API, so a changed commit costs one request instead
+        of a full repository walk.  Unchanged files are filled in from the
+        recorded previous file list.
         """
         validate_repo(repo)
+        validate_commit(previous_commit)
         validate_commit(commit)
-        url = f"{API}/repos/{repo}/compare/{commit}...{commit}"
+        url = f"{API}/repos/{repo}/compare/{previous_commit}...{commit}"
         info = self.get_json(url)
         if not isinstance(info, dict):
             raise SourceError("GitHub-Compare-Antwort ist ungültig")
@@ -608,45 +610,112 @@ def validate_commit(value: str) -> None:
         raise SourceError(f"Ungültiger Commit-Hash: {value!r}")
 
 
-def discover_files_for_commit(client: HttpClient, repo: str, probe: dict) -> dict:
+def _previous_file_candidates(previous_files: Any) -> dict[str, list[dict]]:
+    """File entries recorded for the previous stand, keyed by file name."""
+    candidates: dict[str, list[dict]] = defaultdict(list)
+    if not isinstance(previous_files, dict):
+        return candidates
+    for name in (*REQUIRED_FILES, *OPTIONAL_FILES):
+        info = previous_files.get(name)
+        if not isinstance(info, dict):
+            continue
+        path = info.get("path")
+        blob = info.get("blobSha")
+        if not isinstance(blob, str) or not re.fullmatch(r"[0-9a-f]{40}", blob):
+            blob = info.get("sha")
+        if (
+            not isinstance(path, str)
+            or not isinstance(blob, str)
+            or not re.fullmatch(r"[0-9a-f]{40}", blob)
+        ):
+            continue
+        entry: dict[str, Any] = {"path": path, "sha": blob, "type": "blob"}
+        size = info.get("size")
+        if isinstance(size, int) and not isinstance(size, bool) and size >= 0:
+            entry["size"] = size
+        candidates[name].append(entry)
+    return candidates
+
+
+def discover_files_for_commit(
+    client: HttpClient,
+    repo: str,
+    probe: dict,
+    *,
+    previous_files: dict | None = None,
+) -> dict:
     """Tree entries for a *known* commit, resolved without walking the repo.
 
     Order (cheapest first): the image seed (for the commit the image was built
-    at), a GitHub compare against the previous commit, and only then the full
-    tree walk of ``discover_paths``.
+    at), the recorded file list of the same commit, a GitHub compare against
+    the previous commit (completed with the unchanged files recorded for that
+    previous commit), and only then the full tree walk of ``discover_paths``.
     """
     commit = probe["commit"]
     needed = set(REQUIRED_FILES) | set(OPTIONAL_FILES)
     from_seed = _seed_files_for_commit(commit)
     if from_seed is not None:
         return from_seed
-    if probe.get("previousCommit"):
+    if not isinstance(previous_files, dict):
+        previous_files = probe.get("previousFiles") if isinstance(probe.get("previousFiles"), dict) else None
+    previous_commit = probe.get("previousCommit")
+    if isinstance(previous_commit, str) and previous_commit == commit:
+        # The recorded file list describes this exact commit; no compare a
+        # commit with itself and no tree walk when it is complete.
+        chosen = _choose_paths(_previous_file_candidates(previous_files))
+        if chosen is not None:
+            return chosen
+    elif isinstance(previous_commit, str) and previous_commit:
         try:
-            compare = client.commit_since(repo, commit)
+            compare = client.commit_since(repo, previous_commit, commit)
         except SourceError as exc:
             warn(f"Compare-Abfrage nicht möglich ({exc.message}); Tree wird vollständig gelesen")
             compare = None
         except (AttributeError, TypeError):  # a client without the optional call
             compare = None
         if compare is not None:
-            candidates: dict[str, list[dict]] = defaultdict(list)
-            truncated = bool(compare.get("truncated"))
-            for entry in compare["files"]:
-                path = entry.get("filename")
-                if not isinstance(path, str):
-                    continue
-                name = posixpath.basename(path)
-                if name not in needed:
-                    continue
-                # the required files live in a *.vromfs config directory; the
-                # optional units.csv in lang.vromfs. Other files are ignored.
-                if name in REQUIRED_FILES and "vromfs" not in path.split("/")[0]:
-                    continue
-                blob = entry.get("sha")
-                if not isinstance(blob, str) or not re.fullmatch(r"[0-9a-f]{40}", blob):
-                    continue
-                candidates[name].append({"path": path, "sha": blob, "type": "blob"})
-            if not truncated:
+            if bool(compare.get("truncated")):
+                warn("Compare-Antwort ist abgeschnitten; Tree wird vollständig gelesen")
+            else:
+                candidates: dict[str, list[dict]] = defaultdict(list)
+                changed_paths: set[str] = set()
+                for entry in compare.get("files") or []:
+                    if not isinstance(entry, dict):
+                        continue
+                    path = entry.get("filename")
+                    if not isinstance(path, str):
+                        continue
+                    changed_paths.add(path)
+                    previous_name = entry.get("previous_filename")
+                    if isinstance(previous_name, str):
+                        changed_paths.add(previous_name)
+                    if entry.get("status") == "removed":
+                        continue
+                    name = posixpath.basename(path)
+                    if name not in needed:
+                        continue
+                    # the required files live in a *.vromfs config directory; the
+                    # optional units.csv in lang.vromfs. Other files are ignored.
+                    if name in REQUIRED_FILES and "vromfs" not in path.split("/")[0]:
+                        continue
+                    blob = entry.get("sha")
+                    if not isinstance(blob, str) or not re.fullmatch(r"[0-9a-f]{40}", blob):
+                        continue
+                    candidate: dict[str, Any] = {"path": path, "sha": blob, "type": "blob"}
+                    size = entry.get("size")
+                    if isinstance(size, int) and not isinstance(size, bool) and size >= 0:
+                        candidate["size"] = size
+                    candidates[name].append(candidate)
+                # Compare only lists changed files; an unchanged datamine file
+                # keeps the path and blob hash recorded for the previous
+                # commit.  A changed path is never reused (it may be removed).
+                for name, entries in _previous_file_candidates(previous_files).items():
+                    if name in candidates:
+                        continue
+                    for candidate in entries:
+                        if candidate["path"] in changed_paths:
+                            continue
+                        candidates[name].append(candidate)
                 chosen = _choose_paths(candidates)
                 if chosen is not None:
                     return chosen
@@ -679,7 +748,13 @@ def _read_seed_manifest() -> dict:
     return value if isinstance(value, dict) else {}
 
 
-def probe_remote(client: HttpClient, repo: str, *, previous_commit: str | None = None) -> dict:
+def probe_remote(
+    client: HttpClient,
+    repo: str,
+    *,
+    previous_commit: str | None = None,
+    previous_files: dict | None = None,
+) -> dict:
     """Cheap commit probe for the scheduled check (4 requests, no downloads).
 
     It reads the default branch and its head commit directly instead of
@@ -710,7 +785,7 @@ def probe_remote(client: HttpClient, repo: str, *, previous_commit: str | None =
         data_date = parsed_date.date().isoformat()
     except ValueError:
         data_date = datetime.now(timezone.utc).date().isoformat()
-    return {
+    result = {
         "repo": repo,
         "branch": branch,
         "commit": commit_sha,
@@ -722,6 +797,9 @@ def probe_remote(client: HttpClient, repo: str, *, previous_commit: str | None =
         "sourceLabel": "Repository",
         "previousCommit": previous_commit,
     }
+    if previous_files is not None:
+        result["previousFiles"] = previous_files
+    return result
 
 
 def _split_file_entries(entries: dict[str, dict]) -> tuple[dict[str, dict], dict[str, dict]]:
@@ -1015,13 +1093,19 @@ def _read_existing_trees(path: str) -> tuple[dict | None, str | None]:
         return None, f"bestehende Datei nicht parsebar: {exc.message}"
 
 
-def _backup_file(path: str, backup_dir: str) -> str | None:
+def _backup_file(
+    path: str,
+    backup_dir: str,
+    *,
+    prefix: str = "grind-data",
+    suffix: str = ".js",
+) -> str | None:
     if not os.path.exists(path):
         return None
     try:
         os.makedirs(backup_dir, exist_ok=True)
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-        backup = os.path.join(backup_dir, f"grind-data-{stamp}.js")
+        backup = os.path.join(backup_dir, f"{prefix}-{stamp}{suffix}")
         shutil.copy2(path, backup)
         _fsync_dir(os.path.dirname(os.path.abspath(backup)))
         return backup
@@ -1029,17 +1113,20 @@ def _backup_file(path: str, backup_dir: str) -> str | None:
         raise WriteError(f"Backup fehlgeschlagen: {exc}") from exc
 
 
-def _prune_backups(backup_dir: str, keep: int) -> None:
-    """Keep only the newest *keep* grind-data backups (0 = keep all)."""
+def _prune_backups(
+    backup_dir: str,
+    keep: int,
+    *,
+    prefix: str = "grind-data",
+    suffix: str = ".js",
+) -> None:
+    """Keep only the newest *keep* backups of one file type (0 = keep all)."""
     if keep <= 0:
         return
+    pattern = re.compile(rf"{re.escape(prefix)}-\d{{8}}T\d{{12}}Z{re.escape(suffix)}")
     try:
         names = sorted(
-            (
-                name
-                for name in os.listdir(backup_dir)
-                if re.fullmatch(r"grind-data-\d{8}T\d{12}Z\.js", name)
-            ),
+            (name for name in os.listdir(backup_dir) if pattern.fullmatch(name)),
             reverse=True,
         )
     except OSError as exc:
@@ -1244,7 +1331,7 @@ def _apply_target_defaults(
     would order its top rank by "—" and index.  Recomputing here uses the
     filled RB ratings.  An existing tree keeps its target as long as the
     vehicle is still there, so a data update never silently moves the default
-    target of the 20 established trees.  Sweden Aviation stays pinned.
+    target of any existing tree.  Sweden Aviation stays pinned.
     """
     previous = flatten_trees(previous_trees)
     for key, tree in flatten_trees(trees).items():
@@ -1317,9 +1404,6 @@ def _build(
             previous_units=previous_units or {},
             buildable=buildable,
         )
-        for unit_id, entry in buildable.items():
-            if unit_id in units and units[unit_id]["source"] == cache.SOURCE_DATAMINE:
-                continue
         # Identified but previously unknown and without an economic rank (e.g.
         # a datamine sample): the name is real, the BR is unknown — not a
         # rejected value.
@@ -1397,6 +1481,7 @@ def _state_for(
     file_state: dict[str, dict],
     output_info: dict | None,
     catalogue_info: dict[str, Any] | None,
+    summary_info: dict | None = None,
 ) -> dict:
     state = {
         "repo": source["repo"],
@@ -1412,7 +1497,31 @@ def _state_for(
         state["output"] = output_info
     if catalogue_info is not None:
         state["catalogue"] = catalogue_info
+    if summary_info is not None:
+        state["summary"] = summary_info
     return state
+
+
+def _summary_state_info(summary_output: str | None, summary_text: str) -> dict | None:
+    if not summary_output:
+        return None
+    data = summary_text.encode("utf-8")
+    return {
+        "path": os.path.basename(summary_output),
+        "sha256": sha256_bytes(data),
+        "size": len(data),
+    }
+
+
+def _summary_file_matches(path: str | None, info: Any) -> bool:
+    if not path:
+        return True
+    if not os.path.isfile(path):
+        return False
+    if not isinstance(info, dict) or not isinstance(info.get("sha256"), str):
+        # Legacy state without a summary hash: only the existence is known.
+        return True
+    return cache.file_sha256(path) == info.get("sha256")
 
 
 def _publish_status(report: dict) -> dict:
@@ -1476,14 +1585,25 @@ def write_publish_status(
     catalogue: dict[str, Any],
     validation: str,
     reason: str,
+    action: str,
+    written: dict[str, bool],
 ) -> None:
-    """Machine-readable summary for ``update-status.json`` (best effort)."""
+    """Machine-readable summary for ``update-status.json`` and the shell (best effort).
+
+    ``action`` is the structured publication decision for ``docker/update_once.sh``:
+    ``noop`` (nothing was written), ``align`` (rebuilt, data file bytes
+    unchanged, but catalogue or summary was written) or ``publish`` (a
+    new/changed data file was written and must be published). ``written``
+    records which files this run actually replaced.
+    """
     if not path:
         return
     payload = {
         "schema": 1,
         "mode": mode,
         "reason": reason,
+        "action": action,
+        "written": written,
         "generatedAt": utc_now(),
         "source": source["repo"] if source else None,
         "sourceLabel": source.get("sourceLabel") if source else None,
@@ -1521,7 +1641,6 @@ def _existing_data_info(path: str) -> tuple[str | None, str | None]:
 
 def _catalogue_is_current(
     *,
-    units: dict[str, dict],
     catalogue_info: dict[str, Any] | None,
     commit: str,
     path: str,
@@ -1565,6 +1684,34 @@ def _count_with_br(units: dict[str, dict]) -> int:
     return sum(1 for entry in units.values() if not cache.is_missing_br(entry.get("br")))
 
 
+def _merge_previous_units(
+    seed_units: dict[str, dict], volume_units: dict[str, dict]
+) -> dict[str, dict]:
+    """Overlay the readable volume catalogue on top of an optional seed.
+
+    The volume catalogue is the truth: a volume entry always survives and its
+    known values win over a seed entry for the same vehicle.  The seed only
+    contributes vehicles the volume does not know and fields the volume entry
+    does not know (e.g. a missing RB rating).  ``prefer_seed`` therefore never
+    discards volume data, on a first start/repair or with a preferred seed.
+    """
+    merged: dict[str, dict] = {unit_id: dict(entry) for unit_id, entry in seed_units.items()}
+    for unit_id, volume_entry in volume_units.items():
+        if unit_id not in merged:
+            merged[unit_id] = dict(volume_entry)
+            continue
+        seed_entry = merged[unit_id]
+        combined = dict(volume_entry)
+        if cache.is_missing_br(combined.get("br")) and not cache.is_missing_br(
+            seed_entry.get("br")
+        ):
+            combined["br"] = seed_entry["br"]
+        if "rank" not in combined and "rank" in seed_entry:
+            combined["rank"] = seed_entry["rank"]
+        merged[unit_id] = combined
+    return merged
+
+
 def _previous_for_build(
     *,
     volume_path: str,
@@ -1574,11 +1721,13 @@ def _previous_for_build(
     """Catalogue values to carry into a rebuild.
 
     Returns ``(merged, volume_units, origin)``.  The volume catalogue is the
-    truth: its values win.  An optional seed (``--seed-cache``) only fills
-    what the volume does not know (a vehicle missing from the volume, a value
-    without BR) — except on the very first start, where the seed *is* the
-    starting point.  Without a seed everything comes from the datamine.
+    truth: its valid entries are always loaded (also on a first seed/repair)
+    and win over an optional seed (``--seed-cache``), which only fills what
+    the volume does not know (a missing vehicle, a value without BR).
+    ``prefer_seed`` is kept for API compatibility; it never discards volume
+    entries.  Without a seed everything comes from the datamine.
     """
+    _ = prefer_seed
     seed_units: dict[str, dict] = {}
     if seed_path and os.path.isfile(seed_path):
         try:
@@ -1591,20 +1740,15 @@ def _previous_for_build(
             volume_units = cache.validate_units(cache.load_document(volume_path).get("units"))
         except cache.CacheError as exc:
             warn(f"Name-Cache im Volume unbrauchbar: {exc}")
-    if prefer_seed:
-        merged = dict(seed_units)
-        origin = "image-seed" if seed_units else "none"
+    merged = _merge_previous_units(seed_units, volume_units)
+    if volume_units and seed_units:
+        origin = "volume+image-seed"
+    elif volume_units:
+        origin = "volume"
+    elif seed_units:
+        origin = "image-seed"
     else:
-        merged = dict(seed_units)
-        merged.update(volume_units)
-        if volume_units and seed_units:
-            origin = "volume+image-seed"
-        elif volume_units:
-            origin = "volume"
-        elif seed_units:
-            origin = "image-seed"
-        else:
-            origin = "none"
+        origin = "none"
     return merged, volume_units, origin
 
 
@@ -1631,6 +1775,9 @@ def run(args: argparse.Namespace) -> int:
     name_cache_path = os.path.abspath(args.name_cache)
     seed_path = os.path.abspath(args.seed_cache) if getattr(args, "seed_cache", None) else ""
     state_path = os.path.join(cache_dir, "state.json")
+    state_out_path = (
+        os.path.abspath(args.state_output) if getattr(args, "state_output", None) else state_path
+    )
     publish_status_path = (
         os.path.abspath(args.publish_status) if getattr(args, "publish_status", None) else None
     )
@@ -1652,7 +1799,12 @@ def run(args: argparse.Namespace) -> int:
         # (a test fixture keeps the first start / commit check behaviour).
         remote = source
     else:
-        probe = probe_remote(client, args.repo, previous_commit=state.get("commit"))
+        probe = probe_remote(
+            client,
+            args.repo,
+            previous_commit=state.get("commit"),
+            previous_files=state.get("files") if isinstance(state.get("files"), dict) else None,
+        )
         remote = probe
         source = probe
         same_commit = (
@@ -1666,7 +1818,6 @@ def run(args: argparse.Namespace) -> int:
             and same_commit
             and isinstance(state.get("catalogue"), dict)
             and _catalogue_is_current(
-                units={},
                 catalogue_info=state.get("catalogue"),
                 commit=probe["commit"],
                 path=name_cache_path,
@@ -1692,10 +1843,11 @@ def run(args: argparse.Namespace) -> int:
                 and os.path.isfile(name_cache_path)
                 and catalogue_info.get("sha256") == cache.file_sha256(name_cache_path)
             )
-            # A missing landing-page summary is repaired by a real build, not
-            # by the unchanged fast path (the summary is derived from the
-            # trees, so the next full build writes it).
-            summary_current = not summary_output or os.path.isfile(summary_output)
+            # A missing or stale landing-page summary is repaired by a real
+            # build, not by the unchanged fast path; a summary-only failure
+            # keeps the data/state pair and republishes the summary on the
+            # next run.
+            summary_current = _summary_file_matches(summary_output, state.get("summary"))
             if data_ok and names_current and summary_current:
                 print(f"Quelle: {probe['repo']} (Branch {probe['branch']})")
                 print(f"Commit: {probe['commit']}")
@@ -1713,6 +1865,8 @@ def run(args: argparse.Namespace) -> int:
                         catalogue={"report": cache.empty_report(), "text": None},
                         validation="skipped",
                         reason="unchanged",
+                        action="noop",
+                        written={"data": False, "catalogue": False, "summary": False},
                     )
                 return EXIT_OK
             if not names_current and not os.path.isfile(name_cache_path):
@@ -1723,7 +1877,8 @@ def run(args: argparse.Namespace) -> int:
                 print("Commit unverändert, aber die Startseiten-Summary fehlt; wird neu aufgebaut.")
             else:
                 print("Commit unverändert, aber die veröffentlichte Datei weicht ab; wird neu gebaut.")
-            state = {}  # force a real build below
+            if not (data_ok and names_current) or not summary_output:
+                state = {}  # force a real build (and fresh cache files) below
         elif mode == "check" and same_commit and not first_seed:
             # --check stays read-only; the commit is the only question it
             # answers (whether the volume is complete is the apply run's job).
@@ -1741,7 +1896,7 @@ def run(args: argparse.Namespace) -> int:
             client,
             remote,
             cache_dir=cache_dir,
-            state=state if state.get("commit") == remote["commit"] else {},
+            state=state,
             force=args.force or first_seed,
             allow_write=mode == "apply",
         )
@@ -1787,6 +1942,7 @@ def run(args: argparse.Namespace) -> int:
         "units": len(units),
         "withBr": report["after"]["br"],
     }
+    summary_info = _summary_state_info(summary_output, summary_text)
     pending_catalogue = not _same_file(name_cache_path, catalogue["text"])
     pending_summary = bool(summary_output) and not _same_file(summary_output, summary_text)
 
@@ -1819,6 +1975,9 @@ def run(args: argparse.Namespace) -> int:
     prepared_data: tuple[str, str] | None = None
     prepared_summary: tuple[str, str] | None = None
     prepared_catalogue: tuple[str, str] | None = None
+    wrote_data = False
+    wrote_summary = False
+    wrote_catalogue = False
     try:
         # All files are prepared and validated as temp files first; only then
         # are they replaced. A failure while preparing therefore changes
@@ -1840,36 +1999,64 @@ def run(args: argparse.Namespace) -> int:
             or prepared_summary is not None
             or prepared_catalogue is not None
         ):
-            backup_paths = [output]
-            if summary_output:
-                backup_paths.append(summary_output)
-            backup_paths.append(name_cache_path)
-            for path in backup_paths:
-                if os.path.exists(path):
-                    backup = _backup_file(path, backup_dir)
-                    if backup:
-                        backed_up.append(backup)
-            # data file, then the derived summary, then the catalogue: the
-            # served file always has a catalogue that already knows it (see
-            # docker/update_sync.py), and an old summary survives every error
-            # before its own rename.
+            wrote_data = prepared_data is not None
+            wrote_summary = prepared_summary is not None
+            wrote_catalogue = prepared_catalogue is not None
+            if os.path.exists(output):
+                backup = _backup_file(output, backup_dir, prefix="grind-data")
+                if backup:
+                    backed_up.append(backup)
+            if summary_output and os.path.exists(summary_output):
+                backup = _backup_file(summary_output, backup_dir, prefix="site-summary")
+                if backup:
+                    backed_up.append(backup)
+            if os.path.exists(name_cache_path):
+                backup = cache.backup_file(name_cache_path, backup_dir, prefix="name-cache")
+                if backup:
+                    backed_up.append(backup)
+            # Publication order: catalogue -> served data -> state -> summary.
+            # The state must never describe a served file before that file
+            # was renamed into place. If the data replace fails, the old
+            # served file and the old state stay consistent; if the summary
+            # replace fails, data and state are already the new consistent
+            # stand and only the summary is published again on the next run.
+            prepared_output_info = {
+                "sha256": sha256_bytes(output_bytes),
+                "semanticHash": semantic_hash_trees(trees),
+                "sourceCommit": meta["sourceCommit"],
+                "size": len(output_bytes),
+            }
             try:
-                if prepared_data is not None:
-                    os.replace(*prepared_data)
-                    prepared_data = None
-                    _fsync_dir(os.path.dirname(os.path.abspath(output)))
-                if prepared_summary is not None:
-                    os.replace(*prepared_summary)
-                    prepared_summary = None
-                    _fsync_dir(os.path.dirname(os.path.abspath(summary_output)))
                 if prepared_catalogue is not None:
                     os.replace(*prepared_catalogue)
                     prepared_catalogue = None
                     cache.fsync_dir(os.path.dirname(os.path.abspath(name_cache_path)))
+                if prepared_data is not None:
+                    os.replace(*prepared_data)
+                    prepared_data = None
+                    _fsync_dir(os.path.dirname(os.path.abspath(output)))
+                if remote is not None:
+                    _save_state(
+                        state_out_path,
+                        _state_for(
+                            remote,
+                            file_state,
+                            prepared_output_info,
+                            catalogue_info,
+                            summary_info,
+                        ),
+                    )
+                if prepared_summary is not None:
+                    os.replace(*prepared_summary)
+                    prepared_summary = None
+                    _fsync_dir(os.path.dirname(os.path.abspath(summary_output)))
+            except WriteError:
+                raise
             except OSError as exc:
-                raise WriteError(f"Atomisches Ersetzen fehlgeschlagen: {exc}") from exc
-            _prune_backups(backup_dir, args.backup_retention)
-            cache.prune_backups(backup_dir, args.backup_retention)
+                raise WriteError(f"Atomic replace failed: {exc}") from exc
+            _prune_backups(backup_dir, args.backup_retention, prefix="grind-data")
+            _prune_backups(backup_dir, args.backup_retention, prefix="site-summary")
+            cache.prune_backups(backup_dir, args.backup_retention, prefix="name-cache")
         if remote is not None:
             try:
                 with open(output, "rb") as fh:
@@ -1895,7 +2082,13 @@ def run(args: argparse.Namespace) -> int:
                 "sourceCommit": meta["sourceCommit"],
                 "size": len(served_bytes),
             }
-            _save_state(state_path, _state_for(remote, file_state, output_info, catalogue_info))
+            # The per-publication state write above is authoritative for a
+            # changed file; this keeps an unchanged run's state current too.
+            if not (wrote_data or wrote_summary or wrote_catalogue):
+                _save_state(
+                    state_out_path,
+                    _state_for(remote, file_state, output_info, catalogue_info, summary_info),
+                )
     except (WriteError, cache.CacheError) as exc:
         message = one_line(exc.message)
         warn(f"{message}; der vorherige Stand bleibt online")
@@ -1903,6 +2096,7 @@ def run(args: argparse.Namespace) -> int:
         publish_status = {
             "status": "failed",
             "validation": "failed",
+            "action": "failed",
             "reason": message,
             "failedAt": now,
             "generatedAt": now,
@@ -1928,20 +2122,20 @@ def run(args: argparse.Namespace) -> int:
 
     for path in backed_up:
         print(f"Backup: {path}" if path else "Backup: keins (Datei war noch nicht vorhanden)")
-    if data_changed:
+    if wrote_data:
         print(f"Geschrieben: {output} ({format_size(len(output_bytes))})")
     else:
         print(f"Unverändert: {output} (gleicher Inhalt)")
-    if _same_file(name_cache_path, catalogue["text"]):
-        print(f"Name-Cache unverändert: {name_cache_path} ({len(units)} Fahrzeuge)")
-    else:
+    if wrote_catalogue:
         print(
             f"Name-Cache geschrieben: {name_cache_path} "
             f"({len(units)} Fahrzeuge, {report['after']['br']} mit RB, "
             f"{report['after']['rank']} mit Rank)"
         )
+    else:
+        print(f"Name-Cache unverändert: {name_cache_path} ({len(units)} Fahrzeuge)")
     if summary_output:
-        if pending_summary:
+        if wrote_summary:
             print(
                 f"Summary geschrieben: {summary_output} "
                 f"({format_size(len(summary_text.encode('utf-8')))}, "
@@ -1961,6 +2155,18 @@ def run(args: argparse.Namespace) -> int:
         catalogue=catalogue,
         validation="ok",
         reason=reason,
+        action=(
+            "publish"
+            if wrote_data
+            else "align"
+            if (wrote_catalogue or wrote_summary)
+            else "noop"
+        ),
+        written={
+            "data": wrote_data,
+            "catalogue": wrote_catalogue,
+            "summary": wrote_summary,
+        },
     )
     return EXIT_OK
 
@@ -1997,7 +2203,7 @@ def _print_status(state: dict, name_cache_path: str) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Alle 20 Forschungsbäume und den Name/BR-Stand aus dem War-Thunder-Datamine aktualisieren",
+        description="Alle 44 Forschungsbäume und den Name/BR-Stand aus dem War-Thunder-Datamine aktualisieren",
         epilog=(
             "Exit-Codes: 0 Erfolg/keine Änderung, 1 --check findet Änderungen, "
             "2 Aufruffehler, 3 Netzwerk/Quelle, 4 Daten/Validierung, 5 Schreiben/Backup. "
@@ -2012,10 +2218,13 @@ def build_parser() -> argparse.ArgumentParser:
     # --first-seed is a publish mode of its own *and* combines with --apply
     # (docker/update_once.sh calls "--first-seed --apply"); it is therefore not
     # part of the mutually exclusive --check/--dry-run/--apply/--status group.
+    # main() rejects it together with the read-only modes so it can never
+    # bypass their "nothing is written" guarantee.
     parser.add_argument(
         "--first-seed",
         action="store_true",
-        help="erster Start: kompletter Stand aus dem Datamine, Namen/BR nur aus der Quelle",
+        help="erster Start: kompletter Stand aus dem Datamine, Namen/BR nur aus der Quelle "
+        "(nicht mit --check, --dry-run oder --status kombinierbar)",
     )
     group.add_argument(
         "--status",
@@ -2059,6 +2268,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Arbeitskopie neben der Ausgabe, die nach dem Schreiben auf den veröffentlichten Inhalt gebracht wird",
     )
     parser.add_argument(
+        "--state-output",
+        default=None,
+        help="state.json schreiben (Standard: <cache-dir>/state.json); Container: Staging-Datei, die erst nach der served Datei veröffentlicht wird",
+    )
+    parser.add_argument(
         "--publish-status",
         default=None,
         help="JSON mit Modus/Commit/Zählern für update-status.json schreiben",
@@ -2070,6 +2284,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.first_seed and (args.check or args.dry_run or args.status):
+        parser.error(
+            "--first-seed kann nicht mit --check, --dry-run oder --status kombiniert werden"
+        )
     try:
         return run(args)
     except cache.CacheError as exc:

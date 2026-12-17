@@ -311,8 +311,6 @@
       kind: meta.kind,
       extra: !!meta.extra,
       line: meta.line,
-      lineName: meta.lineName || "",
-      lineNorm: meta.lineNorm || "",
       kindNorm: normalizeSearchText(`${meta.kind} ${SEARCH_KIND_ALIASES[meta.kind] || ""}`),
       idNorm: normalizeSearchText(node.id),
     };
@@ -325,13 +323,9 @@
     for (const { data, nationKey, typeKey } of treeEntries(trees)) {
       const nationNorm = searchAliasText(nationKey, SEARCH_NATION_ALIASES);
       const typeNorm = searchAliasText(typeKey, SEARCH_TYPE_ALIASES);
-      const lineNames = Array.isArray(data.lineNames) ? data.lineNames : [];
       for (const segment of data.segments) {
         const rawLine = Number(segment.line);
         const line = Number.isFinite(rawLine) ? Math.trunc(rawLine) : null;
-        const lineName =
-          line != null && typeof lineNames[line] === "string" ? lineNames[line] : "";
-        const lineNorm = normalizeSearchText(lineName);
         for (const node of [
           ...(Array.isArray(segment.main) ? segment.main : []),
           ...(Array.isArray(segment.optional) ? segment.optional : []),
@@ -346,8 +340,6 @@
               kind: KIND.researchable,
               extra: false,
               line,
-              lineName,
-              lineNorm,
             })
           );
         }
@@ -362,8 +354,6 @@
             kind: node.kind,
             extra: true,
             line: null,
-            lineName: "",
-            lineNorm: "",
           })
         );
       }
@@ -514,7 +504,6 @@
           nameMatchScore(entry.nameNorm, term),
           fieldMatchScore(entry.nationNorm, term),
           fieldMatchScore(entry.typeNorm, term),
-          fieldMatchScore(entry.lineNorm, term),
           fieldMatchScore(entry.kindNorm, term),
           idScore
         );
@@ -557,13 +546,13 @@
    *           A vehicle that is listed in both sets counts once as owned.
    *           Unknown ids are ignored. All prices are list prices.
    *
-   * Extras (premium/event/squadron) keep the totals untouched because they
-   * have neither RP nor SL in the RP tree. They are reported separately:
-   * ``ge`` (Gold Eagle purchases counted from ``price``), ``unknownPrice``
-   * (owned extras whose purchase price the datamine does not state) and
-   * ``premium``/``event``/``squadron`` owned counters. An extra set to level 1
-   * ("researched" in the cycle) still counts as owned: these vehicles have no
-   * research of their own.
+   * Extras (premium/event/squadron) keep the researchable totals untouched
+   * because they have no RP and no RP-tree purchase SL. They are reported
+   * separately: ``ge`` (Gold Eagle purchases), ``sl`` (SL purchases) and
+   * ``unknownPrice`` (owned extras whose purchase price the datamine does not
+   * state) plus the ``premium``/``event``/``squadron`` owned counters. An
+   * extra set to level 1 ("researched" in the cycle) still counts as owned:
+   * these vehicles have no research of their own.
    *
    * trees: window.WT_TREES (nation -> type -> tree) or an array of trees.
    * owned/researched: array, Set, Map or object map of vehicle ids.
@@ -579,7 +568,7 @@
       owned: 0,
       researched: 0,
       trees: 0,
-      extras: { owned: 0, premium: 0, event: 0, squadron: 0, ge: 0, unknownPrice: 0 },
+      extras: { owned: 0, premium: 0, event: 0, squadron: 0, ge: 0, sl: 0, unknownPrice: 0 },
     };
 
     for (const { data, nationKey, typeKey } of treeEntries(trees)) {
@@ -597,7 +586,7 @@
         researched: 0,
         rp: 0,
         sl: 0,
-        extras: { owned: 0, premium: 0, event: 0, squadron: 0, ge: 0, unknownPrice: 0 },
+        extras: { owned: 0, premium: 0, event: 0, squadron: 0, ge: 0, sl: 0, unknownPrice: 0 },
       };
       for (const segment of data.segments) {
         const nodes = [
@@ -621,7 +610,7 @@
         entry.extras.owned += 1;
         entry.extras[node.kind] += 1;
         if (node.priceType === "ge") entry.extras.ge += cost(node.price);
-        else if (node.priceType === "sl") entry.sl += cost(node.price);
+        else if (node.priceType === "sl") entry.extras.sl += cost(node.price);
         else entry.extras.unknownPrice += 1;
       }
       perTree[key] = entry;
@@ -630,7 +619,7 @@
       total.owned += entry.owned;
       total.researched += entry.researched;
       total.trees += 1;
-      for (const field of ["owned", "premium", "event", "squadron", "ge", "unknownPrice"]) {
+      for (const field of ["owned", "premium", "event", "squadron", "ge", "sl", "unknownPrice"]) {
         total.extras[field] += entry.extras[field];
       }
     }
@@ -751,10 +740,6 @@
     }
 
 
-    const targetExtraOwned = (id) => {
-      const node = lookupNode(id);
-      return !!node && (!!node._extra || node.kind === "premium" || node.kind === "event" || node.kind === "squadron") && levelOf(id, 0) > 0;
-    };
     const levels = resolvedTargets.map((id) => levelOf(id, 0));
     if (result.alreadyOwned || levels.every((level) => level === 2)) {
       info.targetOwned = true;
@@ -766,8 +751,10 @@
           typeof status.entries === "function" ? [...status.entries()] : Object.entries(status);
         for (const [id, rawLevel] of statusEntries) {
           const state = clampLevel(rawLevel);
-          /* A bought extra that is one of the targets still gets its card. */
-          if (state < 1 || (targetSet.has(id) && !targetExtraOwned(id))) continue;
+          /* Target ids never become off-plan, even when the target itself is
+           * an owned extra: the target card is already rendered as a target
+           * and the plan panel reports "target already owned". */
+          if (state < 1 || targetSet.has(id)) continue;
           const node = lookupNode(id);
           if (!node) continue;
           const isExtra =
@@ -941,6 +928,224 @@
     return info;
   }
 
+  /* ---- pure UI helpers (DOM-free) ---------------------------------------
+   * Policy helpers extracted from tree.js so they can be tested in Node:
+   * profile names/ids, scratch/local profile selection, share-hash change
+   * decisions, start-rank limits and the sidebar plan echo. They never touch
+   * the DOM, localStorage or the solver; callers pass plain data in.
+   */
+  const PROFILE_NAME_MAX = 64;
+  const PROFILE_ID_MAX = 64;
+  const PROFILE_DEFAULT_ID = "default";
+  const PROFILE_SHARED_ID = "shared:link";
+
+  /* Validate a requested profile name. Returns { ok, name, error, params }
+   * instead of throwing so tree.js can wrap the error with the i18n text. */
+  function validateProfileName(value) {
+    const name = String(value == null ? "" : value).trim();
+    if (!name) return { ok: false, name, error: "err.nameRequired", params: null };
+    if (name.length > PROFILE_NAME_MAX) {
+      return { ok: false, name, error: "err.nameTooLong", params: null };
+    }
+    if (/[\u0000-\u001f\u007f-\u009f]/.test(name)) {
+      return { ok: false, name, error: "err.nameControl", params: null };
+    }
+    return { ok: true, name, error: null, params: null };
+  }
+
+  function profileSlug(name) {
+    const normalized = String(name || "")
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase();
+    const slug = normalized
+      .replace(/[^a-z0-9._-]+/g, "-")
+      .replace(/^[._-]+|[._-]+$/g, "")
+      .slice(0, 48);
+    return slug || "profile";
+  }
+
+  /* Display names stay distinguishable in the profile select/list: a
+   * duplicate gets a numeric suffix ("(2)", "(3)", …) instead of exposing
+   * the internal id slug. options.suffix(n) lets tree.js use its i18n text. */
+  function uniqueProfileDisplayName(base, taken, options) {
+    const suffixFor =
+      options && typeof options.suffix === "function" ? options.suffix : (n) => ` (${n})`;
+    const fallback = String(base == null ? "" : base).trim().slice(0, PROFILE_NAME_MAX);
+    const names = new Set((taken || []).map((name) => String(name || "").toLowerCase()));
+    if (!names.has(fallback.toLowerCase())) return fallback;
+    let suffix = 2;
+    while (true) {
+      const marker = String(suffixFor(suffix));
+      const room = Math.max(0, PROFILE_NAME_MAX - marker.length);
+      const candidate = `${fallback.slice(0, room).trimEnd()}${marker}`;
+      if (!names.has(candidate.toLowerCase())) return candidate;
+      suffix += 1;
+    }
+  }
+
+  /* A locally created/restored profile id: slug of the name, never the
+   * reserved "default" id, never the reserved scratch prefix, never an
+   * existing profile id. */
+  function uniqueProfileId(profiles, name) {
+    const map = profiles && typeof profiles === "object" ? profiles : {};
+    const base = profileSlug(name);
+    let candidate = base.slice(0, PROFILE_ID_MAX);
+    let suffix = 2;
+    while (
+      candidate === PROFILE_DEFAULT_ID ||
+      candidate === PROFILE_SHARED_ID ||
+      candidate.startsWith(PROFILE_SHARED_ID) ||
+      Object.prototype.hasOwnProperty.call(map, candidate)
+    ) {
+      candidate = `${base}-${suffix}`.slice(0, PROFILE_ID_MAX);
+      suffix += 1;
+    }
+    return candidate;
+  }
+
+  function isScratchProfile(id, entry) {
+    return id === PROFILE_SHARED_ID || !!(entry && entry.scratch === true);
+  }
+
+  /* The stored active local profile, never a scratch share view. savedId is
+   * the optional per-tab/profile preference id from localStorage. */
+  function activeLocalProfileId(store, savedId) {
+    const profiles =
+      store && store.profiles && typeof store.profiles === "object" ? store.profiles : {};
+    let id = (store && store.active) || PROFILE_DEFAULT_ID;
+    if (typeof savedId === "string" && profiles[savedId]) id = savedId;
+    if (!profiles[id] || isScratchProfile(id, profiles[id])) {
+      id = PROFILE_DEFAULT_ID;
+      for (const [candidate, entry] of Object.entries(profiles)) {
+        if (!isScratchProfile(candidate, entry)) {
+          id = candidate;
+          break;
+        }
+      }
+    }
+    return id;
+  }
+
+  /* What should applyHashChange() do after a share hash arrives/changes?
+   * "apply-share": valid decoded payload applied; "ignore": no share view
+   * active and nothing unsaved; "restore-local-clear-hash": drop an unusable
+   * hash and return to the stored local profile; "restore-local": Back/removed
+   * hash while the share view was active. */
+  function hashChangeAction(input) {
+    const info = input || {};
+    if (info.hasParam && info.hasPayload && info.applied) return "apply-share";
+    if (!info.currentScratch && !info.unsaved) return "ignore";
+    return info.hasParam ? "restore-local-clear-hash" : "restore-local";
+  }
+
+  /* Start-rank options for one tree. ranks = researchable ranks present in the
+   * tree payload (sorted by caller or here), nodeRanks = id -> rank lookup
+   * (Map or object), targetIds = open/owned targets, status = level map. Ranks
+   * at or above the highest open researchable target are ignored by the
+   * solver, so they are not offered; an ignored stored value resets to the
+   * tree's first rank instead of being persisted (e.g. r=9 for a rank-IX
+   * target). Ranks without vehicles (e.g. Israel starts at IV) never appear. */
+  function startRankState(ranks, nodeRanks, targetIds, status) {
+    const values = [];
+    for (const raw of ranks || []) {
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n < 1) continue;
+      const rank = Math.trunc(n);
+      if (!values.includes(rank)) values.push(rank);
+    }
+    values.sort((a, b) => a - b);
+    const existing = values.length ? values : [1];
+    const first = existing[0];
+    const lookup = (id) => {
+      if (!nodeRanks) return null;
+      if (typeof nodeRanks.get === "function") return nodeRanks.get(id);
+      if (typeof nodeRanks === "function") return nodeRanks(id);
+      return nodeRanks[id];
+    };
+    let highestOpen = 0;
+    for (const id of targetIds || []) {
+      const rawRank = lookup(id);
+      const rank = Number(rawRank);
+      if (!Number.isFinite(rank) || rank < 1) continue;
+      const level = status && status[id] != null ? status[id] : 0;
+      if (level < 2) highestOpen = Math.max(highestOpen, Math.trunc(rank));
+    }
+    const choices =
+      highestOpen > 0
+        ? existing.filter((rank) => rank === first || rank < highestOpen)
+        : existing;
+    return {
+      ranks: existing,
+      first,
+      highestOpen,
+      choices: choices.length ? choices : [first],
+    };
+  }
+
+  function normalizeStartRank(value, state) {
+    const info = state || {};
+    const ranks =
+      Array.isArray(info.ranks) && info.ranks.length
+        ? info.ranks.slice().sort((a, b) => a - b)
+        : [1];
+    const first = ranks[0];
+    const highestOpen = Number(info.highestOpen) || 0;
+    const choices =
+      Array.isArray(info.choices) && info.choices.length
+        ? info.choices
+        : highestOpen > 0
+          ? ranks.filter((rank) => rank === first || rank < highestOpen)
+          : ranks;
+    const rank = Number(value);
+    const wanted = Number.isFinite(rank) ? Math.max(1, Math.trunc(rank)) : first;
+    if (highestOpen > 0) {
+      if (wanted <= first) return first;
+      if (choices.includes(wanted)) return wanted;
+      /* A start rank at or above the highest open target is ignored by the
+       * solver: reset to the classic full-tree rank instead of persisting it. */
+      if (wanted >= highestOpen) return first;
+      return choices.find((candidate) => candidate >= wanted) || first;
+    }
+    /* No open researchable target: preserve a stored existing rank (imported
+     * share/profile round-trips) but still snap it to a rank that exists. */
+    return ranks.find((candidate) => candidate >= wanted) || ranks[ranks.length - 1];
+  }
+
+  /* Numeric values for the compact sidebar plan echo. error/invalid solves
+   * report ok:false so the caller can print its dash placeholder; an owned
+   * target has no remaining vehicles/costs; a pending direct-extra target has
+   * plan.length 1 and zero RP/SL (it is still one pending vehicle). */
+  function planSummaryMetrics(result, options) {
+    const crew = !!(options && options.crew);
+    const ok = !!(result && !result.error);
+    if (!ok) {
+      return {
+        ok: false,
+        owned: false,
+        vehicles: null,
+        gatesMet: null,
+        gatesRequired: null,
+        rp: null,
+        sl: null,
+        train: null,
+      };
+    }
+    const owned = !!result.alreadyOwned;
+    const total = result.total && typeof result.total === "object" ? result.total : {};
+    const train = Number(total.train) || 0;
+    return {
+      ok: true,
+      owned,
+      vehicles: owned ? 0 : Array.isArray(result.plan) ? result.plan.length : 0,
+      gatesMet: Number(result.gatesMet) || 0,
+      gatesRequired: Number(result.gatesRequired) || 0,
+      rp: owned ? 0 : Number(total.rp) || 0,
+      sl: owned ? 0 : (Number(total.sl) || 0) + (crew ? train : 0),
+      train,
+    };
+  }
+
   function create(data) {
     if (!data || !Array.isArray(data.segments)) {
       throw new Error("tree data missing (segments expected)");
@@ -1049,6 +1254,15 @@
       for (const n of nodes) visit(n.id, []);
     }
 
+    for (const seg of segments) {
+      seg._cross = seg.nodes.some((n) =>
+        n.prereq.some((p) => {
+          const parent = byId.get(p);
+          return parent && parent._seg !== seg.index;
+        })
+      );
+    }
+
     /* Premium/event/squadron vehicles: no prerequisites, no RP. They sit in
      * the right-hand column on their rank row; owning is counted separately
      * for the rank gates (extras never enter the RP plan). */
@@ -1069,8 +1283,9 @@
     const nodeById = (id) => byId.get(id) || extraById.get(id) || null;
 
     /* Group the extras for the right-hand column: one bucket per known rank
-     * (1..maxRank) plus a separate null-rank bucket that is never placed in a
-     * tier row. Sorted by shop rank position, then name. */
+     * (including ranks above the highest researchable rank) plus a separate
+     * null-rank bucket that is never placed in a tier row. Sorted by shop
+     * rank position, then name. */
     function extrasByRankColumn() {
       const collator = new Intl.Collator("en");
       const byRank = new Map();
@@ -1125,13 +1340,13 @@
       return maxOpenRank > start;
     }
 
-    /* Disable the gate between rank `startRank - 1` and `startRank`: the
-     * entry with that index describes how many vehicles of rank `startRank - 1`
-     * are needed to open `startRank`, which is already open. Keeping the higher
-     * gates untouched also keeps the "start at rank N" plan identical to
-     * owning the cheapest vehicles below N. */
+    /* Starting at rank N means every gate below N is already open: disable
+     * all of them, not only the last one. Index i is the gate between rank
+     * i+1 and i+2, so 0..startRank-2 covers every gate below startRank. */
     function applyStartRank(req, startRank) {
-      if (startRankApplies(startRank, req.maxOpenRank)) req[startRank - 2] = 0;
+      if (!startRankApplies(startRank, req.maxOpenRank)) return req;
+      const count = Math.min(Math.max(0, Number(startRank) - 1), req.length);
+      for (let index = 0; index < count; index += 1) req[index] = 0;
       return req;
     }
 
@@ -1191,19 +1406,24 @@
         next[id] = Math.max(0, Math.min(2, next[id] | 0));
         if (!next[id]) delete next[id];
       }
-      let changed = true;
-      let guard = 0;
-      while (changed && guard++ < 100) {
-        changed = false;
-        for (const n of nodes) {
-          if (n._extra) continue;
-          const childLevel = next[n.id] || 0;
-          if (!childLevel) continue;
-          for (const parentId of n.prereq) {
-            if (childLevel > (next[parentId] || 0)) {
-              next[parentId] = childLevel;
-              changed = true;
-            }
+      /* Deterministic worklist propagation: each raised node pushes its
+       * prerequisites until the whole prefix closure is owned/researched.
+       * No fixed pass cap, so arbitrarily deep lines normalize completely. */
+      const queue = [];
+      for (const n of nodes) {
+        if (!n._extra && (next[n.id] || 0) > 0) queue.push(n.id);
+      }
+      let head = 0;
+      while (head < queue.length) {
+        const id = queue[head++];
+        const childLevel = next[id] || 0;
+        if (!childLevel) continue;
+        const node = byId.get(id);
+        if (!node || node._extra) continue;
+        for (const parentId of node.prereq || []) {
+          if (childLevel > (next[parentId] || 0)) {
+            next[parentId] = childLevel;
+            queue.push(parentId);
           }
         }
       }
@@ -1275,7 +1495,10 @@
      * a rank without a gate never changes a gate; ``rank == null`` extras are
      * never counted. */
     function stats(status) {
-      const s = normalizeStatus(status);
+      return computeStatsFromNormalized(normalizeStatus(status));
+    }
+
+    function computeStatsFromNormalized(s) {
       const bought = Array(maxRank).fill(0);
       const researched = Array(maxRank).fill(0);
       const ownedByRank = Array(maxRank).fill(0);
@@ -1316,6 +1539,11 @@
           extraWithoutRank += 1;
           continue;
         }
+        /* Extras above the highest researchable rank have no gate and no
+         * entry in the 1..maxRank gate arrays; ownedByRank/extrasByRank stay
+         * bounded and the UI still renders the extra via
+         * extrasByRankColumn(). */
+        if (n.rank < 1 || n.rank > maxRank) continue;
         extrasByRank[n.rank - 1] += 1;
         ownedByRank[n.rank - 1] += 1;
       }
@@ -1383,16 +1611,15 @@
     function dominates(a, b, objective) {
       if (!a.counts.every((c, i) => c >= b.counts[i])) return false;
       if (a.count > b.count) return false;
+      /* Lexicographic objective order: for minimum SL a lower SL dominates
+       * regardless of RP (and vice versa for minimum RP); equal primary
+       * values are decided by the secondary resource, then crew cost. */
       if (objective === "sl") {
-        if (a.sl > b.sl) return false;
-        if (a.sl < b.sl) return a.rp <= b.rp || true;
-        if (a.rp > b.rp) return false;
-        if (a.rp < b.rp) return true;
+        if (a.sl !== b.sl) return a.sl < b.sl;
+        if (a.rp !== b.rp) return a.rp < b.rp;
       } else {
-        if (a.rp > b.rp) return false;
-        if (a.rp < b.rp) return a.sl <= b.sl || true;
-        if (a.sl > b.sl) return false;
-        if (a.sl < b.sl) return true;
+        if (a.rp !== b.rp) return a.rp < b.rp;
+        if (a.sl !== b.sl) return a.sl < b.sl;
       }
       return a.train <= b.train;
     }
@@ -1691,7 +1918,7 @@
             sl += it.sl;
             train += it.train;
           }
-          if (!optionClosed(items, seg, constraints, status)) continue;
+          if (seg._cross && !optionClosed(items, seg, constraints, status)) continue;
           options.push({
             segIndex: seg.index,
             L,
@@ -1734,11 +1961,26 @@
       fixed,
       extraCover,
       targetPath,
-      constraints
+      constraints,
+      optionsCache
     ) {
       const optionsBySegment = segments.map((seg) => {
         const isTargetSeg = target && target._seg === seg.index;
-        let options = segmentOptions(seg, target, req, status, objective, constraints);
+        const cacheable = !isTargetSeg && optionsCache && !seg._cross;
+        if (cacheable) {
+          const cached = optionsCache.get(seg.index);
+          if (cached) return cached;
+        }
+        let options = segmentOptions(
+          seg,
+          isTargetSeg ? target : cacheable ? null : target,
+          req,
+          status,
+          objective,
+          cacheable
+            ? { minPrefix: new Map(), forcedOptional: new Set(), anchorPrefix: new Map(), guaranteed: new Set() }
+            : constraints
+        );
         if (!isTargetSeg) {
           const empty = options.filter((o) => o.counts.every((c) => c === 0));
           if (empty.length) {
@@ -1747,12 +1989,17 @@
             options.push(best);
           }
         }
-        return pruneOptions(options, objective);
+        const pruned = pruneOptions(options, objective);
+        if (cacheable) optionsCache.set(seg.index, pruned);
+        return pruned;
       });
 
       const order = optionsBySegment
         .map((options, index) => ({ index, size: options.length }))
-        .sort((a, b) => a.size - b.size || a.index - b.index)
+        /* Larger option sets first: the reachable state space stays much
+           smaller and the same DP finishes several times faster (checked
+           against the reference results in the test suite). */
+        .sort((a, b) => b.size - a.size || a.index - b.index)
         .map((item) => item.index);
       /* Sparse layered DP: only reachable rank-count states are stored.  The
        * previous dense version allocated two buffers of req[0..7]+1 states
@@ -1782,18 +2029,28 @@
       let curCount = [0];
       const layers = [];
       const counts = new Uint8Array(gateRanks);
+      const nextIndex = new Int32Array(maxStates);
+      nextIndex.fill(-1);
 
+      const radices = new Int32Array(gateRanks);
+      for (let i = 0; i < gateRanks; i++) radices[i] = req[i] + 1;
       for (let step = 0; step < order.length; step++) {
         const si = order[step];
         const options = optionsBySegment[si];
+        const optCount = options.length;
+        const optActive = options.map((o) => o.active);
+        const optRp = options.map((o) => o.rp);
+        const optSl = options.map((o) => o.sl);
+        const optTrain = options.map((o) => o.train);
+        const optCountV = options.map((o) => o.count);
         const nextStates = [];
         const nextRp = [];
         const nextSl = [];
         const nextTrain = [];
         const nextCount = [];
-        const nextIndex = new Map();
         const parentIdx = [];
         const parentOpt = [];
+        const touched = [];
         for (let ci = 0; ci < curStates.length; ci++) {
           const state = curStates[ci];
           const baseRp = curRp[ci];
@@ -1802,14 +2059,14 @@
           const baseCount = curCount[ci];
           let rem = state;
           for (let i = 0; i < gateRanks; i++) {
-            const radix = req[i] + 1;
-            counts[i] = rem % radix;
-            rem = (rem - counts[i]) / radix;
+            const radix = radices[i];
+            const c = rem % radix;
+            counts[i] = c;
+            rem = (rem - c) / radix;
           }
-          for (let oi = 0; oi < options.length; oi++) {
-            const opt = options[oi];
+          for (let oi = 0; oi < optCount; oi++) {
             let ns = state;
-            const active = opt.active;
+            const active = optActive[oi];
             for (let ai = 0; ai < active.length; ai += 2) {
               const i = active[ai];
               const before = counts[i];
@@ -1817,13 +2074,14 @@
               if (c > req[i]) c = req[i];
               ns += (c - before) * mult[i];
             }
-            const nrp = baseRp + opt.rp;
-            const nsl = baseSl + opt.sl;
-            const ntrain = baseTrain + opt.train;
-            const ncount = baseCount + opt.count;
-            const existing = nextIndex.get(ns);
-            if (existing === undefined) {
-              nextIndex.set(ns, nextStates.length);
+            const nrp = baseRp + optRp[oi];
+            const nsl = baseSl + optSl[oi];
+            const ntrain = baseTrain + optTrain[oi];
+            const ncount = baseCount + optCountV[oi];
+            const existing = nextIndex[ns];
+            if (existing === -1) {
+              nextIndex[ns] = nextStates.length;
+              touched.push(ns);
               nextStates.push(ns);
               nextRp.push(nrp);
               nextSl.push(nsl);
@@ -1854,6 +2112,7 @@
           }
         }
         layers.push({ parentIdx, parentOpt });
+        for (const ns of touched) nextIndex[ns] = -1;
         curStates = nextStates;
         curRp = nextRp;
         curSl = nextSl;
@@ -1945,12 +2204,57 @@
       };
     }
 
-    /* options.startRank: see gateRequirement(). Default 1 = classic solve. */
-    function solve(statusInput, targetId, objective, options) {
-      objective = objective === "sl" ? "sl" : "rp";
-      const startRank = options && options.startRank ? options.startRank : 1;
-      const status = normalizeStatus(statusInput);
-      const target = nodeById(targetId);
+    /* Result cache per (normalized status, target, objective, start rank).
+     * The sparse DP is the expensive part; adding/removing targets, toggling
+     * the objective or re-rendering with the same state reuses the cached
+     * single-target result. Returned values are cloned (plan entries are
+     * mutated when solveMany merges several plans) so callers can never
+     * corrupt the cache. A state change produces a new status signature and
+     * therefore fresh entries; nothing is reused across changed states. */
+    const solveCache = new Map();
+    const SOLVE_CACHE_LIMIT = 192;
+    function statusSignature(status) {
+      const keys = Object.keys(status || {}).sort();
+      let out = "";
+      for (const id of keys) out += `${id}:${status[id]};`;
+      return out;
+    }
+    function cloneSolveResult(result) {
+      if (!result || typeof result !== "object") return result;
+      const copy = { ...result };
+      if (result.status && typeof result.status === "object") copy.status = { ...result.status };
+      if (Array.isArray(result.req)) copy.req = result.req.slice();
+      if (Array.isArray(result.fixed)) copy.fixed = result.fixed.slice();
+      if (Array.isArray(result.extraCover)) copy.extraCover = result.extraCover.slice();
+      if (Array.isArray(result.plan)) copy.plan = result.plan.map((entry) => ({ ...entry }));
+      if (Array.isArray(result.selected)) copy.selected = result.selected.slice();
+      if (Array.isArray(result.gates)) copy.gates = result.gates.map((gate) => ({ ...gate }));
+      if (Array.isArray(result.byRank)) {
+        copy.byRank = result.byRank.map((rank) => ({
+          ...rank,
+          names: Array.isArray(rank.names) ? rank.names.slice() : rank.names,
+        }));
+      }
+      if (result.targetPath instanceof Set) copy.targetPath = new Set(result.targetPath);
+      if (Array.isArray(result.chosen)) copy.chosen = result.chosen.map((entry) => ({ ...entry }));
+      return copy;
+    }
+    function cacheSolveGet(key) {
+      if (!solveCache.has(key)) return null;
+      const value = solveCache.get(key);
+      solveCache.delete(key);
+      solveCache.set(key, value);
+      return cloneSolveResult(value);
+    }
+    function cacheSolveSet(key, result) {
+      if (solveCache.size >= SOLVE_CACHE_LIMIT) {
+        const oldest = solveCache.keys().next().value;
+        solveCache.delete(oldest);
+      }
+      solveCache.set(key, result);
+    }
+
+    function solveNormalized(status, target, objective, startRank, nowStats, optionsCache) {
       if (!target) {
         return { error: "unknown-target", target: null, status };
       }
@@ -1959,7 +2263,7 @@
        * yet) or is a zero plan (already owned). */
       if (extraById.has(target.id)) {
         const owned = (status[target.id] || 0) > 0;
-        const now = stats(status);
+        const now = nowStats;
         const fixed = now.gateCountByRank.slice(0, gateRanks);
         const gates = gateStatus([], fixed, null, now.extraGateByRank);
         return {
@@ -2009,7 +2313,7 @@
         };
       }
 
-      const now = stats(status);
+      const now = nowStats;
       const targetLevel = status[target.id] || 0;
       const req = rankRequirements.slice(0, gateRanks);
       /* A gate counts opened/planned vehicles, not bought ones (see
@@ -2069,7 +2373,8 @@
           fixed,
           extraCover,
           targetPath,
-          constraints
+          constraints,
+          optionsCache
         );
         if (result.error) continue;
         const key = {
@@ -2105,6 +2410,25 @@
         targetPath,
         chosen: best.chosen,
       };
+    }
+
+    /* options.startRank: see gateRequirement(). Default 1 = classic solve. */
+    function solve(statusInput, targetId, objective, options) {
+      objective = objective === "sl" ? "sl" : "rp";
+      const startRank = options && options.startRank ? options.startRank : 1;
+      const status = normalizeStatus(statusInput);
+      const target = nodeById(targetId);
+      if (!target) {
+        return { error: "unknown-target", target: null, status };
+      }
+      const signature = statusSignature(status);
+      const key = `${signature}|${objective}|${startRank}|${target.id}`;
+      const cached = cacheSolveGet(key);
+      if (cached) return cached;
+      const nowStats = computeStatsFromNormalized(status);
+      const result = solveNormalized(status, target, objective, startRank, nowStats);
+      cacheSolveSet(key, result);
+      return cloneSolveResult(result);
     }
 
     /* Solve a list of targets in one tree.
@@ -2170,7 +2494,27 @@
         };
       }
 
-      const results = targets.map((target) => solve(status, target.id, objective, { startRank }));
+      const statusSig = statusSignature(status);
+      const nowStats = computeStatsFromNormalized(status);
+      /* For trees without cross-line prerequisites the non-target segments
+         have identical option sets across all targets of this call; cache
+         them for the duration of the multi-target solve. */
+      const optionsCache = crossEdges.length === 0 ? new Map() : null;
+      const results = targets.map((target) => {
+        const key = `${statusSig}|${objective}|${startRank}|${target.id}`;
+        const cached = cacheSolveGet(key);
+        if (cached) return cached;
+        const result = solveNormalized(
+          status,
+          target,
+          objective,
+          startRank,
+          nowStats,
+          optionsCache
+        );
+        cacheSolveSet(key, result);
+        return cloneSolveResult(result);
+      });
       const openTargets = targets.filter(
         (target) => (status[target.id] || 0) < 2 && !extraById.has(target.id)
       );
@@ -2191,7 +2535,6 @@
       }
       req.maxOpenRank = maxOpenRank;
       applyStartRank(req, startRank);
-      const nowStats = stats(status);
       const fixed = nowStats.gateCountByRank.slice(0, gateRanks);
       const extraCover = nowStats.extraGateByRank;
 
@@ -2301,6 +2644,7 @@
       extrasByRankColumn,
       solve,
       solveMany,
+      solveCacheSize: () => solveCache.size,
       estimateGames,
       maxRank,
       ranks,
@@ -2327,8 +2671,10 @@
   }
 
   /* Normalize the targets of a share/local payload (v1/v2/v3) or an API
-   * progress object into { treeKey: { ids, objective } }. Unknown tree keys
-   * are kept; the caller validates them against the loaded tree data. */
+   * progress object into { treeKey: { ids, objective, startRank } }. The raw
+   * start rank is kept here; tree.js normalizes it against the target tree.
+   * Unknown tree keys are kept; the caller validates them against the loaded
+   * tree data. */
   function payloadTargets(payload) {
     const out = {};
     if (!payload || typeof payload !== "object") return out;
@@ -2344,6 +2690,9 @@
         out[key] = {
           ids: targetIdsFromValue(value),
           objective: value.o === "sl" || value.objective === "sl" ? "sl" : "rp",
+          /* Local payloads use `r`, profile exports use `startRank`. Keep the
+           * raw value here; tree.js normalizes it against the target tree. */
+          startRank: value.r != null ? value.r : value.startRank,
         };
       }
     }
@@ -2351,21 +2700,495 @@
       out["sweden:aviation"] = {
         ids: targetIdsFromValue(payload.targetIds),
         objective: payload.o === "sl" || payload.objective === "sl" ? "sl" : "rp",
+        startRank: payload.r != null ? payload.r : payload.startRank,
       };
     }
     if (!out["sweden:aviation"] && typeof payload.t === "string" && payload.t) {
       out["sweden:aviation"] = {
         ids: [payload.t],
         objective: payload.o === "sl" ? "sl" : "rp",
+        startRank: payload.r != null ? payload.r : payload.startRank,
       };
     }
     return out;
   }
 
-  /* Share-link codec used by tree.js and the Node tests. Base64url of the
-   * UTF-8 JSON; no eval. Works in the browser (btoa/TextEncoder) and Node
-   * (Buffer). */
-  function encodeShare(payload) {
+  /* ---- share-link codec ------------------------------------------------
+   *
+   * Old links (v1/v2/v3) are base64url-encoded JSON. They stay readable
+   * exactly as before. New links use the compact wire format 4:
+   *
+   *   "4." + base64url(binary payload)
+   *
+   * The compact form needs the loaded tree data for encoding and decoding
+   * (passed as { trees }); it is still language-neutral, DOM-free, sync and
+   * Node-testable. Canonical target IDs stay complete strings, while tree
+   * keys use their index in the dataset. The status is stored compactly per
+   * tree: researchable lines are prefix-closed, so each line needs only two
+   * prefix counts (bought prefix + researched prefix); optional nodes and
+   * extras use 2-bit levels. A line that is not a clean prefix falls back to
+   * the legacy base64url JSON codec, so arbitrary payloads still round-trip.
+   */
+  const COMPACT_SHARE_PREFIX = "4.";
+  const SHARE_OLD_BASE64 = /^[A-Za-z0-9_-]+$/;
+  const SHARE_NEW_BASE64 = /^[A-Za-z0-9_-]+$/;
+  const SHARE_MAX_VARINT = 0x3fffffff;
+  const SHARE_MAX_STRING_BYTES = 4096;
+
+  function shareTreesFromOptions(options) {
+    if (!options) return null;
+    if (options.trees) return options.trees;
+    if (typeof options === "object" && !Array.isArray(options)) return options;
+    return null;
+  }
+
+  function shareEncodeUtf8(text) {
+    if (typeof TextEncoder !== "undefined") return new TextEncoder().encode(String(text));
+    return new Uint8Array(Buffer.from(String(text), "utf8"));
+  }
+
+  function shareDecodeUtf8(bytes) {
+    if (typeof TextDecoder !== "undefined") return new TextDecoder("utf-8").decode(bytes);
+    return Buffer.from(bytes).toString("utf8");
+  }
+
+  function shareBytesToBase64Url(bytes) {
+    if (typeof Buffer !== "undefined" && typeof Buffer.from === "function") {
+      return Buffer.from(bytes)
+        .toString("base64")
+        .replace(/\+/g, "-")
+        .replace(/\//g, "_")
+        .replace(/=+$/, "");
+    }
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function shareBase64UrlToBytes(value) {
+    let text = String(value).replace(/-/g, "+").replace(/_/g, "/");
+    while (text.length % 4) text += "=";
+    if (typeof Buffer !== "undefined" && typeof Buffer.from === "function") {
+      return new Uint8Array(Buffer.from(text, "base64"));
+    }
+    const bin = atob(text);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+
+  function shareWriteVarint(out, value) {
+    let v = Number(value);
+    if (!Number.isFinite(v) || v < 0) throw new Error("share: invalid number");
+    v = Math.trunc(v);
+    if (v > SHARE_MAX_VARINT) throw new Error("share: number too large");
+    while (v >= 128) {
+      out.push((v % 128) | 128);
+      v = Math.floor(v / 128);
+    }
+    out.push(v);
+  }
+
+  function shareWriteString(out, value) {
+    const bytes = shareEncodeUtf8(String(value == null ? "" : value));
+    if (bytes.length > SHARE_MAX_STRING_BYTES) throw new Error("share: string too long");
+    shareWriteVarint(out, bytes.length);
+    for (let i = 0; i < bytes.length; i++) out.push(bytes[i]);
+  }
+
+  function shareReader(bytes) {
+    let pos = 0;
+    const fail = () => {
+      throw new Error("share: invalid compact payload");
+    };
+    return {
+      byte() {
+        if (pos >= bytes.length) fail();
+        return bytes[pos++];
+      },
+      varint() {
+        let value = 0;
+        let mul = 1;
+        let count = 0;
+        for (;;) {
+          const b = this.byte();
+          value += (b & 127) * mul;
+          if (value > SHARE_MAX_VARINT) fail();
+          if (!(b & 128)) return value;
+          mul *= 128;
+          if (++count > 5) fail();
+        }
+      },
+      raw(length) {
+        if (length < 0 || pos + length > bytes.length) fail();
+        const out = bytes.slice(pos, pos + length);
+        pos += length;
+        return out;
+      },
+      string() {
+        const length = this.varint();
+        if (length > SHARE_MAX_STRING_BYTES) fail();
+        return shareDecodeUtf8(this.raw(length));
+      },
+      done() {
+        return pos === bytes.length;
+      },
+    };
+  }
+
+  function shareTreeCatalog(trees) {
+    const entries = [];
+    const seen = new Map();
+    for (const { data, nationKey, typeKey } of treeEntries(trees)) {
+      const key = `${nationKey || data.nationKey || "?"}:${typeKey || data.typeKey || "?"}`;
+      if (seen.has(key)) continue;
+      const segments = data.segments.map((raw) => ({
+        main: (Array.isArray(raw.main) ? raw.main : []).map((n) =>
+          n && typeof n.id === "string" ? n.id : ""
+        ),
+        optional: (Array.isArray(raw.optional) ? raw.optional : []).map((n) =>
+          n && typeof n.id === "string" ? n.id : ""
+        ),
+      }));
+      const extras = normalizeExtras(data).map((n) => n.id);
+      const optionalIds = [];
+      for (const segment of segments) {
+        for (const id of segment.optional) optionalIds.push(id);
+      }
+      const entry = { key, segments, optionalIds, extras };
+      let optionalPos = 0;
+      entry.optionalStarts = segments.map((segment) => {
+        const start = optionalPos;
+        optionalPos += segment.optional.length;
+        return start;
+      });
+      seen.set(key, entry);
+      entries.push(entry);
+    }
+    entries.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    const keyMap = new Map();
+    const idMap = new Map();
+    entries.forEach((entry, treeIndex) => {
+      entry.index = treeIndex;
+      keyMap.set(entry.key, treeIndex);
+      entry.segments.forEach((segment, segIndex) => {
+        segment.main.forEach((id, nodeIndex) => {
+          if (id) idMap.set(id, { tree: treeIndex, kind: "main", seg: segIndex, index: nodeIndex });
+        });
+        segment.optional.forEach((id, nodeIndex) => {
+          if (id) idMap.set(id, { tree: treeIndex, kind: "optional", seg: segIndex, index: nodeIndex });
+        });
+      });
+      entry.extras.forEach((id, index) => {
+        if (id) idMap.set(id, { tree: treeIndex, kind: "extra", index });
+      });
+    });
+    return { entries, keyMap, idMap };
+  }
+
+  function shareWriteTreeKey(out, key, catalog) {
+    if (typeof key !== "string") return false;
+    const index = catalog.keyMap.get(key);
+    if (index !== undefined) {
+      shareWriteVarint(out, index + 1);
+    } else {
+      shareWriteVarint(out, 0);
+      shareWriteString(out, key);
+    }
+    return true;
+  }
+
+  function shareReadTreeKey(reader, catalog) {
+    const index = reader.varint();
+    if (index === 0) return reader.string();
+    const entry = catalog.entries[index - 1];
+    if (!entry) throw new Error("share: unknown tree index");
+    return entry.key;
+  }
+
+  function sharePackLevels(levels) {
+    const bytes = [];
+    for (let i = 0; i < levels.length; i += 4) {
+      let byte = 0;
+      for (let j = 0; j < 4 && i + j < levels.length; j++) {
+        byte |= (levels[i + j] & 3) << (j * 2);
+      }
+      bytes.push(byte);
+    }
+    return bytes;
+  }
+
+  function shareUnpackLevels(bytes, count, fail) {
+    if (bytes.length !== Math.ceil(count / 4)) fail();
+    const levels = [];
+    for (let i = 0; i < count; i++) {
+      const value = (bytes[Math.floor(i / 4)] >> ((i % 4) * 2)) & 3;
+      if (value > 2) fail();
+      levels.push(value);
+    }
+    return levels;
+  }
+
+  function shareWritePacked(out, levels) {
+    let any = false;
+    for (const level of levels) {
+      if (level) {
+        any = true;
+        break;
+      }
+    }
+    if (!any) {
+      shareWriteVarint(out, 0);
+      return;
+    }
+    const bytes = sharePackLevels(levels);
+    shareWriteVarint(out, bytes.length);
+    for (const byte of bytes) out.push(byte);
+  }
+
+  function shareEncodeStatus(out, statusInput, catalog) {
+    const status =
+      statusInput && typeof statusInput === "object" && !Array.isArray(statusInput)
+        ? statusInput
+        : {};
+    const byTree = new Map();
+    for (const [id, raw] of Object.entries(status)) {
+      const level = Number(raw);
+      if (!Number.isFinite(level) || !Number.isInteger(level) || level < 0 || level > 2) {
+        return false;
+      }
+      if (level === 0) continue;
+      const info = catalog.idMap.get(id);
+      if (!info) return false;
+      let bucket = byTree.get(info.tree);
+      if (!bucket) {
+        bucket = { main: new Map(), optional: new Map(), extras: new Map() };
+        byTree.set(info.tree, bucket);
+      }
+      if (info.kind === "main") bucket.main.set(`${info.seg}:${info.index}`, level);
+      else if (info.kind === "optional") bucket.optional.set(`${info.seg}:${info.index}`, level);
+      else bucket.extras.set(info.index, level);
+    }
+    const prepared = [];
+    for (const [treeIndex, bucket] of byTree) {
+      const entry = catalog.entries[treeIndex];
+      if (!entry) return false;
+      const segments = [];
+      const optionalLevels = new Array(entry.optionalIds.length).fill(0);
+      const extraLevels = new Array(entry.extras.length).fill(0);
+      for (let si = 0; si < entry.segments.length; si++) {
+        const segment = entry.segments[si];
+        const levels = new Array(segment.main.length);
+        let anyMain = false;
+        let previous = 2;
+        let prefix = true;
+        let boughtPrefix = 0;
+        let openedPrefix = 0;
+        for (let ni = 0; ni < segment.main.length; ni++) {
+          const level = bucket.main.get(`${si}:${ni}`) || 0;
+          levels[ni] = level;
+          if (level) anyMain = true;
+          if (level > previous) prefix = false;
+          previous = level;
+          if (level === 2) boughtPrefix += 1;
+          if (level >= 1) openedPrefix += 1;
+        }
+        if (anyMain) {
+          if (prefix) {
+            segments.push({ segIndex: si, irregular: false, boughtPrefix, openedPrefix });
+          } else {
+            segments.push({ segIndex: si, irregular: true, bytes: sharePackLevels(levels) });
+          }
+        }
+        const optionalStart = entry.optionalStarts[si];
+        for (let oi = 0; oi < segment.optional.length; oi++) {
+          optionalLevels[optionalStart + oi] = bucket.optional.get(`${si}:${oi}`) || 0;
+        }
+      }
+      for (const [index, level] of bucket.extras) {
+        if (index < 0 || index >= extraLevels.length) return false;
+        extraLevels[index] = level;
+      }
+      prepared.push({ treeIndex, segments, optionalLevels, extraLevels });
+    }
+    prepared.sort((a, b) => a.treeIndex - b.treeIndex);
+    shareWriteVarint(out, prepared.length);
+    for (const item of prepared) {
+      shareWriteVarint(out, item.treeIndex);
+      shareWriteVarint(out, item.segments.length);
+      for (const segment of item.segments) {
+        shareWriteVarint(out, (segment.segIndex << 1) | (segment.irregular ? 1 : 0));
+        if (segment.irregular) {
+          for (const byte of segment.bytes) out.push(byte);
+        } else {
+          shareWriteVarint(out, segment.boughtPrefix);
+          shareWriteVarint(out, segment.openedPrefix);
+        }
+      }
+      shareWritePacked(out, item.optionalLevels);
+      shareWritePacked(out, item.extraLevels);
+    }
+    return true;
+  }
+
+  function shareEncodeCompact(payload, catalog) {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+    if (typeof payload.tree !== "string") return null;
+    const source =
+      payload.trees && typeof payload.trees === "object" && !Array.isArray(payload.trees)
+        ? payload.trees
+        : payload.targets && typeof payload.targets === "object" && !Array.isArray(payload.targets)
+          ? payload.targets
+          : null;
+    const out = [];
+    out.push(4);
+    const crew = payload.c ? 1 : 0;
+    const objective = payload.o === "sl" || payload.objective === "sl" ? 1 : 0;
+    out.push(crew | (objective << 1));
+    if (!shareWriteTreeKey(out, payload.tree, catalog)) return null;
+    shareWriteString(out, typeof payload.t === "string" ? payload.t : "");
+    const topRank = Number(payload.r != null ? payload.r : payload.startRank);
+    const topRankValid = Number.isFinite(topRank) && topRank >= 1 ? Math.trunc(topRank) : 0;
+    shareWriteVarint(out, topRankValid);
+
+    const entries = source ? Object.entries(source) : [];
+    shareWriteVarint(out, entries.length);
+    for (const [key, value] of entries) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+      if (!shareWriteTreeKey(out, key, catalog)) return null;
+      const ids = targetIdsFromValue(value);
+      shareWriteVarint(out, ids.length);
+      for (const id of ids) shareWriteString(out, id);
+      const rawRank = value.r != null ? value.r : value.startRank;
+      const hasRank = rawRank != null;
+      let rank = 0;
+      if (hasRank) {
+        const number = Number(rawRank);
+        if (!Number.isFinite(number) || number < 0) return null;
+        rank = Math.trunc(number);
+      }
+      const flags = (value.o === "sl" || value.objective === "sl" ? 1 : 0) | (hasRank ? 2 : 0);
+      out.push(flags);
+      if (hasRank) shareWriteVarint(out, rank);
+    }
+
+    if (!shareEncodeStatus(out, payload.s, catalog)) return null;
+    const encoded = shareBytesToBase64Url(Uint8Array.from(out));
+    if (!SHARE_NEW_BASE64.test(encoded)) return null;
+    return COMPACT_SHARE_PREFIX + encoded;
+  }
+
+  function shareDecodeCompact(value, options) {
+    const trees = shareTreesFromOptions(options);
+    if (!trees) throw new Error("share: compact link needs tree data");
+    if (!SHARE_NEW_BASE64.test(value)) throw new Error("share: invalid compact encoding");
+    const catalog = shareTreeCatalog(trees);
+    const reader = shareReader(shareBase64UrlToBytes(value));
+    const fail = () => {
+      throw new Error("share: invalid compact payload");
+    };
+    if (reader.byte() !== 4) fail();
+    const flags = reader.byte();
+    if (flags & ~3) fail();
+    const tree = shareReadTreeKey(reader, catalog);
+    const t = reader.string();
+    const topRank = reader.varint();
+    const treeCount = reader.varint();
+    if (treeCount > 10000) fail();
+    const targets = {};
+    for (let i = 0; i < treeCount; i++) {
+      const key = shareReadTreeKey(reader, catalog);
+      const idCount = reader.varint();
+      if (idCount > 100000) fail();
+      const ids = [];
+      for (let j = 0; j < idCount; j++) ids.push(reader.string());
+      const entryFlags = reader.byte();
+      if (entryFlags & ~3) fail();
+      const entry = { ids, t: ids[0] || "", o: entryFlags & 1 ? "sl" : "rp" };
+      if (entryFlags & 2) entry.r = reader.varint();
+      targets[key] = entry;
+    }
+    const statusTreeCount = reader.varint();
+    if (statusTreeCount > catalog.entries.length) fail();
+    const status = {};
+    const seenTrees = new Set();
+    for (let i = 0; i < statusTreeCount; i++) {
+      const treeIndex = reader.varint();
+      const entry = catalog.entries[treeIndex];
+      if (!entry || seenTrees.has(treeIndex)) fail();
+      seenTrees.add(treeIndex);
+      const segmentCount = reader.varint();
+      if (segmentCount > entry.segments.length) fail();
+      const seenSegments = new Set();
+      const pending = [];
+      for (let j = 0; j < segmentCount; j++) {
+        const code = reader.varint();
+        const segIndex = code >> 1;
+        const irregular = (code & 1) === 1;
+        const segment = entry.segments[segIndex];
+        if (!segment || seenSegments.has(segIndex)) fail();
+        seenSegments.add(segIndex);
+        if (irregular) {
+          const bytes = reader.raw(Math.ceil(segment.main.length / 4));
+          const levels = shareUnpackLevels(bytes, segment.main.length, fail);
+          pending.push({ segment, levels });
+        } else {
+          const boughtPrefix = reader.varint();
+          const openedPrefix = reader.varint();
+          if (boughtPrefix > openedPrefix || openedPrefix > segment.main.length) fail();
+          const levels = new Array(segment.main.length).fill(0);
+          for (let ni = 0; ni < openedPrefix; ni++) {
+            levels[ni] = ni < boughtPrefix ? 2 : 1;
+          }
+          pending.push({ segment, levels });
+        }
+      }
+      const optionalLength = reader.varint();
+      const optionalBytes = reader.raw(optionalLength);
+      const extraLength = reader.varint();
+      const extraBytes = reader.raw(extraLength);
+      for (const { segment, levels } of pending) {
+        levels.forEach((level, index) => {
+          if (!level) return;
+          const id = segment.main[index];
+          if (!id) fail();
+          status[id] = level;
+        });
+      }
+      const optionalLevels = optionalLength
+        ? shareUnpackLevels(optionalBytes, entry.optionalIds.length, fail)
+        : new Array(entry.optionalIds.length).fill(0);
+      optionalLevels.forEach((level, index) => {
+        if (!level) return;
+        const id = entry.optionalIds[index];
+        if (!id) fail();
+        status[id] = level;
+      });
+      const extraLevels = extraLength
+        ? shareUnpackLevels(extraBytes, entry.extras.length, fail)
+        : new Array(entry.extras.length).fill(0);
+      extraLevels.forEach((level, index) => {
+        if (!level) return;
+        const id = entry.extras[index];
+        if (!id) fail();
+        status[id] = level;
+      });
+    }
+    if (!reader.done()) fail();
+    const out = {
+      v: 4,
+      tree,
+      t,
+      o: flags & 2 ? "sl" : "rp",
+      trees: targets,
+      c: flags & 1 ? 1 : 0,
+      s: status,
+    };
+    if (topRank > 0) out.r = topRank;
+    return out;
+  }
+
+  function encodeShareLegacy(payload) {
     const json = JSON.stringify(payload);
     if (typeof Buffer !== "undefined" && typeof Buffer.from === "function") {
       return Buffer.from(json, "utf8")
@@ -2380,7 +3203,7 @@
     return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   }
 
-  function decodeShare(value) {
+  function decodeShareLegacy(value) {
     let text = String(value).replace(/-/g, "+").replace(/_/g, "/");
     while (text.length % 4) text += "=";
     let json;
@@ -2392,6 +3215,33 @@
       json = new TextDecoder().decode(bytes);
     }
     return JSON.parse(json);
+  }
+
+  /* encodeShare(payload, options): with options.trees ({ trees: WT_TREES }) a
+   * compact "4." link is produced when the payload fits the tree structure;
+   * otherwise (and without tree data) the legacy base64url JSON is used. */
+  function encodeShare(payload, options) {
+    const trees = shareTreesFromOptions(options);
+    if (trees) {
+      try {
+        const catalog = shareTreeCatalog(trees);
+        const compact = shareEncodeCompact(payload, catalog);
+        if (compact) return compact;
+      } catch (err) {
+        /* fall back to the legacy codec below */
+      }
+    }
+    return encodeShareLegacy(payload);
+  }
+
+  /* decodeShare(value, options) reads both wire formats; compact links need
+   * the tree data via options.trees. */
+  function decodeShare(value, options) {
+    const text = String(value);
+    if (text.startsWith(COMPACT_SHARE_PREFIX)) {
+      return shareDecodeCompact(text.slice(COMPACT_SHARE_PREFIX.length), options);
+    }
+    return decodeShareLegacy(text);
   }
 
   return {
@@ -2411,5 +3261,15 @@
     payloadTargets,
     encodeShare,
     decodeShare,
+    validateProfileName,
+    profileSlug,
+    uniqueProfileDisplayName,
+    uniqueProfileId,
+    isScratchProfile,
+    activeLocalProfileId,
+    hashChangeAction,
+    startRankState,
+    normalizeStartRank,
+    planSummaryMetrics,
   };
 });

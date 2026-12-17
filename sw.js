@@ -4,10 +4,16 @@
  *   - install: precache the app shell, the last published data files and the
  *     PWA icons into one versioned cache.
  *   - navigation and data files (grind-data.js, site-summary.js,
- *     update-status.json): network first, cache only as the offline fallback.
+ *     update-status.json): network first, cache only as the offline/error
+ *     fallback (offline, 5xx proxy/server errors and missing data files).
  *     An online visit therefore always sees the current daily data stand.
- *   - other same-origin assets: stale-while-revalidate, so a deployment is
- *     picked up in the background and the next reload uses the new files.
+ *   - JS/CSS/manifest code assets (requests carry a ?v= version query):
+ *     network first, cache only as the offline/5xx fallback (4xx responses
+ *     pass through). A version query therefore never serves a stale script
+ *     or stylesheet from the cache; the stripped cache key still matches the
+ *     precached shell offline or on a proxy/server error.
+ *   - other same-origin assets (icons): stale-while-revalidate, so a
+ *     deployment is picked up in the background.
  *   - activate: delete old planner caches; skipWaiting/clients.claim are used
  *     without a forced page reload, so there is no reload loop.
  *
@@ -17,7 +23,7 @@
 "use strict";
 
 const CACHE_PREFIX = "wt-pwa-";
-const CACHE_VERSION = "2026-12-11.1";
+const CACHE_VERSION = "2026-12-17.1";
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 
 const APP_SHELL = [
@@ -26,7 +32,6 @@ const APP_SHELL = [
   "./grind.html",
   "./style.css",
   "./tree.css",
-  "./assets/app.css",
   "./i18n.js",
   "./index.js",
   "./tree-core.js",
@@ -57,6 +62,10 @@ function cacheKey(url) {
 
 function isDataRequest(url) {
   return DATA_PATHS.has(url.pathname);
+}
+
+function isCodeAsset(url) {
+  return /\.(?:css|js|mjs|webmanifest)$/i.test(url.pathname);
 }
 
 function isStaticAsset(url) {
@@ -100,26 +109,46 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+async function cachedNavigation(cache, request, allowIndexFallback) {
+  const cached = await cache.match(request, { ignoreSearch: true });
+  if (cached) return cached;
+  if (!allowIndexFallback) return null;
+
+  /* "/" and unknown deep links fall back to the landing page; the tree and
+   * the redirect are precached under their own paths. */
+  return cache.match(new URL("./index.html", SCOPE_URL).href);
+}
+
 async function networkFirstNavigation(request) {
   const cache = await caches.open(CACHE_NAME);
   try {
     const response = await fetch(request, { cache: "no-cache" });
-    if (response && response.ok) await cache.put(request, response.clone());
-    return response;
+    if (response && response.ok) {
+      await cache.put(request, response.clone());
+      return response;
+    }
+    if (response) {
+      /* Never show a proxy/nginx error page while the cached shell exists.
+       * The landing-page fallback covers 5xx for "/" and deep links; a 404
+       * for an unknown path stays a 404 unless that exact navigation is
+       * cached. */
+      const cached = await cachedNavigation(cache, request, response.status >= 500);
+      if (cached) return cached;
+      return response;
+    }
   } catch (error) {
-    const cached = await cache.match(request, { ignoreSearch: true });
-    if (cached) return cached;
-
-    /* "/" and unknown deep links fall back to the landing page; the tree and
-     * the redirect are precached under their own paths. */
-    const fallback = await cache.match(new URL("./index.html", SCOPE_URL).href);
-    if (fallback) return fallback;
-
-    return new Response("Offline\n", {
-      status: 503,
-      headers: { "Content-Type": "text/plain; charset=utf-8" }
-    });
+    /* offline: fall through to the cached shell */
   }
+  const cached = await cachedNavigation(cache, request, true);
+  if (cached) return cached;
+  return new Response("Offline\n", {
+    status: 503,
+    headers: { "Content-Type": "text/plain; charset=utf-8" }
+  });
+}
+
+async function cachedData(cache, key, request) {
+  return (await cache.match(key)) || (await cache.match(request, { ignoreSearch: true }));
 }
 
 async function networkFirstData(request, url) {
@@ -127,11 +156,46 @@ async function networkFirstData(request, url) {
   const key = cacheKey(url);
   try {
     const response = await fetch(request, { cache: "no-store" });
-    if (response && response.ok) await cache.put(key, response.clone());
+    if (response && response.ok) {
+      await cache.put(key, response.clone());
+      return response;
+    }
+    /* Proxy/nginx errors (5xx) and a temporarily missing data file (404) use
+     * the last cached stand; other client errors and a missing cache entry
+     * pass the network response through unchanged. */
+    if (response && (response.status >= 500 || response.status === 404)) {
+      const cached = await cachedData(cache, key, request);
+      if (cached) return cached;
+    }
+    if (response) return response;
+  } catch (error) {
+    const cached = await cachedData(cache, key, request);
+    if (cached) return cached;
+    throw error;
+  }
+  throw new Error("Data request failed without a response");
+}
+
+async function networkFirstCode(request, url) {
+  const cache = await caches.open(CACHE_NAME);
+  const key = cacheKey(url);
+  const cachedCode = async () =>
+    (await cache.match(key)) || (await cache.match(request, { ignoreSearch: true }));
+  try {
+    const response = await fetch(request, { cache: "no-cache" });
+    if (response && response.ok) {
+      await cache.put(key, response.clone());
+      return response;
+    }
+    /* Proxy/nginx 5xx errors fall back to the cached script/stylesheet while
+     * the precached shell exists; 4xx stays the network response. */
+    if (response && response.status >= 500) {
+      const cached = await cachedCode();
+      if (cached) return cached;
+    }
     return response;
   } catch (error) {
-    const cached =
-      (await cache.match(key)) || (await cache.match(request, { ignoreSearch: true }));
+    const cached = await cachedCode();
     if (cached) return cached;
     throw error;
   }
@@ -196,6 +260,10 @@ self.addEventListener("fetch", (event) => {
   }
   if (isDataRequest(url)) {
     event.respondWith(networkFirstData(request, url));
+    return;
+  }
+  if (isCodeAsset(url)) {
+    event.respondWith(networkFirstCode(request, url));
     return;
   }
   if (isStaticAsset(url)) {

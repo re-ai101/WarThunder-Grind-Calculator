@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Tests for tools/update_grind_data.py and tools/grind_build.py (stdlib only).
 
-Run: python3 tools/test_update_data.py
+Run: python3 tools/test_update_data.py [--require-datamine]
+Env: WT_REQUIRE_DATAMINE=1 makes a missing datamine fixture a hard failure;
+     WT_DATAMINE_DIR overrides the default data/datamine directory.
 """
 from __future__ import annotations
 
@@ -20,8 +22,41 @@ ROOT = Path(__file__).resolve().parent.parent
 TOOLS = ROOT / "tools"
 sys.path.insert(0, str(TOOLS))
 
+import fetch_datamine as datamine_fixture  # noqa: E402
 import grind_build as gb  # noqa: E402
 import update_grind_data as updater  # noqa: E402
+
+REQUIRE_DATAMINE = datamine_fixture.strict_required()
+if "--require-datamine" in sys.argv:
+    sys.argv.remove("--require-datamine")
+    REQUIRE_DATAMINE = True
+DATAMINE_DIR = datamine_fixture.resolve_target()
+MISSING_DATAMINE = datamine_fixture.missing_datamine_files(DATAMINE_DIR)
+
+
+def datamine_missing_message() -> str:
+    missing = ", ".join(MISSING_DATAMINE)
+    return (
+        f"datamine fixture incomplete in {DATAMINE_DIR} (missing: {missing}). "
+        "Fetch the pinned 2026-12-09 stand with 'python3 tools/fetch_datamine.py' "
+        "(or point WT_DATAMINE_DIR at an existing stand)."
+    )
+
+
+if MISSING_DATAMINE:
+    if REQUIRE_DATAMINE:
+        print(
+            f"ERROR: {datamine_missing_message()} "
+            "WT_REQUIRE_DATAMINE=1 requires the full fixture.",
+            file=sys.stderr,
+        )
+    else:
+        print(
+            "WARNING: datamine-dependent tests will be SKIPPED.\n"
+            f"  {datamine_missing_message()}\n"
+            "  Set WT_REQUIRE_DATAMINE=1 (or --require-datamine) to make this a hard failure.",
+            file=sys.stderr,
+        )
 
 
 def cache_unit(unit_id: str, name: str, rank: int, br: str = "1.0") -> dict:
@@ -418,6 +453,30 @@ class ExtrasClassificationTest(unittest.TestCase):
         self.assertEqual(payload["extraCounts"], {"premium": 1, "event": 1, "squadron": 1})
         gb.validate_payload(payload, expected_target=None)
 
+    def test_extra_rank_may_equal_max_rank_but_not_exceed_it(self):
+        payload, _ = build_fixture()
+        max_rank = max(
+            node["rank"]
+            for segment in payload["segments"]
+            for node in segment["main"] + segment["optional"]
+        )
+        self.assertEqual(max_rank, 3)
+        at_limit = json.loads(json.dumps(payload))
+        at_limit["extras"][0]["rank"] = max_rank
+        gb.validate_payload(at_limit, expected_target=None)
+        unranked = json.loads(json.dumps(payload))
+        unranked["extras"][0]["rank"] = None
+        gb.validate_payload(unranked, expected_target=None)
+        over = json.loads(json.dumps(payload))
+        over["extras"][0]["rank"] = max_rank + 1
+        with self.assertRaises(gb.ValidationError) as ctx:
+            gb.validate_payload(over, expected_target=None)
+        self.assertIn("höchsten researchable Rang", str(ctx.exception))
+        too_high = json.loads(json.dumps(payload))
+        too_high["extras"][0]["rank"] = 10
+        with self.assertRaises(gb.ValidationError):
+            gb.validate_payload(too_high, expected_target=None)
+
     def test_extras_do_not_carry_rank_source_or_zero_costs(self):
         """The removed build detail must not come back into the payload."""
         payload, _ = build_fixture()
@@ -557,7 +616,29 @@ class ValidationTest(unittest.TestCase):
             build_fixture(shop=shop)
         self.assertIn("range", str(ctx.exception))
 
-    def test_new_rank_and_line_are_supported(self):
+    def test_new_rank_and_line_are_supported_up_to_rank_ix(self):
+        shop = base_shop()
+        shop["country_sweden"]["aviation"]["range"].append(
+            {"c_rank9": {"rank": 9, "reqAir": ""}}
+        )
+        costs = base_costs()
+        costs["c_rank9"] = {"reqExp": 1, "value": 2, "trainCost": 3}
+        units = base_units() + [cache_unit("c_rank9", "C Rank 9", 9, "15.0")]
+        rank = base_rank()
+        gates = rank["needBuyToOpenNextInEra"]["country_sweden"]
+        for index in range(3, 9):
+            gates[f"needBuyToOpenNextInEraAircraft{index}"] = 0
+        payload, _ = build_fixture(shop=shop, costs=costs, rank=rank, units=units)
+        gb.validate_payload(payload)
+        self.assertEqual(payload["fullTree"]["count"], 5)
+        self.assertEqual(len(payload["segments"]), 3)
+        self.assertEqual(
+            max(n["rank"] for segment in payload["segments"] for n in segment["main"] + segment["optional"]),
+            9,
+        )
+        self.assertEqual(len(payload["rankRequirements"]), 8)
+
+    def test_rank_above_ix_is_rejected_in_tree_build(self):
         shop = base_shop()
         shop["country_sweden"]["aviation"]["range"].append(
             {"c_rank10": {"rank": 10, "reqAir": ""}}
@@ -565,14 +646,28 @@ class ValidationTest(unittest.TestCase):
         costs = base_costs()
         costs["c_rank10"] = {"reqExp": 1, "value": 2, "trainCost": 3}
         units = base_units() + [cache_unit("c_rank10", "C Rank 10", 10, "15.0")]
-        payload, _ = build_fixture(shop=shop, costs=costs, units=units)
-        gb.validate_payload(payload)
-        self.assertEqual(payload["fullTree"]["count"], 5)
-        self.assertEqual(len(payload["segments"]), 3)
-        self.assertEqual(
-            max(n["rank"] for segment in payload["segments"] for n in segment["main"] + segment["optional"]),
-            10,
-        )
+        with self.assertRaises(gb.ValidationError) as ctx:
+            build_fixture(shop=shop, costs=costs, units=units)
+        self.assertIn("Rang", str(ctx.exception))
+
+    def test_rank_above_ix_is_rejected_in_payload_validation(self):
+        payload, _ = build_fixture()
+        payload["segments"][0]["main"][0]["rank"] = 10
+        with self.assertRaises(gb.ValidationError) as ctx:
+            gb.validate_payload(payload)
+        self.assertIn("IX", str(ctx.exception))
+
+    def test_truncated_gates_are_rejected_by_build_and_validator(self):
+        rank = base_rank()
+        del rank["needBuyToOpenNextInEra"]["country_sweden"]["needBuyToOpenNextInEraAircraft2"]
+        with self.assertRaises(gb.ValidationError) as ctx:
+            build_fixture(rank=rank)
+        self.assertIn("rank.blkx", str(ctx.exception))
+        payload, _ = build_fixture()
+        payload["rankRequirements"] = payload["rankRequirements"][:-1]
+        with self.assertRaises(gb.ValidationError) as ctx:
+            gb.validate_payload(payload)
+        self.assertIn("rankRequirements", str(ctx.exception))
 
     def test_cross_line_req_air_becomes_prereq(self):
         shop = base_shop()
@@ -607,6 +702,47 @@ class ValidationTest(unittest.TestCase):
         with self.assertRaises(gb.ValidationError) as ctx:
             gb.validate_payload(payload)
         self.assertIn("prereq-Zyklus", str(ctx.exception))
+
+    def _multi_trees(self) -> dict:
+        trees, _ = gb.build_trees(
+            multi_shop(),
+            multi_costs(),
+            multi_rank(),
+            {u["slug"]: u for u in multi_units()},
+        )
+        return trees
+
+    def _valid_extra(self, unit_id: str) -> dict:
+        return {
+            "id": unit_id,
+            "name": "Shared Extra",
+            "rank": 1,
+            "br": "1.0",
+            "kind": gb.KIND_PREMIUM,
+            "priceType": "ge",
+            "price": 100,
+        }
+
+    def test_duplicate_extra_id_across_trees_is_rejected(self):
+        trees = self._multi_trees()
+        for nation in ("usa", "germany"):
+            tree = trees[nation]["aviation"]
+            tree["extras"].append(self._valid_extra("shared_extra"))
+            tree["extraCounts"]["premium"] += 1
+        with self.assertRaises(gb.ValidationError) as ctx:
+            gb.validate_trees(trees)
+        self.assertIn("mehreren Bäumen", str(ctx.exception))
+        self.assertIn("shared_extra", str(ctx.exception))
+
+    def test_extra_id_colliding_with_other_tree_researchable_is_rejected(self):
+        trees = self._multi_trees()
+        tree = trees["germany"]["aviation"]
+        tree["extras"].append(self._valid_extra("usa_aviation_1"))
+        tree["extraCounts"]["premium"] += 1
+        with self.assertRaises(gb.ValidationError) as ctx:
+            gb.validate_trees(trees)
+        self.assertIn("mehreren Bäumen", str(ctx.exception))
+        self.assertIn("usa_aviation_1", str(ctx.exception))
 
 
 class SerializationAndDiffTest(unittest.TestCase):
@@ -691,7 +827,7 @@ class SerializationAndDiffTest(unittest.TestCase):
             source_commit="local-test",
             source_hashes={name: "0" * 64 for name in gb.REQUIRED_FILES},
             data_date="2026-12-09",
-            format_version=13,
+            format_version=14,
         )
         gb.validate_metadata(meta, trees)
         self.assertEqual(
@@ -715,12 +851,12 @@ class SerializationAndDiffTest(unittest.TestCase):
         trees = {"sweden": {"aviation": payload}}
         meta = gb.build_metadata(
             trees,
-            source="/home/cachy/Projects/WarThunder Wiki/data/datamine",
+            source="/home/example/wt-datamine",
             source_label="Local datamine",
             source_commit="local-test",
             source_hashes={name: "0" * 64 for name in gb.REQUIRED_FILES},
             data_date="2026-12-09",
-            format_version=13,
+            format_version=14,
         )
         with self.assertRaises(gb.ValidationError) as ctx:
             gb.validate_metadata(meta, trees)
@@ -1017,6 +1153,8 @@ class NameCacheTest(unittest.TestCase):
                 {"units": {}},
                 {"units": {"a": "not an object"}},
                 {"units": {"a": {"br": "1.0"}}},
+                {"units": {"a": {"name": "A", "br": "1.0", "rank": 10}}},
+                {"units": {"a": {"name": "A", "br": "1.0", "rank": 0}}},
             ):
                 path.write_text(json.dumps(payload), encoding="utf-8")
                 with self.assertRaises(gb.SourceError):
@@ -1050,6 +1188,19 @@ class LiveExtrasRankTest(unittest.TestCase):
         unknown_prices = [n for n in all_extras if n.get("priceType") == "unknown"]
         self.assertEqual(len(unknown_prices), 247)
         self.assertTrue(all("price" not in n for n in unknown_prices))
+
+    def test_live_trees_validate_extra_ranks_within_max_rank(self):
+        trees = gb.validate_trees_text((ROOT / "grind-data.js").read_text(encoding="utf-8"))
+        self.assertEqual(len(trees), 10)
+        extra_total = 0
+        for types in trees.values():
+            for tree in types.values():
+                max_rank = max(node["rank"] for node in gb._iter_nodes(tree))
+                for extra in tree.get("extras") or []:
+                    extra_total += 1
+                    if extra.get("rank") is not None:
+                        self.assertLessEqual(extra["rank"], max_rank)
+        self.assertEqual(extra_total, 1056)
 
     def test_naval_trees_br_formula_and_submarines(self):
         trees = gb.parse_trees_text((ROOT / "grind-data.js").read_text(encoding="utf-8"))
@@ -1197,12 +1348,13 @@ class LiveNameCacheTest(unittest.TestCase):
         sys.path.insert(0, str(TOOLS))
         import name_cache
 
-        datamine = ROOT / "data" / "datamine"
-        if not (datamine / "units.csv").is_file() or not (datamine / "wpcost.blkx").is_file():
-            self.skipTest("data/datamine not available")
+        if MISSING_DATAMINE:
+            if REQUIRE_DATAMINE:
+                self.fail(datamine_missing_message())
+            self.skipTest(datamine_missing_message())
         trees = gb.parse_trees_text((ROOT / "grind-data.js").read_text(encoding="utf-8"))
-        loc_names = gb.parse_localization_csv((datamine / "units.csv").read_bytes())
-        costs = gb.parse_json_bytes((datamine / "wpcost.blkx").read_bytes(), "wpcost.blkx")
+        loc_names = gb.parse_localization_csv((DATAMINE_DIR / "units.csv").read_bytes())
+        costs = gb.parse_json_bytes((DATAMINE_DIR / "wpcost.blkx").read_bytes(), "wpcost.blkx")
         units, report = name_cache.build_catalogue(trees, loc_names=loc_names, costs=costs)
         researchable = {node["id"] for types in trees.values() for tree in types.values()
                         for segment in tree.get("segments", [])
@@ -1210,6 +1362,8 @@ class LiveNameCacheTest(unittest.TestCase):
         extras = {n["id"] for types in trees.values() for tree in types.values() for n in tree.get("extras") or []}
         self.assertEqual(len(researchable), 2328)
         self.assertEqual(len(extras), 1056)
+        self.assertNotIn("lineNames", json.dumps(trees, ensure_ascii=False))
+        self.assertNotIn("Finnland", json.dumps(trees, ensure_ascii=False))
         self.assertTrue(researchable.issubset(set(units)), "alle researchable IDs im Katalog")
         self.assertTrue(extras.issubset(set(units)), "alle Extras im Katalog")
         # only a vehicle without any units.csv row keeps its raw id
@@ -1276,6 +1430,92 @@ class SourceSafetyTest(unittest.TestCase):
                 updater.load_local_source(str(root))
 
 
+class HttpClientRetryTest(unittest.TestCase):
+    """Retry/backoff and redirect handling of the HTTP client."""
+
+    class Response:
+        def __init__(self, url: str = "https://api.github.com/x"):
+            self.url = url
+            self.closed = False
+
+        def geturl(self):
+            return self.url
+
+        def close(self):
+            self.closed = True
+
+        def read(self, size: int = -1):
+            return b"{}"
+
+    def _error(self, code: int, url: str = "https://api.github.com/x"):
+        return urllib.error.HTTPError(
+            url, code, "error", {}, io.BytesIO(b'{"message":"temporary"}')
+        )
+
+    def test_429_and_503_are_retried_then_succeed(self):
+        client = updater.HttpClient(retries=2)
+        response = self.Response()
+        errors = [self._error(429), self._error(503)]
+        calls = 0
+
+        def fake_urlopen(request, timeout=None):
+            nonlocal calls
+            calls += 1
+            if errors:
+                raise errors.pop(0)
+            return response
+
+        with mock.patch.object(updater.urllib.request, "urlopen", side_effect=fake_urlopen) as urlopen:
+            with mock.patch.object(updater.time, "sleep") as sleep:
+                result = client._open("https://api.github.com/x", "application/json")
+        self.assertIs(result, response)
+        self.assertEqual(urlopen.call_count, 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [2, 4])
+
+    def test_404_is_not_retried(self):
+        client = updater.HttpClient(retries=2)
+        with mock.patch.object(
+            updater.urllib.request, "urlopen", side_effect=[self._error(404)]
+        ) as urlopen:
+            with mock.patch.object(updater.time, "sleep") as sleep:
+                with self.assertRaises(gb.SourceError) as ctx:
+                    client._open("https://api.github.com/x", "application/json")
+        self.assertEqual(urlopen.call_count, 1)
+        sleep.assert_not_called()
+        self.assertIn("HTTP 404", str(ctx.exception))
+
+    def test_exhausted_retries_raise_after_three_attempts(self):
+        client = updater.HttpClient(retries=2)
+        errors = [self._error(503), self._error(503), self._error(503)]
+
+        def fake_urlopen(request, timeout=None):
+            raise errors.pop(0)
+
+        with mock.patch.object(updater.urllib.request, "urlopen", side_effect=fake_urlopen) as urlopen:
+            with mock.patch.object(updater.time, "sleep") as sleep:
+                with self.assertRaises(gb.SourceError) as ctx:
+                    client._open("https://api.github.com/x", "application/json")
+        self.assertEqual(urlopen.call_count, 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [2, 4])
+        self.assertIn("HTTP 503", str(ctx.exception))
+
+    def test_insecure_redirect_is_rejected_and_closed(self):
+        client = updater.HttpClient()
+        response = self.Response("http://insecure.example/file")
+        with mock.patch.object(updater.urllib.request, "urlopen", return_value=response):
+            with self.assertRaises(gb.SourceError) as ctx:
+                client._open("https://api.github.com/x", "application/json")
+        self.assertIn("unsichere URL", str(ctx.exception))
+        self.assertTrue(response.closed)
+
+    def test_https_redirect_is_accepted(self):
+        client = updater.HttpClient()
+        response = self.Response("https://api.github.com/redirected")
+        with mock.patch.object(updater.urllib.request, "urlopen", return_value=response):
+            result = client._open("https://api.github.com/x", "application/json")
+        self.assertIs(result, response)
+
+
 class CliTest(unittest.TestCase):
     def test_check_writes_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1305,6 +1545,59 @@ class CliTest(unittest.TestCase):
             self.assertFalse((tmp / "backups").exists())
             self.assertFalse((tmp / "cache").exists())
 
+    def test_first_seed_conflicts_are_usage_errors_and_write_nothing(self):
+        for flag in ("--check", "--dry-run", "--status"):
+            with self.subTest(flag=flag), tempfile.TemporaryDirectory() as tmp:
+                tmp = Path(tmp)
+                source = multi_source(tmp)
+                output = tmp / "grind-data.js"
+                output.write_text("/* sentinel */\n", encoding="utf-8")
+                before = output.read_bytes()
+                stderr = io.StringIO()
+                with redirect_stdout(io.StringIO()), redirect_stderr(stderr):
+                    with self.assertRaises(SystemExit) as ctx:
+                        updater.main(
+                            [
+                                "--source-dir", str(source),
+                                "--first-seed", flag,
+                                "--output", str(output),
+                                "--backup-dir", str(tmp / "backups"),
+                                "--cache-dir", str(tmp / "cache"),
+                                "--name-cache", str(tmp / "volume" / "name_cache.json"),
+                                "--publish-status", str(tmp / "publish.json"),
+                            ]
+                        )
+                self.assertEqual(ctx.exception.code, 2)
+                self.assertEqual(output.read_bytes(), before)
+                self.assertFalse((tmp / "backups").exists())
+                self.assertFalse((tmp / "cache").exists())
+                self.assertFalse((tmp / "volume").exists())
+                self.assertFalse((tmp / "publish.json").exists())
+                message = stderr.getvalue()
+                self.assertIn("--first-seed", message)
+                self.assertIn(flag, message)
+
+    def test_valid_first_seed_modes_still_publish(self):
+        for flags in (("--first-seed",), ("--first-seed", "--apply")):
+            with self.subTest(flags=flags), tempfile.TemporaryDirectory() as tmp:
+                tmp = Path(tmp)
+                source = multi_source(tmp)
+                output = tmp / "grind-data.js"
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    code = updater.main(
+                        [
+                            "--source-dir", str(source),
+                            *flags,
+                            "--output", str(output),
+                            "--backup-dir", str(tmp / "backups"),
+                            "--cache-dir", str(tmp / "cache"),
+                            "--name-cache", str(tmp / "volume" / "name_cache.json"),
+                        ]
+                    )
+                self.assertEqual(code, 0)
+                self.assertTrue(output.is_file())
+                self.assertTrue((tmp / "volume" / "name_cache.json").is_file())
+
     def test_apply_backs_up_and_replaces_atomically(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
@@ -1319,8 +1612,10 @@ class CliTest(unittest.TestCase):
             self.assertTrue(1 <= len(backups) <= 2)
             self.assertEqual((tmp / "backups" / backups[0].name).read_text(encoding="utf-8"), "/* old */\n")
             self.assertTrue(all(path.stat().st_size > 0 for path in backups))
-            # the volume catalogue is created without a backup (it was new)
-            self.assertEqual(len(list((tmp / "backups").glob("name-cache-*.json"))), 0)
+            # the existing volume catalogue is backed up under its own prefix
+            catalogues = sorted((tmp / "backups").glob("name-cache-*.json"))
+            self.assertEqual(len(catalogues), 1)
+            self.assertIn('"units"', (tmp / "backups" / catalogues[0].name).read_text(encoding="utf-8"))
             self.assertTrue((tmp / "name_cache.json").is_file())
             text = output.read_text(encoding="utf-8")
             trees = gb.validate_trees_text(text)
@@ -1399,16 +1694,73 @@ class CliTest(unittest.TestCase):
             with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                 self.assertEqual(run_cli(tmp, source, "--apply"), 0)
                 self.assertEqual(run_cli(tmp, source, "--apply", extra=["--force"]), 0)
-            # every publication backs up first: /* old */, run 0 before run 1,
-            # run 1 before the forced run 2
+            # every publication backs up first: /* old */ before run 0, run 0
+            # before the forced run 1 (catalogue backups use their own prefix)
             backups = sorted((tmp / "backups").glob("grind-data-*.js"))
-            self.assertEqual(len(backups), 4)
+            self.assertEqual(len(backups), 2)
             self.assertTrue(all(path.stat().st_size > 0 for path in backups))
             # a forced rebuild is reproducible: identical bytes every time
             first = output.read_bytes()
             with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                 self.assertEqual(run_cli(tmp, source, "--apply", extra=["--force"]), 0)
             self.assertEqual(output.read_bytes(), first)
+
+    def test_publication_order_and_log_flags(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source = multi_source(tmp)
+            output = tmp / "grind-data.js"
+            output.write_text("/* old */\n", encoding="utf-8")
+            summary_path = tmp / "site-summary.js"
+            seen = []
+            real_replace = updater.os.replace
+
+            def record(source_path, target_path):
+                seen.append(os.path.abspath(target_path))
+                return real_replace(source_path, target_path)
+
+            stdout = io.StringIO()
+            with mock.patch.object(updater.os, "replace", side_effect=record):
+                with redirect_stdout(stdout), redirect_stderr(io.StringIO()):
+                    self.assertEqual(
+                        run_cli(
+                            tmp,
+                            source,
+                            "--apply",
+                            extra=["--summary-output", str(summary_path)],
+                        ),
+                        0,
+                    )
+            self.assertEqual(
+                seen,
+                [
+                    os.path.abspath(tmp / "name_cache.json"),
+                    os.path.abspath(output),
+                    os.path.abspath(tmp / "cache" / "state.json"),
+                    os.path.abspath(summary_path),
+                ],
+                seen,
+            )
+            text = stdout.getvalue()
+            self.assertIn("Name-Cache geschrieben:", text)
+            self.assertIn("Geschrieben:", text)
+            self.assertIn("Summary geschrieben:", text)
+
+            stdout = io.StringIO()
+            with redirect_stdout(stdout), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    run_cli(
+                        tmp,
+                        source,
+                        "--apply",
+                        extra=["--summary-output", str(summary_path)],
+                    ),
+                    0,
+                )
+            text = stdout.getvalue()
+            self.assertIn("Unverändert:", text)
+            self.assertIn("Name-Cache unverändert:", text)
+            self.assertIn("Summary unverändert:", text)
 
     def test_backup_retention_keeps_newest_backups(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1423,15 +1775,89 @@ class CliTest(unittest.TestCase):
                             tmp,
                             source,
                             "--apply",
-                            extra=["--force", "--backup-retention", "3"],
+                            extra=[
+                                "--force",
+                                "--backup-retention",
+                                "3",
+                                "--summary-output",
+                                str(tmp / "site-summary.js"),
+                            ],
                         ),
                         0,
                     )
             backups = sorted((tmp / "backups").glob("grind-data-*.js"))
             self.assertEqual(len(backups), 3)
             self.assertTrue(all(path.stat().st_size > 0 for path in backups))
-            # the catalogue copies share one retention limit
-            self.assertLessEqual(len(list((tmp / "backups").glob("name-cache-*.json"))), 3)
+            # every file type has its own prefix and its own retention limit
+            summaries = sorted((tmp / "backups").glob("site-summary-*.js"))
+            self.assertEqual(len(summaries), 3)
+            catalogues = sorted((tmp / "backups").glob("name-cache-*.json"))
+            self.assertEqual(len(catalogues), 3)
+            self.assertFalse(list((tmp / "backups").glob("grind-data-*.json")))
+
+
+class UpdateFlowContractTest(unittest.TestCase):
+    """The shell decides the publication path from structured status only."""
+
+    def test_publish_status_actions_distinguish_noop_align_and_publish(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source = multi_source(tmp)
+            # Let the datamine alone reproduce every name, so a rebuild
+            # without the volume catalogue has identical data bytes.
+            rows = ['"<ID|readonly|noverify>";"<English>"']
+            rows += [f'"{u["slug"]}_shop";"{u["name"]}"' for u in multi_units()]
+            (source / "units.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+            output = tmp / "grind-data.js"
+            publish = tmp / "publish.json"
+            extra = ["--publish-status", str(publish)]
+
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    run_cli(tmp, source, "--apply", output=output, extra=extra), 0
+                )
+            first = json.loads(publish.read_text(encoding="utf-8"))
+            self.assertEqual(first["action"], "publish")
+            self.assertEqual(first["reason"], "new-commit")
+            self.assertTrue(first["written"]["data"])
+
+            # (A) same commit and current files: no rebuild, nothing written
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    run_cli(tmp, source, "--apply", output=output, extra=extra), 0
+                )
+            second = json.loads(publish.read_text(encoding="utf-8"))
+            self.assertEqual(second["action"], "noop")
+            self.assertEqual(second["reason"], "unchanged")
+            self.assertEqual(
+                second["written"], {"data": False, "catalogue": False, "summary": False}
+            )
+
+            # (B) same commit, missing catalogue: rebuild with identical data bytes
+            (tmp / "name_cache.json").unlink()
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    run_cli(tmp, source, "--apply", output=output, extra=extra), 0
+                )
+            third = json.loads(publish.read_text(encoding="utf-8"))
+            self.assertEqual(third["action"], "align")
+            self.assertEqual(third["reason"], "unchanged")
+            self.assertFalse(third["written"]["data"])
+            self.assertTrue(third["written"]["catalogue"])
+
+    def test_update_once_shell_uses_structured_status_not_log_text(self):
+        script = (ROOT / "docker" / "update_once.sh").read_text(encoding="utf-8")
+        self.assertNotIn("check_log_has", script)
+        self.assertNotIn("Keine Änderungen (Commit", script)
+        self.assertNotIn("Unverändert: ", script)
+        self.assertNotIn("Geschrieben: ", script)
+        self.assertIn("publish_action()", script)
+        self.assertIn('action="$(publish_action)"', script)
+        for branch in ("noop)", "align)", "publish)"):
+            self.assertIn(branch, script)
+        block = script.split("fail_update() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn('exit "$code"', block)
+        self.assertNotIn("exit 0", block)
 
 
 class SummaryPublicationTest(unittest.TestCase):
@@ -1455,7 +1881,7 @@ class SummaryPublicationTest(unittest.TestCase):
             meta = gb.parse_meta_text(text)
             self.assertIsNotNone(meta)
             trees = gb.validate_trees_text(text)
-            self.assertEqual(meta["formatVersion"], 13)
+            self.assertEqual(meta["formatVersion"], 14)
             self.assertEqual(meta["source"], gb.SOURCE_PREFIX)
             self.assertNotIn("/home/", text)
             self.assertEqual(trees["sweden"]["aviation"]["dataDate"], meta["dataDate"])
@@ -1513,6 +1939,7 @@ class SummaryPublicationTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             source = multi_source(tmp)
+            output = tmp / "grind-data.js"
             summary_path = tmp / "site-summary.js"
             summary_path.write_text("/* old summary */\n", encoding="utf-8")
             before = summary_path.read_bytes()
@@ -1534,6 +1961,88 @@ class SummaryPublicationTest(unittest.TestCase):
             self.assertEqual(code, 5)
             self.assertEqual(summary_path.read_bytes(), before)
             self.assertFalse(list(tmp.glob(".grind-data-*.tmp")))
+            # The served data file and state.json are already the new,
+            # consistent stand; only the summary is still the old file.
+            state = json.loads((tmp / "cache" / "state.json").read_text(encoding="utf-8"))
+            self.assertEqual(state["output"]["sha256"], updater.sha256_bytes(output.read_bytes()))
+            expected_summary = gb.serialize_summary(gb.summary_from_meta(gb.parse_meta_text(output.read_text(encoding="utf-8"))))
+            self.assertEqual(state["summary"]["sha256"], updater.sha256_bytes(expected_summary.encode("utf-8")))
+            self.assertNotEqual(state["summary"]["sha256"], updater.sha256_bytes(before))
+            # The next run publishes the pending summary without rewriting the
+            # matching data file.
+            before_mtime = output.stat().st_mtime_ns
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                code = run_cli(
+                    tmp,
+                    source,
+                    "--apply",
+                    extra=["--summary-output", str(summary_path)],
+                )
+            self.assertEqual(code, 0)
+            self.assertEqual(output.stat().st_mtime_ns, before_mtime)
+            meta = gb.parse_meta_text(output.read_text(encoding="utf-8"))
+            summary = gb.validate_summary_text(summary_path.read_text(encoding="utf-8"), meta)
+            self.assertEqual(summary["sourceCommit"], meta["sourceCommit"])
+            state = json.loads((tmp / "cache" / "state.json").read_text(encoding="utf-8"))
+            self.assertEqual(state["summary"]["sha256"], updater.sha256_bytes(summary_path.read_bytes()))
+
+    def test_data_replace_failure_keeps_data_and_state_consistent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source = multi_source(tmp)
+            output = tmp / "grind-data.js"
+            summary_path = tmp / "site-summary.js"
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    run_cli(tmp, source, "--apply", extra=["--summary-output", str(summary_path)]),
+                    0,
+                )
+            old_data = output.read_bytes()
+            old_state = (tmp / "cache" / "state.json").read_bytes()
+            old_summary = summary_path.read_bytes()
+            real_replace = updater.os.replace
+            failed = {"data": False}
+
+            def replace(source_path, target_path):
+                if not failed["data"] and os.path.abspath(target_path) == os.path.abspath(output):
+                    failed["data"] = True
+                    raise OSError("data boom")
+                return real_replace(source_path, target_path)
+
+            with mock.patch.object(updater.os, "replace", side_effect=replace):
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    code = run_cli(
+                        tmp,
+                        source,
+                        "--apply",
+                        extra=["--force", "--summary-output", str(summary_path)],
+                    )
+            self.assertTrue(failed["data"])
+            self.assertEqual(code, 5)
+            # Served data, state and summary all stayed on the old consistent
+            # stand; state.json was not written before the served data file.
+            self.assertEqual(output.read_bytes(), old_data)
+            self.assertEqual((tmp / "cache" / "state.json").read_bytes(), old_state)
+            self.assertEqual(summary_path.read_bytes(), old_summary)
+            state = json.loads(old_state)
+            self.assertEqual(state["output"]["sha256"], updater.sha256_bytes(old_data))
+            self.assertFalse(list(tmp.glob(".grind-data-*.tmp")))
+            # The next run repeats the publication and succeeds.
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                code = run_cli(
+                    tmp,
+                    source,
+                    "--apply",
+                    extra=["--force", "--summary-output", str(summary_path)],
+                )
+            self.assertEqual(code, 0)
+            state = json.loads((tmp / "cache" / "state.json").read_text(encoding="utf-8"))
+            self.assertEqual(state["output"]["sha256"], updater.sha256_bytes(output.read_bytes()))
+            meta = gb.parse_meta_text(output.read_text(encoding="utf-8"))
+            self.assertEqual(state["commit"], meta["sourceCommit"])
+            self.assertEqual(
+                state["summary"]["sha256"], updater.sha256_bytes(summary_path.read_bytes())
+            )
 
     def test_summary_preparation_failure_removes_the_data_temp_file(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1746,6 +2255,214 @@ class NetworkTest(unittest.TestCase):
             )
             self.assertEqual(output.read_bytes(), first)
 
+
+    def test_commit_since_requests_previous_to_current_compare(self):
+        client = updater.HttpClient()
+        previous = "a" * 40
+        current = "b" * 40
+        response = {
+            "truncated": False,
+            "files": [{"filename": "char.vromfs.bin_u/config/shop.blkx", "sha": "c" * 40}],
+        }
+        with mock.patch.object(client, "get_json", return_value=response) as get_json:
+            compare = client.commit_since(
+                "gszabi99/War-Thunder-Datamine", previous, current
+            )
+        get_json.assert_called_once_with(
+            "https://api.github.com/repos/gszabi99/War-Thunder-Datamine/"
+            f"compare/{previous}...{current}"
+        )
+        self.assertEqual(compare["truncated"], False)
+        self.assertEqual(len(compare["files"]), 1)
+
+    def _compare_probe(self, previous: str, current: str) -> dict:
+        return {
+            "commit": current,
+            "treeSha": "d" * 40,
+            "previousCommit": previous,
+        }
+
+    def test_discover_files_complete_compare_needs_no_tree_fetch(self):
+        previous = "a" * 40
+        current = "b" * 40
+        entries = {
+            "shop.blkx": ("char.vromfs.bin_u/config/shop.blkx", "1" * 40, 10),
+            "wpcost.blkx": ("char.vromfs.bin_u/config/wpcost.blkx", "2" * 40, 20),
+            "rank.blkx": ("char.vromfs.bin_u/config/rank.blkx", "3" * 40, 30),
+            "units.csv": ("lang.vromfs.bin_u/lang/units.csv", "4" * 40, 40),
+        }
+
+        class FakeClient:
+            def __init__(self):
+                self.compare_args = []
+                self.tree_calls = []
+
+            def commit_since(self, repo, base, head):
+                self.compare_args.append((repo, base, head))
+                return {
+                    "truncated": False,
+                    "files": [
+                        {"filename": path, "sha": blob, "size": size}
+                        for path, blob, size in entries.values()
+                    ],
+                }
+
+            def get_json(self, url):
+                self.tree_calls.append(url)
+                raise AssertionError("tree must not be fetched")
+
+        client = FakeClient()
+        chosen = updater.discover_files_for_commit(
+            client,
+            "gszabi99/War-Thunder-Datamine",
+            self._compare_probe(previous, current),
+        )
+        self.assertEqual(
+            client.compare_args,
+            [("gszabi99/War-Thunder-Datamine", previous, current)],
+        )
+        self.assertEqual(client.tree_calls, [])
+        for name, (path, blob, size) in entries.items():
+            self.assertEqual(chosen[name]["path"], path)
+            self.assertEqual(chosen[name]["sha"], blob)
+            self.assertEqual(chosen[name]["size"], size)
+
+    def test_discover_files_fills_unchanged_files_from_previous_state(self):
+        previous = "a" * 40
+        current = "b" * 40
+        previous_files = {
+            "shop.blkx": {"path": "char.vromfs.bin_u/config/shop.blkx", "blobSha": "1" * 40, "size": 10},
+            "wpcost.blkx": {"path": "char.vromfs.bin_u/config/wpcost.blkx", "blobSha": "2" * 40, "size": 20},
+            "rank.blkx": {"path": "char.vromfs.bin_u/config/rank.blkx", "blobSha": "3" * 40, "size": 30},
+            "units.csv": {"path": "lang.vromfs.bin_u/lang/units.csv", "blobSha": "4" * 40, "size": 40},
+        }
+
+        class FakeClient:
+            def __init__(self):
+                self.compare_args = []
+
+            def commit_since(self, repo, base, head):
+                self.compare_args.append((repo, base, head))
+                return {
+                    "truncated": False,
+                    "files": [
+                        {
+                            "filename": "char.vromfs.bin_u/config/shop.blkx",
+                            "sha": "5" * 40,
+                            "status": "modified",
+                        }
+                    ],
+                }
+
+            def get_json(self, url):
+                raise AssertionError("tree must not be fetched")
+
+        client = FakeClient()
+        chosen = updater.discover_files_for_commit(
+            client,
+            "gszabi99/War-Thunder-Datamine",
+            self._compare_probe(previous, current),
+            previous_files=previous_files,
+        )
+        self.assertEqual(client.compare_args, [("gszabi99/War-Thunder-Datamine", previous, current)])
+        self.assertEqual(chosen["shop.blkx"]["sha"], "5" * 40)
+        self.assertEqual(chosen["wpcost.blkx"]["sha"], "2" * 40)
+        self.assertEqual(chosen["rank.blkx"]["sha"], "3" * 40)
+        self.assertEqual(chosen["units.csv"]["sha"], "4" * 40)
+
+    def test_discover_files_incomplete_compare_falls_back_to_tree(self):
+        previous = "a" * 40
+        current = "b" * 40
+        tree_entries = [
+            {
+                "path": f"char.vromfs.bin_u/config/{name}",
+                "type": "blob",
+                "sha": f"{index}" * 40,
+                "size": index * 10,
+            }
+            for index, name in enumerate(gb.REQUIRED_FILES, start=1)
+        ]
+        tree_entries.append(
+            {
+                "path": "lang.vromfs.bin_u/lang/units.csv",
+                "type": "blob",
+                "sha": "4" * 40,
+                "size": 40,
+            }
+        )
+
+        class FakeClient:
+            def __init__(self):
+                self.compare_args = []
+                self.tree_calls = []
+
+            def commit_since(self, repo, base, head):
+                self.compare_args.append((repo, base, head))
+                return {
+                    "truncated": False,
+                    "files": [
+                        {
+                            "filename": "char.vromfs.bin_u/config/shop.blkx",
+                            "sha": "9" * 40,
+                            "status": "modified",
+                        }
+                    ],
+                }
+
+            def get_json(self, url):
+                self.tree_calls.append(url)
+                return {"truncated": False, "tree": tree_entries}
+
+        client = FakeClient()
+        with redirect_stderr(io.StringIO()):
+            chosen = updater.discover_files_for_commit(
+                client,
+                "gszabi99/War-Thunder-Datamine",
+                self._compare_probe(previous, current),
+            )
+        self.assertEqual(client.compare_args, [("gszabi99/War-Thunder-Datamine", previous, current)])
+        self.assertEqual(len(client.tree_calls), 1)
+        self.assertIn("git/trees", client.tree_calls[0])
+        self.assertIn("recursive=1", client.tree_calls[0])
+        self.assertEqual(chosen["shop.blkx"]["path"], "char.vromfs.bin_u/config/shop.blkx")
+        self.assertEqual(chosen["shop.blkx"]["sha"], "1" * 40)
+
+    def test_discover_files_truncated_compare_falls_back_to_tree(self):
+        previous = "a" * 40
+        current = "b" * 40
+
+        class FakeClient:
+            def __init__(self):
+                self.tree_calls = []
+
+            def commit_since(self, repo, base, head):
+                return {
+                    "truncated": True,
+                    "files": [
+                        {
+                            "filename": f"char.vromfs.bin_u/config/{name}",
+                            "sha": f"{index}" * 40,
+                            "type": "blob",
+                        }
+                        for index, name in enumerate(gb.REQUIRED_FILES, start=1)
+                    ],
+                }
+
+            def get_json(self, url):
+                self.tree_calls.append(url)
+                return {"truncated": False, "tree": []}
+
+        client = FakeClient()
+        # An empty recursive tree makes discover_paths walk level by level
+        # (and ultimately fail), proving the fallback path was taken.
+        with redirect_stderr(io.StringIO()):
+            with self.assertRaises(gb.SourceError):
+                updater.discover_files_for_commit(
+                    client,
+                    "gszabi99/War-Thunder-Datamine",
+                    self._compare_probe(previous, current),
+                )
+        self.assertIn("recursive=1", client.tree_calls[0])
 
     def test_network_error_leaves_output_unchanged(self):
         with tempfile.TemporaryDirectory() as tmp:

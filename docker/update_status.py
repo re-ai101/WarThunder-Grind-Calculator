@@ -166,7 +166,7 @@ def main() -> int:
     else:
         last_changed = previous_string(previous, "lastChanged")
     if args.result == "error":
-        last_error = message or f"Update fehlgeschlagen (exit {args.exit_code})"
+        last_error = message or f"Update failed (exit {args.exit_code})"
     elif args.result == "disabled":
         last_attempt = previous_string(previous, "lastAttempt") or now
     # "starting" keeps the previous lastSuccess, if any.
@@ -185,7 +185,7 @@ def main() -> int:
         "unchanged": unchanged if reason is not None else previous.get("unchanged"),
         "lastAttempt": last_attempt,
         "lastSuccess": last_success,
-        "lastChanged": last_changed if args.result == "ok" else last_changed,
+        "lastChanged": last_changed,
         "lastError": last_error,
         "exitCode": args.exit_code,
         "interval": args.interval,
