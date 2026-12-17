@@ -670,6 +670,32 @@ async function main() {
       return file;
     }
 
+    async function fullPageScreenshot(name) {
+      await evaluate("window.scrollTo(0, 0)");
+      await delay(300);
+      const metrics = await cdp.send("Page.getLayoutMetrics");
+      const size = metrics.cssContentSize || metrics.contentSize;
+      const shot = await cdp.send(
+        "Page.captureScreenshot",
+        {
+          format: "png",
+          fromSurface: true,
+          captureBeyondViewport: true,
+          clip: {
+            x: 0,
+            y: 0,
+            width: Math.ceil(size.width),
+            height: Math.ceil(size.height),
+            scale: 1,
+          },
+        },
+        60000
+      );
+      const file = path.join(outDir, `docker-${name}.png`);
+      fs.writeFileSync(file, Buffer.from(shot.data, "base64"));
+      return file;
+    }
+
     function check(condition, message) {
       if (!condition) fail(message);
     }
@@ -5110,12 +5136,34 @@ async function main() {
       const gatePinRect = gatePin ? gatePin.getBoundingClientRect() : null;
       const dock = document.querySelector('.mobile-dock');
       const dockRect = dock.getBoundingClientRect();
+      const scrollRect = scroll.getBoundingClientRect();
+      const gridRect = grid.getBoundingClientRect();
+      const nodeCards = [...grid.querySelectorAll('.node')];
+      const cardsRendered = nodeCards.filter((card) => {
+        const cr = card.getBoundingClientRect();
+        return cr.width > 0 && cr.height > 0;
+      }).length;
+      const cardsFullyInside = nodeCards.filter((card) => {
+        const cr = card.getBoundingClientRect();
+        return cr.width > 0 && cr.height > 0 &&
+          cr.top >= scrollRect.top - 1 && cr.bottom <= scrollRect.bottom + 1;
+      }).length;
       return {
         docScroll: document.documentElement.scrollWidth,
         viewport: innerWidth,
         viewportHeight: innerHeight,
         boardScroll: scroll.scrollWidth,
         gridScroll: grid.scrollWidth,
+        scrollWindowHeight: Math.round(scrollRect.height),
+        scrollClientHeight: scroll.clientHeight,
+        scrollContentHeight: scroll.scrollHeight,
+        gridHeight: Math.round(gridRect.height),
+        scrollMaxHeight: getComputedStyle(scroll).maxHeight,
+        scrollHeightMatchesGrid: Math.abs(scroll.clientHeight - gridRect.height) <= 2,
+        verticalOverflow: scroll.scrollHeight > scroll.clientHeight + 1,
+        cardsRendered,
+        cardsFullyInside,
+        docHeight: document.documentElement.scrollHeight,
         headerHeight: Math.round(headerRect.height),
         firstCardTop: Math.round(firstRect.top + scrollY),
         summaryBottom: Math.round(document.querySelector('.summary-strip').getBoundingClientRect().bottom + scrollY),
@@ -5173,6 +5221,23 @@ async function main() {
     })()`);
     check(mobile.docScroll <= mobile.viewport + 1, `mobile: page scrolls horizontally (${mobile.docScroll}px > ${mobile.viewport}px)`);
     check(mobile.boardScroll <= mobile.viewport + 1, `mobile: tree still scrolls horizontally (${mobile.boardScroll}px > ${mobile.viewport}px)`);
+    check(
+      !mobile.verticalOverflow && mobile.scrollHeightMatchesGrid &&
+        mobile.scrollMaxHeight === "none" &&
+        mobile.scrollWindowHeight >= mobile.gridHeight - 3 &&
+        mobile.gridHeight > mobile.viewportHeight &&
+        mobile.cardsFullyInside === mobile.cardsRendered && mobile.cardsRendered === 56,
+      `mobile: research tree container is not full height: ${JSON.stringify({
+        scrollWindowHeight: mobile.scrollWindowHeight,
+        scrollClientHeight: mobile.scrollClientHeight,
+        scrollContentHeight: mobile.scrollContentHeight,
+        gridHeight: mobile.gridHeight,
+        scrollMaxHeight: mobile.scrollMaxHeight,
+        cards: mobile.cardsFullyInside + "/" + mobile.cardsRendered,
+        verticalOverflow: mobile.verticalOverflow,
+        scrollHeightMatchesGrid: mobile.scrollHeightMatchesGrid,
+      })}`
+    );
     check(mobile.headerHeight <= 96, `mobile: sticky header is ${mobile.headerHeight}px high, expected <= 96px`);
     check(mobile.firstCardTop <= 520, `mobile: first card starts at ${mobile.firstCardTop}px, expected <= 520px`);
     check(mobile.summaryBottom <= mobile.viewportHeight, `mobile: summary ends at ${mobile.summaryBottom}px, below the ${mobile.viewportHeight}px viewport`);
@@ -5256,9 +5321,29 @@ async function main() {
       const lastRank1 = rank1Cells.at(-1);
       const order = (a, b) => !!a && !!b && b.getBoundingClientRect().top >= a.getBoundingClientRect().bottom - 1;
       const firstLabel = rank1Extras ? getComputedStyle(rank1Extras, '::before').content : '';
+      const scrollRect = scroll.getBoundingClientRect();
+      const gridRect = grid.getBoundingClientRect();
+      const nodeCards = [...grid.querySelectorAll('.node')];
+      const cardsRendered = nodeCards.filter((card) => {
+        const cr = card.getBoundingClientRect();
+        return cr.width > 0 && cr.height > 0;
+      }).length;
+      const cardsFullyInside = nodeCards.filter((card) => {
+        const cr = card.getBoundingClientRect();
+        return cr.width > 0 && cr.height > 0 &&
+          cr.top >= scrollRect.top - 1 && cr.bottom <= scrollRect.bottom + 1;
+      }).length;
       return {
         docScroll: document.documentElement.scrollWidth,
         boardScroll: scroll.scrollWidth,
+        scrollWindowHeight: Math.round(scrollRect.height),
+        scrollClientHeight: scroll.clientHeight,
+        scrollContentHeight: scroll.scrollHeight,
+        gridHeight: Math.round(gridRect.height),
+        scrollHeightMatchesGrid: Math.abs(scroll.clientHeight - gridRect.height) <= 2,
+        verticalOverflow: scroll.scrollHeight > scroll.clientHeight + 1,
+        cardsRendered,
+        cardsFullyInside,
         headDisplay: getComputedStyle(document.querySelector('#treeExtrasHead')).display,
         cellDisplay: getComputedStyle(rank1Extras).display,
         cellWidth: Math.round(rank1Extras.getBoundingClientRect().width),
@@ -5279,6 +5364,20 @@ async function main() {
         /Premium/.test(mobileOpen.firstLabel) &&
         mobileOpen.cards === 21 && mobileOpen.cells === 9,
       `mobile: opened extras column is ${JSON.stringify(mobileOpen)}`
+    );
+    check(
+      !mobileOpen.verticalOverflow && mobileOpen.scrollHeightMatchesGrid &&
+        mobileOpen.scrollWindowHeight >= mobileOpen.gridHeight - 3 &&
+        mobileOpen.cardsFullyInside === mobileOpen.cardsRendered && mobileOpen.cardsRendered === 77,
+      `mobile: opened extras tree is not full height: ${JSON.stringify({
+        scrollWindowHeight: mobileOpen.scrollWindowHeight,
+        scrollClientHeight: mobileOpen.scrollClientHeight,
+        scrollContentHeight: mobileOpen.scrollContentHeight,
+        gridHeight: mobileOpen.gridHeight,
+        cards: mobileOpen.cardsFullyInside + "/" + mobileOpen.cardsRendered,
+        verticalOverflow: mobileOpen.verticalOverflow,
+        scrollHeightMatchesGrid: mobileOpen.scrollHeightMatchesGrid,
+      })}`
     );
     shots.push(await screenshot("mobile-390-extras-open"));
     await evaluate(`document.querySelector('#extrasToggle').click()`);
@@ -5603,16 +5702,30 @@ async function main() {
         const grid = document.querySelector('#treeGrid');
         const scroll = document.querySelector('.tree-scroll');
         const board = document.querySelector('.tree-board');
+        const plan = document.querySelector('#planDetails');
         scroll.scrollTop = 0;
         const scrollRect = scroll.getBoundingClientRect();
-        const visibleRankRows = [...grid.querySelectorAll('.tree-rank')].filter((row) => {
+        const gridRect = grid.getBoundingClientRect();
+        const boardRect = board.getBoundingClientRect();
+        const planRect = plan.getBoundingClientRect();
+        const rankRowEls = [...grid.querySelectorAll('.tree-rank')];
+        const visibleRankRows = rankRowEls.filter((row) => {
           const rr = row.getBoundingClientRect();
-          return rr.bottom > scrollRect.top + 1 && rr.top < scrollRect.bottom - 1;
+          return rr.width > 0 && rr.height > 0 && rr.bottom > scrollRect.top + 1 && rr.top < scrollRect.bottom - 1;
         }).length;
-        const visibleCards = [...grid.querySelectorAll('.tree-cell .node')].filter((card) => {
+        const nodeCards = [...grid.querySelectorAll('.node')];
+        const cardsRendered = nodeCards.filter((card) => {
           const cr = card.getBoundingClientRect();
-          return cr.bottom > scrollRect.top + 1 && cr.top < scrollRect.bottom - 1;
+          return cr.width > 0 && cr.height > 0;
         }).length;
+        const cardsFullyInside = nodeCards.filter((card) => {
+          const cr = card.getBoundingClientRect();
+          return cr.width > 0 && cr.height > 0 &&
+            cr.top >= scrollRect.top - 1 && cr.bottom <= scrollRect.bottom + 1;
+        }).length;
+        scroll.scrollTop = 240;
+        const innerScrollAttempt = scroll.scrollTop;
+        scroll.scrollTop = 0;
         const heads = [...grid.querySelectorAll('.tree-line-head')];
         const extras = grid.querySelector('.tree-extras-head');
         const extrasTitle = extras ? extras.querySelector('b') : null;
@@ -5653,8 +5766,17 @@ async function main() {
           scrollWindowHeight: Math.round(scrollRect.height),
           scrollClientHeight: scroll.clientHeight,
           scrollContentHeight: scroll.scrollHeight,
+          gridHeight: Math.round(gridRect.height),
+          scrollHeightMatchesGrid: Math.abs(scroll.clientHeight - gridRect.height) <= 2,
+          verticalOverflow: scroll.scrollHeight > scroll.clientHeight + 1 || innerScrollAttempt !== 0,
+          innerScrollAttempt,
+          rankRowCount: rankRowEls.length,
           visibleRankRows,
-          visibleCards,
+          cardsRendered,
+          cardsFullyInside,
+          boardBottom: Math.round(boardRect.bottom + scrollY),
+          planTop: Math.round(planRect.top + scrollY),
+          planGap: Math.round(planRect.top - boardRect.bottom),
           gridWidth: Math.round(gr.width),
           gridRight: Math.round(gr.right),
           lineCount: heads.length,
@@ -5704,6 +5826,34 @@ async function main() {
       );
       await delay(120);
     };
+    const assertFullHeightTree = (state, label, opts = {}) => {
+      check(
+        !state.verticalOverflow &&
+          state.scrollHeightMatchesGrid &&
+          state.scrollWindowHeight >= state.gridHeight - 3 &&
+          state.visibleRankRows === state.rankRowCount &&
+          state.cardsFullyInside === state.cardsRendered &&
+          (opts.cards == null || state.cardsRendered === opts.cards) &&
+          (opts.minGridHeight == null || state.gridHeight >= opts.minGridHeight),
+        `${label}: research tree container is not full height: ${JSON.stringify({
+          scrollWindowHeight: state.scrollWindowHeight,
+          scrollClientHeight: state.scrollClientHeight,
+          scrollContentHeight: state.scrollContentHeight,
+          gridHeight: state.gridHeight,
+          innerScrollAttempt: state.innerScrollAttempt,
+          verticalOverflow: state.verticalOverflow,
+          scrollHeightMatchesGrid: state.scrollHeightMatchesGrid,
+          rankRows: state.visibleRankRows + "/" + state.rankRowCount,
+          cards: state.cardsFullyInside + "/" + state.cardsRendered,
+        })}`
+      );
+      if (opts.checkPlan !== false) {
+        check(
+          state.planTop >= state.boardBottom - 1 && state.planGap >= 0,
+          `${label}: Plan & details card overlaps the full-height tree (planTop ${state.planTop}, boardBottom ${state.boardBottom}, gap ${state.planGap})`
+        );
+      }
+    };
     const width1440Collapsed = await widthSnapshot();
     check(
       !width1440Collapsed.pageHScroll && !width1440Collapsed.innerScroll &&
@@ -5733,11 +5883,36 @@ async function main() {
         width1440Collapsed.nameClamp === "2" && width1440Collapsed.nameTitle.length > 0,
       `1440: card wrapper/name mismatch (${width1440Collapsed.cardHeight}/${width1440Collapsed.wrapHeight}, clamp ${width1440Collapsed.nameClamp})`
     );
+    assertFullHeightTree(width1440Collapsed, "1440 default (USA collapsed)", {
+      minGridHeight: 4000,
+      cards: 134,
+    });
+    const planReach = await evaluate(`(() => {
+      const plan = document.querySelector('#planDetails');
+      const board = document.querySelector('.tree-board');
+      const planTop = plan.getBoundingClientRect().top + scrollY;
+      const boardBottom = board.getBoundingClientRect().bottom + scrollY;
+      window.scrollTo(0, Math.max(0, planTop - 80));
+      const after = plan.getBoundingClientRect();
+      const result = {
+        planTop: Math.round(planTop),
+        boardBottom: Math.round(boardBottom),
+        scrollY: Math.round(scrollY),
+        top: Math.round(after.top),
+        bottom: Math.round(after.bottom),
+        viewportHeight: innerHeight,
+        docHeight: document.documentElement.scrollHeight,
+      };
+      window.scrollTo(0, 0);
+      return result;
+    })()`);
     check(
-      width1440Collapsed.scrollWindowHeight >= 700 && width1440Collapsed.scrollWindowHeight <= 790 &&
-        width1440Collapsed.scrollContentHeight > width1440Collapsed.scrollWindowHeight &&
-        width1440Collapsed.visibleRankRows >= 2 && width1440Collapsed.visibleCards >= 25,
-      `1440 default: research tree scroll window is ${width1440Collapsed.scrollWindowHeight}px high with ${width1440Collapsed.visibleRankRows} visible rank rows / ${width1440Collapsed.visibleCards} cards (content ${width1440Collapsed.scrollContentHeight}px); expected the taller ~776px window with more of the tree visible`
+      planReach.planTop >= planReach.boardBottom - 1 &&
+        planReach.scrollY > 0 &&
+        planReach.top >= 0 && planReach.top < planReach.viewportHeight &&
+        planReach.bottom > planReach.top &&
+        planReach.docHeight >= planReach.planTop,
+      `1440: page scroll cannot reach the Plan & details card below the full-height tree: ${JSON.stringify(planReach)}`
     );
 
     await setExtrasOpen(true, "extras open at 1440");
@@ -5774,13 +5949,10 @@ async function main() {
       width1440.rowsEqual && width1440.maxCardHeight <= 220,
       `1440: cards are not equal per rank row (${JSON.stringify(width1440.rowStats)})`
     );
-    check(
-      width1440.scrollWindowHeight >= 700 && width1440.scrollWindowHeight <= 790 &&
-        width1440.scrollWindowHeight > width1440.scrollClientHeight &&
-        width1440.scrollContentHeight > width1440.scrollWindowHeight &&
-        width1440.visibleRankRows >= 1 && width1440.visibleCards >= 17,
-      `1440 open: research tree scroll window is ${width1440.scrollWindowHeight}px high with ${width1440.visibleRankRows} visible rank rows / ${width1440.visibleCards} cards (content ${width1440.scrollContentHeight}px); expected the taller ~776px window`
-    );
+    assertFullHeightTree(width1440, "1440 extras open (USA)", {
+      minGridHeight: 8000,
+      cards: 218,
+    });
     shots.push(await screenshot("desktop-1440-extras-open"));
 
     await evaluate(`document.querySelector('#kindFilter [data-filter="researchable"]').click()`);
@@ -5823,6 +5995,7 @@ async function main() {
       `1440 collapsed: extras ${widthCollapsed.extrasDisplay}, line ${width1440.lineWidths[0]}->${widthCollapsed.lineWidths[0]}px, tree ${widthCollapsed.scrollWidth}/${widthCollapsed.scrollClient}`
     );
     shots.push(await screenshot("tree-width-1440-collapsed"));
+    shots.push(await fullPageScreenshot("desktop-1440-full-page-usa"));
 
     const widthViewports = [];
     for (const [width, height] of [[1424, 832], [1366, 768]]) {
@@ -5838,13 +6011,11 @@ async function main() {
           lines: stateCollapsed.lineWidths,
         })})`
       );
+      assertFullHeightTree(stateCollapsed, `${width} default (USA collapsed)`, {
+        minGridHeight: 4000,
+        cards: 134,
+      });
       if (width === 1366) {
-        check(
-          stateCollapsed.scrollWindowHeight >= 480 && stateCollapsed.scrollWindowHeight <= 570 &&
-            stateCollapsed.scrollContentHeight > stateCollapsed.scrollWindowHeight &&
-            stateCollapsed.visibleRankRows >= 1 && stateCollapsed.visibleCards >= 16,
-          `1366 default: research tree scroll window is ${stateCollapsed.scrollWindowHeight}px high with ${stateCollapsed.visibleRankRows} visible rank rows / ${stateCollapsed.visibleCards} cards (content ${stateCollapsed.scrollContentHeight}px); expected the taller ~544px window`
-        );
         shots.push(await screenshot("desktop-1366-default"));
       }
       await setExtrasOpen(true, `extras open at ${width}`);
@@ -5874,15 +6045,10 @@ async function main() {
         state.rowsEqual && state.maxCardHeight <= 220,
         `${width}: card heights are not equal per rank row (${JSON.stringify(state.rowStats)})`
       );
-      if (width === 1366) {
-        check(
-          state.scrollWindowHeight >= 480 && state.scrollWindowHeight <= 570 &&
-            state.scrollWindowHeight > state.scrollClientHeight &&
-            state.scrollContentHeight > state.scrollWindowHeight &&
-            state.visibleRankRows >= 1 && state.visibleCards >= 16,
-          `1366 open: research tree scroll window is ${state.scrollWindowHeight}px high with ${state.visibleRankRows} visible rank rows / ${state.visibleCards} cards (content ${state.scrollContentHeight}px); expected the taller ~544px window`
-        );
-      }
+      assertFullHeightTree(state, `${width} extras open (USA)`, {
+        minGridHeight: 8000,
+        cards: 218,
+      });
       shots.push(await screenshot(`tree-width-${width}`));
       if (width === 1366) {
         await evaluate(`(() => { const b = document.querySelector('#settingsOpen'); b.focus(); b.click(); })()`);
@@ -5917,8 +6083,21 @@ async function main() {
       width1280.rowsEqual && width1280.maxCardHeight <= 220,
       `1280: card heights are not equal per rank row (${JSON.stringify(width1280.rowStats)})`
     );
+    assertFullHeightTree(width1280, "1280 extras open (USA)", {
+      minGridHeight: 8000,
+      cards: 218,
+    });
     shots.push(await screenshot("tree-width-1280"));
     await setExtrasOpen(false, "extras collapsed at 1280");
+    const width1280Collapsed = await widthSnapshot();
+    check(
+      !width1280Collapsed.pageHScroll && !width1280Collapsed.innerScroll,
+      `1280 default: page/tree scrolls horizontally (doc ${width1280Collapsed.docScroll}, tree ${width1280Collapsed.scrollWidth}/${width1280Collapsed.scrollClient})`
+    );
+    assertFullHeightTree(width1280Collapsed, "1280 default (USA collapsed)", {
+      minGridHeight: 4000,
+      cards: 134,
+    });
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     await delay(450);
     const width390 = await widthSnapshot();
@@ -5934,6 +6113,11 @@ async function main() {
       width390.firstCard && width390.firstCard.top <= 520 && width390.nameClamp === "2" && width390.nameTitle.length > 0,
       `390: first card ${width390.firstCard && width390.firstCard.top}px, clamp '${width390.nameClamp}', title '${width390.nameTitle}'`
     );
+    assertFullHeightTree(width390, "390 default (USA collapsed)", {
+      minGridHeight: 4000,
+      cards: 134,
+      checkPlan: false,
+    });
     shots.push(await screenshot("tree-width-390-usa"));
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
     await delay(200);
@@ -5944,7 +6128,7 @@ async function main() {
     );
     assertClean("tree widths");
     console.log(
-      `PASS  tree widths  USA 5 lines: 1440 ${width1440.lineWidths[0]}px lines · 1424 ${widthViewports[0].state.lineWidths[0]}px · 1366 ${widthViewports[1].state.lineWidths[0]}px · 1280 no inner scroll · cards ${width1440.cardHeight}px · ${width1440.rowStats.length} rank rows equal · tree window ${width1440.scrollWindowHeight}px (${width1440Collapsed.visibleRankRows} rank rows / ${width1440Collapsed.visibleCards} cards collapsed, ${width1440.visibleCards} extras open) at 1440 and ${widthViewports[1].state.scrollWindowHeight}px (${widthViewports[1].state.visibleCards} cards) at 1366 · full-width board without sidebar`
+      `PASS  tree widths  USA 5 lines: 1440 ${width1440.lineWidths[0]}px lines · 1424 ${widthViewports[0].state.lineWidths[0]}px · 1366 ${widthViewports[1].state.lineWidths[0]}px · 1280 no inner scroll · cards ${width1440.cardHeight}px · ${width1440.rowStats.length} rank rows equal · full-height tree ${width1440Collapsed.scrollWindowHeight}px (${width1440Collapsed.rankRowCount} rank rows / ${width1440Collapsed.cardsRendered} cards collapsed, ${width1440.cardsRendered} extras open) at 1440 and ${widthViewports[1].state.scrollWindowHeight}px at 1366 · full-width board without sidebar`
     );
 
     // global vehicle search across all 44 trees
@@ -6810,7 +6994,7 @@ async function main() {
         hasApp: typeof window.WT_TREE_APP !== "undefined",
         cards: document.querySelectorAll('#treeGrid .node-wrap').length,
         script,
-        versioned: script.includes("tree.js?v=2026-12-16.7"),
+        versioned: script.includes("tree.js?v=2026-12-17.1"),
       };
     })()`);
     check(

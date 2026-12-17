@@ -462,10 +462,13 @@
 }
 
 .tree-scroll {
-  overflow: auto;
-  /* Tall scroll window so several rank rows stay visible (776px at
-   * 1440x1000, 544px at 1366x768); sticky line/rank heads stay pinned. */
-  max-height: clamp(24rem, calc(100vh - 14rem), 64rem);
+  /* The tree container grows to the full height of every rank row; there is
+   * no capped inner scroll window, the page scrolls naturally. Horizontal
+   * overflow stays contained if a board is ever narrower than the grid
+   * minimum, and the sticky left rank column still works there. */
+  overflow-x: auto;
+  overflow-y: visible;
+  max-height: none;
   border-top: 1px solid var(--line-soft);
   border-bottom: 1px solid var(--line-soft);
 }

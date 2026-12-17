@@ -5326,11 +5326,11 @@ function pngSize(file) {
     "isCodeAsset -> networkFirstCode vor SWR + 5xx-Fallback"
   );
   pwaOk(
-    "HTML: versionierte Asset-Queries ?v=2026-12-16.7",
+    "HTML: versionierte Asset-Queries ?v=2026-12-17.1",
     ["index.html", "tree.html", "grind.html"].every((file) =>
-      /\?v=2026-12-16\.7/.test(fs.readFileSync(path.join(ROOT, file), "utf8"))
+      /\?v=2026-12-17\.1/.test(fs.readFileSync(path.join(ROOT, file), "utf8"))
     ),
-    "?v=2026-12-16.7"
+    "?v=2026-12-17.1"
   );
   pwaOk(
     "Worker: alte Caches werden gelöscht",
@@ -5612,7 +5612,7 @@ function reply(status, body) {
     const s = createSandbox();
     s.put("tree.js", "cached-code");
     s.setFetch(async () => reply(503, "proxy error"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.7"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-17.1"));
     add("code_503_cached", (await response.text()) === "cached-code" && response.status === 200,
       "5xx fuer JS/CSS nutzt den Cache");
   }
@@ -5620,14 +5620,14 @@ function reply(status, body) {
     const s = createSandbox();
     s.put("tree.js", "cached-code");
     s.setFetch(async () => reply(404, "not found"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.7"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-17.1"));
     add("code_404_passthrough", (await response.text()) === "not found" && response.status === 404,
       "4xx bleibt die Netzwerkantwort");
   }
   {
     const s = createSandbox();
     s.setFetch(async () => reply(503, "network-503"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.7"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-17.1"));
     add("code_503_miss", (await response.text()) === "network-503" && response.status === 503,
       "5xx ohne Cache wird durchgereicht");
   }
@@ -5635,7 +5635,7 @@ function reply(status, body) {
     const s = createSandbox();
     s.put("tree.js", "old-code");
     s.setFetch(async () => reply(200, "new-code"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-16.7"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-17.1"));
     const body = await response.text();
     const cached = await (await s.cache.match(SCOPE + "tree.js")).text();
     add("code_ok_refresh", body === "new-code" && cached === "new-code",
@@ -5645,7 +5645,7 @@ function reply(status, body) {
     const s = createSandbox();
     s.put("style.css", "cached-css");
     s.setFetch(async () => { throw new TypeError("offline"); });
-    const response = await s.dispatch(codeRequest("style.css?v=2026-12-16.7"));
+    const response = await s.dispatch(codeRequest("style.css?v=2026-12-17.1"));
     add("code_offline_cached", (await response.text()) === "cached-css" && response.status === 200,
       "Offline-Cache mit ?v=-Query");
   }
@@ -5881,8 +5881,8 @@ let uiFailures = 0;
     /"\.\/style\.css"/.test(swSource) &&
       /"\.\/tree\.css"/.test(swSource) &&
       !/assets\/app\.css/.test(swSource) &&
-      /const CACHE_VERSION = "2026-12-16\.7"/.test(swSource),
-    "CACHE_VERSION 2026-12-16.7"
+      /const CACHE_VERSION = "2026-12-17\.1"/.test(swSource),
+    "CACHE_VERSION 2026-12-17.1"
   );
 
   /* Small landing-page summary: index.html must not load the full data file. */
@@ -6194,14 +6194,15 @@ let uiFailures = 0;
       !/grid-template-columns:\s*clamp\(220px/.test(treeCss) &&
       /\.tree-grid\s*\{[\s\S]*?width:\s*100%;[\s\S]*?min-width:\s*760px;/.test(treeCss) &&
       /\.node-name\s*\{[\s\S]*?-webkit-line-clamp:\s*2/.test(treeCss) &&
-      /\.tree-scroll\s*\{[\s\S]*?overflow:\s*auto/.test(treeCss),
+      /\.tree-scroll\s*\{[\s\S]*?overflow-x:\s*auto/.test(treeCss),
     "full-width workspace, min-width 760, line-clamp 2, tree-scroll (Breiten/equal heights im Browser-Smoke)"
   );
   uiOk(
-    "Tree-Scroll: hoeheres Desktop-Fenster clamp(24rem, 100vh - 14rem, 64rem), mobil max-height none",
-    /\.tree-scroll\s*\{[^}]*overflow:\s*auto;[^}]*max-height:\s*clamp\(24rem,\s*calc\(100vh - 14rem\),\s*64rem\);/.test(treeCss) &&
+    "Tree-Scroll: volle Grid-Hoehe (max-height none, overflow-x auto, overflow-y visible), kein Desktop-Clamp",
+    /\.tree-scroll\s*\{[^}]*overflow-x:\s*auto;[^}]*overflow-y:\s*visible;[^}]*max-height:\s*none;/.test(treeCss) &&
+      !/max-height:\s*clamp\(/.test(treeCss) &&
       /@media \(max-width: 820px\)[\s\S]*?\.tree-scroll\s*\{\s*max-height:\s*none;\s*\}/.test(treeCss),
-    "clamp(24rem, calc(100vh - 14rem), 64rem) Desktop; max-height none <=820px (Fenster/Zeilen im Browser-Smoke)"
+    "full-height tree container without max-height cap, no vertical inner scroll (Hoehe/Karten im Browser-Smoke)"
   );
   uiOk(
     "Mobil: Extras-Zelle pro Rang, Label und ausgeblendeter Header im CSS",
