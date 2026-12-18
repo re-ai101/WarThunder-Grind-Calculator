@@ -1343,10 +1343,17 @@ tools/test_docker.sh               # manual container suite: build, HTTP, /api 4
 
 `.github/workflows/ci.yml` runs a unit job (Python 3.12 + Node 22, cached
 pinned datamine fixture fetched/verified with `tools/fetch_datamine.py`,
-`tools/run_tests.sh` with strict datamine) and a browser job (headless Chromium
-+ `SKIP_UNIT_TESTS=1 tools/run_tests.sh --browser`). The container suite is
-manual because it builds the image and needs Docker/Podman, Node, Chromium and
-the datamine fixture. `tools/fetch_datamine.py` fetches/verifies the pinned
+`tools/run_tests.sh` with strict datamine), a browser job (headless Chromium
++ `SKIP_UNIT_TESTS=1 tools/run_tests.sh --browser`), and a `publish` job that
+runs only after both pass (`needs: [unit, browser]`) on pushes to `master`,
+`v*` tag pushes, or a manual `workflow_dispatch` run from `master` (or a `v*`
+tag). The publish job builds multi-arch `linux/amd64`/`linux/arm64` images and
+pushes them to `ghcr.io/<owner>/warthunder-grind-calculator` with tags
+`latest`, the git tag, the tag without its leading `v`, `X.Y` for three-part
+`vX.Y.Z` tags, and `sha-<short>`, plus OCI source/revision labels; it is the
+only job with `packages: write`, and pull requests never publish. The
+container suite is manual because it builds the image and needs Docker/Podman,
+Node, Chromium and the datamine fixture. `tools/fetch_datamine.py` fetches/verifies the pinned
 2026-12-09 stand against pinned size, Git blob SHA-1 and SHA-256: default fetch
 into `data/datamine` (or `--target DIR`/`WT_DATAMINE_DIR`), `--check` verifies
 offline without network, `--force` replaces mismatched files (never silently
@@ -1783,6 +1790,66 @@ Then open <http://127.0.0.1:8080>. Reachable are:
 
 Stop: `docker stop warthunder-wiki` or `podman stop warthunder-wiki`.
 
+### Pull the published image (GitHub Container Registry)
+
+```bash
+docker pull ghcr.io/re-ai101/warthunder-grind-calculator:latest
+# or a release tag, for example:
+docker pull ghcr.io/re-ai101/warthunder-grind-calculator:v0.3
+```
+
+The `publish` job in `.github/workflows/ci.yml` runs only after the `unit`
+and `browser` jobs pass. It builds multi-arch images (`linux/amd64`,
+`linux/arm64`) and pushes them to
+`ghcr.io/re-ai101/warthunder-grind-calculator` on pushes to `master`, `v*` tag
+pushes, and manual `workflow_dispatch` runs from `master` (or a `v*` tag).
+Pull requests and feature branches never publish, so `latest` can never be
+overwritten from a feature branch.
+
+Published tags:
+
+- `latest` — latest publish from `master` (or a manual publish)
+- `v0.3` — the git tag (`type=ref,event=tag`)
+- `0.3` — the git tag without the leading `v` (`type=match,pattern=v(.*),group=1`)
+- `X.Y` — for three-part tags such as `v1.2.3` (`1.2`, from `type=semver,pattern={{major}}.{{minor}}`)
+- `sha-<short>` — short commit SHA (`type=sha,prefix=sha-,format=short`)
+
+Use it with the same hardened `docker run` command as above, replacing the
+image reference `warthunder-wiki:latest` with
+`ghcr.io/re-ai101/warthunder-grind-calculator:latest` (or a chosen tag). With
+Compose, override the image without rebuilding:
+
+```bash
+WARTHUNDER_IMAGE=ghcr.io/re-ai101/warthunder-grind-calculator:latest docker compose up -d --no-build
+# or with Podman:
+WARTHUNDER_IMAGE=ghcr.io/re-ai101/warthunder-grind-calculator:latest podman-compose up -d --no-build
+```
+
+First time, GHCR packages are private by default. Either make the package
+public once — open
+<https://github.com/users/re-ai101/packages/container/warthunder-grind-calculator/settings>,
+choose **Change visibility** → **Public**, and anonymous `docker pull` works
+without a login — or log in with a GitHub Personal Access Token that has
+`read:packages`:
+
+```bash
+echo <token> | docker login ghcr.io -u re-ai101 --password-stdin
+```
+
+Never commit tokens. Public visibility is what allows `docker pull` without
+`docker login`.
+
+Release example: tag the commit and push `master` and the tag (or create a tag
+/ GitHub Release in the web UI; a tag push also triggers publishing):
+
+```bash
+git tag v0.3 && git push origin master v0.3
+```
+
+Watch the Actions run: the `publish` job builds and pushes only after the unit
+and browser tests succeed. `latest` also publishes automatically on pushes to
+`master` once tests pass.
+
 ### Docker Compose
 
 ```bash
@@ -1979,6 +2046,14 @@ needed:
 docker build -t warthunder-wiki:latest .          # or podman build --format docker ...
 docker compose up -d --build                      # or podman-compose up -d --build
 ```
+
+When using the published GHCR image, pulling a new image release replaces the
+local rebuild: pull
+`ghcr.io/re-ai101/warthunder-grind-calculator:latest` (or a release tag) and
+recreate the container with the same four volumes (e.g.
+`WARTHUNDER_IMAGE=ghcr.io/re-ai101/warthunder-grind-calculator:latest docker compose pull && WARTHUNDER_IMAGE=ghcr.io/re-ai101/warthunder-grind-calculator:latest docker compose up -d --no-build`).
+The data updater still handles datamine changes inside the container without a
+new image.
 
 ### Container test
 

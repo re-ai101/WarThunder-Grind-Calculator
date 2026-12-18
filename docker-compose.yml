@@ -3,7 +3,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: warthunder-wiki:latest
+    # Defaults to the locally built image; override to use the published image:
+    #   WARTHUNDER_IMAGE=ghcr.io/re-ai101/warthunder-grind-calculator:latest docker compose up -d --no-build
+    image: ${WARTHUNDER_IMAGE:-warthunder-wiki:latest}
     container_name: warthunder-wiki
     ports:
       # Local-only by default (matches the README). Put a reverse proxy in

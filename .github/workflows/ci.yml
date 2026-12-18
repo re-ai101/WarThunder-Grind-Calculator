@@ -1,6 +1,12 @@
 # Minimal CI for the static War Thunder planner:
 #   - unit job: pinned datamine fixture + Node/Python unit suites
 #   - browser job: standalone headless Chromium smoke (no npm dependencies)
+#   - publish job: after both test jobs pass, build and push a multi-arch
+#     (linux/amd64, linux/arm64) image to GitHub Container Registry
+#     (ghcr.io/<owner>/warthunder-grind-calculator) on pushes to the default
+#     branch, v* tag pushes, or a manual workflow_dispatch run from the
+#     default branch or a v* tag. Pull requests and feature branches never
+#     publish.
 #
 # The container suite (tools/test_docker.sh) is intentionally manual: it builds
 # the nginx image, needs Docker/Podman and takes several minutes. Run it
@@ -97,3 +103,70 @@ jobs:
         env:
           SKIP_UNIT_TESTS: "1"
         run: tools/run_tests.sh --browser
+
+  publish:
+    name: Publish container image (GHCR)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: [unit, browser]
+    if: "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/v'))"
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract image metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/warthunder-grind-calculator
+          # latest is added explicitly as a raw tag, so disable the automatic
+          # latest tag for tag/semver pushes. type=match strips the leading v
+          # (v0.3 -> 0.3) and semver adds major.minor for three-part vX.Y.Z.
+          flavor: latest=false
+          tags: |
+            type=raw,value=latest
+            type=ref,event=tag
+            type=match,pattern=v(.*),group=1
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix=sha-,format=short
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Build and push multi-arch image
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Record image digest
+        run: |
+          {
+            echo "### Published container image"
+            echo ""
+            echo "- Image: \`ghcr.io/${{ github.repository_owner }}/warthunder-grind-calculator\`"
+            echo "- Digest: \`${{ steps.build.outputs.digest }}\`"
+            echo "- Tags: \`${{ steps.meta.outputs.tags }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
