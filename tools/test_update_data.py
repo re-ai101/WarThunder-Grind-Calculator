@@ -2264,16 +2264,36 @@ class NetworkTest(unittest.TestCase):
             "truncated": False,
             "files": [{"filename": "char.vromfs.bin_u/config/shop.blkx", "sha": "c" * 40}],
         }
-        with mock.patch.object(client, "get_json", return_value=response) as get_json:
+        capped_response = {
+            "files": [
+                {"filename": f"char.vromfs.bin_u/config/file{index}.txt", "sha": "d" * 40}
+                for index in range(300)
+            ]
+        }
+        with mock.patch.object(
+            client, "get_json", side_effect=[response, capped_response]
+        ) as get_json:
             compare = client.commit_since(
                 "gszabi99/War-Thunder-Datamine", previous, current
             )
-        get_json.assert_called_once_with(
+            capped = client.commit_since(
+                "gszabi99/War-Thunder-Datamine", previous, current
+            )
+        expected_url = (
             "https://api.github.com/repos/gszabi99/War-Thunder-Datamine/"
             f"compare/{previous}...{current}"
         )
+        self.assertEqual(
+            get_json.call_args_list,
+            [mock.call(expected_url), mock.call(expected_url)],
+        )
         self.assertEqual(compare["truncated"], False)
         self.assertEqual(len(compare["files"]), 1)
+        # GitHub's 300-file compare cap counts as truncated even without a
+        # ``truncated`` flag in the response.
+        self.assertNotIn("truncated", capped_response)
+        self.assertEqual(capped["truncated"], True)
+        self.assertEqual(len(capped["files"]), 300)
 
     def _compare_probe(self, previous: str, current: str) -> dict:
         return {
@@ -2431,38 +2451,51 @@ class NetworkTest(unittest.TestCase):
         previous = "a" * 40
         current = "b" * 40
 
-        class FakeClient:
-            def __init__(self):
-                self.tree_calls = []
+        for case in ("truncated", "capped"):
+            class FakeClient:
+                def __init__(self):
+                    self.tree_calls = []
 
-            def commit_since(self, repo, base, head):
-                return {
-                    "truncated": True,
-                    "files": [
+                def commit_since(self, repo, base, head):
+                    files = [
                         {
                             "filename": f"char.vromfs.bin_u/config/{name}",
                             "sha": f"{index}" * 40,
                             "type": "blob",
                         }
                         for index, name in enumerate(gb.REQUIRED_FILES, start=1)
-                    ],
-                }
+                    ]
+                    if case == "capped":
+                        # truncated=False with the full GitHub 300-file cap
+                        # must still fall back instead of trusting the list.
+                        files += [
+                            {
+                                "filename": f"char.vromfs.bin_u/config/pad{index}.txt",
+                                "sha": "e" * 40,
+                                "type": "blob",
+                            }
+                            for index in range(300 - len(files))
+                        ]
+                    return {
+                        "truncated": case == "truncated",
+                        "files": files,
+                    }
 
-            def get_json(self, url):
-                self.tree_calls.append(url)
-                return {"truncated": False, "tree": []}
+                def get_json(self, url):
+                    self.tree_calls.append(url)
+                    return {"truncated": False, "tree": []}
 
-        client = FakeClient()
-        # An empty recursive tree makes discover_paths walk level by level
-        # (and ultimately fail), proving the fallback path was taken.
-        with redirect_stderr(io.StringIO()):
-            with self.assertRaises(gb.SourceError):
-                updater.discover_files_for_commit(
-                    client,
-                    "gszabi99/War-Thunder-Datamine",
-                    self._compare_probe(previous, current),
-                )
-        self.assertIn("recursive=1", client.tree_calls[0])
+            client = FakeClient()
+            # An empty recursive tree makes discover_paths walk level by level
+            # (and ultimately fail), proving the fallback path was taken.
+            with redirect_stderr(io.StringIO()):
+                with self.assertRaises(gb.SourceError):
+                    updater.discover_files_for_commit(
+                        client,
+                        "gszabi99/War-Thunder-Datamine",
+                        self._compare_probe(previous, current),
+                    )
+            self.assertIn("recursive=1", client.tree_calls[0])
 
     def test_network_error_leaves_output_unchanged(self):
         with tempfile.TemporaryDirectory() as tmp:

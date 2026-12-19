@@ -1195,7 +1195,9 @@ the CLI rejects that combination as a usage error (exit 2) and writes nothing.
   filters as the tree API) is completed with unchanged files from the recorded
   previous state (a changed path is never reused), and only with a common
   ancestor or a truncated/incomplete compare does the tool fall back to a
-  normal directory walk. The files are downloaded via HTTPS from
+  normal directory walk. GitHub caps compare responses at 300 files and may
+  omit its `truncated` flag, so 300 listed files are treated as truncated and
+  also fall back to the full tree walk. The files are downloaded via HTTPS from
   `raw.githubusercontent.com` **on the commit SHA**, not from the moving
   branch. Transient 5xx/429 are retried twice with 2 s/4 s backoff; 404 is not
   retried, and non-HTTPS redirects are rejected and their response closed.

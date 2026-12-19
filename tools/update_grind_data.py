@@ -145,6 +145,9 @@ MAX_FILE_BYTES = 96 * 1024 * 1024
 MAX_API_BYTES = 64 * 1024 * 1024
 MAX_OUTPUT_BYTES = 16 * 1024 * 1024
 MAX_TREE_FETCHES = 200
+# GitHub caps compare responses at 300 files, sometimes without sending the
+# ``truncated`` flag; 300 listed files must be treated as an incomplete compare.
+COMPARE_FILE_LIMIT = 300
 
 DEFAULT_CACHE_DIR = os.path.join(ROOT, "data", "datamine")
 DEFAULT_BACKUP_DIR = os.path.join(ROOT, "data", "backups")
@@ -350,10 +353,12 @@ class HttpClient:
     def commit_since(self, repo: str, previous_commit: str, commit: str) -> dict:
         """Rich compare data for ``previous_commit...commit``.
 
-        The compare endpoint applies the same file filters and ``truncated``
-        flag as the tree API, so a changed commit costs one request instead
-        of a full repository walk.  Unchanged files are filled in from the
-        recorded previous file list.
+        The compare endpoint applies the same file filters as the tree API,
+        so a changed commit costs one request instead of a full repository
+        walk.  GitHub caps compare responses at 300 files and may omit the
+        ``truncated`` flag, so 300 listed files count as truncated and force
+        the full tree walk fallback in ``discover_files_for_commit``.
+        Unchanged files are filled in from the recorded previous file list.
         """
         validate_repo(repo)
         validate_commit(previous_commit)
@@ -362,12 +367,18 @@ class HttpClient:
         info = self.get_json(url)
         if not isinstance(info, dict):
             raise SourceError("GitHub-Compare-Antwort ist ungültig")
+        raw_files = info.get("files") if isinstance(info.get("files"), list) else []
         files = [
             entry
-            for entry in info.get("files") or []
+            for entry in raw_files
             if isinstance(entry, dict) and isinstance(entry.get("filename"), str)
         ]
-        return {"truncated": info.get("truncated"), "files": files}
+        truncated = (
+            bool(info.get("truncated"))
+            or len(raw_files) >= COMPARE_FILE_LIMIT
+            or len(files) >= COMPARE_FILE_LIMIT
+        )
+        return {"truncated": truncated, "files": files}
 
 
 def _tree_url(repo: str, tree_sha: str, *, recursive: bool) -> str:
@@ -674,12 +685,18 @@ def discover_files_for_commit(
         except (AttributeError, TypeError):  # a client without the optional call
             compare = None
         if compare is not None:
-            if bool(compare.get("truncated")):
+            compare_files = (
+                compare.get("files") if isinstance(compare.get("files"), list) else []
+            )
+            if (
+                bool(compare.get("truncated"))
+                or len(compare_files) >= COMPARE_FILE_LIMIT
+            ):
                 warn("Compare-Antwort ist abgeschnitten; Tree wird vollständig gelesen")
             else:
                 candidates: dict[str, list[dict]] = defaultdict(list)
                 changed_paths: set[str] = set()
-                for entry in compare.get("files") or []:
+                for entry in compare_files:
                     if not isinstance(entry, dict):
                         continue
                     path = entry.get("filename")
