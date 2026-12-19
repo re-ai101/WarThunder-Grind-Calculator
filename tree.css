@@ -488,6 +488,13 @@
    * gives the free space to the line columns. */
   min-width: 760px;
   align-items: stretch;
+  /* Clicking a card re-renders the whole grid and restores focus to that
+   * card. In the full-height page-scrolled tree Chromium's scroll anchoring
+   * would otherwise shift the document scroll position when this large DOM
+   * subtree is replaced. Disable anchoring inside the tree so card clicks
+   * and keyboard toggles keep the page scroll position stable; the page
+   * itself still scrolls naturally. */
+  overflow-anchor: none;
 }
 
 .tree-corner,

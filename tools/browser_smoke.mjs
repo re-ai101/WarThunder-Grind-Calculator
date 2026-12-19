@@ -6131,6 +6131,196 @@ async function main() {
       `PASS  tree widths  USA 5 lines: 1440 ${width1440.lineWidths[0]}px lines · 1424 ${widthViewports[0].state.lineWidths[0]}px · 1366 ${widthViewports[1].state.lineWidths[0]}px · 1280 no inner scroll · cards ${width1440.cardHeight}px · ${width1440.rowStats.length} rank rows equal · full-height tree ${width1440Collapsed.scrollWindowHeight}px (${width1440Collapsed.rankRowCount} rank rows / ${width1440Collapsed.cardsRendered} cards collapsed, ${width1440.cardsRendered} extras open) at 1440 and ${widthViewports[1].state.scrollWindowHeight}px at 1366 · full-width board without sidebar`
     );
 
+    /* Clicking a card or pressing Enter re-renders the whole #treeGrid and
+       restores focus with preventScroll. In the full-height page-scrolled
+       tree, Chromium's scroll anchoring used to shift the document scroll
+       when the large DOM subtree was replaced, pushing the clicked card out
+       of view. overflow-anchor: none on .tree-grid keeps scrollY stable; this
+       phase reproduces the real mouse click and keyboard Enter on a mid-tree
+       card scrolled ~350px from the viewport top. */
+    resetPhase("tree scroll stability");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "tree before scroll stability");
+    await evaluate(`window.__wtSetNation("usa")`);
+    await waitFor(
+      `document.querySelector('#boardTitle').textContent.includes('USA') && document.querySelectorAll('#treeGrid .node-wrap:not(.is-extra)').length === 134`,
+      "USA tree for scroll stability"
+    );
+    await evaluate(`window.__wtSetType("aviation")`);
+    await waitFor(
+      `document.querySelector('#boardTitle').textContent.includes('Aviation') && document.querySelectorAll('#treeGrid .tree-cell .node').length === 134`,
+      "USA Aviation for scroll stability"
+    );
+    await evaluate(`(() => { const t = document.querySelector('#extrasToggle'); if (t.getAttribute('aria-expanded') === 'true') t.click(); })()`);
+    await waitFor(
+      `document.querySelector('#extrasToggle').getAttribute('aria-expanded') === 'false' && document.querySelector('#treeGrid').classList.contains('extras-collapsed')`,
+      "USA extras collapsed for scroll stability"
+    );
+    await delay(200);
+    const scrollPrep = await evaluate(`(() => {
+      const pick = (rank) => document.querySelector('#treeGrid .tree-cell[data-rank="' + rank + '"] .node');
+      const card = pick(3) || pick(4) || pick(5) || document.querySelector('#treeGrid .tree-cell .node');
+      if (!card) return { error: 'no card' };
+      const r = card.getBoundingClientRect();
+      window.scrollTo(0, Math.max(0, window.scrollY + r.top - 350));
+      return { id: card.dataset.id, name: card.getAttribute('aria-label') || card.dataset.id };
+    })()`);
+    check(!scrollPrep.error, `scroll stability: no researchable card found (${JSON.stringify(scrollPrep)})`);
+    await delay(300);
+    const clickBefore = await evaluate(`(() => {
+      const card = document.querySelector('#treeGrid .tree-cell .node[data-id=${JSON.stringify(scrollPrep.id)}]');
+      if (!card) return { error: 'card missing' };
+      const r = card.getBoundingClientRect();
+      return {
+        scrollY: window.scrollY,
+        top: r.top,
+        x: r.left + r.width / 2,
+        y: r.top + r.height / 2,
+        status: window.WT_TREE_APP.status()[card.dataset.id] || 0,
+      };
+    })()`);
+    check(!clickBefore.error && clickBefore.scrollY > 0 && clickBefore.y > 0 && clickBefore.y < 1000,
+      `scroll stability: card is not positioned in the viewport: ${JSON.stringify(clickBefore)}`);
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x: clickBefore.x,
+      y: clickBefore.y,
+      button: "left",
+      clickCount: 1,
+    });
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x: clickBefore.x,
+      y: clickBefore.y,
+      button: "left",
+      clickCount: 1,
+    });
+    await waitFor(
+      `(() => {
+        const card = document.querySelector('#treeGrid .tree-cell .node[data-id=${JSON.stringify(scrollPrep.id)}]');
+        return !!card && (window.WT_TREE_APP.status()[card.dataset.id] || 0) !== ${clickBefore.status};
+      })()`,
+      "scroll stability card click toggled status"
+    );
+    await delay(250);
+    const clickAfter = await evaluate(`(() => {
+      const card = document.querySelector('#treeGrid .tree-cell .node[data-id=${JSON.stringify(scrollPrep.id)}]');
+      const r = card ? card.getBoundingClientRect() : null;
+      const active = document.activeElement && document.activeElement.closest ? document.activeElement.closest('.node') : null;
+      return {
+        scrollY: window.scrollY,
+        top: r ? r.top : null,
+        status: window.WT_TREE_APP.status()[${JSON.stringify(scrollPrep.id)}] || 0,
+        focusedId: active ? active.dataset.id : '',
+      };
+    })()`);
+    const clickDelta = clickAfter.scrollY - clickBefore.scrollY;
+    check(
+      Math.abs(clickDelta) <= 1,
+      `scroll stability: clicking ${scrollPrep.name} jumped the page scroll by ${clickDelta}px (${clickBefore.scrollY} -> ${clickAfter.scrollY}, card top ${clickBefore.top.toFixed(1)} -> ${clickAfter.top == null ? "missing" : clickAfter.top.toFixed(1)})`
+    );
+    check(
+      clickAfter.status === (clickBefore.status + 1) % 3 && clickAfter.focusedId === scrollPrep.id,
+      `scroll stability: click did not toggle status and restore focus (${JSON.stringify({
+        before: clickBefore.status,
+        after: clickAfter.status,
+        focused: clickAfter.focusedId,
+        expected: scrollPrep.id,
+      })})`
+    );
+
+    const keyPrep = await evaluate(`(() => {
+      const pick = (rank) => [...document.querySelectorAll('#treeGrid .tree-cell[data-rank="' + rank + '"] .node')].find((card) => card.dataset.id !== ${JSON.stringify(scrollPrep.id)});
+      const card = pick(5) || pick(4) || pick(3) || [...document.querySelectorAll('#treeGrid .tree-cell .node')].find((entry) => entry.dataset.id !== ${JSON.stringify(scrollPrep.id)});
+      if (!card) return { error: 'no card' };
+      const r = card.getBoundingClientRect();
+      window.scrollTo(0, Math.max(0, window.scrollY + r.top - 350));
+      return { id: card.dataset.id, name: card.getAttribute('aria-label') || card.dataset.id };
+    })()`);
+    check(!keyPrep.error, `scroll stability: no second card found for keyboard (${JSON.stringify(keyPrep)})`);
+    await delay(300);
+    const keyBefore = await evaluate(`(() => {
+      const card = document.querySelector('#treeGrid .tree-cell .node[data-id=${JSON.stringify(keyPrep.id)}]');
+      card.focus({ preventScroll: true });
+      const r = card.getBoundingClientRect();
+      return {
+        scrollY: window.scrollY,
+        top: r.top,
+        status: window.WT_TREE_APP.status()[card.dataset.id] || 0,
+        focused: document.activeElement === card,
+      };
+    })()`);
+    check(keyBefore.focused && keyBefore.scrollY > 0,
+      `scroll stability: card was not focused for keyboard Enter: ${JSON.stringify(keyBefore)}`);
+    await cdp.send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "Enter",
+      code: "Enter",
+      windowsVirtualKeyCode: 13,
+      nativeVirtualKeyCode: 13,
+    });
+    await cdp.send("Input.dispatchKeyEvent", {
+      type: "keyUp",
+      key: "Enter",
+      code: "Enter",
+      windowsVirtualKeyCode: 13,
+      nativeVirtualKeyCode: 13,
+    });
+    await waitFor(
+      `(() => {
+        const card = document.querySelector('#treeGrid .tree-cell .node[data-id=${JSON.stringify(keyPrep.id)}]');
+        return !!card && (window.WT_TREE_APP.status()[card.dataset.id] || 0) !== ${keyBefore.status};
+      })()`,
+      "scroll stability keyboard Enter toggled status"
+    );
+    await delay(250);
+    const keyAfter = await evaluate(`(() => {
+      const card = document.querySelector('#treeGrid .tree-cell .node[data-id=${JSON.stringify(keyPrep.id)}]');
+      const r = card ? card.getBoundingClientRect() : null;
+      const active = document.activeElement && document.activeElement.closest ? document.activeElement.closest('.node') : null;
+      return {
+        scrollY: window.scrollY,
+        top: r ? r.top : null,
+        status: window.WT_TREE_APP.status()[${JSON.stringify(keyPrep.id)}] || 0,
+        focusedId: active ? active.dataset.id : '',
+      };
+    })()`);
+    const keyDelta = keyAfter.scrollY - keyBefore.scrollY;
+    check(
+      Math.abs(keyDelta) <= 1,
+      `scroll stability: Enter on ${keyPrep.name} jumped the page scroll by ${keyDelta}px (${keyBefore.scrollY} -> ${keyAfter.scrollY}, card top ${keyBefore.top.toFixed(1)} -> ${keyAfter.top == null ? "missing" : keyAfter.top.toFixed(1)})`
+    );
+    check(
+      keyAfter.status === (keyBefore.status + 1) % 3 && keyAfter.focusedId === keyPrep.id,
+      `scroll stability: Enter did not toggle status and restore focus (${JSON.stringify({
+        before: keyBefore.status,
+        after: keyAfter.status,
+        focused: keyAfter.focusedId,
+        expected: keyPrep.id,
+      })})`
+    );
+    shots.push(await screenshot("tree-scroll-stability", `window.scrollTo(0, ${Math.round(keyBefore.scrollY)})`));
+    /* Undo the two test toggles so later phases keep the prior profile state. */
+    const scrollCleanup = await evaluate(`(() => {
+      const btn = document.querySelector('#undoBtn');
+      for (let i = 0; i < 2; i += 1) {
+        if (!btn || btn.disabled) break;
+        btn.click();
+      }
+      return {
+        clickStatus: window.WT_TREE_APP.status()[${JSON.stringify(scrollPrep.id)}] || 0,
+        keyStatus: window.WT_TREE_APP.status()[${JSON.stringify(keyPrep.id)}] || 0,
+      };
+    })()`);
+    check(
+      scrollCleanup.clickStatus === clickBefore.status && scrollCleanup.keyStatus === keyBefore.status,
+      `scroll stability: undo cleanup did not restore statuses (${JSON.stringify(scrollCleanup)})`
+    );
+    assertClean("tree scroll stability");
+    console.log(
+      `PASS  scroll      ${scrollPrep.name} click scrollY ${clickBefore.scrollY} -> ${clickAfter.scrollY} (${clickDelta}px) · ${keyPrep.name} Enter scrollY ${keyBefore.scrollY} -> ${keyAfter.scrollY} (${keyDelta}px) · focus restored`
+    );
+
     // global vehicle search across all 44 trees
     resetPhase("global search");
     await navigate(`${baseUrl}/tree.html`);
@@ -6994,7 +7184,7 @@ async function main() {
         hasApp: typeof window.WT_TREE_APP !== "undefined",
         cards: document.querySelectorAll('#treeGrid .node-wrap').length,
         script,
-        versioned: script.includes("tree.js?v=2026-12-17.1"),
+        versioned: script.includes("tree.js?v=2026-12-19.1"),
       };
     })()`);
     check(

@@ -82,10 +82,10 @@ Cache strategy:
   the offline notice) passes through unchanged. Successful 200 responses still
   update the cache.
 - **Code assets:** the HTML loads the CSS/JS/manifest files with a version
-  query (`?v=2026-12-17.1`). JS/CSS/manifest requests are network-first with the
+  query (`?v=2026-12-19.1`). JS/CSS/manifest requests are network-first with the
   cache only as an offline/5xx fallback (4xx passes through; the cache key
   drops the query, so the precached shell still matches offline or a proxy/
-  server error). Bump the query, `CACHE_VERSION` (`2026-12-17.1` now) and the
+  server error). Bump the query, `CACHE_VERSION` (`2026-12-19.1` now) and the
   Dockerfile `APP_VERSION` when runtime files change.
 - **Icons and other static assets:** stale-while-revalidate. The cached file
   is returned immediately and refreshed in the background, so a deployment is
@@ -295,8 +295,12 @@ previous capped window 776 px / 544 px) and **8946 px** with Extras open
 time). All rank rows and cards render in the page flow, the sticky line/rank
 heads simply sit at the top without an inner scroll, the page scrolls
 naturally, and the Plan & details card sits below the full-height board without
-overlap and is reached by page scroll. At <= 820 px `.tree-scroll` keeps
-`max-height: none`; the stacked USA tree is about 12.4k px high at 390x844.
+overlap and is reached by page scroll. `.tree-grid` sets `overflow-anchor: none`
+(not globally) because clicking or keyboard-toggling a card re-renders the
+whole grid and restores focus: without it Chromium's scroll anchoring shifts
+the page scroll by hundreds of pixels during the DOM replacement, pushing the
+card out of view. At <= 820 px `.tree-scroll` keeps `max-height: none`; the
+stacked USA tree is about 12.4k px high at 390x844.
 
 - **Nation/type:** the top bar has a nation select and a type select
   (Aviation, Ground (Army), Helicopters, Bluewater, Coastal); both keep focus
@@ -1399,8 +1403,8 @@ global-search checks (lazy boot index, 100 ms debounce/cancel/flush wiring),
 the 474-key English dictionary (including plural target paths and `timeOnly`),
 the short footer and the redirect. The **46 PWA checks** cover the manifest
 fields, real PNG icon dimensions (192/512/maskable/Apple 180), the versioned
-cache (`2026-12-17.1`) and precache list, network-first data/navigation and
-JS/CSS code assets (with `?v=2026-12-17.1` queries), a functional sandbox
+cache (`2026-12-19.1`) and precache list, network-first data/navigation and
+JS/CSS code assets (with `?v=2026-12-19.1` queries), a functional sandbox
 probe of `sw.js` for HTTP-error cache fallback (data 503/404 with cache,
 network response pass-through without cache, navigation 503/502 cached page and
 landing-page fallback, unknown 404 pass-through, JS/CSS 503 cached code/404
@@ -1427,7 +1431,8 @@ widths (full-width workspace, 58 px rank, `minmax(160px, 1fr)` lines,
 `width: 100%` grid with 760 px lower bound, equal card heights via
 `equalizeRowCardHeights()`, names clamped to two lines) and the full-height
 tree container (`max-height: none`, `overflow-x: auto`, `overflow-y: visible`,
-no `max-height: clamp(...)`, mobile `max-height: none`), skip-link CSS, compact
+no `max-height: clamp(...)`, mobile `max-height: none`) plus
+`overflow-anchor: none` on `.tree-grid` only (never globally), skip-link CSS, compact
 topbar selects + filter bar, 24 px touch targets, visible local-search
 status/no-match warning/dim opacity 0.4, target-path styling/legend,
 full-width scrollable global-search dialog; interactive behavior (keyboard,
@@ -1494,7 +1499,12 @@ that the Extras count stays 84 under the researchable filter, that collapsing
 widens the lines, and that all cards in each rank row are equally high (the
 tallest content of the row, not the full row height) with names clamped to two
 lines; the same full-height checks run at 390x844 with Extras collapsed and
-open.
+open. A dedicated scroll-stability phase then keeps USA Aviation at 1440x1000,
+scrolls a mid-tree rank III card to ~350px from the viewport top and checks
+that a real mouse press/release click and keyboard Enter (which re-render the
+grid and restore card focus) keep `scrollY` within 1px, toggle the status and
+restore focus, then Undo restores the prior statuses; the old scroll-anchoring
+jump failed this check.
 The global-search phase first checks that the index is not built at boot
 (size 0) and that the scope counter still names all 3,384 vehicles, then opens
 the dialog with Ctrl/Cmd+K, checks the lazily built index, the 100 ms debounce
@@ -1671,7 +1681,7 @@ named above.
 For static hosting there is a lean nginx image with a built-in data updater.
 Its base is digest-pinned `nginx:1.30.8-alpine` with `python3`,
 `ca-certificates` and `su-exec`; OCI title is **War Thunder Planner** and
-`APP_VERSION` is `2026-12-17.1`. It contains the runtime files (`index.html`,
+`APP_VERSION` is `2026-12-19.1`. It contains the runtime files (`index.html`,
 `tree.html`, `grind.html` as a redirect with `grind-redirect.js`, `style.css`,
 `tree.css`, the JS including `i18n.js`/`index.js`, `grind-data.js`,
 `site-summary.js`, `pwa.js`, `sw.js`, `manifest.webmanifest`, `icons/`,
@@ -2130,19 +2140,19 @@ grind.html        redirect (meta refresh + link + external grind-redirect.js); n
 tree.html         research trees of all nations (loads grind-data.js, tree-core.js, tree.js)
 i18n.js           the English dictionary (474 keys), t()/n()/timeOnly(), en-US numbers/timestamps, plural target paths; no language switch
 pwa.js            PWA bootstrap: http(s)-only service-worker registration, offline banner, file:// guard
-sw.js             service worker: versioned cache 2026-12-17.1, shell/data precache, network-first data/navigation/code assets (5xx/offline cache fallback for code, query-stripped keys), SWR icons
+sw.js             service worker: versioned cache 2026-12-19.1, shell/data precache, network-first data/navigation/code assets (5xx/offline cache fallback for code, query-stripped keys), SWR icons
 manifest.webmanifest  installable PWA manifest (standalone, dark theme, 192/512 + maskable icons)
 icons/             local PNG icons: 192, 512, maskable 512, Apple touch 180 (+ SVG sources)
 site-summary.js   generated window.WT_SUMMARY for the landing page (~253 B)
 grind-redirect.js external location.replace("tree.html") fallback for grind.html (CSP-safe)
 index.js          landing-page counts from WT_SUMMARY (en-US formatting)
 style.css         dark palette, typography, shared components and `[hidden]` rule (plain CSS)
-tree.css          research-tree layout (tree-switcher topbar, summary strip, filter bar, full-width board, default-collapsed extras column, tabbed Plan & details / mobile sheets, settings/help dialogs), quiet cards, plan, gates, extras, global search
+tree.css          research-tree layout (tree-switcher topbar, summary strip, filter bar, full-width board, default-collapsed extras column, tabbed Plan & details / mobile sheets, settings/help dialogs, scroll-anchoring-off grid), quiet cards, plan, gates, extras, global search
 tree.js           tree UI, status cycle, view-only global search reveal, local search status/dim, start rank/quick start, undo (modal guard), persistence, profiles (duplicate display names/no raw ids), import/export/restore, share link (Back restore, view reset), plan overlay
 tree-core.js      sparse-DP solver (single and multi-target union, start rank), worklist prefix normalisation, DOM-free UI policy helpers, spending derivation, plan card roles, share codec with encoder limits/legacy fallback (also usable in Node)
 grind-data.js     generated FORMAT 14 payload: window.WT_META + window.WT_TREES + window.WT_GRIND alias (383,772 bytes)
 data/datamine/    local datamine cache (gitignored): units.csv, shop/wpcost/rank.blkx, state.json. The only name/BR/rank source; no catalogue is versioned
-Dockerfile        nginx:1.30.8-alpine digest-pinned + python3/ca-certificates/su-exec, title War Thunder Planner, ARG APP_VERSION=2026-12-17.1, plain CSS/JS runtime files, updater, EXPOSE 80, python3 healthcheck.py
+Dockerfile        nginx:1.30.8-alpine digest-pinned + python3/ca-certificates/su-exec, title War Thunder Planner, ARG APP_VERSION=2026-12-19.1, plain CSS/JS runtime files, updater, EXPOSE 80, python3 healthcheck.py
 nginx.conf        gzip, large_client_header_buffers 4 128k for legacy share links, no-cache for HTML/JS/JSON/CSS/manifest/sw.js, 30d icons, security headers/CSP (worker-src/manifest-src), dotfile deny (also nested under /icons/), /healthz, /update-status.json, /api -> 404
 docker-compose.yml  build, loopback port 127.0.0.1:8080:80, restart, UPDATE_INTERVAL, cap_drop ALL + 7 caps, no-new-privileges, four named volumes (work/cache/backups/name-cache), healthcheck.py
 .dockerignore     keeps .git, most tools, caches, raw data, backups/proofs, secrets/env, certificates and archives out of the build context
