@@ -6,19 +6,26 @@ A publication is two files in two places: the served ``grind-data.js``
 always belong to the same datamine commit.  This helper keeps that invariant
 and is used by ``docker/update_once.sh``:
 
-``probe``  remove a catalogue (and the matching state) that is empty,
-           unparsable or already known to be broken, so the next run builds a
-           complete stand instead of trusting a half-written volume.  Exit 0
-           when something was removed (or there was nothing to remove).
-``check``  the first-start decision: exit 0 when the volume holds no usable
-           pair (missing/empty/unparsable data file or catalogue, a catalogue
-           whose commit does not match the served data, or the served file
-           that the state does not describe).  Exit 1 when the pair is usable
-           (the scheduled commit check then decides).
-``sync``   publish the catalogue of a fresh build: the staged ``state.json``
-           is rewritten to describe the exact served data file and written
-           first (``state`` -> ``catalogue`` -> ``state``), so a crash never
-           leaves a state that promises a file it does not have.
+``probe``    remove a catalogue (and the matching state) that is empty,
+             unparsable or already known to be broken, so the next run builds
+             a complete stand instead of trusting a half-written volume.  Exit
+             0 when something was removed (or there was nothing to remove).
+``check``    the first-start decision: exit 0 when the volume holds no usable
+             pair (missing/empty/unparsable data file or catalogue, a catalogue
+             whose commit does not match the served data, or the served file
+             that the state does not describe).  Exit 1 when the pair is usable
+             (the scheduled commit check then decides).
+``validate`` fully validate a staged data file (``WT_TREES``/``WT_META``) and,
+             when given, a staged summary that must match it.  Never writes.
+``sync``     validate a staged publication before it can replace anything:
+             the staged data file through ``grind_build.validate_trees_text``
+             (including metadata/counts and semantic hash), the optional staged
+             summary against that data, the catalogue commit/entries and the
+             staged state.  Only then rewrite the staged ``state.json`` to
+             describe the exact served files and write it atomically
+             (``state`` -> ``catalogue`` -> ``state``), so a crash never leaves
+             a state that promises a file it does not have and malformed or
+             tampered staged files are refused instead of silently accepted.
 
 Only the Python standard library is used; nothing is downloaded.
 """
@@ -35,13 +42,30 @@ import tempfile
 sys.dont_write_bytecode = True
 
 # The updater modules live in tools/ (image: /opt/warthunder/tools).  A test
-# run of the shell scripts outside the image passes their layout via TEST_ROOT.
-_HERE = os.environ.get("TEST_ROOT") or os.path.dirname(os.path.abspath(__file__))
-for _candidate in (os.path.join(_HERE, "tools"), _HERE):
+# run of the shell scripts outside the image passes their layout via TEST_ROOT;
+# direct repository runs have tools/ next to docker/. Resolve those known
+# layouts explicitly instead of interpolating a path into Python source.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_MODULE_CANDIDATES: list[str] = []
+_TEST_ROOT = os.environ.get("TEST_ROOT")
+if _TEST_ROOT:
+    _MODULE_CANDIDATES.extend([os.path.join(_TEST_ROOT, "tools"), _TEST_ROOT])
+_MODULE_CANDIDATES.extend(
+    [
+        os.path.join(_HERE, "tools"),
+        os.path.join(os.path.dirname(_HERE), "tools"),
+        _HERE,
+    ]
+)
+for _candidate in _MODULE_CANDIDATES:
     if os.path.isdir(_candidate) and _candidate not in sys.path:
         sys.path.append(_candidate)
 import grind_build  # noqa: E402
 import name_cache  # noqa: E402
+
+
+class SyncError(Exception):
+    """A staged publication is missing, unsafe or inconsistent."""
 
 
 def file_sha256(path: str) -> str:
@@ -76,6 +100,23 @@ def read_source_commit(path: str) -> str | None:
     return None
 
 
+def read_regular_bytes(path: str, label: str) -> bytes:
+    """Read a regular, non-symlink file; refuse symlinks/FIFOs/devices."""
+    if os.path.islink(path):
+        raise SyncError(f"{label} must not be a symlink: {path}")
+    try:
+        os.stat(path)
+    except OSError as exc:
+        raise SyncError(f"{label} missing or unreadable: {path}: {exc}") from exc
+    if not os.path.isfile(path):
+        raise SyncError(f"{label} is not a regular file: {path}")
+    try:
+        with open(path, "rb") as fh:
+            return fh.read()
+    except OSError as exc:
+        raise SyncError(f"{label} unreadable: {path}: {exc}") from exc
+
+
 def data_usable(path: str) -> bool:
     """The served file is one line; read it in chunks to find the marker."""
     marker = b"window.WT_TREES"
@@ -104,14 +145,103 @@ def catalogue_usable(path: str) -> tuple[bool, dict]:
     return True, document
 
 
-def staged_semantic_hash(path: str) -> str | None:
-    """Semantic hash of the staged tree data, or None if it is not parseable."""
+def validate_staged_data(path: str) -> dict:
+    """Fully validate a staged data file and return its validated content."""
+    raw = read_regular_bytes(path, "staged data")
     try:
-        with open(path, encoding="utf-8") as fh:
-            trees = grind_build.parse_trees_text(fh.read())
-        return grind_build.semantic_hash_trees(trees)
-    except (OSError, UnicodeDecodeError, grind_build.GrindError):
-        return None
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise SyncError(f"staged data is not UTF-8: {path}: {exc}") from exc
+    try:
+        trees = grind_build.validate_trees_text(text)
+        meta = grind_build.parse_meta_text(text)
+    except grind_build.GrindError as exc:
+        message = getattr(exc, "message", str(exc))
+        raise SyncError(f"staged data is invalid: {message}") from exc
+    staged_commit = None
+    if isinstance(meta, dict):
+        candidate = meta.get("sourceCommit")
+        if isinstance(candidate, str) and candidate:
+            staged_commit = candidate
+    if not staged_commit:
+        staged_commit = read_source_commit(path)
+    if not isinstance(staged_commit, str) or not staged_commit:
+        raise SyncError("staged data has no sourceCommit")
+    semantic_hash = grind_build.semantic_hash_trees(trees)
+    return {
+        "trees": trees,
+        "meta": meta,
+        "sourceCommit": staged_commit,
+        "semanticHash": semantic_hash,
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "size": len(raw),
+    }
+
+
+def validate_staged_summary(path: str, staged: dict) -> dict:
+    """Validate the staged summary against the validated staged data."""
+    raw = read_regular_bytes(path, "staged summary")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise SyncError(f"staged summary is not UTF-8: {path}: {exc}") from exc
+    meta = staged.get("meta") if isinstance(staged.get("meta"), dict) else None
+    try:
+        summary = grind_build.validate_summary_text(text, meta)
+    except grind_build.GrindError as exc:
+        message = getattr(exc, "message", str(exc))
+        raise SyncError(f"staged summary is invalid: {message}") from exc
+    if meta is None:
+        if summary.get("sourceCommit") != staged["sourceCommit"]:
+            raise SyncError(
+                f"staged summary sourceCommit={summary.get('sourceCommit')!r} does not "
+                f"match staged data ({staged['sourceCommit']!r})"
+            )
+        totals = grind_build.tree_totals(staged["trees"])
+        for key, value in totals.items():
+            if summary.get(key) != value:
+                raise SyncError(
+                    f"staged summary {key}={summary.get(key)!r} does not match "
+                    f"staged data ({value!r})"
+                )
+    return {
+        "summary": summary,
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "size": len(raw),
+    }
+
+
+def validate_staged_catalogue(path: str, staged: dict) -> tuple[dict, dict, str]:
+    raw = read_regular_bytes(path, "catalogue")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise SyncError(f"catalogue is not UTF-8: {path}: {exc}") from exc
+    try:
+        catalogue = name_cache.load_text(text)
+        units = name_cache.validate_units(catalogue.get("units"))
+    except name_cache.CacheError as exc:
+        message = getattr(exc, "message", str(exc))
+        raise SyncError(f"catalogue is invalid: {message}") from exc
+    if not units:
+        raise SyncError("catalogue is empty")
+    if catalogue.get("commit") != staged["sourceCommit"]:
+        raise SyncError(
+            f"catalogue commit {catalogue.get('commit')!r} does not match staged data "
+            f"{staged['sourceCommit']!r}"
+        )
+    missing = sorted(
+        {
+            node["id"]
+            for node in grind_build.iter_tree_nodes(staged["trees"])
+            if node.get("id") not in units
+        }
+    )
+    if missing:
+        shown = ", ".join(missing[:5])
+        suffix = "" if len(missing) <= 5 else f" (+{len(missing) - 5} more)"
+        raise SyncError(f"catalogue is missing {len(missing)} staged vehicle(s): {shown}{suffix}")
+    return catalogue, units, hashlib.sha256(raw).hexdigest()
 
 
 def write_atomic(path: str, payload: dict) -> None:
@@ -175,49 +305,65 @@ def check(args: argparse.Namespace) -> int:
     return 1
 
 
+def validate_only(args: argparse.Namespace) -> int:
+    try:
+        staged = validate_staged_data(args.staged)
+        if args.summary:
+            validate_staged_summary(args.summary, staged)
+    except SyncError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    return 0
+
+
 def sync(args: argparse.Namespace) -> int:
-    if not os.path.isfile(args.staged):
-        print(f"staged file missing: {args.staged}", file=sys.stderr)
-        return 1
-    if not os.path.isfile(args.name_cache):
-        print(f"catalogue missing: {args.name_cache}", file=sys.stderr)
-        return 1
-    state = read_json(args.state)
-    if not state:
-        print(f"state missing or unreadable: {args.state}", file=sys.stderr)
-        return 1
-    catalogue_sha = file_sha256(args.name_cache)
-    catalogue = name_cache.load_document(args.name_cache)
-    units = name_cache.validate_units(catalogue.get("units"))
-    staged_commit = read_source_commit(args.staged)
-    if catalogue.get("commit") != staged_commit:
-        print(
-            f"catalogue commit {catalogue.get('commit')!r} does not match staged data "
-            f"{staged_commit!r}",
-            file=sys.stderr,
+    try:
+        staged = validate_staged_data(args.staged)
+        state_path = args.state
+        if os.path.islink(state_path):
+            raise SyncError(f"state must not be a symlink: {state_path}")
+        if not os.path.isfile(state_path):
+            raise SyncError(f"state missing or unreadable: {state_path}")
+        state = read_json(state_path)
+        if not state:
+            raise SyncError(f"state missing or unreadable: {state_path}")
+        if state.get("commit") != staged["sourceCommit"]:
+            raise SyncError(
+                f"state commit {state.get('commit')!r} does not match staged data "
+                f"{staged['sourceCommit']!r}"
+            )
+        catalogue, units, catalogue_sha = validate_staged_catalogue(
+            args.name_cache, staged
         )
+        summary_info = None
+        if args.summary:
+            summary_info = validate_staged_summary(args.summary, staged)
+    except SyncError as exc:
+        print(str(exc), file=sys.stderr)
         return 1
-    served_sha = file_sha256(args.staged)
+
     output = state.get("output") if isinstance(state.get("output"), dict) else {}
-    output["sha256"] = served_sha
-    output["sourceCommit"] = staged_commit
-    output["size"] = os.path.getsize(args.staged)
-    semantic_hash = staged_semantic_hash(args.staged)
-    if semantic_hash is not None:
-        output["semanticHash"] = semantic_hash
-    else:
-        output.pop("semanticHash", None)
+    output["sha256"] = staged["sha256"]
+    output["sourceCommit"] = staged["sourceCommit"]
+    output["size"] = staged["size"]
+    output["semanticHash"] = staged["semanticHash"]
     state["output"] = output
     state["catalogue"] = {
         "path": os.path.basename(args.name_cache),
         "sha256": catalogue_sha,
-        "commit": staged_commit,
+        "commit": staged["sourceCommit"],
         "formatVersion": catalogue.get("format"),
         "units": len(units),
         "withBr": sum(
             1 for entry in units.values() if not name_cache.is_missing_br(entry.get("br"))
         ),
     }
+    if summary_info is not None:
+        state["summary"] = {
+            "path": os.path.basename(args.summary),
+            "sha256": summary_info["sha256"],
+            "size": summary_info["size"],
+        }
     write_atomic(args.state, state)
     return 0
 
@@ -237,11 +383,17 @@ def main(argv: list[str] | None = None) -> int:
     p_check.add_argument("--state", required=True)
     p_check.set_defaults(func=check)
 
+    p_validate = sub.add_parser("validate")
+    p_validate.add_argument("--staged", required=True)
+    p_validate.add_argument("--summary", required=False)
+    p_validate.set_defaults(func=validate_only)
+
     p_sync = sub.add_parser("sync")
     p_sync.add_argument("--staged", required=True)
     # --served is accepted for symmetry with update_once.sh; sync only rewrites
     # the staged state so it describes the exact staged content.
     p_sync.add_argument("--served", required=False)
+    p_sync.add_argument("--summary", required=False)
     p_sync.add_argument("--name-cache", required=True)
     p_sync.add_argument("--state", required=True)
     p_sync.set_defaults(func=sync)

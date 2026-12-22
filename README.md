@@ -90,12 +90,21 @@ Cache strategy:
 - **Icons and other static assets:** stale-while-revalidate. The cached file
   is returned immediately and refreshed in the background, so a deployment is
   picked up on the next reload without blocking the page.
+- **Cache-write guards:** only a complete same-origin, non-redirected
+  `basic`/`default` response with status **200** (not 206), the expected path
+  and a matching Content-Type for the asset kind (HTML for navigation, JS/JSON
+  for data, JS/CSS/manifest for code, image/font for static assets) is stored.
+  Opaque/error/CORS responses, redirected responses, partial 206 bodies and
+  wrong-type error pages never enter the shell or data cache. `clone()` and
+  `cache.put()` failures (quota/security) are isolated, so a successful
+  network response is still returned even when the cache could not be updated.
 - **Versioned cache:** `wt-pwa-<version>`; activation deletes older planner
   caches. `skipWaiting()`/`clients.claim()` are used without a forced page
   reload, so there is no reload loop.
 - **Headers:** `sw.js` and `manifest.webmanifest` are served `no-cache`; icons
   use a 30-day cache. The CSP allows `worker-src 'self'` and
-  `manifest-src 'self'`.
+  `manifest-src 'self'` and uses `style-src 'self'` (no inline styles or
+  `style=` attributes; dynamic sizing uses CSSOM property assignments only).
 
 Service workers require a secure context: HTTPS or `localhost`/`127.0.0.1`.
 `file://` keeps working exactly as before — `pwa.js` never activates the
@@ -489,10 +498,13 @@ stacked USA tree is about 12.4k px high at 390x844.
   targets take 3,252 characters, and 128 targets plus the full status stay at
   4,653 characters — all below 8 KiB. Old v1/v2/v3 links (base64url JSON) are
   still decoded (`decodeShare` accepts both; `{ trees }` is only needed for
-  `4.` links); the compact encoder validates its varint/string limits (max
-  `0x3fffffff` and 4096 UTF-8 bytes) and a payload that cannot use the compact
-  form falls back to the old JSON codec, so it never emits a self-rejecting
-  `4.` link. New links store `trees[key].ids`; old v1/v2 links with a
+  `4.` links) and are capped at **256 KiB** before base64 decoding/JSON.parse
+  (the worst historical payload is ~92 KiB and still decodes; oversized legacy
+  hashes are rejected immediately; compact `4.` links have their own bounded
+  decoder and are unaffected); the compact encoder validates its varint/string
+  limits (max `0x3fffffff` and 4096 UTF-8 bytes) and a payload that cannot use
+  the compact form falls back to the old JSON codec, so it never emits a
+  self-rejecting `4.` link. New links store `trees[key].ids`; old v1/v2 links with a
   `t`/`targetId` are still read and taken over as a single target. Loading
   enforces the 128-target global budget (active tree first, 16 per tree) and
   rejects null/non-object/empty unusable hashes so the local profile loads
@@ -514,9 +526,10 @@ stacked USA tree is about 12.4k px high at 390x844.
   reload stays on the local profile; a `hashchange` applies a new share link in
   place, resets local view state and ignores invalid hashes (or restores the
   local profile as above). Old `grind.html#s=…` bookmarks keep the hash
-  through the redirect. The container raises nginx
-  `large_client_header_buffers` to `4 128k` only for already-shared legacy
-  links (worst measured old payload ~92 KiB); compact links stay under 8 KiB.
+  through the redirect. Share links live in the URL fragment `#s=…`, which
+  browsers never send to the server as request headers or request lines, so
+  nginx keeps its default header buffers; legacy links are bounded client-side
+  by the 256 KiB cap and compact links stay under 8 KiB.
 - **Profiles:** the profile selector in the header and the **Profiles…**
   modal manage several saves. Creating, renaming, deleting and switching
   isolate ownership, research, target lists and optimisation. The active
@@ -529,13 +542,22 @@ stacked USA tree is about 12.4k px high at 390x844.
   default row says only `cannot be deleted`). A profile is only reported as
   created or renamed after the storage write succeeded. **default** always
   survives and cannot be deleted; its name is reserved for the default profile
-  (other names are slugged with a `profile` fallback).
+  (other names are slugged with a `profile` fallback). Profile stores are plain
+  objects, so prototype-chain keys (`__proto__`, `constructor`, `prototype`,
+  inherited built-ins) are never accepted as profile ids: the store is
+  normalized by dropping them, all lookups/reads/writes use own properties
+  (`Object.hasOwn`), generated ids skip reserved keys, and crafted restore
+  `preferredId`s with such names are renamed to safe ids instead of being
+  restored under them.
 - **Import/export:** the active profile can be exported as JSON (name,
   `owned`/`researched`, targets per tree, optimisation, optional
   `avgRp`/`avgSl`/`crew`) and imported from a file. Import validates all
   entries first, executes no code, caps files at 16 MiB, creates new profiles
   with a conflict suffix (`(Import)`, `(Import 2)`) and rolls a failed batch
-  back. A full backup of all profiles (`wt-tree-profiles`, per-profile `id`
+  back. Imported id arrays are de-duplicated with a `Set` (linear time) and
+  bounded by `min(10000, size of the loaded vehicle id universe)`, so a large
+  duplicate-flood file inside the 16 MiB cap cannot trigger quadratic work;
+  researched ids are filtered against owned ids with a `Set` too. A full backup of all profiles (`wt-tree-profiles`, per-profile `id`
   included) can be restored: after confirmation it replaces the whole profile
   store in one atomic write (preferred ids and `default` are kept, `default`
   is recreated if missing, and a storage failure leaves the old store
@@ -896,7 +918,7 @@ with an isolated child process: the solver buffer for USA Aviation must stay
 below 50 MiB (it reports `0.0 MiB`), plus 22 solver/core checks for exact
 costs, determinism, `stats().researchable`, the 105-node deep
 `normalizeStatus` worklist, cross-line closure and result-cache invalidation/
-clone safety, and 17 DOM-free UI helper checks (plus 1 result-hash check).
+clone safety, and 18 DOM-free UI helper checks (plus 1 result-hash check).
 
 The 2026-12-12 UI pass additionally removes boot-time waste: status
 normalization creates cores only for trees that actually contain stored ids
@@ -994,7 +1016,11 @@ same over `file://` and over static hosting.
   case-insensitive numeric suffix (` (2)`, ` (3)`, …) within 64 characters for
   new/renamed profiles, legacy duplicates are disambiguated on display without
   rewriting the store, and the selector/list no longer shows raw profile id
-  slugs (the default row says only `cannot be deleted`). Shared-link views use
+  slugs (the default row says only `cannot be deleted`). Prototype-chain keys
+  (`__proto__`, `constructor`, `prototype`, inherited built-ins) are rejected
+  or removed from the profile store, all profile reads/lookups use own
+  properties (`Object.hasOwn`), and restore `preferredId`s with unsafe names
+  are renamed to safe ids. Shared-link views use
   a `shared:link` scratch profile that is excluded from the 50-profile count
   and full backups; Back/hash removal or an invalid hash restores the stored
   active local profile.
@@ -1011,8 +1037,9 @@ same over `file://` and over static hosting.
   (`wt-tree-profiles`) replaces the whole profile list after `window.confirm`,
   keeps preferred ids/`default` (recreating an empty `default` if absent) and
   never touches profiles on a failed write. `default` is reserved as a profile
-  name. Unknown vehicle IDs are ignored and target lists are cut to 16 per
-  tree.
+  name. Unknown vehicle IDs are ignored, imported id arrays are de-duplicated
+  with a Set (linear time) and capped at `min(10000, loaded node id count)`,
+  and target lists are cut to 16 per tree.
 - **Backup:** regularly **Profiles… → Export active profile** or **Export all
   profiles** and keep the JSON file outside the browser. Clearing browser
   data, a private window, another browser or another device means an empty
@@ -1060,16 +1087,24 @@ same over `file://` and over static hosting.
   carried over.
 - **Validation before publishing:** BR only as `^[0-9]{1,2}\.[0-9]$` and
   between 1.0 and 18.0, researchable rank only I–IX, names not empty, without
-  control or private-use characters and at most 48 characters. The gate list
-  must have exactly `maxRank - 1` entries after trailing trim (truncated gates
-  are rejected); globally duplicate vehicle IDs are rejected across all trees,
-  including duplicates between extras and another tree's researchable vehicles.
-  Extra ranks are bounded by their tree: `1..maxRank` (highest researchable
-  rank) and I–IX, or `null`; a non-null rank above `maxRank` is rejected. A
-  name equal to the raw vehicle ID is **accepted as the documented last-resort
-  fallback** when `units.csv` has no row for the vehicle (three pinned cases);
-  other unusable names are rejected and logged. Implausible datamine values
-  are rejected; the old stand stays online when the tree validation fails.
+  control or private-use characters and at most 48 characters. Vehicle IDs
+  must be non-empty, at most 128 characters, and free of ASCII control
+  characters, whitespace, `/` and `\`. Node-count bounds protect the payload:
+  at most 512 researchable nodes and 1024 extras per tree and 8192 nodes
+  overall. The same name/ID validation applies to legacy name-cache loading.
+  The gate list must have exactly `maxRank - 1` entries after trailing trim
+  (truncated gates are rejected); globally duplicate vehicle IDs are rejected
+  across all trees, including duplicates between extras and another tree's
+  researchable vehicles. Extra ranks are bounded by their tree: `1..maxRank`
+  (highest researchable rank) and I–IX, or `null`; a non-null rank above
+  `maxRank` is rejected. A name equal to the raw vehicle ID is **accepted as
+  the documented last-resort fallback** when `units.csv` has no row for the
+  vehicle (three pinned cases); other unusable names are rejected and logged.
+  Generated outputs are capped before writing: `grind-data.js` at 16 MiB,
+  `site-summary.js` at 64 KiB and the catalogue at 8 MiB; console/status
+  messages escape ASCII control characters so untrusted data cannot forge log
+  lines. Implausible datamine values are rejected; the old stand stays online
+  when the tree validation fails.
 - **Carry-over rules:** the datamine stand is the truth (new names/BRs win),
   and the readable **volume catalogue is always the truth over an optional
   `--seed-cache`**: volume entries and their known fields win, while the seed
@@ -1199,9 +1234,16 @@ the CLI rejects that combination as a usage error (exit 2) and writes nothing.
   omit its `truncated` flag, so 300 listed files are treated as truncated and
   also fall back to the full tree walk. The files are downloaded via HTTPS from
   `raw.githubusercontent.com` **on the commit SHA**, not from the moving
-  branch. Transient 5xx/429 are retried twice with 2 s/4 s backoff; 404 is not
-  retried, and non-HTTPS redirects are rejected and their response closed.
-  These retry/backoff/redirect paths are covered by mocked `urlopen` tests.
+  branch. HTTP(S) URLs are restricted to HTTPS on the fixed GitHub hosts
+  `api.github.com`/`raw.githubusercontent.com`, with no userinfo and only the
+  default port. Redirects are handled by an explicit bounded loop (at most 3
+  hops) instead of implicit following: each `Location` is resolved and
+  validated, only fixed-host HTTPS targets are accepted, `Authorization` is
+  recalculated per hop (the optional `GITHUB_TOKEN` is sent only to HTTPS
+  `api.github.com`, never to raw downloads or redirect targets), and every
+  error/redirect body is closed. Transient 5xx/429 are retried twice with 2 s/
+  4 s backoff; 404 is not retried. These retry/backoff/auth/redirect paths are
+  covered by mocked transport tests without network.
 - The recursive tree of this large repo is partly truncated (or answers with
   500 under load); the tool then walks the tree directory by directory (config
   directories first) and adds the known
@@ -1272,11 +1314,20 @@ the CLI rejects that combination as a usage error (exit 2) and writes nothing.
   `--apply` and the container: **catalogue first, then the served
   `grind-data.js`, then `state.json`, then `site-summary.js`** (see
   [Automatic data update](#automatic-data-update)). `docker/update_sync.py
-  sync` refreshes the staged state metadata to the exact staged bytes — it
-  always updates `output.size` and `output.semanticHash` (removing a stale
-  `semanticHash` when the staged data is unparseable) as well as the catalogue
-  hash/commit — so the state never describes stale content or a served file
-  before it was renamed into place. A failure before the served-file rename
+  sync` validates the complete staged publication before anything replaces a
+  served file: the staged data through `grind_build.validate_trees_text`
+  (including metadata/counts and semantic hash), the optional staged summary
+  against that data, the catalogue (valid entries, matching commit, every
+  staged vehicle present) and the staged state commit; symlinks and
+  non-regular files are refused. Only then does it rewrite the staged state
+  metadata to the exact staged bytes — `output.size`, `output.sha256`,
+  `output.sourceCommit` and `output.semanticHash` are always refreshed from the
+  validated stand, together with catalogue metadata and `summary.sha256/size`
+  when a summary is given — so the state never describes stale content or a
+  served file before it was renamed into place, and an invalid/tampered
+  staged file is rejected with the staged state left untouched. `update_sync.py
+  validate` checks a staged data file and optional summary without writing.
+  A failure before the served-file rename
   leaves the old `grind-data.js` online; a later state or summary failure
   leaves a pending marker in the durable `/opt/warthunder/work` volume so the
   next run (or container recreation) repeats only the publication without
@@ -1289,13 +1340,21 @@ the CLI rejects that combination as a usage error (exit 2) and writes nothing.
   with identical data bytes but catalogue or summary written, `publish` =
   new/changed data staged/written, `failed` = publication error) and the
   `written.{data,catalogue,summary}` flags. `docker/update_once.sh` routes the
-  three success cases only from that JSON: (A) `noop` → nothing to do,
-  (B) `align` → align the served file if its bytes differ, (C) `publish` →
-  full publication including state and summary. Updater log lines remain for
-  humans only. A failed run writes `status: error` to `update-status.json`,
-  exits non-zero and keeps the previous files online; `docker/update_loop.sh`
-  logs `WARN: update_once.sh returned non-zero` and continues without stopping
-  the container.
+  three success cases only from that JSON: (A) `noop` → validate the staged
+  summary against the served stand (`update_sync.py validate`) and publish only
+  a matching summary repair, (B) `align` → validate/sync the staged publication
+  (sync failure is a hard failure, never ignored), then align the served file if
+  its bytes differ and publish a validated summary, (C) `publish` →
+  validate/sync the full staged publication (data, summary, catalogue, state)
+  and publish including state and summary. It runs in a private mode-700
+  `mktemp -d` run directory, uses random temp file names in the webroot/volumes,
+  passes quoted argv via `set --` (no shell word-splitting) and passes
+  `TEST_ROOT`/`BASE_DIR` to Python as arguments/environment rather than
+  interpolating them into Python source. Updater log lines remain for humans
+  only. A failed run writes `status: error` to `update-status.json`, exits
+  non-zero and keeps the previous files online; `docker/update_loop.sh` logs
+  `WARN: update_once.sh returned non-zero` and continues without stopping the
+  container.
 - Rollback: copy a backup from `data/backups/` to `grind-data.js`, e.g.
   `cp data/backups/grind-data-20261209T114340528848Z.js grind-data.js`. Then
   run `--check`; an older commit is recognised as a change but not written
@@ -1308,12 +1367,25 @@ the CLI rejects that combination as a usage error (exit 2) and writes nothing.
 
 ### Network and limits
 
-- HTTPS is mandatory; redirects to non-HTTPS are rejected and closed. Timeout
-  defaults to 30 s (`--timeout`). GitHub API rate limits are reported with the
-  reset time; `GITHUB_TOKEN` can be set optionally. HTTP retry/backoff paths
-  (429/503 retried twice with 2 s/4 s pauses, 404 not retried, exhausted
-  retries after three attempts, insecure redirect rejected, HTTPS redirect
-  accepted) are exercised by mocked tests without network.
+- HTTPS is mandatory on the fixed GitHub hosts `api.github.com` and
+  `raw.githubusercontent.com` (no userinfo, no non-default port); redirects
+  are followed only by an explicit manual loop of at most 3 hops whose
+  `Location` is resolved and re-validated as a fixed-host HTTPS URL, with
+  bodies closed on every hop and `Authorization` recalculated per request
+  (the optional `GITHUB_TOKEN` only ever goes to HTTPS `api.github.com`).
+  Timeout defaults to 30 s (`--timeout`). GitHub API rate limits are reported
+  with the reset time. HTTP retry/backoff paths (429/503 retried twice with 2 s/
+  4 s pauses, 404 not retried, exhausted retries after three attempts,
+  redirect chains bounded to three hops, cross-host/scheme redirects rejected
+  and closed, auth dropped on trusted cross-host redirects, unsafe URLs and
+  control characters in tokens rejected) are exercised by mocked transport
+  tests without network.
+- `tools/fetch_datamine.py` uses the same hardened download policy: HTTPS
+  only on the fixed `raw.githubusercontent.com` host, an explicit bounded
+  redirect loop (max 3, each `Location` validated), response body closure,
+  `Content-Length` and excess-byte checks while streaming, and a local
+  `stat`/regular-file/size check before a bounded read (never loading an
+  unexpectedly huge local file into memory).
 - The tool updates **all 44 researchable trees** (10 nations ×
   Aviation/Army/Helicopters plus Bluewater/Coastal for the seven naval
   nations). The helicopter branches carry their cross-line `reqAir`
@@ -1340,24 +1412,34 @@ python3 tools/fetch_datamine.py
 # --browser, --bench, --all; env WT_DATAMINE_DIR, CHROME, SKIP_*, VERBOSE
 tools/run_tests.sh
 
-python3 tools/test_update_data.py  # 98 tests: parser, classification + extras (rank <= maxRank or null), exact gate length, ranks I–IX, duplicate IDs incl. extras, all 44 trees, catalogue from datamine, FORMAT 14/WT_META/WT_SUMMARY, serialisation/diff, backup prefixes/retention/order, publish-status actions (noop/align/publish), log-free update_once.sh contract, --first-seed read-only conflicts, mocked HTTP retries/backoff/redirects, compare path/discovery fallbacks, volume-wins carry-over tests, fixture-helper env checks; no network
-python3 tools/test_name_cache.py   # 43 tests: BR/rank/name validation, economy-rank formula, carry/reject rules, volume-wins carry-over, fixture-helper checks, first start, unchanged commit (no download/write), new commit, empty/broken volume, seed/error paths, update_sync.py (size/semanticHash refresh), status file (no network)
-node tools/test-tree.js            # 2094 checks: 131 snapshot, 13 live, 1257 tree, 61 spending, 84 plan-card, 98 multi-target/share, 41 extras, 121 rank-gate/extras-rank, 27 start-rank, 22 solver/core, 17 UI helpers, 1 result hash, 41 global-search, 88 English-only i18n, 46 PWA/manifest/service-worker and 46 UI checks; --filter/--only/--help; WT_STRICT_PERF / WT_PERF_* timing overrides
+python3 tools/test_update_data.py  # 115 tests: parser, classification + extras (rank <= maxRank or null), exact gate length, ranks I–IX, name/ID length + control-char + node-count caps, duplicate IDs incl. extras, all 44 trees, catalogue from datamine, FORMAT 14/WT_META/WT_SUMMARY, serialisation/diff, output-size caps + control-char escaping, backup prefixes/retention/order, publish-status actions (noop/align/publish), log-free update_once.sh contract, --first-seed read-only conflicts, mocked transport retries/backoff + auth scoping + fixed-host redirect policy (max 3, Location checks, body closure), fetch-datamine redirect policy + size-before-read checks, compare path/discovery fallbacks, volume-wins carry-over tests, fixture-helper env checks; no network
+python3 tools/test_name_cache.py   # 46 tests: BR/rank/name/ID validation, economy-rank formula, carry/reject rules, volume-wins carry-over, fixture-helper checks, first start, unchanged commit (no download/write), new commit, empty/broken volume, seed/error paths, update_sync.py (full staged data/summary/catalogue/state validation, size/semanticHash/summary metadata refresh, invalid/symlink rejection), status file (no network)
+node tools/test-tree.js            # 2111 checks: 131 snapshot, 13 live, 1257 tree, 61 spending, 84 plan-card, 102 multi-target/share, 41 extras, 121 rank-gate/extras-rank, 27 start-rank, 22 solver/core, 18 UI helpers, 1 result hash, 41 global-search, 88 English-only i18n, 58 PWA/manifest/service-worker and 46 UI checks; --filter/--only/--help; WT_STRICT_PERF / WT_PERF_* timing overrides
 node tools/bench_perf.js           # structured benchmark (default 5 interleaved rounds + 1 warmup, result validation, --json/--samples/--baseline/--tolerance/--min-delta-ms/--help); no browser/network
-tools/test_docker.sh               # manual container suite: build, HTTP, /api 404, headers, gzip, healthcheck probes, PWA manifest/icons/SW headers, first start (datamine fixture -> webroot + catalogue/work volumes), no-op/error/UPDATE_INTERVAL=0/recreate pending retry, summary/CSP/dotfile checks, browser smoke incl. offline/HTTP-error PWA; explicit skip flags/final summary
+tools/test_docker.sh               # manual container suite: static config (pinned base, no syntax directive, root-owned sticky webroot, .gitignore/.dockerignore parity), build, HTTP, /api 404, headers, gzip, healthcheck/entrypoint/symlink host probes, webroot ownership + code-tamper check, PWA manifest/icons/SW headers, first start (datamine fixture -> webroot + catalogue/work volumes), no-op/error/UPDATE_INTERVAL=0/recreate pending retry, summary/CSP/dotfile checks, browser smoke incl. offline/HTTP-error PWA; explicit skip flags/final summary
 ```
 
 `.github/workflows/ci.yml` runs a unit job (Python 3.12 + Node 22, cached
 pinned datamine fixture fetched/verified with `tools/fetch_datamine.py`,
 `tools/run_tests.sh` with strict datamine), a browser job (headless Chromium
 + `SKIP_UNIT_TESTS=1 tools/run_tests.sh --browser`), and a `publish` job that
-runs only after both pass (`needs: [unit, browser]`) on pushes to `master`,
-`v*` tag pushes, or a manual `workflow_dispatch` run from `master` (or a `v*`
-tag). The publish job builds multi-arch `linux/amd64`/`linux/arm64` images and
-pushes them to `ghcr.io/<owner>/warthunder-grind-calculator` with tags
-`latest`, the git tag, the tag without its leading `v`, `X.Y` for three-part
-`vX.Y.Z` tags, and `sha-<short>`, plus OCI source/revision labels; it is the
-only job with `packages: write`, and pull requests never publish. The
+runs only after both pass (`needs: [unit, browser]`) on pushes to the default
+branch, stable release tag pushes, or a manual `workflow_dispatch` run from the
+default branch or a stable release tag. All third-party actions are pinned to
+full 40-character commit SHAs (the version is in the trailing comment) and
+every checkout sets `persist-credentials: false`. Before checkout/login/push,
+a validation step rejects any `refs/tags/v*` tag that is not a stable
+`^v[0-9]+\.[0-9]+\.[0-9]+$` release tag (for example `vtest` or `v0.4-rc1`);
+protected tags/environments are repository settings, not YAML. The publish job
+builds multi-arch `linux/amd64`/`linux/arm64` images and pushes them to
+`ghcr.io/<owner>/warthunder-grind-calculator` with tags `latest` (explicit raw
+tag, automatic latest disabled), the git tag, the tag without its leading `v`,
+`X.Y` (`major.minor`) for three-part `vX.Y.Z` tags, and `sha-<short>`, plus
+OCI source/revision labels; it is the only job with job-level
+`packages: write` (top-level only `contents: read`), publishes only for
+`push`/`workflow_dispatch` (never pull requests or feature branches), and
+passes image owner/digest/tags to the summary step via environment variables
+instead of interpolating expressions into shell source. The
 container suite is manual because it builds the image and needs Docker/Podman,
 Node, Chromium and the datamine fixture. `tools/fetch_datamine.py` fetches/verifies the pinned
 2026-12-09 stand against pinned size, Git blob SHA-1 and SHA-256: default fetch
@@ -1378,13 +1460,17 @@ turns a missing fixture into a hard error, while without it a loud WARNING
 explains how to fetch it / set `WT_DATAMINE_DIR` and the live tests
 `skipTest`; `tools/run_tests.sh` defaults strict and fails on any skipped test.
 
-The **2,094** checks in `test-tree.js` include the frozen snapshot, live
+The **2,111** checks in `test-tree.js` include the frozen snapshot, live
 `grind-data.js` invariants, all 44 trees (14 naval and 10 helicopter pins,
 cross-line prerequisites, minimum rank V), solver/plans, re-solve after
 deviations, off-plan markers, spent overview, share links (old v1/v2/v3 plus
 compact `4.`/legacy roundtrips, encoder varint/string limits + legacy fallback,
-400-ID and full-status 8 KiB bounds, malformed payload rejection, validation/
-fallback/cap wiring and nginx header buffer), extras/direct targets, 27
+400-ID and full-status 8 KiB bounds, 256 KiB legacy pre-decode cap with the
+~92 KiB historical link still decodable and oversized legacy rejected quickly,
+`__proto__` tree keys kept as ordinary rejected entries without touching the
+result prototype, malformed payload rejection, import hardening `Object.hasOwn`/
+Set-dedupe/known-ID-limit/preferredId guard validation/fallback/cap wiring and
+nginx default header buffers), extras/direct targets, 27
 start-rank checks (rank II = 3,628,300 RP / 10,832,000 SL / 33 vehicles / 7/7,
 rank III = the same plan with 6/6 gates, rank IV–VI = 3,576,200 / 10,654,000 /
 29 vehicles, rank VII = 3,280,100 / 9,826,000 / 23, rank VIII = 2,248,100 /
@@ -1395,15 +1481,17 @@ extra above the highest researchable rank (own rank column bucket, finite gate
 arrays, no gate influence), 22 solver/core checks (including result-cache hits,
 single-target reuse when adding/removing targets, clone safety and status/
 objective/start-rank invalidation, cross-line closure and the 105-node deep
-`normalizeStatus` worklist), 17 DOM-free UI helper checks (profile names/slugs/
-duplicate display suffix/ids/scratch detection, local profile selection,
-hash-change actions, start-rank limits, planSummaryMetrics incl. pending
-direct extra = 1/owned = 0, `index.js` fallback) and the **1 result-hash
+`normalizeStatus` worklist), 18 DOM-free UI helper checks (profile names/slugs/
+duplicate display suffix/ids/scratch detection, prototype-chain profile keys
+skipped and never inherited by `uniqueProfileId`/`activeLocalProfileId`, local
+profile selection, hash-change actions, start-rank limits,
+planSummaryMetrics incl. pending direct extra = 1/owned = 0, `index.js`
+fallback) and the **1 result-hash
 check** over the 44 trees × 9-case = 396-case matrix pinning SHA-256
 `fc342442eb1191ed9eac75d07007a5cd122c1adfc638bfce5ebf01d4a666ef16`; 41
 global-search checks (lazy boot index, 100 ms debounce/cancel/flush wiring),
 the 474-key English dictionary (including plural target paths and `timeOnly`),
-the short footer and the redirect. The **46 PWA checks** cover the manifest
+the short footer and the redirect. The **58 PWA checks** cover the manifest
 fields, real PNG icon dimensions (192/512/maskable/Apple 180), the versioned
 cache (`2026-12-19.1`) and precache list, network-first data/navigation and
 JS/CSS code assets (with `?v=2026-12-19.1` queries), a functional sandbox
@@ -1411,14 +1499,20 @@ probe of `sw.js` for HTTP-error cache fallback (data 503/404 with cache,
 network response pass-through without cache, navigation 503/502 cached page and
 landing-page fallback, unknown 404 pass-through, JS/CSS 503 cached code/404
 pass-through/503 no-cache pass-through, network-first cache refresh and offline
-fallback), stale-while-revalidate icons, cache cleanup,
-`skipWaiting`/`clients.claim` without a reload loop, the http(s) registration
-guard, the offline banner, the nginx MIME/cache/CSP rules and the Dockerfile
-runtime files. The **46 UI checks** cover behavior/static structural invariants of the
+fallback), cache-write guards (status 200 only, 206/redirected/cross-origin/
+opaque/wrong-Content-Type responses not cached, `cache.put` quota/security
+failure still returns the network data/navigation/code/SWR response, valid SWR
+cache refresh and redirected SWR not cached), stale-while-revalidate icons,
+cache cleanup, `skipWaiting`/`clients.claim` without a reload loop, the
+http(s) registration guard, the offline banner, the nginx MIME/cache/CSP rules
+(`script-src 'self'` and `style-src 'self'` without `unsafe-inline`) and the
+Dockerfile runtime files. The **46 UI checks** cover behavior/static structural invariants of the
 plain-CSS system: removed Tailwind/DaisyUI/pnpm sources, no utility/DaisyUI
 classes in HTML/JS, dark palette/semantic components, local-only assets, visible
 focus, Dockerfile without Node stage, service-worker precache,
-`site-summary.js`, CSP/no inline script, nginx dotfile order, Compose hardening,
+`site-summary.js`, CSP/no inline script or styles (`style-src 'self'`, no
+`<style>`, `style=` attribute, `setAttribute("style")` or `cssText` assignment;
+dynamic sizing uses CSSOM property assignments), nginx dotfile order, Compose hardening,
 `su-exec nginx`, contrast/size (no font size below 0.75rem; quiet cards without
 tag clutter; card/path/gate/plan-tab styles >= 12 px), `[hidden] { display: none
 !important }`, `aria-pressed` objective/kind-filter groups plus one Plan
@@ -1545,7 +1639,12 @@ link, reset persistence and migration of the old `wt-tree-v1` single state to
 `default`. The smoke also checks that nation/type/filter switches keep
 keyboard focus, that the extras table is built only when its Extras tab is opened, that a
 multi-profile import with a bad item creates nothing, that a >16 MiB import is
-rejected without changing the store, that duplicate profile names are suffixed
+rejected without changing the store, that a large duplicate-flood import
+inside the 16 MiB cap (tens of thousands of repeated known ids) completes
+linearly with a Set and lands deduplicated status levels, that a restore with
+crafted prototype `preferredId`s (`__proto__`, `constructor`, `prototype`,
+`toString`) renames the safe profiles without prototype pollution and keeps
+plain own-property store keys, that duplicate profile names are suffixed
 and no raw ids leak into the selector/list, that a blocked storage write
 reports failure, that the start-rank baseline saving updates, that a share link
 with its own status/rank leaves the local profile untouched, that Back from a
@@ -1694,7 +1793,14 @@ deliberately contains no name/BR catalogue: on the first start it is built from
 builder and no `node_modules` or package file in the image.
 There is **no backend, no database, no SQLite** and no server-side user data.
 Progress, profiles and targets stay in the browser's `localStorage` exactly as
-with `file://`.
+with `file://`. The Dockerfile has no unpinned `# syntax=` frontend directive.
+Static site files (HTML/CSS/JS/service worker/manifest/icons/`README.md`) stay
+root-owned and are not group/other-writable; the webroot directory itself is
+`root:nginx` mode **1775** (sticky), so the nginx user can create temp files
+and replace its own updater outputs but cannot rename or delete root-owned site
+code. Only the updater outputs (`grind-data.js`, `site-summary.js`, plus the
+per-start `update-status.json`) are nginx-owned; the work and data volumes are
+recursively handed to nginx, never the webroot.
 
 **Start once, then do nothing:**
 
@@ -1727,16 +1833,23 @@ with `file://`.
    if `window.WT_TREES`/`tree-core.js`/`i18n.js` itself is missing or failed to
    load.
 
-Meanwhile nginx keeps serving the last valid file. The webroot must stay
-writable for that (no `read_only`), and the entrypoint fails early with a clear
-error if it is not. `tools/`, proofs and the remaining raw data stay outside
+Meanwhile nginx keeps serving the last valid file. The webroot directory must
+stay writable by the nginx user for atomic output replacement (no `read_only`);
+the entrypoint sets it to root:nginx mode 1775, hands only updater outputs over
+individually, refuses symlinks and non-regular files there or in the work
+volume, and fails early with a clear error if it is not writable by nginx.
+Root no longer runs write tests, copies or chmods in nginx-writable paths: the
+write probe, staging seed and `update_status.py` all run as nginx via `su-exec`
+with private `mktemp` names, and the webroot is never recursively chowned.
+`tools/`, proofs and the remaining raw data stay outside
 the build context; `.dockerignore` whitelists only `tools/update_grind_data.py`,
 `tools/grind_build.py` and `tools/name_cache.py` from `tools/*`, excludes all
-of `data/*`, and also excludes local `.env*` files, certificates (`*.pem`,
-`*.key`, `*.crt`, `*.p12`, `*.pfx`, `*.p8`) and archives (`*.tar`, `*.tar.gz`,
-`*.tgz`, `*.zip`). The root runtime files, `style.css`/`tree.css` and the PWA
-files (`manifest.webmanifest`, `sw.js`, `pwa.js`, `icons/`) are deliberately
-not ignored.
+of `data/*`, and also excludes local `.env*` files, TLS keys/certificates
+(`*.pem`, `*.key`, `*.crt`, `*.p12`, `*.pfx`, `*.p8`) and archives (`*.tar`,
+`*.tar.gz`, `*.tgz`, `*.zip`). `.gitignore` mirrors those local secret/TLS
+key-cert and archive patterns. The root runtime files, `style.css`/`tree.css`
+and the PWA files (`manifest.webmanifest`, `sw.js`, `pwa.js`, `icons/`) are
+deliberately not ignored.
 
 ### Build and run
 
@@ -1807,23 +1920,26 @@ Stop: `docker stop warthunder-wiki` or `podman stop warthunder-wiki`.
 ```bash
 docker pull ghcr.io/re-ai101/warthunder-grind-calculator:latest
 # or a release tag, for example:
-docker pull ghcr.io/re-ai101/warthunder-grind-calculator:v0.3
+docker pull ghcr.io/re-ai101/warthunder-grind-calculator:v0.3.0
 ```
 
 The `publish` job in `.github/workflows/ci.yml` runs only after the `unit`
 and `browser` jobs pass. It builds multi-arch images (`linux/amd64`,
 `linux/arm64`) and pushes them to
-`ghcr.io/re-ai101/warthunder-grind-calculator` on pushes to `master`, `v*` tag
-pushes, and manual `workflow_dispatch` runs from `master` (or a `v*` tag).
-Pull requests and feature branches never publish, so `latest` can never be
-overwritten from a feature branch.
+`ghcr.io/re-ai101/warthunder-grind-calculator` on pushes to the default branch,
+stable release tag pushes, and manual `workflow_dispatch` runs from the default
+branch or a stable release tag. A validation step rejects any other
+`refs/tags/v*` tag (only `vMAJOR.MINOR.PATCH`, e.g. `v0.3.0`, is accepted)
+before checkout/login/push. Pull requests and feature branches never publish,
+so `latest` can never be overwritten from a feature branch. All actions are
+pinned to full commit SHAs and checkouts set `persist-credentials: false`.
 
 Published tags:
 
-- `latest` — latest publish from `master` (or a manual publish)
-- `v0.3` — the git tag (`type=ref,event=tag`)
-- `0.3` — the git tag without the leading `v` (`type=match,pattern=v(.*),group=1`)
-- `X.Y` — for three-part tags such as `v1.2.3` (`1.2`, from `type=semver,pattern={{major}}.{{minor}}`)
+- `latest` — latest publish from `master` (or a manual publish; explicit raw tag with automatic latest disabled)
+- `v0.3.0` — the git tag (`type=ref,event=tag`)
+- `0.3.0` — the git tag without the leading `v` (`type=match,pattern=v(.*),group=1`)
+- `0.3` — major.minor for three-part tags such as `v0.3.0` (`type=semver,pattern={{major}}.{{minor}}`)
 - `sha-<short>` — short commit SHA (`type=sha,prefix=sha-,format=short`)
 
 Use it with the same hardened `docker run` command as above, replacing the
@@ -1851,11 +1967,12 @@ echo <token> | docker login ghcr.io -u re-ai101 --password-stdin
 Never commit tokens. Public visibility is what allows `docker pull` without
 `docker login`.
 
-Release example: tag the commit and push `master` and the tag (or create a tag
-/ GitHub Release in the web UI; a tag push also triggers publishing):
+Release example: tag the commit with a stable `vMAJOR.MINOR.PATCH` tag and push
+`master` and the tag (or create a tag / GitHub Release in the web UI; a tag
+push also triggers publishing, while non-semver `v*` tags are rejected):
 
 ```bash
-git tag v0.3 && git push origin master v0.3
+git tag v0.3.0 && git push origin master v0.3.0
 ```
 
 Watch the Actions run: the `publish` job builds and pushes only after the unit
@@ -1879,12 +1996,14 @@ volumes: `warthunder-update-work` → `/opt/warthunder/work`,
 `warthunder-name-cache` → `/opt/warthunder/data/cache`. It runs
 `docker/healthcheck.py` (nginx `/healthz` plus updater liveness/freshness) as
 the healthcheck. The service does **not** run with `read_only`, because the
-updater must write the webroot. It drops all capabilities and adds back only
-`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `KILL`, `NET_BIND_SERVICE`, `SETGID` and
-`SETUID`, and sets `no-new-privileges:true`. The nginx **master** stays root
-(port 80, worker setuid, one-time volume handover); the **workers** and the
+updater must replace its webroot outputs. It drops all capabilities and adds
+back only `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `KILL`, `NET_BIND_SERVICE`,
+`SETGID` and `SETUID`, and sets `no-new-privileges:true`. The nginx **master**
+stays root (port 80, worker setuid, directory/output ownership setup and
+recursive handover of only the work/data volumes); the **workers** and the
 **updater** run as the unprivileged `nginx` user (`uid 101`) through
-`su-exec`. Stop/remove:
+`su-exec`, and static site code remains root-owned in the sticky 1775 webroot.
+Stop/remove:
 
 ```bash
 docker compose down
@@ -1905,9 +2024,20 @@ docker compose down
   SHA-256 hashes), rebuild `grind-data.js`, `site-summary.js` and the
   catalogue completely, validate all of them, stage data/state/summary and
   publish in this order: **catalogue, then the served `grind-data.js`, then
-  `state.json`, then `site-summary.js`**. `update_sync.py sync` refreshes the
-  staged state metadata (`output.size`, `output.semanticHash`, sha256, commit)
-  to the exact staged bytes before publication. The state is written only
+  `state.json`, then `site-summary.js`**. On every publication path
+  `update_sync.py sync` first fully validates the staged publication (staged
+  data through `validate_trees_text`, staged summary against that data,
+  catalogue commit/entries and staged state commit; symlinks/non-regular files
+  refused), then refreshes the staged state metadata (`output.size`,
+  `output.sha256/sourceCommit/semanticHash`, catalogue metadata and
+  `summary.sha256/size`) to the exact staged bytes. A validation/sync failure
+  is a hard failure for `noop`/`align`/`publish`/pending retry; `noop` also
+  checks a staged summary against the served stand via `update_sync.py
+  validate` before any summary repair. `update_once.sh` works in a private
+  mode-700 `mktemp -d` run directory, uses random temp file names in the
+  webroot/volumes, passes quoted argv through `set --`, and passes
+  `TEST_ROOT`/`BASE_DIR` to Python as arguments/environment instead of
+  interpolating them into Python source. The state is written only
   after the served data file was replaced, so it never names bytes that are
   not live yet; a failed publication exits non-zero and leaves a pending marker
   in the durable `warthunder-update-work` volume (`/opt/warthunder/work`) so
@@ -1935,12 +2065,15 @@ docker compose down
   published` / `ok: datamine commit unchanged` or `[update] FAILED`; after a
   failed run the loop logs `WARN: update_once.sh returned non-zero` and
   continues with the next interval.
-- **Network:** only HTTPS to `api.github.com` and `raw.githubusercontent.com`
-  (GitHub API rate limit; `GITHUB_TOKEN` optional). A 24-hour check without a
-  new commit costs two API requests. With transient 5xx/429 the requests
-  retry twice (2 s/4 s); 404 is not retried and insecure redirects are
-  rejected. Otherwise no runtime dependencies beyond nginx, `python3`,
-  `ca-certificates` and `su-exec`.
+- **Network:** only HTTPS to the fixed hosts `api.github.com` and
+  `raw.githubusercontent.com` (no userinfo/non-default port; GitHub API rate
+  limit; `GITHUB_TOKEN` optional and sent only to HTTPS `api.github.com`). A
+  24-hour check without a new commit costs two API requests. Redirects use an
+  explicit bounded loop (max 3 hops) with validated fixed-host HTTPS
+  `Location`s, bodies closed and auth recalculated per hop. With transient
+  5xx/429 the requests retry twice (2 s/4 s); 404 is not retried. Otherwise no
+  runtime dependencies beyond nginx, `python3`, `ca-certificates` and
+  `su-exec`.
 - **Backups and cache:** `/opt/warthunder/work/` holds the staged
   `grind-data.js`/`site-summary.js`/`state.json`, the `publish-pending` marker
   and pending publish status (durable across container recreation; image seeds
@@ -1962,8 +2095,10 @@ docker compose down
   variable) disables the scheduler. For code changes rebuild the image under
   the same tag and recreate the container:
   `docker build -t warthunder-wiki:latest .` and
-  `docker compose up -d --build`. There is **no registry publication** and no
-  push step; the image stays local.
+  `docker compose up -d --build`. A local `docker build` only builds the local
+  image; publishing to GitHub Container Registry is done exclusively by the CI
+  `publish` job after the unit and browser jobs pass (see
+  [Pull the published image](#pull-the-published-image-github-container-registry)).
 - **Image size:** a 2026-12-11 Podman build measured **106.8 MiB** (112,006,430
   bytes: nginx Alpine base, `python3`, `ca-certificates`, `su-exec`, updater
   modules and the static pages) as a historical reference. The exact current
@@ -1997,10 +2132,13 @@ docker compose down
 - Security headers: `X-Content-Type-Options`, `X-Frame-Options`,
   `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`,
   `Cross-Origin-Resource-Policy` and a restrictive CSP
-  (`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
-  img-src 'self' data:; …`). There are no inline scripts or event handlers;
-  `grind.html` uses the external `grind-redirect.js`. nginx reveals no
-  version.
+  (`default-src 'self'; script-src 'self'; style-src 'self';
+  img-src 'self' data:; …`). There are no inline scripts, event handlers or
+  inline style elements/attributes; `grind.html` uses the external
+  `grind-redirect.js`, and dynamic sizing uses CSSOM property assignments
+  (`element.style.height`, `grid.style.gridTemplateColumns`, …) only, never
+  `<style>`, `style=` attributes, `setAttribute("style")` or `cssText`. nginx
+  reveals no version.
 - **Dotfiles are denied before the extension regex:** server-level
   `location ~ /\.` returns 403 for `/.env`, `/.git/config`, `/.secret.js` and
   similar paths, even though `.secret.js` would also match the `.js` extension
@@ -2009,22 +2147,29 @@ docker compose down
   return 403 (the `^~` prefix otherwise stops sibling regex evaluation). Normal
   assets and `/README.md` still return 200; `AGENTS.md` is not in the image
   and returns 404.
-- **Legacy share links in the request line:** `large_client_header_buffers
-  4 128k` is set at server level for old v1–v3 base64url share links (worst
-  measured historical payload ~92 KiB, URL still below 128 KiB); new compact
-  `4.` links stay under 8 KiB and remain limited by chat/URL clients, not by
-  nginx.
-- The nginx **master** runs as root (port 80, worker setuid, one-time volume
-  handover); workers and the updater run as `nginx` (uid 101). The container
-  has `no-new-privileges`, drops all capabilities and adds back only the
+- **Share links and request headers:** share links live in the URL fragment
+  (`#s=…`), which browsers never send to the server as headers or request
+  lines, so nginx keeps its default header buffers (no custom 128k buffer).
+  Legacy v1–v3 links are handled client-side within the 256 KiB
+  pre-decode cap (worst historical payload ~92 KiB still decodes) and new
+  compact `4.` links stay under 8 KiB.
+- The nginx **master** runs as root (port 80, worker setuid, volume handover
+  and sticky webroot directory/output permissions); workers and the updater
+  run as `nginx` (uid 101) via `su-exec`. Static site code stays root-owned in
+  the root:nginx 1775 webroot and cannot be modified, renamed or deleted by
+  the nginx user; only `grind-data.js`, `site-summary.js` and
+  `update-status.json` are nginx-owned. The container has
+  `no-new-privileges`, drops all capabilities and adds back only the
   seven listed above.
 - The image is meant for HTTP. TLS/HTTPS terminates in an upstream reverse
   proxy; HSTS belongs there, not in this container.
-- There is **no registry publication** and no push step. The image stays
-  local (`warthunder-wiki:latest`); custom retagging/pushing is not part of
-  this project. Because of the third-party data (see licence/attribution
-  above) a public image should only be published after the licence is
-  clarified.
+- Publishing to GitHub Container Registry is done only by the CI `publish` job
+  after both test jobs pass (default-branch pushes/dispatches and validated
+  stable `vX.Y.Z` release tags; the workflow comment notes that protected
+  tags/environments are repository settings). Local `docker build` images stay
+  local (`warthunder-wiki:latest`) unless deliberately pushed; see
+  [Pull the published image](#pull-the-published-image-github-container-registry)
+  for tags and the one-time GHCR package visibility/login steps.
 
 ### Progress, export and import
 
@@ -2078,13 +2223,17 @@ ALLOW_SKIP=1 tools/test_docker.sh
 ```
 
 The script detects Docker or Podman (Podman builds with `--format docker`),
-checks static configuration (pinned nginx base digest, `healthcheck.py` in
-Dockerfile/Compose, image title `War Thunder Planner`, loopback Compose port
-`127.0.0.1:8080:80`, work-volume mount, `/icons/` location, `.dockerignore`
-secrets/archives), runs `node tools/test-tree.js`, `python3
+checks static configuration (pinned nginx base digest, no `# syntax=` Dockerfile
+directive, `healthcheck.py` in Dockerfile/Compose, image title
+`War Thunder Planner`, loopback Compose port `127.0.0.1:8080:80`, work-volume
+mount, `/icons/` location, root-owned sticky 1775 webroot in Dockerfile,
+`.dockerignore`/`.gitignore` parity for secrets, TLS key/certs and archives),
+runs `node tools/test-tree.js`, `python3
 tools/test_update_data.py` and `python3 tools/test_name_cache.py`, builds the
 image, starts it on a free loopback port and checks pages/assets, `/api` 404,
-cache/security headers, gzip, healthcheck, `nginx -t` and that only runtime
+cache/security headers, gzip, healthcheck, `nginx -t`, webroot ownership
+(static files root-owned, only updater outputs nginx-owned) and that the nginx
+user cannot modify/delete root-owned code, and that only runtime
 files plus updater/inputs are in the image. Missing Node, Chromium or
 `data/datamine` stop the run by default unless the section is deliberately
 opted out with `SKIP_UNIT_TESTS=1`, `SKIP_BROWSER=1` or `ALLOW_SKIP=1`; without
@@ -2109,7 +2258,9 @@ the real updater runs in the container, **without network**. Checked are:
 - **host-side probes:** `docker/healthcheck.py` logic (fresh/stale status, dead
   updater loop, first-start grace, interval mismatch, `UPDATE_INTERVAL=0`, HTTP
   failure), entrypoint pending-work preservation vs. seeding an empty work dir
-  plus English disabled status, `update_once.sh` structured `noop` and `align`
+  as nginx plus English disabled status, refusal of unsafe symlinks in the
+  webroot/work dir without following them and 1775 webroot permissions,
+  `update_once.sh` structured `noop` and `align`
   (rebuilt identical data bytes), a failed mid-publish run exiting non-zero and
   the next run retrying only the pending publication, and recreation after a
   mid-publish failure where the durable work volume finishes only the summary;
@@ -2118,8 +2269,13 @@ the real updater runs in the container, **without network**. Checked are:
 - an additional updater run with `--source-dir` in the container and the
   validation of its result (10 nations, 2,328 researchable, 1,056 extras,
   14 naval trees, 56 Sweden nodes — a solver/count pin);
-- CSP/no-inline scripts, `script-src 'self'`, the `grind.html` external
-  redirect, `site-summary.js` matching the served data, dotfiles
+- in-container webroot ownership protection (HTML/CSS/JS/service worker/
+  manifest/icons root-owned and not group/other-writable; `grind-data.js`/
+  `site-summary.js`/`update-status.json` nginx-owned; nginx cannot modify,
+  delete or rename static code or icons);
+- CSP/no-inline scripts or styles (`script-src 'self'`, `style-src 'self'`),
+  the `grind.html` external redirect, `site-summary.js` matching the served
+  data, dotfiles
   (`/.env`, `/.git/config`, `/.secret.js`, `/icons/.env`, `/icons/.secret.js`)
   returning 403, Compose `cap_drop`/`no-new-privileges` and `su-exec nginx`.
 
@@ -2142,7 +2298,7 @@ grind.html        redirect (meta refresh + link + external grind-redirect.js); n
 tree.html         research trees of all nations (loads grind-data.js, tree-core.js, tree.js)
 i18n.js           the English dictionary (474 keys), t()/n()/timeOnly(), en-US numbers/timestamps, plural target paths; no language switch
 pwa.js            PWA bootstrap: http(s)-only service-worker registration, offline banner, file:// guard
-sw.js             service worker: versioned cache 2026-12-19.1, shell/data precache, network-first data/navigation/code assets (5xx/offline cache fallback for code, query-stripped keys), SWR icons
+sw.js             service worker: versioned cache 2026-12-19.1, shell/data precache, network-first data/navigation/code assets (5xx/offline cache fallback for code, query-stripped keys), SWR icons, cache-write guards (same-origin basic non-redirected 200 non-206 expected-path matching Content-Type) and isolated cache.put failures
 manifest.webmanifest  installable PWA manifest (standalone, dark theme, 192/512 + maskable icons)
 icons/             local PNG icons: 192, 512, maskable 512, Apple touch 180 (+ SVG sources)
 site-summary.js   generated window.WT_SUMMARY for the landing page (~253 B)
@@ -2150,33 +2306,34 @@ grind-redirect.js external location.replace("tree.html") fallback for grind.html
 index.js          landing-page counts from WT_SUMMARY (en-US formatting)
 style.css         dark palette, typography, shared components and `[hidden]` rule (plain CSS)
 tree.css          research-tree layout (tree-switcher topbar, summary strip, filter bar, full-width board, default-collapsed extras column, tabbed Plan & details / mobile sheets, settings/help dialogs, scroll-anchoring-off grid), quiet cards, plan, gates, extras, global search
-tree.js           tree UI, status cycle, view-only global search reveal, local search status/dim, start rank/quick start, undo (modal guard), persistence, profiles (duplicate display names/no raw ids), import/export/restore, share link (Back restore, view reset), plan overlay
-tree-core.js      sparse-DP solver (single and multi-target union, start rank), worklist prefix normalisation, DOM-free UI policy helpers, spending derivation, plan card roles, share codec with encoder limits/legacy fallback (also usable in Node)
+tree.js           tree UI, status cycle, view-only global search reveal, local search status/dim, start rank/quick start, undo (modal guard), persistence, profiles (duplicate display names/no raw ids/own-property checks/prototype-key rejection), import/export/restore (Set-based linear dedupe + known-ID cap), share link (Back restore, view reset), plan overlay
+tree-core.js      sparse-DP solver (single and multi-target union, start rank), worklist prefix normalisation, DOM-free UI policy helpers (prototype-safe profile keys/lookup), spending derivation, plan card roles, share codec with encoder limits/legacy fallback + 256 KiB legacy pre-decode cap and null-prototype payload targets (also usable in Node)
 grind-data.js     generated FORMAT 14 payload: window.WT_META + window.WT_TREES + window.WT_GRIND alias (383,772 bytes)
 data/datamine/    local datamine cache (gitignored): units.csv, shop/wpcost/rank.blkx, state.json. The only name/BR/rank source; no catalogue is versioned
-Dockerfile        nginx:1.30.8-alpine digest-pinned + python3/ca-certificates/su-exec, title War Thunder Planner, ARG APP_VERSION=2026-12-19.1, plain CSS/JS runtime files, updater, EXPOSE 80, python3 healthcheck.py
-nginx.conf        gzip, large_client_header_buffers 4 128k for legacy share links, no-cache for HTML/JS/JSON/CSS/manifest/sw.js, 30d icons, security headers/CSP (worker-src/manifest-src), dotfile deny (also nested under /icons/), /healthz, /update-status.json, /api -> 404
+Dockerfile        nginx:1.30.8-alpine digest-pinned + python3/ca-certificates/su-exec, title War Thunder Planner, ARG APP_VERSION=2026-12-19.1, no unpinned syntax directive, root-owned static code in sticky root:nginx 1775 webroot with only updater outputs nginx-owned, plain CSS/JS runtime files, updater, EXPOSE 80, python3 healthcheck.py
+nginx.conf        gzip, default header buffers (share links stay in the URL fragment), no-cache for HTML/JS/JSON/CSS/manifest/sw.js, 30d icons, security headers/CSP (script-src/style-src 'self' without unsafe-inline, worker-src/manifest-src), dotfile deny (also nested under /icons/), /healthz, /update-status.json, /api -> 404
 docker-compose.yml  build, loopback port 127.0.0.1:8080:80, restart, UPDATE_INTERVAL, cap_drop ALL + 7 caps, no-new-privileges, four named volumes (work/cache/backups/name-cache), healthcheck.py
-.dockerignore     keeps .git, most tools, caches, raw data, backups/proofs, secrets/env, certificates and archives out of the build context
-docker/entrypoint.sh  starts nginx (PID 1) and the update loop as nginx via su-exec; status starting/disabled; preserves pending work
+.dockerignore     keeps .git, most tools, caches, raw data, backups/proofs, secrets/env, TLS key/certs and archives out of the build context
+.gitignore        mirrors the local secret/env/TLS key-cert and archive patterns excluded by .dockerignore
+docker/entrypoint.sh  starts nginx (PID 1) and the update loop as nginx via su-exec; status starting/disabled; sets 1775 webroot and hands only updater outputs to nginx; runs probe/seed/status as nginx with symlink/non-regular checks; preserves pending work
 docker/update_loop.sh  first run immediately, then every UPDATE_INTERVAL seconds, logs WARN and continues on failures
-docker/update_once.sh  updater/fixture -> staging -> structured noop/align/publish -> catalogue -> data -> state -> summary, status/logs; durable pending retry
+docker/update_once.sh  updater/fixture -> private mode-700 run dir/random temps/quoted argv -> staging -> update_sync validation -> structured noop/align/publish -> catalogue -> data -> state -> summary, status/logs; durable pending retry
 docker/update_status.py  writes update-status.json atomically (status/mode/reason, generatedAt, commit, name/BR counters, message)
-docker/update_sync.py  keeps data file, catalogue and state.json consistent (probe/check/sync; refreshes size + semanticHash metadata)
+docker/update_sync.py  validates staged publication data (validate_trees_text), summary, catalogue and state; keeps data file, catalogue and state.json consistent (probe/check/validate/sync; refreshes size + semanticHash/summary metadata)
 docker/healthcheck.py  stdlib liveness/freshness probe: nginx /healthz + update_loop.sh process + status interval/freshness (startup grace; skipped when UPDATE_INTERVAL=0)
-.github/workflows/ci.yml  unit job (pinned datamine fixture + tools/run_tests.sh) and browser job (headless Chromium smoke); container suite manual
+.github/workflows/ci.yml  unit job (pinned datamine fixture + tools/run_tests.sh), browser job (headless Chromium smoke) and GHCR publish job (needs both; stable semver tag validation; SHA-pinned actions; persist-credentials false); container suite manual
 tools/run_tests.sh          unified fast test entry (unit suites by default; --browser/--bench/--all; strict datamine default, explicit skips, summary)
-tools/fetch_datamine.py     fetch/verify pinned 2026-12-09 datamine fixture (--check offline, --force, --target/WT_DATAMINE_DIR, pinned size/SHA-1/SHA-256)
-tools/update_grind_data.py  GitHub download, commit check with previous...commit compare, first start, validation, diff per tree, summary, backup/retention, atomic write
-tools/grind_build.py        parser/filter/validation for all 44 trees (exact gates, ranks I–IX, global unique IDs), WT_META/WT_SUMMARY (no network)
-tools/name_cache.py         name/BR/rank catalogue from datamine files (validation, carry-over, writing)
+tools/fetch_datamine.py     fetch/verify pinned 2026-12-09 datamine fixture (--check offline, --force, --target/WT_DATAMINE_DIR, pinned size/SHA-1/SHA-256); HTTPS-only fixed-host bounded redirect policy, Content-Length/excess checks, stat-before-read bounded local verification
+tools/update_grind_data.py  GitHub download (fixed-host HTTPS, bounded redirect loop, API-only auth), commit check with previous...commit compare, first start, validation, output caps + control-char sanitising, diff per tree, summary, backup/retention, atomic write
+tools/grind_build.py        parser/filter/validation for all 44 trees (exact gates, ranks I–IX, global unique IDs, name/ID/control-char and node-count caps), WT_META/WT_SUMMARY (no network)
+tools/name_cache.py         name/BR/rank catalogue from datamine files (validation incl. ID/control-char checks, carry-over, streaming SHA-256, writing)
 tools/build_name_cache.py   optional catalogue build outside the publication path (inspection, --seed-cache)
-tools/test_update_data.py   tests for parser/validation invariants, extras, updater CLI modes, first-seed conflicts, retries/compare/carry-over, publish contract, network mocks
-tools/test_name_cache.py    tests for the catalogue, carry-over volume wins, fixture helper, first start/commit check, sync metadata, error paths
-tools/test-tree.js          Node checks (2094: solver/tree/share/extras/start/helpers/result hash/search/i18n/PWA/UI; --filter/--only/--help; timing overrides)
+tools/test_update_data.py   115 tests for parser/validation invariants, extras, caps/control chars, updater CLI modes, first-seed conflicts, retries/auth/redirects/compare/carry-over, fetch-datamine hardening, publish contract, network mocks
+tools/test_name_cache.py    46 tests for the catalogue, carry-over volume wins, fixture helper, first start/commit check, sync validation/metadata, error paths
+tools/test-tree.js          Node checks (2111: solver/tree/share/extras/start/helpers/result hash/search/i18n/PWA/UI; --filter/--only/--help; timing overrides)
 tools/bench_perf.js         reproducible structured Node benchmark (5 interleaved samples + warmup, validation, --json/--baseline/tolerance/min-delta)
 tools/fixtures/grind-data-snapshot.js  frozen 55-node regression
-tools/test_docker.sh        container build, static config, host probes (healthcheck/entrypoint/recreate), HTTP/header/healthcheck/PWA/update/summary/CSP/dotfile/browser test
+tools/test_docker.sh        container build, static config (pinned base, no syntax directive, sticky webroot, ignore parity), host probes (healthcheck/entrypoint/symlinks/recreate), webroot ownership/tamper check, HTTP/header/healthcheck/PWA/update/summary/CSP/dotfile/browser test
 tools/browser_smoke.mjs     headless Chromium smoke without npm dependencies (Chrome profiles under os.tmpdir with cleanup; --output proof dir)
 tools/                      parser, build, CI/fixture and test scripts
 ```

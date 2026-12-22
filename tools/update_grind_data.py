@@ -140,14 +140,22 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = "gszabi99/War-Thunder-Datamine"
 API = "https://api.github.com"
 RAW = "https://raw.githubusercontent.com"
+API_HOST = "api.github.com"
+ALLOWED_HOSTS = frozenset({API_HOST, "raw.githubusercontent.com"})
+MAX_REDIRECTS = 3
+REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+TRANSIENT_HTTP_CODES = frozenset({429, 500, 502, 503, 504})
 USER_AGENT = "WarThunderWikiFilter/1.0 (+https://github.com/gszabi99/War-Thunder-Datamine)"
 MAX_FILE_BYTES = 96 * 1024 * 1024
 MAX_API_BYTES = 64 * 1024 * 1024
 MAX_OUTPUT_BYTES = 16 * 1024 * 1024
+MAX_CATALOGUE_BYTES = 8 * 1024 * 1024
+MAX_SUMMARY_BYTES = 64 * 1024
 MAX_TREE_FETCHES = 200
 # GitHub caps compare responses at 300 files, sometimes without sending the
 # ``truncated`` flag; 300 listed files must be treated as an incomplete compare.
 COMPARE_FILE_LIMIT = 300
+_STDLIB_URLOPEN = urllib.request.urlopen
 
 DEFAULT_CACHE_DIR = os.path.join(ROOT, "data", "datamine")
 DEFAULT_BACKUP_DIR = os.path.join(ROOT, "data", "backups")
@@ -177,12 +185,28 @@ CATALOGUE_FORMAT_VERSION = cache.FORMAT_VERSION
 ONE_LINE_LIMIT = 400
 
 
+def sanitize_text(text: Any, limit: int | None = None) -> str:
+    """Escape ASCII control characters so untrusted names cannot forge lines."""
+    value = str(text)
+    out: list[str] = []
+    for char in value:
+        code = ord(char)
+        if code < 0x20 or code == 0x7F:
+            out.append(f"\\x{code:02x}")
+        else:
+            out.append(char)
+    result = "".join(out)
+    if limit is not None and len(result) > limit:
+        result = result[: max(0, limit - 1)] + "…"
+    return result
+
+
 def warn(message: str) -> None:
-    print(f"WARN: {message}", file=sys.stderr, flush=True)
+    print(f"WARN: {sanitize_text(message)}", file=sys.stderr, flush=True)
 
 
 def log(message: str) -> None:
-    print(message, flush=True)
+    print(sanitize_text(message), flush=True)
 
 
 def utc_now() -> str:
@@ -200,7 +224,7 @@ def format_size(size: int) -> str:
 def one_line(text: str, limit: int = ONE_LINE_LIMIT) -> str:
     """Collapse a multi-line message into one status line."""
     flat = " | ".join(line.strip() for line in str(text).splitlines() if line.strip())
-    return flat if len(flat) <= limit else flat[: limit - 1] + "…"
+    return sanitize_text(flat, limit)
 
 
 def validate_repo(repo: str) -> None:
@@ -227,47 +251,159 @@ def safe_repo_path(path: str, expected_name: str) -> str:
     return path
 
 
+def _safe_url(url: str) -> urllib.parse.SplitResult:
+    """Validate an HTTPS URL on one of the fixed GitHub hosts."""
+    if not isinstance(url, str) or not url:
+        raise SourceError(f"unsichere URL: {url!r}")
+    if any(ord(char) <= 0x20 or ord(char) == 0x7F for char in url):
+        raise SourceError(f"unsichere URL (Steuerzeichen/Leerzeichen): {url!r}")
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        port = parsed.port
+    except ValueError as exc:
+        raise SourceError(f"unsichere URL: {url!r}") from exc
+    if parsed.scheme != "https":
+        raise SourceError(f"unsichere URL (nur HTTPS erlaubt): {url}")
+    if not parsed.hostname or parsed.username is not None or parsed.password is not None:
+        raise SourceError(f"unsichere URL (Host/Zugangsdaten ungültig): {url}")
+    if parsed.hostname.lower() not in ALLOWED_HOSTS:
+        raise SourceError(f"unsichere URL (Host nicht erlaubt): {url}")
+    if port not in (None, 443):
+        raise SourceError(f"unsichere URL (Port nicht erlaubt): {url}")
+    return parsed
+
+
+def _is_api_host(url: str) -> bool:
+    """True only for an HTTPS URL whose hostname is exactly api.github.com."""
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        port = parsed.port
+    except ValueError:
+        return False
+    return (
+        parsed.scheme == "https"
+        and parsed.hostname is not None
+        and parsed.hostname.lower() == API_HOST
+        and parsed.username is None
+        and parsed.password is None
+        and port in (None, 443)
+    )
+
+
+def _header_value(headers: Any, name: str) -> str | None:
+    """Case-insensitive header lookup for HTTPMessage and plain dicts."""
+    if headers is None:
+        return None
+    try:
+        value = headers.get(name)
+    except AttributeError:
+        return None
+    if value is not None:
+        return value if isinstance(value, str) else str(value)
+    try:
+        value = headers.get(name.lower())
+    except AttributeError:
+        return None
+    if value is not None:
+        return value if isinstance(value, str) else str(value)
+    items = getattr(headers, "items", None)
+    if callable(items):
+        for key, value in items():
+            if str(key).lower() == name.lower():
+                return value if isinstance(value, str) else str(value)
+    return None
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Never follow redirects implicitly; HttpClient validates every hop."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class HttpClient:
-    """Small HTTPS-only client with explicit size limits."""
+    """Small HTTPS-only client with explicit size limits and redirect policy."""
 
     def __init__(self, timeout: float = 30.0, token: str | None = None, retries: int = 2):
         self.timeout = timeout
         self.token = token
         self.retries = retries
+        self._opener = urllib.request.build_opener(_NoRedirectHandler())
 
-    def _headers(self, accept: str) -> dict[str, str]:
+    def _headers(self, accept: str, url: str) -> dict[str, str]:
         headers = {"User-Agent": USER_AGENT, "Accept": accept}
-        if self.token:
+        # The token is only ever sent to the GitHub API host, never to raw
+        # downloads or any other host (including redirect targets).
+        if self.token and _is_api_host(url):
+            if any(ord(char) < 0x20 or ord(char) == 0x7F for char in self.token):
+                raise SourceError("GITHUB_TOKEN enthält unerlaubte Steuerzeichen")
             headers["Authorization"] = f"Bearer {self.token}"
         return headers
 
+    def _send(self, request: urllib.request.Request):
+        # Tests/embedders may replace urllib.request.urlopen as a request
+        # transport seam; production always uses the explicit no-redirect
+        # opener built in __init__.
+        if urllib.request.urlopen is not _STDLIB_URLOPEN:
+            return urllib.request.urlopen(request, timeout=self.timeout)
+        return self._opener.open(request, timeout=self.timeout)
+
     def _open(self, url: str, accept: str):
-        if not url.startswith("https://"):
-            raise SourceError(f"Nur HTTPS erlaubt: {url}")
+        current_url = url
+        hops = 0
         attempt = 0
         while True:
+            _safe_url(current_url)
             attempt += 1
-            request = urllib.request.Request(url, headers=self._headers(accept))
+            request = urllib.request.Request(
+                current_url, headers=self._headers(accept, current_url)
+            )
             try:
-                response = urllib.request.urlopen(request, timeout=self.timeout)
+                response = self._send(request)
             except urllib.error.HTTPError as exc:
+                if exc.code in REDIRECT_STATUSES:
+                    try:
+                        location = _header_value(exc.headers, "Location")
+                    finally:
+                        exc.close()
+                    if not isinstance(location, str) or not location.strip():
+                        raise SourceError(
+                            f"HTTP {exc.code} ohne gültige Weiterleitung bei {current_url}"
+                        )
+                    if hops >= MAX_REDIRECTS:
+                        raise SourceError(
+                            f"zu viele Weiterleitungen (max. {MAX_REDIRECTS}) bei {url}"
+                        )
+                    target = urllib.parse.urljoin(current_url, location.strip())
+                    try:
+                        _safe_url(target)
+                    except SourceError as err:
+                        raise SourceError(
+                            f"Weiterleitung auf eine unsichere URL: {target}"
+                        ) from err
+                    hops += 1
+                    current_url = target
+                    attempt = 0
+                    continue
                 # 5xx and 429 are transient on GitHub (the tree API answers
                 # 500 for a busy large repository); retry twice with a pause.
-                if exc.code in (429, 500, 502, 503, 504) and attempt <= self.retries:
+                if exc.code in TRANSIENT_HTTP_CODES and attempt <= self.retries:
                     try:
                         exc.close()
                     finally:
                         time.sleep(min(2 ** attempt, 8))
                     continue
-                self._raise_http_error(exc, url)
+                self._raise_http_error(exc, current_url)
             except urllib.error.URLError as exc:
-                raise SourceError(f"Netzwerkfehler bei {url}: {exc.reason}") from exc
+                raise SourceError(f"Netzwerkfehler bei {current_url}: {exc.reason}") from exc
             except (TimeoutError, OSError) as exc:
-                raise SourceError(f"Netzwerkfehler bei {url}: {exc}") from exc
+                raise SourceError(f"Netzwerkfehler bei {current_url}: {exc}") from exc
             final_url = response.geturl()
-            if not isinstance(final_url, str) or not final_url.startswith("https://"):
+            try:
+                _safe_url(final_url)
+            except SourceError as err:
                 response.close()
-                raise SourceError(f"Weiterleitung auf eine unsichere URL: {final_url}")
+                raise SourceError(f"Weiterleitung auf eine unsichere URL: {final_url}") from err
             return response
 
     @staticmethod
@@ -303,7 +439,8 @@ class HttpClient:
         raise SourceError(message)
 
     def _read_limited(self, response, maximum: int, label: str) -> bytes:
-        length = response.headers.get("Content-Length")
+        headers = getattr(response, "headers", None) or {}
+        length = headers.get("Content-Length")
         if length:
             try:
                 if int(length) > maximum:
@@ -1465,11 +1602,28 @@ def _build(
     summary = summary_from_meta(meta)
     validate_summary(summary, meta)
     summary_text = serialize_summary(summary)
+    if len(summary_text.encode("utf-8")) > MAX_SUMMARY_BYTES:
+        raise ValidationError(
+            f"WT_SUMMARY ist zu groß ({format_size(len(summary_text.encode('utf-8')))} "
+            f"> {format_size(MAX_SUMMARY_BYTES)})"
+        )
     validate_summary_text(summary_text, meta)
     text = serialize_trees(trees, meta)
+    output_size = len(text.encode("utf-8"))
+    if output_size > MAX_OUTPUT_BYTES:
+        raise ValidationError(
+            f"WT_TREES ist zu groß ({format_size(output_size)} > "
+            f"{format_size(MAX_OUTPUT_BYTES)})"
+        )
     validate_trees_text(text)
 
     catalogue_text = cache.serialize(units, commit=source["commit"])
+    catalogue_size = len(catalogue_text.encode("utf-8"))
+    if catalogue_size > MAX_CATALOGUE_BYTES:
+        raise ValidationError(
+            f"Name-Cache ist zu groß ({format_size(catalogue_size)} > "
+            f"{format_size(MAX_CATALOGUE_BYTES)})"
+        )
     # Validate the exact serialized catalogue (BR format, rank, names).
     cache.load_text(catalogue_text)
     report["sha256"] = sha256_bytes(catalogue_text.encode("utf-8"))
@@ -1484,13 +1638,13 @@ def _build(
 
 
 def _print_header(source: dict, files: dict[str, bytes], mode: str) -> None:
-    print(f"Quelle: {source['repo']}" + (f" (Branch {source['branch']})" if source.get("branch") else ""))
-    print(f"Commit: {source['commit']}")
-    print(f"Datenstand: {source['dataDate']}")
-    print(f"BR-Quelle: {BR_SOURCE}")
-    print(f"Modus: {mode}")
+    log(f"Quelle: {source['repo']}" + (f" (Branch {source['branch']})" if source.get("branch") else ""))
+    log(f"Commit: {source['commit']}")
+    log(f"Datenstand: {source['dataDate']}")
+    log(f"BR-Quelle: {BR_SOURCE}")
+    log(f"Modus: {mode}")
     for name in sorted(files):
-        print(f"  {name}: {format_size(len(files[name]))}  sha256 {sha256_bytes(files[name])}")
+        log(f"  {name}: {format_size(len(files[name]))}  sha256 {sha256_bytes(files[name])}")
 
 
 def _state_for(
@@ -1642,6 +1796,8 @@ def write_publish_status(
 def _existing_data_info(path: str) -> tuple[str | None, str | None]:
     """``(sourceCommit, sha256)`` of the served data file, if readable."""
     try:
+        if os.path.getsize(path) > MAX_OUTPUT_BYTES:
+            return None, None
         with open(path, "rb") as fh:
             data = fh.read()
     except OSError:
@@ -1866,9 +2022,9 @@ def run(args: argparse.Namespace) -> int:
             # next run.
             summary_current = _summary_file_matches(summary_output, state.get("summary"))
             if data_ok and names_current and summary_current:
-                print(f"Quelle: {probe['repo']} (Branch {probe['branch']})")
-                print(f"Commit: {probe['commit']}")
-                print(f"Datenstand: {probe['dataDate']}")
+                log(f"Quelle: {probe['repo']} (Branch {probe['branch']})")
+                log(f"Commit: {probe['commit']}")
+                log(f"Datenstand: {probe['dataDate']}")
                 print("Keine Änderungen (Commit unverändert, Daten und Namen aktuell).")
                 print("Grind-Daten und Name-Cache bleiben unverändert (Commit unverändert).")
                 if mode == "apply":
@@ -1899,9 +2055,9 @@ def run(args: argparse.Namespace) -> int:
         elif mode == "check" and same_commit and not first_seed:
             # --check stays read-only; the commit is the only question it
             # answers (whether the volume is complete is the apply run's job).
-            print(f"Quelle: {probe['repo']} (Branch {probe['branch']})")
-            print(f"Commit: {probe['commit']}")
-            print(f"Datenstand: {probe['dataDate']}")
+            log(f"Quelle: {probe['repo']} (Branch {probe['branch']})")
+            log(f"Commit: {probe['commit']}")
+            log(f"Datenstand: {probe['dataDate']}")
             print("Keine Änderungen (Commit unverändert).")
             return EXIT_OK
         remote = dict(probe)
@@ -1944,11 +2100,11 @@ def run(args: argparse.Namespace) -> int:
     diff = diff_trees(old_trees, trees)
     _print_header(source, files, mode)
     for line in format_trees_diff(diff):
-        print(line)
+        log(line)
     for line in cache.report_lines(report):
-        print(line)
+        log(line)
     if origin != "none":
-        print(f"Namensstand übernommen aus: {origin}")
+        log(f"Namensstand übernommen aus: {origin}")
 
     output_bytes = text.encode("utf-8")
     catalogue_info = {
@@ -2189,9 +2345,12 @@ def run(args: argparse.Namespace) -> int:
 
 
 def _same_file(path: str, text: str) -> bool:
+    data = text.encode("utf-8")
     try:
+        if os.path.getsize(path) != len(data):
+            return False
         with open(path, "rb") as fh:
-            return fh.read() == text.encode("utf-8")
+            return fh.read() == data
     except OSError:
         return False
 
@@ -2308,16 +2467,19 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return run(args)
     except cache.CacheError as exc:
-        print(f"FEHLER: {exc}", file=sys.stderr)
+        print(f"FEHLER: {sanitize_text(exc)}", file=sys.stderr)
         return EXIT_DATA
     except GrindError as exc:
-        print(f"FEHLER: {exc.message}", file=sys.stderr)
+        print(f"FEHLER: {sanitize_text(exc.message)}", file=sys.stderr)
         return exc.exit_code
     except KeyboardInterrupt:
         print("Abgebrochen.", file=sys.stderr)
         return 130
     except Exception as exc:  # keep the CLI from dumping a traceback on bad data
-        print(f"FEHLER: {type(exc).__name__}: {exc}", file=sys.stderr)
+        print(
+            f"FEHLER: {type(exc).__name__}: {sanitize_text(exc)}",
+            file=sys.stderr,
+        )
         return 1
 
 

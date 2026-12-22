@@ -56,20 +56,16 @@ NAME_CACHE="${NAME_CACHE_FILE:-$BASE_DIR/data/cache/name_cache.json}"
 # Optional manual starting point (a backup or a volume copy). The image ships
 # no catalogue: nothing is copied in on an empty volume, the datamine builds it.
 SEED_CACHE="${NAME_CACHE_SEED:-}"
-PUBLISH_STATUS="${PUBLISH_STATUS_FILE:-${TMPDIR:-/tmp}/publish-status-$$.json}"
 SYNC="$BASE_DIR/update_sync.py"
-# python for the helper; TEST_ROOT only tells test runs where the layout is
-PY="python3"
-if [ -n "${TEST_ROOT:-}" ]; then
-  PY="env TEST_ROOT=$TEST_ROOT python3"
-fi
-UP="python3 $BASE_DIR/tools/update_grind_data.py"
-LOG_FILE="${TMPDIR:-/tmp}/warthunder-update-$$.log"
-RC_FILE="${TMPDIR:-/tmp}/warthunder-update-$$.rc"
 ATTEMPT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+RUN_TMP=""
+PUBLISH_STATUS=""
+LOG_FILE=""
+RC_FILE=""
 PUBLISH_TMP=""
 SUMMARY_TMP=""
 STATE_TMP=""
+SEED_TMP=""
 PUBLISH_ERROR=""
 MODE=""
 RC=0
@@ -78,15 +74,29 @@ FIXTURE_DIR=""
 log() { echo "[update] $(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
 
 cleanup() {
-  rm -f "$LOG_FILE" "$RC_FILE" "$STAGING.tmp" "$STAGING_SUMMARY.tmp" "$PUBLISH_STATUS"
+  if [ -n "$LOG_FILE" ]; then
+    rm -f -- "$LOG_FILE"
+  fi
+  if [ -n "$RC_FILE" ]; then
+    rm -f -- "$RC_FILE"
+  fi
+  if [ -n "$PUBLISH_STATUS" ]; then
+    rm -f -- "$PUBLISH_STATUS"
+  fi
   if [ -n "$PUBLISH_TMP" ]; then
-    rm -f "$PUBLISH_TMP"
+    rm -f -- "$PUBLISH_TMP"
   fi
   if [ -n "$SUMMARY_TMP" ]; then
-    rm -f "$SUMMARY_TMP"
+    rm -f -- "$SUMMARY_TMP"
   fi
   if [ -n "$STATE_TMP" ]; then
-    rm -f "$STATE_TMP"
+    rm -f -- "$STATE_TMP"
+  fi
+  if [ -n "$SEED_TMP" ]; then
+    rm -f -- "$SEED_TMP"
+  fi
+  if [ -n "$RUN_TMP" ]; then
+    rm -rf -- "$RUN_TMP"
   fi
 }
 trap cleanup 0
@@ -127,48 +137,52 @@ fail_update() {
 volume_usable() {
   [ -s "$SERVED_FILE" ] || return 1
   grep -q 'window.WT_TREES' "$SERVED_FILE" || { log "volume check: data file has no window.WT_TREES"; return 1; }
-  check_log="${TMPDIR:-/tmp}/wt-check-$$.log"
-  $PY "$SYNC" check \
+  check_log="$RUN_TMP/volume-check.log"
+  python3 "$SYNC" check \
     --served "$SERVED_FILE" \
     --name-cache "$NAME_CACHE" \
     --state "$CACHE_DIR/state.json" >"$check_log" 2>&1
   check_rc=$?
   if [ "$check_rc" -ne 1 ]; then
     log "volume check exit $check_rc on all data: $(tr '\n' ' ' < "$check_log" 2>/dev/null | tail -c 400)"
-    rm -f "$check_log"
+    rm -f -- "$check_log"
     return 1
   fi
-  rm -f "$check_log"
+  rm -f -- "$check_log"
   return 0
 }
 
 repair_volume() {
   log "volume is empty, partial or inconsistent; it is rebuilt from the datamine"
-  $PY "$SYNC" probe --name-cache "$NAME_CACHE" --state "$CACHE_DIR/state.json" >/dev/null 2>&1 || true
+  python3 "$SYNC" probe --name-cache "$NAME_CACHE" --state "$CACHE_DIR/state.json" >/dev/null 2>&1 || true
 }
 
 run_updater() {
   # $1: extra mode flag ("" for the scheduled commit check)
   flag="$1"
-  src=""
+  set -- python3 "$BASE_DIR/tools/update_grind_data.py"
+  if [ -n "$flag" ]; then
+    set -- "$@" "$flag"
+  fi
+  set -- "$@" --apply \
+    --cache-dir "$CACHE_DIR" \
+    --backup-dir "$BACKUP_DIR" \
+    --backup-retention "$RETENTION" \
+    --output "$STAGING" \
+    --summary-output "$STAGING_SUMMARY" \
+    --state-output "$STAGED_STATE" \
+    --name-cache "$NAME_CACHE" \
+    --publish-status "$PUBLISH_STATUS" \
+    --staging "$STAGING"
+  if [ -n "$SEED_CACHE" ]; then
+    set -- "$@" --seed-cache "$SEED_CACHE"
+  fi
   if [ -n "${UPDATE_FIXTURE_FILE:-}" ]; then
     log "test hook: datamine fixture $FIXTURE_DIR"
-    src="--source-dir $FIXTURE_DIR"
+    set -- "$@" --source-dir "$FIXTURE_DIR"
   fi
-  # shellcheck disable=SC2086
   (
-    $UP $flag --apply $src \
-      --cache-dir "$CACHE_DIR" \
-      --backup-dir "$BACKUP_DIR" \
-      --backup-retention "$RETENTION" \
-      --output "$STAGING" \
-      --summary-output "$STAGING_SUMMARY" \
-      --state-output "$STAGED_STATE" \
-      --name-cache "$NAME_CACHE" \
-      $([ -n "$SEED_CACHE" ] && printf -- '--seed-cache %s' "$SEED_CACHE") \
-      --publish-status "$PUBLISH_STATUS" \
-      --staging "$STAGING" \
-      2>&1
+    "$@" 2>&1
     echo $? > "$RC_FILE"
   ) | tee "$LOG_FILE"
   RC=$(cat "$RC_FILE" 2>/dev/null || echo 1)
@@ -193,15 +207,16 @@ print(action if isinstance(action, str) else "")
 publish_data() {
   [ -s "$STAGING" ] || { PUBLISH_ERROR="staged grind-data.js is missing or empty"; return 1; }
   if cmp -s "$STAGING" "$SERVED_FILE" 2>/dev/null; then return 0; fi
-  PUBLISH_TMP="$WEBROOT/.grind-data.js.$$.tmp"
+  PUBLISH_TMP="$(mktemp "$WEBROOT/.grind-data.js.tmp.XXXXXX" 2>/dev/null)" \
+    || { PUBLISH_TMP=""; PUBLISH_ERROR="creating a temporary file in webroot failed"; return 1; }
   if ! cp "$STAGING" "$PUBLISH_TMP"; then
-    rm -f "$PUBLISH_TMP"; PUBLISH_TMP=""
+    rm -f -- "$PUBLISH_TMP"; PUBLISH_TMP=""
     PUBLISH_ERROR="copy to webroot failed"
     return 1
   fi
   chmod 644 "$PUBLISH_TMP" 2>/dev/null || true
   if ! mv -f "$PUBLISH_TMP" "$SERVED_FILE"; then
-    rm -f "$PUBLISH_TMP"; PUBLISH_TMP=""
+    rm -f -- "$PUBLISH_TMP"; PUBLISH_TMP=""
     PUBLISH_ERROR="atomic replace of grind-data.js failed"
     return 1
   fi
@@ -213,15 +228,16 @@ publish_data() {
 publish_state() {
   [ -s "$STAGED_STATE" ] || { PUBLISH_ERROR="staged state.json is missing"; return 1; }
   if cmp -s "$STAGED_STATE" "$CACHE_DIR/state.json" 2>/dev/null; then return 0; fi
-  STATE_TMP="$CACHE_DIR/.state.json.$$.tmp"
+  STATE_TMP="$(mktemp "$CACHE_DIR/.state.json.tmp.XXXXXX" 2>/dev/null)" \
+    || { STATE_TMP=""; PUBLISH_ERROR="creating a temporary state.json failed"; return 1; }
   if ! cp "$STAGED_STATE" "$STATE_TMP"; then
-    rm -f "$STATE_TMP"; STATE_TMP=""
+    rm -f -- "$STATE_TMP"; STATE_TMP=""
     PUBLISH_ERROR="copy of state.json failed"
     return 1
   fi
   chmod 644 "$STATE_TMP" 2>/dev/null || true
   if ! mv -f "$STATE_TMP" "$CACHE_DIR/state.json"; then
-    rm -f "$STATE_TMP"; STATE_TMP=""
+    rm -f -- "$STATE_TMP"; STATE_TMP=""
     PUBLISH_ERROR="atomic replace of state.json failed"
     return 1
   fi
@@ -236,15 +252,16 @@ publish_summary() {
   # error, never a silent "already current" success.
   [ -s "$STAGING_SUMMARY" ] || { PUBLISH_ERROR="staged site-summary.js is missing or empty"; return 1; }
   if cmp -s "$STAGING_SUMMARY" "$SUMMARY_FILE" 2>/dev/null; then return 0; fi
-  SUMMARY_TMP="$WEBROOT/.site-summary.js.$$.tmp"
+  SUMMARY_TMP="$(mktemp "$WEBROOT/.site-summary.js.tmp.XXXXXX" 2>/dev/null)" \
+    || { SUMMARY_TMP=""; PUBLISH_ERROR="creating a temporary summary file in webroot failed"; return 1; }
   if ! cp "$STAGING_SUMMARY" "$SUMMARY_TMP"; then
-    rm -f "$SUMMARY_TMP"; SUMMARY_TMP=""
+    rm -f -- "$SUMMARY_TMP"; SUMMARY_TMP=""
     PUBLISH_ERROR="copy of site-summary.js failed"
     return 1
   fi
   chmod 644 "$SUMMARY_TMP" 2>/dev/null || true
   if ! mv -f "$SUMMARY_TMP" "$SUMMARY_FILE"; then
-    rm -f "$SUMMARY_TMP"; SUMMARY_TMP=""
+    rm -f -- "$SUMMARY_TMP"; SUMMARY_TMP=""
     PUBLISH_ERROR="atomic replace of site-summary.js failed"
     return 1
   fi
@@ -285,12 +302,13 @@ retry_pending() {
     fail_update 5 "pending publication files missing; next run rebuilds"
     return
   fi
-  if ! $PY "$SYNC" sync \
+  if ! python3 "$SYNC" sync \
       --staged "$STAGING" \
       --served "$SERVED_FILE" \
+      --summary "$STAGING_SUMMARY" \
       --name-cache "$NAME_CACHE" \
       --state "$STAGED_STATE"; then
-    fail_update 5 "preparing staged state.json failed"
+    fail_update 5 "validating the staged publication failed"
     return
   fi
   if publish_all; then
@@ -312,18 +330,41 @@ keep_complete_state() {
   log "keeping the previous complete stand; a partial catalogue is backed up"
   mkdir -p "$(dirname "$NAME_CACHE")" "$BACKUP_DIR" 2>/dev/null || true
   if [ -n "$SEED_CACHE" ] && [ -s "$SEED_CACHE" ] && [ ! -s "$NAME_CACHE" ]; then
-    cp "$SEED_CACHE" "$NAME_CACHE.tmp.$$" && mv -f "$NAME_CACHE.tmp.$$" "$NAME_CACHE" \
-      || log "WARN: could not restore the optional seed catalogue"
-  elif [ -s "$NAME_CACHE" ] && ! $PY -c '
+    SEED_TMP="$(mktemp "$(dirname "$NAME_CACHE")/.name-cache.seed.XXXXXX" 2>/dev/null)" || SEED_TMP=""
+    if [ -n "$SEED_TMP" ] && cp "$SEED_CACHE" "$SEED_TMP" && chmod 644 "$SEED_TMP" 2>/dev/null; then
+      if ! mv -f "$SEED_TMP" "$NAME_CACHE"; then
+        rm -f -- "$SEED_TMP"
+        log "WARN: could not restore the optional seed catalogue"
+      fi
+      SEED_TMP=""
+    else
+      if [ -n "$SEED_TMP" ]; then
+        rm -f -- "$SEED_TMP"
+        SEED_TMP=""
+      fi
+      log "WARN: could not restore the optional seed catalogue"
+    fi
+  elif [ -s "$NAME_CACHE" ] && ! python3 -c '
 import sys
-sys.path.insert(0, "'"$BASE_DIR"'/tools")
+sys.path.insert(0, sys.argv[1])
 import name_cache
-name_cache.validate_units(name_cache.load_document(sys.argv[1]).get("units"))
-' "$NAME_CACHE" >/dev/null 2>&1; then
+name_cache.validate_units(name_cache.load_document(sys.argv[2]).get("units"))
+' "$BASE_DIR/tools" "$NAME_CACHE" >/dev/null 2>&1; then
     cp "$NAME_CACHE" "$BACKUP_DIR/name-cache-partial-$(date -u +%Y%m%dT%H%M%S%fZ).json" 2>/dev/null || true
     log "WARN: catalogue does not belong to the published stand; keeping the served stand"
   fi
 }
+
+RUN_TMP="$(mktemp -d "${TMPDIR:-/tmp}/warthunder-update.XXXXXX" 2>/dev/null)" \
+  || fail_update 5 "could not create private temporary directory"
+chmod 700 "$RUN_TMP" 2>/dev/null || true
+if [ -n "${PUBLISH_STATUS_FILE:-}" ]; then
+  PUBLISH_STATUS="$PUBLISH_STATUS_FILE"
+else
+  PUBLISH_STATUS="$RUN_TMP/publish-status.json"
+fi
+LOG_FILE="$RUN_TMP/update.log"
+RC_FILE="$RUN_TMP/update.rc"
 
 mkdir -p "$CACHE_DIR" "$BACKUP_DIR" "$(dirname "$STAGING")" || fail_update 5 "could not create work directories"
 FIXTURE_DIR="${UPDATE_FIXTURE_DIR:-}"
@@ -353,7 +394,13 @@ if volume_usable; then
   action="$(publish_action)"
   case "$action" in
     noop)
-      # (A) Commit unchanged, nothing to do.
+      # (A) Commit unchanged, nothing to do. Validate the staged summary
+      # against the served stand before any summary-only repair.
+      if ! python3 "$SYNC" validate \
+          --staged "$SERVED_FILE" \
+          --summary "$STAGING_SUMMARY"; then
+        fail_update 5 "staged summary does not match the served stand"
+      fi
       if ! publish_summary; then
         fail_update 5 "publication incomplete: ${PUBLISH_ERROR:-summary failed}; next run retries"
       fi
@@ -364,6 +411,14 @@ if volume_usable; then
       # (B) Rebuilt, but the data file bytes are identical; only make sure the
       # served file has that exact content.
       if cmp -s "$STAGING" "$SERVED_FILE"; then
+        if ! python3 "$SYNC" sync \
+            --staged "$STAGING" \
+            --served "$SERVED_FILE" \
+            --summary "$STAGING_SUMMARY" \
+            --name-cache "$NAME_CACHE" \
+            --state "$STAGED_STATE"; then
+          fail_update 5 "validating the staged publication failed"
+        fi
         if ! publish_summary; then
           fail_update 5 "publication incomplete: ${PUBLISH_ERROR:-summary failed}; next run retries"
         fi
@@ -372,16 +427,16 @@ if volume_usable; then
       else
         [ -s "$STAGING" ] && grep -q 'window.WT_TREES' "$STAGING" \
           || fail_update 4 "staged grind-data.js is missing or has no window.WT_TREES"
-        if [ -s "$STAGED_STATE" ]; then
-          $PY "$SYNC" sync --staged "$STAGING" --served "$SERVED_FILE" \
-            --name-cache "$NAME_CACHE" --state "$STAGED_STATE" >/dev/null 2>&1 || true
+        if ! python3 "$SYNC" sync \
+            --staged "$STAGING" \
+            --served "$SERVED_FILE" \
+            --summary "$STAGING_SUMMARY" \
+            --name-cache "$NAME_CACHE" \
+            --state "$STAGED_STATE"; then
+          fail_update 5 "validating the staged publication failed"
         fi
         if ! publish_data; then
-          if [ -s "$STAGED_STATE" ]; then
-            fail_publish "$PUBLISH_ERROR"
-          else
-            fail_update 5 "${PUBLISH_ERROR:-publishing grind-data.js failed}"
-          fi
+          fail_publish "$PUBLISH_ERROR"
         fi
         if [ -s "$STAGED_STATE" ]; then
           if ! publish_state; then fail_publish "$PUBLISH_ERROR"; fi
@@ -396,12 +451,13 @@ if volume_usable; then
       # (C) New stand: publish the complete staged set.
       [ -s "$STAGING" ] && grep -q 'window.WT_TREES' "$STAGING" \
         || fail_update 4 "staged grind-data.js is missing or has no window.WT_TREES"
-      if ! $PY "$SYNC" sync \
+      if ! python3 "$SYNC" sync \
           --staged "$STAGING" \
           --served "$SERVED_FILE" \
+          --summary "$STAGING_SUMMARY" \
           --name-cache "$NAME_CACHE" \
           --state "$STAGED_STATE"; then
-        fail_update 5 "preparing staged state.json failed"
+        fail_update 5 "validating the staged publication failed"
       fi
       if publish_all; then
         clear_pending
@@ -438,6 +494,14 @@ case "$action" in
     # A volume that already held exactly this stand (e.g. a volume copy of the
     # same commit): nothing to rewrite, only the data file is published.
     log "volume already holds this datamine stand; publishing the data file only"
+    if ! python3 "$SYNC" sync \
+        --staged "$STAGING" \
+        --served "$SERVED_FILE" \
+        --summary "$STAGING_SUMMARY" \
+        --name-cache "$NAME_CACHE" \
+        --state "$STAGED_STATE"; then
+      fail_update 5 "validating the staged publication failed"
+    fi
     if ! publish_data; then fail_update 5 "${PUBLISH_ERROR:-publishing grind-data.js failed}"; fi
     if [ -s "$STAGED_STATE" ] && ! publish_state; then fail_update 5 "${PUBLISH_ERROR:-publishing state.json failed}"; fi
     if ! publish_summary; then fail_update 5 "${PUBLISH_ERROR:-publishing site-summary.js failed}"; fi
@@ -449,12 +513,13 @@ case "$action" in
     # The updater wrote the catalogue to the volume and staged data, summary and
     # state. Publish in the order data -> state -> summary; a failure leaves a
     # pending marker so the next run repeats only this publication.
-    if ! $PY "$SYNC" sync \
+    if ! python3 "$SYNC" sync \
         --staged "$STAGING" \
         --served "$SERVED_FILE" \
+        --summary "$STAGING_SUMMARY" \
         --name-cache "$NAME_CACHE" \
         --state "$STAGED_STATE"; then
-      fail_update 5 "preparing staged state.json failed"
+      fail_update 5 "validating the staged publication failed"
     fi
     if publish_all; then
       clear_pending

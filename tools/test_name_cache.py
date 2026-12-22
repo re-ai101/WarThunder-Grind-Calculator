@@ -927,28 +927,60 @@ class RemoteCommitCheckTest(unittest.TestCase):
 
 
 class SyncHelperTest(unittest.TestCase):
+    """The sync helper validates complete staged stands before publication."""
+
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp = Path(self._tmp.name)
         self.root = self.tmp
         self.served = self.root / "grind-data.js"
         self.staged = self.root / "staged.js"
+        self.summary = self.root / "site-summary.js"
         self.name_cache = self.root / "data" / "cache" / "name_cache.json"
         self.state = self.root / "data" / "datamine" / "state.json"
         self.name_cache.parent.mkdir(parents=True)
         self.state.parent.mkdir(parents=True)
-        self.data = 'window.WT_TREES = {};\n'.replace("{}", '{"sweden":{"aviation":{"sourceCommit":"' + "a" * 40 + '"}}}')
+        source = write_datamine(self.tmp)
+        self.files = {
+            name: (source / name).read_bytes()
+            for name in ("shop.blkx", "wpcost.blkx", "rank.blkx", "units.csv")
+        }
+        self.stand_a = self.build_stand("a" * 40)
+        self.data = self.stand_a["data"]
         self.served.write_text(self.data, encoding="utf-8")
         self.staged.write_text(self.data, encoding="utf-8")
-        self.name_cache.write_text(cache.serialize({"a": {"name": "A", "br": "1.0"}}, commit="a" * 40), encoding="utf-8")
+        self.summary.write_text(self.stand_a["summary"], encoding="utf-8")
+        self.name_cache.write_text(self.stand_a["catalogue"], encoding="utf-8")
         self.state.write_text(json.dumps({
             "commit": "a" * 40,
             "output": {"sha256": sync.file_sha256(str(self.served))},
             "catalogue": {"commit": "a" * 40, "sha256": sync.file_sha256(str(self.name_cache))},
+            "summary": {
+                "sha256": sync.file_sha256(str(self.summary)),
+                "size": self.summary.stat().st_size,
+            },
         }), encoding="utf-8")
 
     def tearDown(self):
         self._tmp.cleanup()
+
+    def build_stand(self, commit: str) -> dict:
+        source = {"commit": commit, "dataDate": "2026-12-09", "sourceLabel": "test"}
+        trees, text, _warnings, units, catalogue = updater._build(
+            self.files, source, ""
+        )
+        return {
+            "trees": trees,
+            "data": text,
+            "summary": catalogue["summary_text"],
+            "catalogue": catalogue["text"],
+            "units": units,
+        }
+
+    def write_state_commit(self, commit: str) -> None:
+        state = json.loads(self.state.read_text(encoding="utf-8"))
+        state["commit"] = commit
+        self.state.write_text(json.dumps(state), encoding="utf-8")
 
     def check(self) -> int:
         return sync.main(["check", "--served", str(self.served), "--name-cache", str(self.name_cache),
@@ -958,6 +990,15 @@ class SyncHelperTest(unittest.TestCase):
         return quiet(
             sync.main, ["probe", "--name-cache", str(self.name_cache), "--state", str(self.state)]
         )
+
+    def sync_args(self, summary: bool = True) -> list[str]:
+        args = [
+            "sync", "--staged", str(self.staged),
+            "--name-cache", str(self.name_cache), "--state", str(self.state),
+        ]
+        if summary:
+            args += ["--summary", str(self.summary)]
+        return args
 
     def test_usable_pair_is_accepted(self):
         self.assertEqual(self.check(), 1)
@@ -978,51 +1019,56 @@ class SyncHelperTest(unittest.TestCase):
         self.assertFalse(self.state.exists())
 
     def test_catalogue_of_another_commit_needs_the_first_seed(self):
-        self.name_cache.write_text(cache.serialize({"a": {"name": "A", "br": "1.0"}}, commit="b" * 40), encoding="utf-8")
+        self.name_cache.write_text(
+            cache.serialize({"a": {"name": "A", "br": "1.0"}}, commit="b" * 40),
+            encoding="utf-8",
+        )
         self.assertEqual(self.check(), 0)
         # a valid pair whose state does not describe the served file either
-        self.name_cache.write_text(cache.serialize({"a": {"name": "A", "br": "1.0"}}, commit="a" * 40), encoding="utf-8")
+        self.name_cache.write_text(self.stand_a["catalogue"], encoding="utf-8")
         self.served.write_text('window.WT_TREES = {"x":{"sourceCommit":"' + "a" * 40 + '"}};\n', encoding="utf-8")
         self.assertEqual(self.check(), 0)
 
     def test_sync_records_the_exact_staged_content(self):
-        self.staged.write_text('window.WT_TREES = {"x":{"sourceCommit":"' + "c" * 40 + '"}};\n', encoding="utf-8")
-        self.name_cache.write_text(cache.serialize({"a": {"name": "A", "br": "1.0"}}, commit="c" * 40), encoding="utf-8")
-        self.assertEqual(sync.main(["sync", "--staged", str(self.staged), "--name-cache", str(self.name_cache),
-                                    "--state", str(self.state)]), 0)
+        stand_c = self.build_stand("c" * 40)
+        self.staged.write_text(stand_c["data"], encoding="utf-8")
+        self.summary.write_text(stand_c["summary"], encoding="utf-8")
+        self.name_cache.write_text(stand_c["catalogue"], encoding="utf-8")
+        self.write_state_commit("c" * 40)
+        self.assertEqual(sync.main(self.sync_args()), 0)
         state = json.loads(self.state.read_text(encoding="utf-8"))
         self.assertEqual(state["output"]["sha256"], sync.file_sha256(str(self.staged)))
         self.assertEqual(state["output"]["sourceCommit"], "c" * 40)
+        self.assertEqual(state["output"]["size"], self.staged.stat().st_size)
+        self.assertEqual(
+            state["output"]["semanticHash"],
+            gb.semantic_hash_trees(gb.validate_trees_text(stand_c["data"])),
+        )
         self.assertEqual(state["catalogue"]["sha256"], sync.file_sha256(str(self.name_cache)))
         self.assertEqual(state["catalogue"]["commit"], "c" * 40)
+        self.assertEqual(state["summary"]["sha256"], sync.file_sha256(str(self.summary)))
+        self.assertEqual(state["summary"]["size"], self.summary.stat().st_size)
 
     def test_sync_refreshes_size_and_semantic_hash_from_staged_file(self):
-        content = 'window.WT_TREES = {"x":{"sourceCommit":"' + "c" * 40 + '"}};\n'
-        self.staged.write_text(content, encoding="utf-8")
-        self.name_cache.write_text(
-            cache.serialize({"a": {"name": "A", "br": "1.0"}}, commit="c" * 40),
-            encoding="utf-8",
-        )
+        stand_c = self.build_stand("c" * 40)
+        self.staged.write_text(stand_c["data"], encoding="utf-8")
+        self.summary.write_text(stand_c["summary"], encoding="utf-8")
+        self.name_cache.write_text(stand_c["catalogue"], encoding="utf-8")
+        self.write_state_commit("c" * 40)
         state = json.loads(self.state.read_text(encoding="utf-8"))
         state["output"].update(
             {"sha256": "0" * 64, "size": 999999, "semanticHash": "stalehash", "sourceCommit": "old"}
         )
         self.state.write_text(json.dumps(state), encoding="utf-8")
-        self.assertEqual(
-            sync.main([
-                "sync", "--staged", str(self.staged),
-                "--name-cache", str(self.name_cache), "--state", str(self.state),
-            ]),
-            0,
-        )
+        self.assertEqual(sync.main(self.sync_args()), 0)
         updated = json.loads(self.state.read_text(encoding="utf-8"))
         self.assertEqual(updated["output"]["sha256"], sync.file_sha256(str(self.staged)))
         self.assertEqual(updated["output"]["size"], self.staged.stat().st_size)
-        parsed = gb.parse_trees_text(content)
+        parsed = gb.validate_trees_text(stand_c["data"])
         self.assertEqual(updated["output"]["semanticHash"], gb.semantic_hash_trees(parsed))
         self.assertNotEqual(updated["output"]["semanticHash"], "stalehash")
 
-    def test_sync_removes_stale_semantic_hash_for_unparseable_staged_file(self):
+    def test_sync_rejects_invalid_staged_file_and_keeps_semantic_hash(self):
         self.staged.write_text(
             '{not a tree file} "sourceCommit":"' + "a" * 40 + '"',
             encoding="utf-8",
@@ -1032,23 +1078,62 @@ class SyncHelperTest(unittest.TestCase):
             {"sha256": "0" * 64, "size": 999999, "semanticHash": "stalehash"}
         )
         self.state.write_text(json.dumps(state), encoding="utf-8")
-        self.assertEqual(
-            sync.main([
-                "sync", "--staged", str(self.staged),
-                "--name-cache", str(self.name_cache), "--state", str(self.state),
-            ]),
+        before = self.state.read_bytes()
+        self.assertNotEqual(sync.main(self.sync_args()), 0)
+        self.assertEqual(self.state.read_bytes(), before)
+        updated = json.loads(self.state.read_text(encoding="utf-8"))
+        self.assertEqual(updated["output"]["semanticHash"], "stalehash")
+
+    def test_sync_rejects_summary_that_does_not_match_staged_data(self):
+        stand_c = self.build_stand("c" * 40)
+        self.staged.write_text(stand_c["data"], encoding="utf-8")
+        self.name_cache.write_text(stand_c["catalogue"], encoding="utf-8")
+        self.write_state_commit("c" * 40)
+        # summary is still the a-stand summary
+        before = self.state.read_bytes()
+        self.assertNotEqual(sync.main(self.sync_args(summary=True)), 0)
+        self.assertEqual(self.state.read_bytes(), before)
+        self.assertNotEqual(
+            sync.main(["validate", "--staged", str(self.staged), "--summary", str(self.summary)]),
             0,
         )
-        updated = json.loads(self.state.read_text(encoding="utf-8"))
-        self.assertEqual(updated["output"]["size"], self.staged.stat().st_size)
-        self.assertNotIn("semanticHash", updated["output"])
+
+    def test_sync_rejects_catalogue_that_is_missing_staged_vehicles(self):
+        stand_c = self.build_stand("c" * 40)
+        self.staged.write_text(stand_c["data"], encoding="utf-8")
+        self.summary.write_text(stand_c["summary"], encoding="utf-8")
+        self.name_cache.write_text(
+            cache.serialize({"veh_a": {"name": "Veh A", "br": "2.0"}}, commit="c" * 40),
+            encoding="utf-8",
+        )
+        self.write_state_commit("c" * 40)
+        before = self.state.read_bytes()
+        self.assertNotEqual(sync.main(self.sync_args()), 0)
+        self.assertEqual(self.state.read_bytes(), before)
 
     def test_sync_refuses_a_catalogue_of_another_commit(self):
-        self.staged.write_text('window.WT_TREES = {"x":{"sourceCommit":"' + "d" * 40 + '"}};\n', encoding="utf-8")
+        stand_d = self.build_stand("d" * 40)
+        self.staged.write_text(stand_d["data"], encoding="utf-8")
+        self.summary.write_text(stand_d["summary"], encoding="utf-8")
+        self.write_state_commit("d" * 40)
         before = self.state.read_bytes()
-        self.assertNotEqual(sync.main(["sync", "--staged", str(self.staged), "--name-cache",
-                                       str(self.name_cache), "--state", str(self.state)]), 0)
+        self.assertNotEqual(sync.main(self.sync_args()), 0)
         self.assertEqual(self.state.read_bytes(), before)
+
+    def test_sync_validate_rejects_symlinks_and_accepts_valid_stand(self):
+        stand_c = self.build_stand("c" * 40)
+        self.staged.write_text(stand_c["data"], encoding="utf-8")
+        self.summary.write_text(stand_c["summary"], encoding="utf-8")
+        self.assertEqual(
+            sync.main(["validate", "--staged", str(self.staged), "--summary", str(self.summary)]),
+            0,
+        )
+        self.staged.unlink()
+        self.staged.symlink_to(self.served)
+        self.assertNotEqual(
+            sync.main(["validate", "--staged", str(self.staged), "--summary", str(self.summary)]),
+            0,
+        )
 
 
 class StatusFileTest(unittest.TestCase):

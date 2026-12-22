@@ -938,6 +938,19 @@
   const PROFILE_ID_MAX = 64;
   const PROFILE_DEFAULT_ID = "default";
   const PROFILE_SHARED_ID = "shared:link";
+  const PROFILE_UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+  /* Plain profile maps inherit Object.prototype. Never resolve or create a
+     profile under an inherited prototype key; such ids are reserved and
+     skipped when slugging a new profile name. */
+  function isUnsafeProfileKey(key) {
+    return (
+      typeof key !== "string" ||
+      !key ||
+      PROFILE_UNSAFE_KEYS.has(key) ||
+      Object.prototype.hasOwnProperty.call(Object.prototype, key)
+    );
+  }
 
   /* Validate a requested profile name. Returns { ok, name, error, params }
    * instead of throwing so tree.js can wrap the error with the i18n text. */
@@ -996,7 +1009,8 @@
       candidate === PROFILE_DEFAULT_ID ||
       candidate === PROFILE_SHARED_ID ||
       candidate.startsWith(PROFILE_SHARED_ID) ||
-      Object.prototype.hasOwnProperty.call(map, candidate)
+      isUnsafeProfileKey(candidate) ||
+      Object.hasOwn(map, candidate)
     ) {
       candidate = `${base}-${suffix}`.slice(0, PROFILE_ID_MAX);
       suffix += 1;
@@ -1014,10 +1028,23 @@
     const profiles =
       store && store.profiles && typeof store.profiles === "object" ? store.profiles : {};
     let id = (store && store.active) || PROFILE_DEFAULT_ID;
-    if (typeof savedId === "string" && profiles[savedId]) id = savedId;
-    if (!profiles[id] || isScratchProfile(id, profiles[id])) {
+    if (
+      typeof savedId === "string" &&
+      !isUnsafeProfileKey(savedId) &&
+      Object.hasOwn(profiles, savedId) &&
+      profiles[savedId]
+    ) {
+      id = savedId;
+    }
+    if (
+      isUnsafeProfileKey(id) ||
+      !Object.hasOwn(profiles, id) ||
+      !profiles[id] ||
+      isScratchProfile(id, profiles[id])
+    ) {
       id = PROFILE_DEFAULT_ID;
       for (const [candidate, entry] of Object.entries(profiles)) {
+        if (isUnsafeProfileKey(candidate)) continue;
         if (!isScratchProfile(candidate, entry)) {
           id = candidate;
           break;
@@ -2676,7 +2703,10 @@
    * Unknown tree keys are kept; the caller validates them against the loaded
    * tree data. */
   function payloadTargets(payload) {
-    const out = {};
+    /* Null-prototype accumulator: an untrusted tree key such as "__proto__"
+       must become an ordinary rejected entry, never mutate the result's
+       prototype (which could inject a fallback tree). */
+    const out = Object.create(null);
     if (!payload || typeof payload !== "object") return out;
     const source =
       payload.trees && typeof payload.trees === "object"
@@ -2734,6 +2764,12 @@
   const SHARE_NEW_BASE64 = /^[A-Za-z0-9_-]+$/;
   const SHARE_MAX_VARINT = 0x3fffffff;
   const SHARE_MAX_STRING_BYTES = 4096;
+  /* Legacy v1-v3 links are base64url JSON. The worst measured historical
+     payload (all statuses + 128 targets) is ~92 KiB; cap generously at
+     256 KiB so oversized hashes are rejected before base64 decoding or
+     JSON.parse instead of burning parsing work. Compact "4." links are
+     handled by their own bounded decoder and are not affected. */
+  const SHARE_LEGACY_MAX_CHARS = 256 * 1024;
 
   function shareTreesFromOptions(options) {
     if (!options) return null;
@@ -3204,7 +3240,11 @@
   }
 
   function decodeShareLegacy(value) {
-    let text = String(value).replace(/-/g, "+").replace(/_/g, "/");
+    const raw = String(value);
+    if (raw.length > SHARE_LEGACY_MAX_CHARS) {
+      throw new Error("share: legacy payload too large");
+    }
+    let text = raw.replace(/-/g, "+").replace(/_/g, "/");
     while (text.length % 4) text += "=";
     let json;
     if (typeof Buffer !== "undefined" && typeof Buffer.from === "function") {

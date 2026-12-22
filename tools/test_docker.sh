@@ -143,11 +143,27 @@ grep -q '/opt/warthunder/healthcheck\.py' docker-compose.yml \
   || fail "docker-compose.yml healthcheck does not run healthcheck.py"
 grep -Fq 'location ^~ /icons/' nginx.conf \
   || fail "nginx.conf lost the cached /icons/ location"
-for pattern in '.env' '.env.*' '*.pem' '*.tar.gz'; do
+if grep -q '^# syntax=docker/dockerfile' Dockerfile; then
+  fail "Dockerfile still uses an unpinned syntax frontend directive"
+fi
+grep -Fq 'chown -R nginx:nginx /opt/warthunder/work /opt/warthunder/data' Dockerfile \
+  || fail "Dockerfile does not limit recursive chown to the work/data volumes"
+if grep -Eq 'chown -R nginx:nginx.*(/usr/share/nginx/html|WEBROOT)' Dockerfile; then
+  fail "Dockerfile recursively chowns the webroot (static code must stay root-owned)"
+fi
+grep -Fq 'chown root:nginx /usr/share/nginx/html' Dockerfile \
+  || fail "Dockerfile does not set the webroot directory group to nginx"
+grep -Fq 'chmod 1775 /usr/share/nginx/html' Dockerfile \
+  || fail "Dockerfile does not make the webroot sticky root:nginx 1775"
+grep -Fq 'chown nginx:nginx' Dockerfile \
+  || fail "Dockerfile does not hand the updater outputs to nginx"
+for pattern in '.env' '.env.*' '*.pem' '*.key' '*.crt' '*.p12' '*.pfx' '*.p8' '*.tar' '*.tar.gz' '*.tgz' '*.zip'; do
   grep -Fqx "$pattern" .dockerignore \
     || fail ".dockerignore is missing the pattern $pattern"
+  grep -Fqx "$pattern" .gitignore \
+    || fail ".gitignore is missing the pattern $pattern"
 done
-pass "Static config: pinned base, healthcheck, loopback compose port, work volume, .dockerignore secrets/archives"
+pass "Static config: pinned base, healthcheck, loopback compose port, work volume, root-owned sticky webroot, secrets/archives ignored"
 
 if [[ "$SKIP_UNIT_TESTS" != "1" && "$ALLOW_SKIP" != "1" ]] && ! command -v node >/dev/null 2>&1; then
   fail "node is not installed (needed for tools/test-tree.js); install Node.js or set SKIP_UNIT_TESTS=1 / ALLOW_SKIP=1"
@@ -483,10 +499,14 @@ log "Entrypoint work-volume seeding (host probe)"
 EP="$TMP/entrypoint"
 mkdir -p "$EP/base" "$EP/webroot" "$EP/work" "$EP/bin"
 cp "$ROOT/docker/entrypoint.sh" "$ROOT/docker/update_status.py" "$EP/base/"
-for stub in chown nginx su-exec; do
+for stub in chown nginx; do
   printf '#!/bin/sh\nexit 0\n' > "$EP/bin/$stub"
   chmod +x "$EP/bin/$stub"
 done
+# su-exec stub: drop the user:group argument and run the command as the
+# current test user (the real container drops to nginx).
+printf '#!/bin/sh\nshift\nexec "$@"\n' > "$EP/bin/su-exec"
+chmod +x "$EP/bin/su-exec"
 printf 'window.WT_TREES = {};\n' > "$EP/webroot/grind-data.js"
 printf 'window.WT_SUMMARY = {};\n' > "$EP/webroot/site-summary.js"
 printf 'staged data\n' > "$EP/work/grind-data.js"
@@ -515,7 +535,34 @@ cmp -s "$EP/webroot/grind-data.js" "$EP/work/grind-data.js" \
   || fail "entrypoint did not seed the empty work dir from the served data"
 cmp -s "$EP/webroot/site-summary.js" "$EP/work/site-summary.js" \
   || fail "entrypoint did not seed the empty work dir from the served summary"
-pass "Entrypoint: pending staged files preserved, empty work dir seeded from served files, English status"
+# Unsafe symlinks in the webroot or work dir must be refused without touching
+# their targets (and root must not follow them to copy/chmod the target).
+printf 'target-original\n' > "$EP/target-unsafe"
+rm -f "$EP/webroot/grind-data.js"
+ln -s "$EP/target-unsafe" "$EP/webroot/grind-data.js"
+if env "${ep_env[@]}" sh "$EP/base/entrypoint.sh" > "$EP/symlink-served.log" 2>&1; then
+  cat "$EP/symlink-served.log" >&2 || true
+  fail "entrypoint accepted a symlink webroot grind-data.js"
+fi
+[[ "$(cat "$EP/target-unsafe")" == "target-original" ]] \
+  || fail "entrypoint followed a symlink webroot grind-data.js"
+grep -qi 'symlink' "$EP/symlink-served.log" \
+  || { cat "$EP/symlink-served.log" >&2; fail "entrypoint did not report the unsafe symlink clearly"; }
+rm -f "$EP/webroot/grind-data.js"
+printf 'served data\n' > "$EP/webroot/grind-data.js"
+rm -f "$EP/work/grind-data.js"
+ln -s "$EP/target-unsafe" "$EP/work/grind-data.js"
+if env "${ep_env[@]}" sh "$EP/base/entrypoint.sh" > "$EP/symlink-staging.log" 2>&1; then
+  cat "$EP/symlink-staging.log" >&2 || true
+  fail "entrypoint accepted a symlink staged grind-data.js"
+fi
+[[ "$(cat "$EP/target-unsafe")" == "target-original" ]] \
+  || fail "entrypoint followed a symlink staged grind-data.js"
+grep -qi 'symlink' "$EP/symlink-staging.log" \
+  || { cat "$EP/symlink-staging.log" >&2; fail "entrypoint did not report the unsafe staged symlink clearly"; }
+[[ "$(stat -c '%a' "$EP/webroot")" == "1775" ]] \
+  || fail "entrypoint did not set the sticky webroot permissions (1775)"
+pass "Entrypoint: pending staged preserved, empty work dir seeded as nginx, unsafe symlinks refused, English status"
 
 # ---------------------------------------------------------------------------
 # Host-side mid-publish failure: the publication lives in update_once.sh (shell);
@@ -918,6 +965,67 @@ fi
 grep -q 'window.WT_TREES' "$TMP/served-grind-data.js" \
   || fail "served grind-data.js has no window.WT_TREES"
 pass "nginx serves the updated grind-data.js ($(wc -c < "$TMP/served-grind-data.js") bytes)"
+
+log "Webroot ownership and code-protection hardening"
+if ! "$ENGINE" exec "$CONTAINER" python3 -c '
+import grp, os, pwd, stat
+
+root = "/usr/share/nginx/html"
+nginx_uid = pwd.getpwnam("nginx").pw_uid
+nginx_gid = grp.getgrnam("nginx").gr_gid
+st = os.stat(root)
+assert stat.S_IMODE(st.st_mode) == 0o1775, oct(stat.S_IMODE(st.st_mode))
+assert st.st_uid == 0, st.st_uid
+assert st.st_gid == nginx_gid, st.st_gid
+static_files = [
+    "index.html", "tree.html", "grind.html", "style.css", "tree.css",
+    "tree.js", "tree-core.js", "i18n.js", "index.js", "grind-redirect.js",
+    "pwa.js", "sw.js", "manifest.webmanifest", "README.md",
+    "icons/icon-192.png", "icons/icon-512.png",
+    "icons/icon-maskable-512.png", "icons/apple-touch-icon.png",
+]
+for name in static_files:
+    entry = os.stat(os.path.join(root, name))
+    assert entry.st_uid == 0, (name, entry.st_uid)
+    assert stat.S_IMODE(entry.st_mode) & 0o022 == 0, (name, oct(stat.S_IMODE(entry.st_mode)))
+icons = os.stat(os.path.join(root, "icons"))
+assert icons.st_uid == 0 and stat.S_IMODE(icons.st_mode) & 0o022 == 0, "icons dir writable"
+for name in ("grind-data.js", "site-summary.js", "update-status.json"):
+    entry = os.stat(os.path.join(root, name))
+    assert entry.st_uid == nginx_uid and entry.st_gid == nginx_gid, (
+        name, entry.st_uid, entry.st_gid
+    )
+    assert stat.S_IMODE(entry.st_mode) & 0o022 == 0, (name, oct(stat.S_IMODE(entry.st_mode)))
+print("webroot 1775 root:nginx; static files root-owned; updater outputs nginx-owned")
+' > "$TMP/webroot-ownership.log" 2>&1; then
+  cat "$TMP/webroot-ownership.log" >&2 || true
+  fail "webroot ownership/permission hardening is missing"
+fi
+pass "Webroot ownership: $(tr -d '\n' < "$TMP/webroot-ownership.log")"
+if ! "$ENGINE" exec "$CONTAINER" su-exec nginx:nginx sh -c '
+  root=/usr/share/nginx/html
+  if ( : >> "$root/index.html" ) 2>/dev/null; then
+    echo "nginx modified root-owned index.html" >&2; exit 1
+  fi
+  if rm -f "$root/tree.js" 2>/dev/null; then
+    echo "nginx deleted root-owned tree.js" >&2; exit 1
+  fi
+  if mv -f "$root/sw.js" "$root/sw.js.moved" 2>/dev/null; then
+    echo "nginx renamed root-owned sw.js" >&2; exit 1
+  fi
+  if rm -f "$root/manifest.webmanifest" 2>/dev/null; then
+    echo "nginx deleted root-owned manifest.webmanifest" >&2; exit 1
+  fi
+  if ( : >> "$root/icons/icon-192.png" ) 2>/dev/null; then
+    echo "nginx modified root-owned icon" >&2; exit 1
+  fi
+  test -f "$root/index.html" && test -f "$root/tree.js" && test -f "$root/sw.js" &&
+    test -f "$root/manifest.webmanifest" && test -f "$root/icons/icon-192.png"
+' > "$TMP/webroot-tamper.log" 2>&1; then
+  cat "$TMP/webroot-tamper.log" >&2 || true
+  fail "the nginx user can modify/delete static site code or an icon"
+fi
+pass "Nginx code execution cannot modify/delete root-owned site JS/HTML/service worker/manifest/icons"
 
 if [[ "$DATAMINE_SOURCE" == "1" ]]; then
   log "First start filled the name/BR volume"

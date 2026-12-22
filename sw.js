@@ -53,6 +53,87 @@ const SCOPE_URL = new URL(self.registration.scope);
 const DATA_PATHS = new Set(DATA_FILES.map((file) => new URL(file, SCOPE_URL).pathname));
 const SW_PATH = new URL("sw.js", SCOPE_URL).pathname;
 
+/* Only complete, same-origin, non-redirected basic responses for the expected
+ * path and content type may enter the cache. Opaque/error/CORS responses,
+ * redirected responses, 206 partial bodies and wrong-type error pages must
+ * never poison the shell or data caches. */
+function responseMime(response) {
+  if (!response || !response.headers || typeof response.headers.get !== "function") return "";
+  const raw = response.headers.get("content-type");
+  return String(raw || "").split(";")[0].trim().toLowerCase();
+}
+
+function mimeMatches(kind, pathname, mime) {
+  if (!mime) return false;
+  const html = mime === "text/html" || mime === "application/xhtml+xml";
+  const js = /^(?:text|application)\/(?:javascript|ecmascript|x-javascript)$/i.test(mime);
+  const css = mime === "text/css";
+  const json = mime === "application/json" || mime === "text/json" || /\+json$/i.test(mime);
+  if (kind === "document") return html;
+  if (kind === "data") {
+    if (pathname.endsWith(".json")) return json;
+    if (pathname.endsWith(".js")) return js;
+    return false;
+  }
+  if (kind === "code" || kind === "static") {
+    if (pathname.endsWith(".css")) return css;
+    if (pathname.endsWith(".webmanifest")) return mime === "application/manifest+json";
+    if (/\.(?:js|mjs)$/i.test(pathname)) return js;
+    if (kind === "code") return false;
+  }
+  if (/\.svg$/i.test(pathname)) return mime === "image/svg+xml";
+  if (/\.png$/i.test(pathname)) return mime === "image/png";
+  if (/\.ico$/i.test(pathname)) return mime === "image/x-icon" || mime === "image/vnd.microsoft.icon";
+  if (/\.woff2?$/i.test(pathname)) {
+    return mime === "font/woff2" || mime === "font/woff" || mime === "application/font-woff";
+  }
+  if (kind === "static") return /^image\//.test(mime) || /^font\//.test(mime);
+  return true;
+}
+
+function sameOriginResponseUrl(response, expected) {
+  if (expected.origin !== SCOPE_URL.origin) return false;
+  if (response.url) {
+    let actual;
+    try {
+      actual = new URL(response.url);
+    } catch (error) {
+      return false;
+    }
+    return actual.origin === expected.origin && actual.pathname === expected.pathname;
+  }
+  /* A genuine browser network Response (type "basic") always exposes its
+     URL; only synthetic Response objects in tests have type "default". */
+  return response.type === "default";
+}
+
+function isCacheableResponse(response, expectedUrl, kind) {
+  if (!response || response.status !== 200) return false;
+  if (response.type !== "basic" && response.type !== "default") return false;
+  if (response.redirected) return false;
+  let expected;
+  try {
+    expected = new URL(expectedUrl, SCOPE_URL);
+  } catch (error) {
+    return false;
+  }
+  if (!sameOriginResponseUrl(response, expected)) return false;
+  return mimeMatches(kind, expected.pathname, responseMime(response));
+}
+
+async function putCachedResponse(cache, key, response, expectedUrl, kind) {
+  if (!isCacheableResponse(response, expectedUrl, kind)) return false;
+  try {
+    const copy = response.clone();
+    await cache.put(key, copy);
+    return true;
+  } catch (error) {
+    /* Storage quota/security failures must never discard a successful
+       network response; the page keeps working with an un-updated cache. */
+    return false;
+  }
+}
+
 function cacheKey(url) {
   const key = new URL(url.href);
   key.search = "";
@@ -85,7 +166,7 @@ self.addEventListener("install", (event) => {
       try {
         const statusUrl = new URL("update-status.json", SCOPE_URL);
         const response = await fetch(new Request(statusUrl, { cache: "no-store" }));
-        if (response.ok) await cache.put(cacheKey(statusUrl), response);
+        await putCachedResponse(cache, cacheKey(statusUrl), response, statusUrl.href, "data");
       } catch (error) {
         /* offline or static host: the page falls back to the data date */
       }
@@ -124,7 +205,7 @@ async function networkFirstNavigation(request) {
   try {
     const response = await fetch(request, { cache: "no-cache" });
     if (response && response.ok) {
-      await cache.put(request, response.clone());
+      await putCachedResponse(cache, request, response, request.url, "document");
       return response;
     }
     if (response) {
@@ -157,7 +238,7 @@ async function networkFirstData(request, url) {
   try {
     const response = await fetch(request, { cache: "no-store" });
     if (response && response.ok) {
-      await cache.put(key, response.clone());
+      await putCachedResponse(cache, key, response, key, "data");
       return response;
     }
     /* Proxy/nginx errors (5xx) and a temporarily missing data file (404) use
@@ -184,7 +265,7 @@ async function networkFirstCode(request, url) {
   try {
     const response = await fetch(request, { cache: "no-cache" });
     if (response && response.ok) {
-      await cache.put(key, response.clone());
+      await putCachedResponse(cache, key, response, key, "code");
       return response;
     }
     /* Proxy/nginx 5xx errors fall back to the cached script/stylesheet while
@@ -208,9 +289,7 @@ async function staleWhileRevalidate(event) {
 
   const network = fetch(request, { cache: "no-cache" })
     .then(async (response) => {
-      if (response && response.ok && response.status !== 206) {
-        await cache.put(key, response.clone());
-      }
+      await putCachedResponse(cache, key, response, key, "static");
       return response;
     })
     .catch(() => null);
@@ -234,7 +313,9 @@ async function networkFirstOther(request) {
   const key = cacheKey(new URL(request.url));
   try {
     const response = await fetch(request, { cache: "no-cache" });
-    if (response && response.ok) await cache.put(key, response.clone());
+    if (response && response.ok) {
+      await putCachedResponse(cache, key, response, key, "other");
+    }
     return response;
   } catch (error) {
     const cached = await cache.match(key);

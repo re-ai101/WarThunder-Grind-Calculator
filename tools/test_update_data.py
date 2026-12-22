@@ -24,6 +24,7 @@ sys.path.insert(0, str(TOOLS))
 
 import fetch_datamine as datamine_fixture  # noqa: E402
 import grind_build as gb  # noqa: E402
+import name_cache as cache  # noqa: E402
 import update_grind_data as updater  # noqa: E402
 
 REQUIRE_DATAMINE = datamine_fixture.strict_required()
@@ -744,6 +745,55 @@ class ValidationTest(unittest.TestCase):
         self.assertIn("mehreren Bäumen", str(ctx.exception))
         self.assertIn("usa_aviation_1", str(ctx.exception))
 
+    def test_control_characters_and_length_caps_in_nodes_are_rejected(self):
+        cases = (
+            ("name", "Bad\nName"),
+            ("name", "Bad\x1bName"),
+            ("name", "A" * (gb.NAME_MAX + 1)),
+            ("id", "bad\x01id"),
+            ("id", "a" * (gb.ID_MAX + 1)),
+        )
+        for field, value in cases:
+            payload, _ = build_fixture()
+            payload["segments"][0]["main"][0][field] = value
+            with self.assertRaises(gb.ValidationError):
+                gb.validate_payload(payload)
+        payload, _ = build_fixture()
+        self.assertTrue(payload["extras"])
+        extra_cases = (
+            ("name", "Bad\x00Extra"),
+            ("name", "E" * (gb.NAME_MAX + 1)),
+            ("id", "bad\x7fextra"),
+            ("id", "e" * (gb.ID_MAX + 1)),
+        )
+        for field, value in extra_cases:
+            payload, _ = build_fixture()
+            payload["extras"][0][field] = value
+            with self.assertRaises(gb.ValidationError):
+                gb.validate_payload(payload)
+
+    def test_catalogue_ids_reject_control_chars_and_overlong_ids(self):
+        for unit_id in ("bad\x01id", "a" * (gb.ID_MAX + 1)):
+            with self.assertRaises(cache.CacheError):
+                cache.validate_units({unit_id: {"name": "Okay", "br": "1.0"}})
+
+    def test_node_count_limits_are_enforced(self):
+        payload, _ = build_fixture()
+        with mock.patch.object(gb, "MAX_RESEARCHABLE_PER_TREE", 2):
+            with self.assertRaises(gb.ValidationError) as ctx:
+                gb.validate_payload(payload)
+            self.assertIn("researchable", str(ctx.exception))
+        payload, _ = build_fixture()
+        with mock.patch.object(gb, "MAX_EXTRAS_PER_TREE", 0):
+            with self.assertRaises(gb.ValidationError) as ctx:
+                gb.validate_payload(payload)
+            self.assertIn("Extras", str(ctx.exception))
+        trees = self._multi_trees()
+        with mock.patch.object(gb, "MAX_TOTAL_NODES", 10):
+            with self.assertRaises(gb.ValidationError) as ctx:
+                gb.validate_trees(trees)
+            self.assertIn("insgesamt", str(ctx.exception))
+
 
 class SerializationAndDiffTest(unittest.TestCase):
     def test_roundtrip_and_semantic_noop(self):
@@ -1429,14 +1479,50 @@ class SourceSafetyTest(unittest.TestCase):
             with self.assertRaises(gb.SourceError):
                 updater.load_local_source(str(root))
 
+    def test_control_characters_are_escaped_in_output(self):
+        self.assertEqual(
+            updater.sanitize_text("ok\x1b[31m\r\nnext\x7f"),
+            "ok\\x1b[31m\\x0d\\x0anext\\x7f",
+        )
+        self.assertEqual(
+            updater.one_line("line\x1b\nsecond"),
+            "line\\x1b | second",
+        )
+        with redirect_stderr(io.StringIO()) as stderr:
+            updater.warn("bad\x1b[31mcorrupt\x00id")
+        self.assertNotIn("\x1b", stderr.getvalue())
+        self.assertNotIn("\x00", stderr.getvalue())
+        self.assertIn("\\x1b", stderr.getvalue())
+
+    def test_oversized_output_is_rejected_before_writing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source = multi_source(tmp)
+            output = tmp / "grind-data.js"
+            output.write_text("/* sentinel */\n", encoding="utf-8")
+            before = output.read_bytes()
+            with mock.patch.object(updater, "MAX_OUTPUT_BYTES", 100):
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    code = run_cli(tmp, source, "--apply", output=output)
+            self.assertEqual(code, 4)
+            self.assertEqual(output.read_bytes(), before)
+            self.assertFalse(list(tmp.glob(".grind-data-*.tmp")))
+
 
 class HttpClientRetryTest(unittest.TestCase):
-    """Retry/backoff and redirect handling of the HTTP client."""
+    """Retry/backoff, auth scoping and redirect handling of the HTTP client."""
 
     class Response:
-        def __init__(self, url: str = "https://api.github.com/x"):
+        def __init__(
+            self,
+            url: str = "https://api.github.com/x",
+            body: bytes = b"{}",
+            headers: dict | None = None,
+        ):
             self.url = url
             self.closed = False
+            self.headers = headers or {}
+            self._body = io.BytesIO(body)
 
         def geturl(self):
             return self.url
@@ -1445,42 +1531,46 @@ class HttpClientRetryTest(unittest.TestCase):
             self.closed = True
 
         def read(self, size: int = -1):
-            return b"{}"
+            return self._body.read(size)
 
     def _error(self, code: int, url: str = "https://api.github.com/x"):
         return urllib.error.HTTPError(
             url, code, "error", {}, io.BytesIO(b'{"message":"temporary"}')
         )
 
+    @staticmethod
+    def _auth(request: urllib.request.Request):
+        return {
+            key.lower(): value for key, value in request.headers.items()
+        }.get("authorization")
+
     def test_429_and_503_are_retried_then_succeed(self):
         client = updater.HttpClient(retries=2)
         response = self.Response()
         errors = [self._error(429), self._error(503)]
-        calls = 0
+        requests: list[urllib.request.Request] = []
 
-        def fake_urlopen(request, timeout=None):
-            nonlocal calls
-            calls += 1
+        def fake_send(request):
+            requests.append(request)
             if errors:
                 raise errors.pop(0)
             return response
 
-        with mock.patch.object(updater.urllib.request, "urlopen", side_effect=fake_urlopen) as urlopen:
+        with mock.patch.object(client, "_send", side_effect=fake_send) as send:
             with mock.patch.object(updater.time, "sleep") as sleep:
                 result = client._open("https://api.github.com/x", "application/json")
         self.assertIs(result, response)
-        self.assertEqual(urlopen.call_count, 3)
+        self.assertEqual(send.call_count, 3)
+        self.assertEqual([request.full_url for request in requests], ["https://api.github.com/x"] * 3)
         self.assertEqual([call.args[0] for call in sleep.call_args_list], [2, 4])
 
     def test_404_is_not_retried(self):
         client = updater.HttpClient(retries=2)
-        with mock.patch.object(
-            updater.urllib.request, "urlopen", side_effect=[self._error(404)]
-        ) as urlopen:
+        with mock.patch.object(client, "_send", side_effect=[self._error(404)]) as send:
             with mock.patch.object(updater.time, "sleep") as sleep:
                 with self.assertRaises(gb.SourceError) as ctx:
                     client._open("https://api.github.com/x", "application/json")
-        self.assertEqual(urlopen.call_count, 1)
+        self.assertEqual(send.call_count, 1)
         sleep.assert_not_called()
         self.assertIn("HTTP 404", str(ctx.exception))
 
@@ -1488,32 +1578,353 @@ class HttpClientRetryTest(unittest.TestCase):
         client = updater.HttpClient(retries=2)
         errors = [self._error(503), self._error(503), self._error(503)]
 
-        def fake_urlopen(request, timeout=None):
+        def fake_send(request):
             raise errors.pop(0)
 
-        with mock.patch.object(updater.urllib.request, "urlopen", side_effect=fake_urlopen) as urlopen:
+        with mock.patch.object(client, "_send", side_effect=fake_send) as send:
             with mock.patch.object(updater.time, "sleep") as sleep:
                 with self.assertRaises(gb.SourceError) as ctx:
                     client._open("https://api.github.com/x", "application/json")
-        self.assertEqual(urlopen.call_count, 3)
+        self.assertEqual(send.call_count, 3)
         self.assertEqual([call.args[0] for call in sleep.call_args_list], [2, 4])
         self.assertIn("HTTP 503", str(ctx.exception))
 
-    def test_insecure_redirect_is_rejected_and_closed(self):
+    def test_insecure_final_url_is_rejected_and_closed(self):
         client = updater.HttpClient()
         response = self.Response("http://insecure.example/file")
-        with mock.patch.object(updater.urllib.request, "urlopen", return_value=response):
+        with mock.patch.object(client, "_send", return_value=response):
             with self.assertRaises(gb.SourceError) as ctx:
                 client._open("https://api.github.com/x", "application/json")
         self.assertIn("unsichere URL", str(ctx.exception))
         self.assertTrue(response.closed)
 
-    def test_https_redirect_is_accepted(self):
-        client = updater.HttpClient()
-        response = self.Response("https://api.github.com/redirected")
-        with mock.patch.object(updater.urllib.request, "urlopen", return_value=response):
+    def test_normal_api_request_keeps_auth_and_closes_body(self):
+        client = updater.HttpClient(token="secret-token")
+        response = self.Response("https://api.github.com/x", b'{"ok": true}')
+        with mock.patch.object(client, "_send", return_value=response) as send:
+            data = client.get_json("https://api.github.com/x")
+        self.assertEqual(data, {"ok": True})
+        request = send.call_args.args[0]
+        self.assertEqual(request.full_url, "https://api.github.com/x")
+        self.assertEqual(self._auth(request), "Bearer secret-token")
+        self.assertTrue(response.closed)
+
+    def test_authorization_is_only_sent_to_api_host(self):
+        client = updater.HttpClient(token="secret-token")
+        seen: list[urllib.request.Request] = []
+
+        def fake_send(request):
+            seen.append(request)
+            return self.Response(request.full_url)
+
+        with mock.patch.object(client, "_send", side_effect=fake_send):
+            client._open("https://api.github.com/repos/x", "application/json")
+            client._open(
+                "https://raw.githubusercontent.com/owner/repo/commit/shop.blkx",
+                "application/octet-stream",
+            )
+        self.assertEqual(self._auth(seen[0]), "Bearer secret-token")
+        self.assertIsNone(self._auth(seen[1]))
+
+    def test_token_is_not_sent_for_invalid_or_untrusted_initial_urls(self):
+        client = updater.HttpClient(token="secret-token")
+        bad_urls = (
+            "http://api.github.com/x",
+            "ftp://api.github.com/x",
+            "https://evil.example/x",
+            "https://api.github.com.evil.example/x",
+            "https://api.github.com@evil.example/x",
+            "https://api.github.com:444/x",
+            "https://raw.githubusercontent.com.evil.example/x",
+        )
+        for url in bad_urls:
+            with mock.patch.object(client, "_send") as send:
+                with self.assertRaises(gb.SourceError):
+                    client._open(url, "application/json")
+                send.assert_not_called()
+
+    def test_redirects_to_other_hosts_or_schemes_are_rejected_and_closed(self):
+        bad_locations = (
+            "https://evil.example/steal",
+            "http://api.github.com/x",
+            "ftp://raw.githubusercontent.com/x",
+            "//evil.example/steal",
+            "https://api.github.com:444/x",
+            "https://raw.githubusercontent.com.evil.example/x",
+        )
+        for location in bad_locations:
+            body = io.BytesIO(b"redirect body")
+            client = updater.HttpClient(token="secret-token")
+            seen: list[urllib.request.Request] = []
+
+            def fake_send(request, location=location, body=body):
+                seen.append(request)
+                raise urllib.error.HTTPError(
+                    "https://api.github.com/x",
+                    302,
+                    "Found",
+                    {"Location": location},
+                    body,
+                )
+
+            with mock.patch.object(client, "_send", side_effect=fake_send):
+                with self.assertRaises(gb.SourceError) as ctx:
+                    client._open("https://api.github.com/x", "application/json")
+            self.assertIn("unsichere URL", str(ctx.exception), location)
+            self.assertEqual(len(seen), 1, location)
+            self.assertEqual(self._auth(seen[0]), "Bearer secret-token")
+            self.assertTrue(body.closed, location)
+
+    def test_redirect_to_trusted_other_host_drops_auth(self):
+        client = updater.HttpClient(token="secret-token")
+        body = io.BytesIO(b"redirect body")
+        seen: list[urllib.request.Request] = []
+        target = "https://raw.githubusercontent.com/owner/repo/commit/shop.blkx"
+
+        def fake_send(request):
+            seen.append(request)
+            if len(seen) == 1:
+                raise urllib.error.HTTPError(
+                    "https://api.github.com/x",
+                    302,
+                    "Found",
+                    {"Location": target},
+                    body,
+                )
+            return self.Response(target)
+
+        with mock.patch.object(client, "_send", side_effect=fake_send):
             result = client._open("https://api.github.com/x", "application/json")
-        self.assertIs(result, response)
+        self.assertEqual(result.geturl(), target)
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen[1].full_url, target)
+        self.assertEqual(self._auth(seen[0]), "Bearer secret-token")
+        self.assertIsNone(self._auth(seen[1]))
+        self.assertTrue(body.closed)
+
+    def test_relative_redirect_is_resolved_and_bounded_to_three_hops(self):
+        client = updater.HttpClient()
+        seen: list[str] = []
+        responses = [self.Response("https://api.github.com/new/path")]
+
+        def one_redirect(request):
+            seen.append(request.full_url)
+            if len(seen) == 1:
+                raise urllib.error.HTTPError(
+                    request.full_url,
+                    302,
+                    "Found",
+                    {"Location": "/new/path"},
+                    io.BytesIO(b"redirect"),
+                )
+            return responses[0]
+
+        with mock.patch.object(client, "_send", side_effect=one_redirect):
+            result = client._open("https://api.github.com/old/path", "application/json")
+        self.assertIs(result, responses[0])
+        self.assertEqual(
+            seen,
+            ["https://api.github.com/old/path", "https://api.github.com/new/path"],
+        )
+
+        for chain_length in (3, 4):
+            seen = []
+            bodies: list[io.BytesIO] = []
+
+            def chain(request):
+                seen.append(request.full_url)
+                if len(seen) <= chain_length:
+                    body = io.BytesIO(b"redirect")
+                    bodies.append(body)
+                    raise urllib.error.HTTPError(
+                        request.full_url,
+                        302,
+                        "Found",
+                        {"Location": f"/hop{len(seen)}"},
+                        body,
+                    )
+                return self.Response(request.full_url)
+
+            with mock.patch.object(client, "_send", side_effect=chain):
+                if chain_length == 3:
+                    response = client._open("https://api.github.com/start", "application/json")
+                    self.assertEqual(response.geturl(), "https://api.github.com/hop3")
+                else:
+                    with self.assertRaises(gb.SourceError) as ctx:
+                        client._open("https://api.github.com/start", "application/json")
+                    self.assertIn("zu viele Weiterleitungen", str(ctx.exception))
+            self.assertTrue(all(body.closed for body in bodies))
+        self.assertEqual(len(seen), 4)
+
+
+class FetchDatamineHardeningTest(unittest.TestCase):
+    """HTTPS-only fixed-host downloads and bounded local fixture checks."""
+
+    class Response:
+        def __init__(
+            self,
+            url: str,
+            body: bytes = b"",
+            headers: dict | None = None,
+        ):
+            self.url = url
+            self.closed = False
+            self.headers = headers or {}
+            self._body = io.BytesIO(body)
+
+        def geturl(self):
+            return self.url
+
+        def close(self):
+            self.closed = True
+
+        def read(self, size: int = -1):
+            return self._body.read(size)
+
+    BASE_URL = (
+        "https://raw.githubusercontent.com/gszabi99/War-Thunder-Datamine/"
+        f"{datamine_fixture.PINNED_COMMIT}/char.vromfs.bin_u/config/shop.blkx"
+    )
+
+    def test_safe_url_helpers_reject_non_https_and_foreign_hosts(self):
+        for url in (
+            "http://raw.githubusercontent.com/gszabi99/x",
+            "ftp://raw.githubusercontent.com/gszabi99/x",
+            "file:///etc/passwd",
+            "https://evil.example/x",
+            "https://raw.githubusercontent.com.evil.example/x",
+            "https://raw.githubusercontent.com@evil.example/x",
+            "https://raw.githubusercontent.com:444/x",
+            "https://raw.githubusercontent.com/x\nHeader: y",
+        ):
+            with self.assertRaises(datamine_fixture.FixtureError) as ctx:
+                datamine_fixture._safe_url(url)
+            self.assertEqual(ctx.exception.code, 3)
+
+    def test_download_rejects_initial_unsafe_url_without_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "shop.blkx"
+            with mock.patch.object(datamine_fixture, "_send") as send:
+                with self.assertRaises(datamine_fixture.FixtureError) as ctx:
+                    datamine_fixture._download(
+                        "http://raw.githubusercontent.com/gszabi99/x",
+                        dest,
+                        10,
+                        "shop.blkx",
+                    )
+            self.assertEqual(ctx.exception.code, 3)
+            send.assert_not_called()
+            self.assertFalse(dest.exists())
+
+    def test_download_redirect_policy_rejects_unsafe_targets_and_closes(self):
+        for location in (
+            "http://raw.githubusercontent.com/gszabi99/x",
+            "ftp://raw.githubusercontent.com/gszabi99/x",
+            "//evil.example/x",
+            "https://evil.example/x",
+            "https://raw.githubusercontent.com.evil.example/x",
+        ):
+            body = io.BytesIO(b"redirect body")
+            with tempfile.TemporaryDirectory() as tmp:
+                dest = Path(tmp) / "shop.blkx"
+
+                def fake_send(request, location=location, body=body):
+                    raise urllib.error.HTTPError(
+                        request.full_url,
+                        302,
+                        "Found",
+                        {"Location": location},
+                        body,
+                    )
+
+                with mock.patch.object(datamine_fixture, "_send", side_effect=fake_send) as send:
+                    with self.assertRaises(datamine_fixture.FixtureError) as ctx:
+                        datamine_fixture._download(
+                            self.BASE_URL, dest, 10, "shop.blkx"
+                        )
+                self.assertEqual(ctx.exception.code, 3)
+                self.assertEqual(send.call_count, 1)
+                self.assertTrue(body.closed, location)
+                self.assertFalse(dest.exists(), location)
+
+    def test_download_allows_relative_same_host_redirect_and_writes(self):
+        target = "https://raw.githubusercontent.com/new/file"
+        body = io.BytesIO(b"redirect body")
+        responses = [self.Response(target, b"0123456789")]
+        seen: list[str] = []
+
+        def fake_send(request):
+            seen.append(request.full_url)
+            if len(seen) == 1:
+                raise urllib.error.HTTPError(
+                    request.full_url,
+                    302,
+                    "Found",
+                    {"Location": "/new/file"},
+                    body,
+                )
+            return responses[0]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "shop.blkx"
+            with mock.patch.object(datamine_fixture, "_send", side_effect=fake_send):
+                datamine_fixture._download(self.BASE_URL, dest, 10, "shop.blkx")
+            self.assertEqual(dest.read_bytes(), b"0123456789")
+        self.assertEqual(seen, [self.BASE_URL, target])
+        self.assertTrue(body.closed)
+        self.assertTrue(responses[0].closed)
+
+    def test_download_rejects_too_many_redirects(self):
+        seen: list[str] = []
+        bodies: list[io.BytesIO] = []
+
+        def fake_send(request):
+            seen.append(request.full_url)
+            body = io.BytesIO(b"redirect body")
+            bodies.append(body)
+            raise urllib.error.HTTPError(
+                request.full_url,
+                302,
+                "Found",
+                {"Location": f"/hop{len(seen)}"},
+                body,
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "shop.blkx"
+            with mock.patch.object(datamine_fixture, "_send", side_effect=fake_send):
+                with self.assertRaises(datamine_fixture.FixtureError) as ctx:
+                    datamine_fixture._download(self.BASE_URL, dest, 10, "shop.blkx")
+            self.assertEqual(ctx.exception.code, 3)
+            self.assertIn("too many redirects", ctx.exception.message)
+            self.assertFalse(dest.exists())
+        self.assertEqual(len(seen), datamine_fixture.MAX_REDIRECTS + 1)
+        self.assertTrue(all(body.closed for body in bodies))
+
+    def test_file_problems_checks_size_before_reading(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "shop.blkx"
+            path.write_bytes(b"not the pinned size")
+            with mock.patch("builtins.open", side_effect=AssertionError("must not read")):
+                problems = datamine_fixture.file_problems(path, "shop.blkx")
+            self.assertEqual(len(problems), 1)
+            self.assertIn("size", problems[0])
+            self.assertIn("pinned", problems[0])
+
+    def test_file_problems_still_verifies_hashes_for_pinned_size(self):
+        repo_path, size, blob_sha, sha256 = datamine_fixture.PINNED_FILES["shop.blkx"]
+        _ = repo_path
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "shop.blkx"
+            path.write_bytes(b"x" * size)
+            problems = datamine_fixture.file_problems(path, "shop.blkx")
+        self.assertFalse(any("size" in problem for problem in problems))
+        self.assertTrue(
+            any("git blob sha1" in problem and blob_sha in problem for problem in problems)
+        )
+        self.assertTrue(
+            any("sha256" in problem and sha256 in problem for problem in problems)
+        )
 
 
 class CliTest(unittest.TestCase):

@@ -1,5 +1,3 @@
-# syntax=docker/dockerfile:1
-#
 # Static War Thunder planner with an automatic datamine data update:
 # nginx serves the landing page and the research tree (the only calculator;
 # grind.html is a small redirect to it); python3 rebuilds grind-data.js and
@@ -19,7 +17,8 @@
 # The base image is pinned to the multi-arch nginx 1.30.8-alpine index digest
 # so a rebuild cannot silently pick up a different runtime. APK package patch
 # versions follow the Alpine repositories (pinning them would break builds as
-# soon as old package revisions leave the mirror).
+# soon as old package revisions leave the mirror). No BuildKit-only Dockerfile
+# syntax is used, so no unpinned syntax frontend directive is pulled in.
 FROM docker.io/nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
 
 ARG APP_VERSION=2026-12-19.1
@@ -60,6 +59,13 @@ COPY docker/entrypoint.sh docker/update_loop.sh docker/update_once.sh \
      docker/update_status.py docker/update_sync.py docker/healthcheck.py \
      /opt/warthunder/
 
+# Static code files stay root-owned. The webroot directory itself is
+# root:nginx mode 1775 (sticky) so the nginx user can create temporary files
+# and replace only its own updater outputs; it can neither modify nor delete
+# the root-owned HTML/CSS/JS/service-worker/manifest/icon files. Only the
+# updater outputs (grind-data.js, site-summary.js; update-status.json is
+# created per start) are owned by nginx. Recursive chown is limited to the
+# writable work/data volumes, never the webroot.
 RUN chmod 755 /opt/warthunder/entrypoint.sh \
         /opt/warthunder/update_loop.sh \
         /opt/warthunder/update_once.sh \
@@ -72,7 +78,16 @@ RUN chmod 755 /opt/warthunder/entrypoint.sh \
                 /opt/warthunder/data/cache \
     && cp /usr/share/nginx/html/grind-data.js /opt/warthunder/work/grind-data.js \
     && chmod 644 /opt/warthunder/work/grind-data.js \
-    && chown -R nginx:nginx /usr/share/nginx/html /opt/warthunder/work /opt/warthunder/data
+    && chown -R nginx:nginx /opt/warthunder/work /opt/warthunder/data \
+    && chown root:root /usr/share/nginx/html \
+    && chown root:nginx /usr/share/nginx/html \
+    && chmod 1775 /usr/share/nginx/html \
+    && chown nginx:nginx \
+         /usr/share/nginx/html/grind-data.js \
+         /usr/share/nginx/html/site-summary.js \
+    && chmod 644 \
+         /usr/share/nginx/html/grind-data.js \
+         /usr/share/nginx/html/site-summary.js
 
 ENV UPDATE_INTERVAL=86400 \
     UPDATE_BACKUP_RETENTION=10 \

@@ -47,10 +47,17 @@ venv/
 .coverage.*
 htmlcov/
 
-# --- Local secrets / environment --------------------------------------------
+# --- Local secrets / environment / certificates -----------------------------
 .env
 .env.*
 !.env.example
+# TLS keys and certificates (mirrors .dockerignore).
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.p8
 
 # --- Logs and temporary files ----------------------------------------------
 *.log
@@ -69,7 +76,10 @@ htmlcov/
 Thumbs.db
 desktop.ini
 
-# --- Container artefacts ----------------------------------------------------
-# Locally exported images. The volumes are named Compose volumes (no bind
-# mount targets, so docker/data/ is gone).
+# --- Container artefacts and local archives ---------------------------------
+# Locally exported images/archives (mirrors .dockerignore). The volumes are
+# named Compose volumes (no bind mount targets, so docker/data/ is gone).
+*.tar
 *.tar.gz
+*.tgz
+*.zip

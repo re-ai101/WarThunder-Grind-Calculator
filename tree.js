@@ -101,6 +101,21 @@
   const MAX_TOTAL_TARGETS = 128;
   const MAX_IMPORT_BYTES = 16 * 1024 * 1024;
   const SHARED_PROFILE_ID = "shared:link";
+  const PROFILE_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
+  const UNSAFE_PROFILE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+  /* Profile stores are plain JSON objects. Reject prototype-chain keys as
+     profile ids and only read/write own properties, so a crafted import id
+     or legacy store cannot reach Object.prototype or resolve inherited
+     built-ins as profiles. */
+  const isUnsafeProfileKey = (key) =>
+    typeof key !== "string" ||
+    !key ||
+    UNSAFE_PROFILE_KEYS.has(key) ||
+    Object.prototype.hasOwnProperty.call(Object.prototype, key);
+  const ownProfileEntry = (profiles, id) =>
+    profiles && typeof profiles === "object" && !isUnsafeProfileKey(id) && Object.hasOwn(profiles, id)
+      ? profiles[id]
+      : null;
   const UNDO_LIMIT = 20;
   const STATUS_CLASS = ["open", "researched", "bought"];
   const STATUS_KEYS = ["status.open", "status.researched", "status.bought"];
@@ -125,7 +140,7 @@
     if (index <= 0) return null;
     const nation = key.slice(0, index);
     const type = key.slice(index + 1);
-    if (!NATION_LABELS[nation] || !TYPE_LABELS[type]) return null;
+    if (!Object.hasOwn(NATION_LABELS, nation) || !Object.hasOwn(TYPE_LABELS, type)) return null;
     return { nation, type };
   };
 
@@ -259,7 +274,7 @@
 
   const KIND_LABELS = { premium: "Premium", event: "Event", squadron: "Squadron" };
   function kindLabel(kind) {
-    return t(`kind.${kind && KIND_LABELS[kind] ? kind : "researchable"}`);
+    return t(`kind.${kind && Object.hasOwn(KIND_LABELS, kind) ? kind : "researchable"}`);
   }
 
   let toastTimer = null;
@@ -644,7 +659,7 @@
   }
 
   function storeReasonText(reason) {
-    return t(STORE_REASON_KEYS[reason] || STORE_REASON_KEYS.unknown);
+    return t(Object.hasOwn(STORE_REASON_KEYS, reason) ? STORE_REASON_KEYS[reason] : STORE_REASON_KEYS.unknown);
   }
 
   function setStoreBadge() {
@@ -749,8 +764,13 @@
     },
 
     normalizeStore(store) {
-      if (!store.profiles || typeof store.profiles !== "object") store.profiles = {};
-      if (!store.profiles[DEFAULT_PROFILE_ID]) {
+      if (!store.profiles || typeof store.profiles !== "object" || Array.isArray(store.profiles)) {
+        store.profiles = {};
+      }
+      for (const key of Object.keys(store.profiles)) {
+        if (isUnsafeProfileKey(key)) delete store.profiles[key];
+      }
+      if (!Object.hasOwn(store.profiles, DEFAULT_PROFILE_ID)) {
         store.profiles[DEFAULT_PROFILE_ID] = { name: "default", payload: null };
       }
       for (const [id, entry] of Object.entries(store.profiles)) {
@@ -764,7 +784,7 @@
         }
         if (id === SHARED_PROFILE_ID) entry.scratch = true;
       }
-      if (typeof store.active !== "string" || !store.profiles[store.active]) {
+      if (typeof store.active !== "string" || !ownProfileEntry(store.profiles, store.active)) {
         store.active = DEFAULT_PROFILE_ID;
       }
       return store;
@@ -803,7 +823,7 @@
       }
       try {
         const active = localStorage.getItem(PROFILE_KEY);
-        if (active && store.profiles[active]) store.active = active;
+        if (active && ownProfileEntry(store.profiles, active)) store.active = active;
       } catch (err) {
         /* ignore unavailable storage */
       }
@@ -832,7 +852,7 @@
       const store = this.readStore();
       try {
         const saved = localStorage.getItem(PROFILE_KEY);
-        if (saved && store.profiles[saved]) return saved;
+        if (saved && ownProfileEntry(store.profiles, saved)) return saved;
       } catch (err) {
         /* ignore */
       }
@@ -840,8 +860,9 @@
     },
 
     setActiveProfile(id) {
+      if (isUnsafeProfileKey(id)) return;
       const store = this.cloneStore(this.readStore());
-      if (!store.profiles[id]) store.profiles[id] = { name: id, payload: null };
+      if (!ownProfileEntry(store.profiles, id)) store.profiles[id] = { name: id, payload: null };
       store.active = id;
       this.writeStore(store);
       try {
@@ -926,24 +947,26 @@
 
     renameLocalProfile(id, name) {
       const store = this.cloneStore(this.readStore());
-      if (!store.profiles[id]) throw i18nError("err.profileNotFound");
+      const entry = ownProfileEntry(store.profiles, id);
+      if (!entry) throw i18nError("err.profileNotFound");
       const cleanName = validateProfileName(name);
       if (id !== DEFAULT_PROFILE_ID && cleanName.toLowerCase() === DEFAULT_PROFILE_ID) {
         throw i18nError("err.nameReserved");
       }
       const taken = Object.entries(store.profiles)
         .filter(([profileId]) => profileId !== id)
-        .map(([, entry]) => (entry && entry.name) || "");
+        .map(([, item]) => (item && item.name) || "");
       const displayName = uniqueProfileDisplayName(cleanName, taken);
-      store.profiles[id].name = displayName;
+      entry.name = displayName;
       if (!this.writeStore(store)) return false;
       return { id, name: displayName, createdAt: null, updatedAt: null, isDefault: id === DEFAULT_PROFILE_ID };
     },
 
     deleteLocalProfile(id) {
       if (id === DEFAULT_PROFILE_ID) throw i18nError("err.defaultDelete");
+      if (isUnsafeProfileKey(id)) return;
       const store = this.cloneStore(this.readStore());
-      if (!store.profiles[id]) return;
+      if (!ownProfileEntry(store.profiles, id)) return;
       delete store.profiles[id];
       if (store.active === id) store.active = DEFAULT_PROFILE_ID;
       this.writeStore(store);
@@ -980,7 +1003,7 @@
       const cleanName = uniqueProfileDisplayName(baseName, taken);
       let id = SHARED_PROFILE_ID;
       let suffix = 2;
-      while (Object.prototype.hasOwnProperty.call(store.profiles, id)) {
+      while (Object.hasOwn(store.profiles, id)) {
         id = `${SHARED_PROFILE_ID}:${suffix}`;
         suffix += 1;
       }
@@ -1019,19 +1042,21 @@
         const usedIds = new Set();
         for (const item of prepared) {
           let id;
+          const preferred = item.preferredId;
           if (restore && item.isDefault) {
             id = DEFAULT_PROFILE_ID;
             usedIds.add(DEFAULT_PROFILE_ID);
           } else if (
             restore &&
-            typeof item.preferredId === "string" &&
-            /^[A-Za-z0-9._-]{1,64}$/.test(item.preferredId) &&
-            item.preferredId !== DEFAULT_PROFILE_ID &&
-            item.preferredId !== SHARED_PROFILE_ID &&
-            !usedIds.has(item.preferredId) &&
-            !Object.prototype.hasOwnProperty.call(store.profiles, item.preferredId)
+            typeof preferred === "string" &&
+            PROFILE_ID_RE.test(preferred) &&
+            !isUnsafeProfileKey(preferred) &&
+            preferred !== DEFAULT_PROFILE_ID &&
+            preferred !== SHARED_PROFILE_ID &&
+            !usedIds.has(preferred) &&
+            !Object.hasOwn(store.profiles, preferred)
           ) {
-            id = item.preferredId;
+            id = preferred;
             usedIds.add(id);
           } else {
             id = this.uniqueIdInStore(store, item.name);
@@ -1045,7 +1070,7 @@
             scratch: false,
           });
         }
-        if (restore && !store.profiles[DEFAULT_PROFILE_ID]) {
+        if (restore && !Object.hasOwn(store.profiles, DEFAULT_PROFILE_ID)) {
           store.profiles[DEFAULT_PROFILE_ID] = { name: "default", payload: null };
           created.unshift({ id: DEFAULT_PROFILE_ID, name: "default", isDefault: true, scratch: false });
         }
@@ -1061,7 +1086,7 @@
     readLocal(profileId) {
       const id = profileId || ui.profileId;
       const store = this.readStore();
-      const entry = store.profiles[id];
+      const entry = ownProfileEntry(store.profiles, id);
       return entry && entry.payload ? entry.payload : null;
     },
 
@@ -1072,15 +1097,18 @@
         profileId = profileIdOrPayload;
         p = maybePayload;
       }
+      if (isUnsafeProfileKey(profileId)) return false;
       const store = this.cloneStore(this.readStore());
-      if (!store.profiles[profileId]) {
+      if (!ownProfileEntry(store.profiles, profileId)) {
         store.profiles[profileId] = {
           name: profileId === DEFAULT_PROFILE_ID ? "default" : profileId,
           payload: null,
         };
       }
-      store.profiles[profileId].payload = p;
-      if (!store.profiles[profileId].name) store.profiles[profileId].name = profileId;
+      const entry = ownProfileEntry(store.profiles, profileId);
+      if (!entry) return false;
+      entry.payload = p;
+      if (!entry.name) entry.name = profileId;
       return this.writeStore(store);
     },
 
@@ -4538,13 +4566,19 @@
         t("imp.importName")
     );
 
+    /* Bound the collected ids by both the legacy 10000 cap and the known
+       engine universe, and de-duplicate with a Set: giant duplicate arrays
+       inside the 16 MiB import budget stay linear instead of quadratic. */
+    const importIdLimit = Math.min(10000, allNodeIds.size);
     const cleanIds = (value) => {
       const out = [];
       if (!Array.isArray(value)) return out;
+      const seen = new Set();
       for (const id of value) {
-        if (typeof id !== "string" || !allNodeIds.has(id) || out.includes(id)) continue;
+        if (out.length >= importIdLimit) break;
+        if (typeof id !== "string" || !allNodeIds.has(id) || seen.has(id)) continue;
+        seen.add(id);
         out.push(id);
-        if (out.length >= 10000) break;
       }
       return out;
     };
@@ -4591,7 +4625,8 @@
       throw i18nError("imp.targetIdsArray");
     }
     const owned = cleanIds(source.owned);
-    const researched = cleanIds(source.researched).filter((id) => !owned.includes(id));
+    const ownedSet = new Set(owned);
+    const researched = cleanIds(source.researched).filter((id) => !ownedSet.has(id));
 
     const targets = {};
     const extracted = window.WTTreeCore.payloadTargets(source);

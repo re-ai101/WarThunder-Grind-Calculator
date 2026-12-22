@@ -4233,6 +4233,148 @@ async function main() {
       /storage is full or blocked/i.test(quotaImport.message),
       `blocked-storage import message is '${quotaImport.message}'`
     );
+    /* Large duplicate import payloads inside the 16 MiB budget must stay
+       linear: Set-based de-duplication and the known-ID universe bound replace
+       the old quadratic out.includes()/owned.includes() loops. */
+    const duplicateFlood = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const ids = [];
+      for (const types of Object.values(window.WT_TREES)) {
+        for (const data of Object.values(types)) {
+          for (const segment of data.segments || []) {
+            for (const node of [...(segment.main || []), ...(segment.optional || [])]) {
+              if (node && node.id) ids.push(node.id);
+            }
+          }
+          for (const extra of data.extras || []) if (extra && extra.id) ids.push(extra.id);
+        }
+      }
+      const unique = [...new Set(ids)];
+      const shortId = unique.reduce((best, id) => (id.length < best.length ? id : best), unique[0] || "j6b");
+      let repeats = Math.min(700000, Math.max(1000, Math.floor((10 * 1024 * 1024) / (shortId.length + 3))));
+      const buildPayload = () => JSON.stringify({
+        format: "wt-tree-profile",
+        version: 1,
+        name: "duplicate flood",
+        owned: unique.concat(Array(repeats).fill(shortId)),
+        researched: unique.concat(Array(Math.floor(repeats / 4)).fill(shortId)),
+        targets: {},
+        objective: "rp",
+        crew: false,
+        avgRp: null,
+        avgSl: null,
+      });
+      let payload = buildPayload();
+      let size = new Blob([payload]).size;
+      while (size > 15 * 1024 * 1024 && repeats > 1000) {
+        repeats = Math.floor(repeats * 0.6);
+        payload = buildPayload();
+        size = new Blob([payload]).size;
+      }
+      if (size > 16 * 1024 * 1024) return { error: "payload too large", size };
+      const before = document.querySelectorAll("#profileSelect option").length;
+      document.querySelector("#profileMessage").textContent = "";
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([payload], "duplicate-flood.json", { type: "application/json" }));
+      const input = document.querySelector("#profileImport");
+      input.files = transfer.files;
+      const started = performance.now();
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      let message = "";
+      for (let i = 0; i < 600; i++) {
+        message = document.querySelector("#profileMessage").textContent;
+        if (/^Imported:/i.test(message) || /Profile import|larger|too many|storage is full/i.test(message)) break;
+        await wait(20);
+      }
+      const elapsedMs = performance.now() - started;
+      const after = document.querySelectorAll("#profileSelect option").length;
+      const store = JSON.parse(localStorage.getItem("wt-tree-profiles-v1"));
+      const activeId = document.querySelector("#profileSelect").value;
+      const entry = store.profiles[activeId];
+      const status = entry && entry.payload && entry.payload.s ? entry.payload.s : {};
+      const levels = { owned: 0, researched: 0, other: 0 };
+      for (const value of Object.values(status)) {
+        if (value === 2) levels.owned += 1;
+        else if (value === 1) levels.researched += 1;
+        else levels.other += 1;
+      }
+      input.value = "";
+      return { size, repeats, unique: unique.length, elapsedMs, before, after, message, levels, shortId };
+    })()`);
+    check(
+      duplicateFlood.size <= 16 * 1024 * 1024 &&
+        duplicateFlood.after === duplicateFlood.before + 1 &&
+        /^Imported:/i.test(duplicateFlood.message) &&
+        duplicateFlood.levels.owned === duplicateFlood.unique &&
+        duplicateFlood.levels.researched === 0 &&
+        duplicateFlood.levels.other === 0 &&
+        duplicateFlood.elapsedMs < 2500,
+      `duplicate-flood import was slow or wrong: ${JSON.stringify(duplicateFlood)}`
+    );
+    /* Restore preferredIds must reject prototype keys (__proto__, constructor,
+       prototype, inherited built-ins) and only write own safe profile ids. */
+    const protoBackup = JSON.stringify({
+      format: "wt-tree-profiles",
+      version: 1,
+      profiles: [
+        { id: "__proto__", name: "Proto", owned: ["gladiator_j8a"], researched: [], targets: {} },
+        { id: "constructor", name: "Constructor", owned: [], researched: [], targets: {} },
+        { id: "prototype", name: "Prototype", owned: [], researched: [], targets: {} },
+        { id: "toString", name: "Owned name", owned: [], researched: [], targets: {} },
+        { id: "legit.profile-1", name: "Legit profile", owned: ["gladiator_j8a"], researched: [], targets: {} },
+      ],
+    });
+    const protoRestore = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const originalConfirm = window.confirm;
+      window.confirm = () => true;
+      const input = document.querySelector("#profileImport");
+      try {
+        document.querySelector("#profileMessage").textContent = "";
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([${JSON.stringify(protoBackup)}], "prototype-backup.json", { type: "application/json" }));
+        input.files = transfer.files;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        let message = "";
+        for (let i = 0; i < 400; i++) {
+          message = document.querySelector("#profileMessage").textContent;
+          if (/^Imported:/i.test(message) || /Profile import|larger|too many|storage is full/i.test(message)) break;
+          await wait(20);
+        }
+        const store = JSON.parse(localStorage.getItem("wt-tree-profiles-v1"));
+        const keys = Object.keys(store.profiles);
+        const dangerous = ["__proto__", "constructor", "prototype", "toString"];
+        const legit = store.profiles["legit.profile-1"];
+        return {
+          message: message.slice(0, 160),
+          imported: /^Imported:/i.test(message),
+          options: document.querySelectorAll("#profileSelect option").length,
+          keys,
+          hasDangerousKey: keys.some((key) => dangerous.includes(key)),
+          hasExpectedIds: ["default", "constructor-2", "prototype-2", "proto", "owned-name", "legit.profile-1"].every((key) => keys.includes(key)),
+          legitName: legit && legit.name,
+          legitStatus: legit && legit.payload && legit.payload.s ? legit.payload.s.gladiator_j8a : 0,
+          profileProtoPlain: Object.getPrototypeOf(store.profiles) === Object.prototype,
+          prototypePolluted: ["name", "payload", "scratch", "owned", "researched", "targets"].some((key) => Object.prototype.hasOwnProperty.call(Object.prototype, key)),
+          missing: window.WT_TREE_APP.missingKeys(),
+        };
+      } finally {
+        window.confirm = originalConfirm;
+        input.value = "";
+      }
+    })()`);
+    check(
+      protoRestore.imported &&
+        protoRestore.options === 6 &&
+        protoRestore.hasExpectedIds &&
+        !protoRestore.hasDangerousKey &&
+        !protoRestore.prototypePolluted &&
+        protoRestore.profileProtoPlain &&
+        protoRestore.legitName === "Legit profile" &&
+        protoRestore.legitStatus === 2 &&
+        protoRestore.missing.length === 0,
+      `prototype-key restore was unsafe or wrong: ${JSON.stringify(protoRestore)}`
+    );
     await evaluate(`(() => {
       localStorage.removeItem("wt-tree-profiles-v1");
       localStorage.removeItem("wt-tree-profile-v1");
@@ -4243,7 +4385,7 @@ async function main() {
     await navigate("about:blank");
     await navigate(`${baseUrl}/tree.html`);
     await waitFor(treeReadyI18n, "clean tree after profile import checks");
-    console.log("PASS  profile import · one bad item creates nothing · oversized >16 MiB rejected · blocked storage reports failure");
+    console.log(`PASS  profile import · one bad item creates nothing · oversized >16 MiB rejected · blocked storage reports failure · duplicate flood ${duplicateFlood.size} B in ${Math.round(duplicateFlood.elapsedMs)} ms · prototype ids rejected`);
 
     // Full backup restore: 18 and 50 full profiles, file > 1 MiB (raised from 1 MiB
     // to 16 MiB), restore replaces the store after confirmation, export-all on a

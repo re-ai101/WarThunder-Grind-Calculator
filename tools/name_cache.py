@@ -62,12 +62,15 @@ from datetime import datetime, timezone
 from typing import Any
 
 from grind_build import (
+    ID_MAX,
     KIND_RESEARCHABLE,
+    NAME_MAX,
     clean_name,
     economic_rank_value,
     is_placeholder_name,
     iter_tree_nodes,
     localization_name,
+    valid_identifier,
 )
 
 FORMAT_VERSION = 3
@@ -80,7 +83,6 @@ BR_MIN = 1.0
 BR_MAX = 18.0
 RANK_MIN = 1
 RANK_MAX = 9
-NAME_MAX = 48
 ENTRY_FIELDS = ("name", "br", "rank", "source")
 SOURCE_DATAMINE = "datamine"
 SOURCE_DATAMINE_NAME = "datamine-name"
@@ -468,8 +470,14 @@ def file_sha256(path: str) -> str:
     import hashlib
 
     try:
+        digest = hashlib.sha256()
         with open(path, "rb") as fh:
-            return hashlib.sha256(fh.read()).hexdigest()
+            while True:
+                chunk = fh.read(1024 * 1024)
+                if not chunk:
+                    break
+                digest.update(chunk)
+        return digest.hexdigest()
     except OSError:
         return ""
 
@@ -498,7 +506,7 @@ def validate_units(units: Any, *, where: str = "Name-Cache") -> dict[str, dict]:
         raise CacheError(f"{where}: 'units' ist kein Objekt")
     out: dict[str, dict] = {}
     for unit_id, item in units.items():
-        if not isinstance(unit_id, str) or not unit_id or any(c.isspace() for c in unit_id):
+        if not valid_identifier(unit_id):
             raise CacheError(f"{where}: ungültige Fahrzeug-ID {unit_id!r}")
         if not isinstance(item, dict):
             raise CacheError(f"{where}: Eintrag für {unit_id!r} ist kein Objekt")

@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import stat as stat_module
 import sys
 import tempfile
 import urllib.error
@@ -40,9 +41,13 @@ REPO = "gszabi99/War-Thunder-Datamine"
 PINNED_COMMIT = "cf2ddfb1bf635dc659ba2a29913892b177fb43b6"
 PINNED_DATA_DATE = "2026-12-09"
 RAW_BASE = "https://raw.githubusercontent.com"
+ALLOWED_HOSTS = frozenset({"raw.githubusercontent.com"})
+MAX_REDIRECTS = 3
+REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 USER_AGENT = "WarThunderWikiFixture/1.0 (+https://github.com/gszabi99/War-Thunder-Datamine)"
 TIMEOUT = 120.0
 CHUNK_BYTES = 1024 * 1024
+_STDLIB_URLOPEN = urllib.request.urlopen
 
 # local fixture name -> (repository path, size in bytes, git blob sha1, sha256)
 PINNED_FILES: dict[str, tuple[str, int, str, str]] = {
@@ -83,6 +88,67 @@ class FixtureError(Exception):
         self.code = code
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Reject implicit redirects; _download validates every Location itself."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+
+
+def _send(request: urllib.request.Request):
+    """Transport seam for tests; never follows redirects automatically."""
+    if urllib.request.urlopen is not _STDLIB_URLOPEN:
+        return urllib.request.urlopen(request, timeout=TIMEOUT)
+    return _OPENER.open(request, timeout=TIMEOUT)
+
+
+def _safe_url(url: str) -> None:
+    """Require HTTPS on the fixed raw.githubusercontent.com host."""
+    if not isinstance(url, str) or not url:
+        raise FixtureError(f"unsafe URL: {url!r}", 3)
+    if any(ord(char) <= 0x20 or ord(char) == 0x7F for char in url):
+        raise FixtureError(f"unsafe URL (control characters): {url!r}", 3)
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        port = parsed.port
+    except ValueError as exc:
+        raise FixtureError(f"unsafe URL: {url!r}", 3) from exc
+    if parsed.scheme != "https":
+        raise FixtureError(f"unsafe URL (HTTPS only): {url}", 3)
+    if not parsed.hostname or parsed.username is not None or parsed.password is not None:
+        raise FixtureError(f"unsafe URL (invalid host/credentials): {url}", 3)
+    if parsed.hostname.lower() not in ALLOWED_HOSTS:
+        raise FixtureError(f"unsafe URL (host not allowed): {url}", 3)
+    if port not in (None, 443):
+        raise FixtureError(f"unsafe URL (port not allowed): {url}", 3)
+
+
+def _header_value(headers, name: str) -> str | None:
+    if headers is None:
+        return None
+    try:
+        value = headers.get(name)
+    except AttributeError:
+        return None
+    if value is not None:
+        return value if isinstance(value, str) else str(value)
+    try:
+        value = headers.get(name.lower())
+    except AttributeError:
+        return None
+    if value is not None:
+        return value if isinstance(value, str) else str(value)
+    items = getattr(headers, "items", None)
+    if callable(items):
+        for key, value in items():
+            if str(key).lower() == name.lower():
+                return value if isinstance(value, str) else str(value)
+    return None
+
+
 def _env(env: dict[str, str] | None) -> dict[str, str]:
     return os.environ if env is None else env
 
@@ -120,15 +186,25 @@ def file_problems(path: Path | str, name: str) -> list[str]:
     path = Path(path)
     if not path.exists():
         return [f"missing {name}"]
-    if not path.is_file():
-        return [f"{name}: not a regular file"]
     try:
-        data = path.read_bytes()
+        info = path.stat()
+    except OSError as exc:
+        return [f"{name}: cannot stat: {exc}"]
+    if not stat_module.S_ISREG(info.st_mode):
+        return [f"{name}: not a regular file"]
+    # Check the size before reading: an unexpectedly huge local file must
+    # never be loaded into memory just to reject it.
+    if info.st_size != size:
+        return [f"{name}: size {info.st_size} != pinned {size}"]
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read(size + 1)
     except OSError as exc:
         return [f"{name}: cannot read: {exc}"]
-    problems: list[str] = []
     if len(data) != size:
-        problems.append(f"{name}: size {len(data)} != pinned {size}")
+        # The file changed between stat and read (or is larger than pinned).
+        return [f"{name}: size {len(data)} != pinned {size}"]
+    problems: list[str] = []
     got_blob = git_blob_sha1(data)
     if got_blob != blob_sha:
         problems.append(f"{name}: git blob sha1 {got_blob} != pinned {blob_sha}")
@@ -154,9 +230,61 @@ def raw_url(name: str) -> str:
 
 
 def _download(url: str, destination: Path, expected_size: int, name: str) -> None:
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+    current_url = url
+    hops = 0
+    while True:
+        _safe_url(current_url)
+        request = urllib.request.Request(current_url, headers={"User-Agent": USER_AGENT})
+        try:
+            response = _send(request)
+        except urllib.error.HTTPError as exc:
+            if exc.code in REDIRECT_STATUSES:
+                try:
+                    location = _header_value(exc.headers, "Location")
+                finally:
+                    exc.close()
+                if not isinstance(location, str) or not location.strip():
+                    raise FixtureError(
+                        f"{name}: HTTP {exc.code} without a valid redirect Location",
+                        3,
+                    )
+                if hops >= MAX_REDIRECTS:
+                    raise FixtureError(
+                        f"{name}: too many redirects (max. {MAX_REDIRECTS})",
+                        3,
+                    )
+                target = urllib.parse.urljoin(current_url, location.strip())
+                try:
+                    _safe_url(target)
+                except FixtureError as exc_url:
+                    raise FixtureError(
+                        f"{name}: refused redirect to unsafe URL {target}", 3
+                    ) from exc_url
+                hops += 1
+                current_url = target
+                continue
+            code = exc.code
+            try:
+                exc.close()
+            finally:
+                raise FixtureError(f"{name}: HTTP {code} from {current_url}", 3) from exc
+        except urllib.error.URLError as exc:
+            raise FixtureError(f"{name}: download failed: {exc}", 3) from exc
+        except (OSError, TimeoutError) as exc:
+            raise FixtureError(f"{name}: download failed: {exc}", 3) from exc
+        try:
+            final_url = response.geturl()
+            _safe_url(final_url)
+            content_length = _header_value(getattr(response, "headers", None), "Content-Length")
+            if content_length:
+                try:
+                    if int(content_length) > expected_size:
+                        raise FixtureError(
+                            f"{name}: download exceeds pinned size {expected_size}",
+                            3,
+                        )
+                except ValueError:
+                    pass
             with open(destination, "wb") as handle:
                 total = 0
                 while True:
@@ -172,12 +300,13 @@ def _download(url: str, destination: Path, expected_size: int, name: str) -> Non
                     handle.write(chunk)
                 handle.flush()
                 os.fsync(handle.fileno())
-    except FixtureError:
-        raise
-    except urllib.error.HTTPError as exc:
-        raise FixtureError(f"{name}: HTTP {exc.code} from {url}", 3) from exc
-    except (urllib.error.URLError, OSError, TimeoutError) as exc:
-        raise FixtureError(f"{name}: download failed: {exc}", 3) from exc
+        except FixtureError:
+            raise
+        except OSError as exc:
+            raise FixtureError(f"{name}: download failed: {exc}", 3) from exc
+        finally:
+            response.close()
+        return
 
 
 def check_target(target: Path | str) -> int:

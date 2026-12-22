@@ -2050,6 +2050,45 @@ multiEq("Payload: Export-Startrang startRank", foreignRanks["israel:aviation"].s
       Object.prototype.hasOwnProperty.call(longKeyDecoded.trees, longKey),
     `${longKeyLink.length} Zeichen`
   );
+  const legacyFullLength = legacyFull.length;
+  let legacyFullDecoded = null;
+  try {
+    legacyFullDecoded = coreLib.decodeShare(legacyFull);
+  } catch (err) {
+    legacyFullDecoded = null;
+  }
+  multiOk(
+    "Share-Legacy: voller historischer Link (~92 KiB) bleibt dekodierbar und unter dem 256-KiB-Cap",
+    !!legacyFullDecoded &&
+      legacyFullLength > 64 * 1024 &&
+      legacyFullLength < 256 * 1024 &&
+      Object.keys(legacyFullDecoded.s).length === Object.keys(fullShare.s).length,
+    `${legacyFullLength} Zeichen`
+  );
+  const oversizedLegacy = "A".repeat(256 * 1024 + 16);
+  const oversizedStart = Date.now();
+  let oversizedLegacyError = null;
+  try {
+    coreLib.decodeShare(oversizedLegacy);
+  } catch (err) {
+    oversizedLegacyError = err && err.message ? err.message : String(err);
+  }
+  const oversizedElapsed = Date.now() - oversizedStart;
+  multiOk(
+    "Share-Legacy: übergroßer alter Link wird vor Base64/JSON abgelehnt",
+    /legacy payload too large/i.test(oversizedLegacyError || "") && oversizedElapsed < 250,
+    `${oversizedElapsed} ms · ${oversizedLegacyError || "nicht abgelehnt"}`
+  );
+  const prototypeTargets = coreLib.payloadTargets(
+    JSON.parse('{"trees":{"__proto__":{"sweden:aviation":{"ids":["saab_jas39e"],"o":"sl"}}}}')
+  );
+  multiOk(
+    "Share-Legacy: __proto__-Tree-Key verändert den Ergebnis-Prototyp nicht",
+    Object.keys(prototypeTargets).join(",") === "__proto__" &&
+      !("sweden:aviation" in prototypeTargets) &&
+      Object.keys(coreLib.payloadTargets({ t: "j6b" })).join(",") === "sweden:aviation",
+    JSON.stringify(Object.keys(prototypeTargets))
+  );
   const treeShareSource = fs.readFileSync(path.join(ROOT, "tree.js"), "utf8");
   const nginxShareSource = fs.readFileSync(path.join(ROOT, "nginx.conf"), "utf8");
   multiOk(
@@ -2061,9 +2100,20 @@ multiEq("Payload: Export-Startrang startRank", foreignRanks["israel:aviation"].s
     "Nicht-Objekt + Gesamtlimit + lokaler Fallback"
   );
   multiOk(
-    "nginx: großer Request-Line-Puffer für alte Share-Links (128k)",
-    /large_client_header_buffers\s+4\s+128k;/.test(nginxShareSource),
-    "large_client_header_buffers 4 128k"
+    "Import-Härtung: splitKey nutzt Object.hasOwn, cleanIds Set + Known-ID-Limit, preferredId lehnt Prototyp-Keys ab",
+    /Object\.hasOwn\(NATION_LABELS, nation\)/.test(treeShareSource) &&
+      /Object\.hasOwn\(TYPE_LABELS, type\)/.test(treeShareSource) &&
+      /const seen = new Set\(\)/.test(treeShareSource) &&
+      /const importIdLimit = Math\.min\(10000, allNodeIds\.size\)/.test(treeShareSource) &&
+      /const ownedSet = new Set\(owned\)/.test(treeShareSource) &&
+      /!ownedSet\.has\(id\)/.test(treeShareSource) &&
+      /!isUnsafeProfileKey\(preferred\)/.test(treeShareSource),
+    "splitKey + Set-Cleanup + preferredId-Guard"
+  );
+  multiOk(
+    "nginx: kein erhöhter Request-Line-Puffer (Share-Links bleiben im URL-Fragment)",
+    !/large_client_header_buffers/.test(nginxShareSource),
+    "nginx-Defaults statt 4 128k"
   );
 }
 const apiTargets = coreLib.payloadTargets({
@@ -3661,6 +3711,26 @@ function helperOk(name, condition, detail) {
       coreLib.uniqueProfileId({}, "default"),
       coreLib.uniqueProfileId({ "main-account": {} }, "Main Account"),
     ].join(" / ")
+  );
+  const unsafeProfileIds = ["__proto__", "constructor", "prototype", "toString", "valueOf"].map(
+    (name) => coreLib.uniqueProfileId({}, name)
+  );
+  const unsafeProfileSet = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf"]);
+  const protoStore = JSON.parse(
+    '{"active":"constructor","profiles":{"default":{"name":"default"},"main":{"name":"Main"},"__proto__":{"name":"Proto"},"constructor":{"name":"Ctor"},"toString":{"name":"Str"}}}'
+  );
+  helperOk(
+    "Profil-ID/Lookup: Prototypen-Schlüssel werden gemieden und nie geerbt",
+    unsafeProfileIds.every((id) => typeof id === "string" && id && !unsafeProfileSet.has(id)) &&
+      coreLib.uniqueProfileId({}, "constructor") === "constructor-2" &&
+      coreLib.uniqueProfileId({}, "prototype") === "prototype-2" &&
+      coreLib.activeLocalProfileId(protoStore, "constructor") === "default" &&
+      coreLib.activeLocalProfileId(protoStore, "__proto__") === "default" &&
+      coreLib.activeLocalProfileId(
+        { active: "toString", profiles: { main: { name: "Main" } } },
+        "toString"
+      ) === "main",
+    unsafeProfileIds.join(", ")
   );
   helperOk(
     "Scratch-Erkennung: shared:link/scratch-Flag, Nutzerprofil 'Shared link' bleibt lokal",
@@ -5321,9 +5391,21 @@ function pngSize(file) {
       swSource.indexOf("if (isCodeAsset(url))") < swSource.indexOf("if (isStaticAsset(url))") &&
       /networkFirstCode\(request, url\)/.test(swSource) &&
       /response\.status >= 500/.test(swSource.slice(swSource.indexOf("function networkFirstCode"), swSource.indexOf("async function staleWhileRevalidate"))) &&
-      /cache\.put\(key, response\.clone\(\)\)/.test(swSource) &&
+      /putCachedResponse\(cache, key, response, key, "code"\)/.test(swSource) &&
       /ignoreSearch: true/.test(swSource),
     "isCodeAsset -> networkFirstCode vor SWR + 5xx-Fallback"
+  );
+  pwaOk(
+    "Worker: Cache-Schutz (Status 200, basic, nicht redirected, same-origin, Content-Type) + put-Fehler isoliert",
+    /function isCacheableResponse/.test(swSource) &&
+      /response\.status !== 200/.test(swSource) &&
+      /response\.type !== "basic"/.test(swSource) &&
+      /response\.redirected/.test(swSource) &&
+      /function mimeMatches/.test(swSource) &&
+      /function putCachedResponse/.test(swSource) &&
+      /await cache\.put\(key, copy\)/.test(swSource) &&
+      /try\s*\{[\s\S]{0,160}cache\.put\(key, copy\)[\s\S]{0,120}catch \(error\)/.test(swSource),
+    "isCacheableResponse + putCachedResponse"
   );
   pwaOk(
     "HTML: versionierte Asset-Queries ?v=2026-12-19.1",
@@ -5465,6 +5547,7 @@ function keyOf(req) {
 }
 function createSandbox() {
   const entries = new Map();
+  let putError = null;
   const cache = {
     async match(request, options) {
       const raw = rawKey(request);
@@ -5477,6 +5560,7 @@ function createSandbox() {
       return undefined;
     },
     async put(request, response) {
+      if (putError) throw putError;
       entries.set(keyOf(rawKey(request)), response.clone());
     }
   };
@@ -5507,6 +5591,8 @@ function createSandbox() {
   return {
     cache, fetchCalls,
     setFetch(fn) { fetchImpl = fn; },
+    setPutError(error) { putError = error; },
+    has(path) { return entries.has(new URL(path, SCOPE).href); },
     put(path, body) {
       entries.set(new URL(path, SCOPE).href, new Response(body, { status: 200 }));
     },
@@ -5517,13 +5603,23 @@ function createSandbox() {
         respondWith(value) { promise = value; },
         waitUntil() {}
       });
-      if (!promise) throw new Error("fetch listener did not call respondWith");
+      if (!promise) throw new Error("fetch listener did not respondWith");
       return promise;
     }
   };
 }
-function reply(status, body) {
-  return new Response(body, { status, headers: { "Content-Type": "text/plain" } });
+function reply(status, body, options) {
+  const opts = options || {};
+  const response = new Response(body, {
+    status,
+    headers: { "Content-Type": opts.contentType || "text/html" }
+  });
+  Object.defineProperty(response, "type", { value: opts.type || "basic" });
+  Object.defineProperty(response, "url", {
+    value: opts.url !== undefined ? opts.url : ""
+  });
+  Object.defineProperty(response, "redirected", { value: !!opts.redirected });
+  return response;
 }
 (async () => {
   const results = [];
@@ -5531,11 +5627,14 @@ function reply(status, body) {
   const dataRequest = (file) => ({ method: "GET", mode: "cors", url: SCOPE + file });
   const codeRequest = (file) => ({ method: "GET", mode: "cors", url: SCOPE + file });
   const navRequest = (file) => ({ method: "GET", mode: "navigate", url: new URL(file, SCOPE).href });
+  const staticRequest = (file) => ({ method: "GET", mode: "cors", url: SCOPE + file });
 
   {
     const s = createSandbox();
     s.put("grind-data.js", "old-stand");
-    s.setFetch(async () => reply(200, "new-stand"));
+    s.setFetch(async (request) => reply(200, "new-stand", {
+      contentType: "text/javascript", url: rawKey(request)
+    }));
     const response = await s.dispatch(dataRequest("grind-data.js"));
     const body = await response.text();
     const cached = await (await s.cache.match(SCOPE + "grind-data.js")).text();
@@ -5576,6 +5675,77 @@ function reply(status, body) {
   }
   {
     const s = createSandbox();
+    s.put("grind-data.js", "cached-stand");
+    s.setFetch(async (request) => reply(206, "partial-stand", {
+      contentType: "text/javascript", url: rawKey(request)
+    }));
+    const response = await s.dispatch(dataRequest("grind-data.js"));
+    const body = await response.text();
+    const cached = await (await s.cache.match(SCOPE + "grind-data.js")).text();
+    add("data_partial_206_not_cached", response.status === 206 && body === "partial-stand" &&
+      cached === "cached-stand", JSON.stringify({ status: response.status, cached }));
+  }
+  {
+    const s = createSandbox();
+    s.put("grind-data.js", "cached-stand");
+    s.setFetch(async (request) => reply(200, "redirected-stand", {
+      contentType: "text/javascript", url: rawKey(request), redirected: true
+    }));
+    const response = await s.dispatch(dataRequest("grind-data.js"));
+    const body = await response.text();
+    const cached = await (await s.cache.match(SCOPE + "grind-data.js")).text();
+    add("data_redirected_not_cached", body === "redirected-stand" && cached === "cached-stand",
+      JSON.stringify({ body, cached }));
+  }
+  {
+    const s = createSandbox();
+    s.put("grind-data.js", "cached-stand");
+    s.setFetch(async (request) => reply(200, "cross-origin-stand", {
+      contentType: "text/javascript", url: "https://evil.test/grind-data.js"
+    }));
+    const response = await s.dispatch(dataRequest("grind-data.js"));
+    const body = await response.text();
+    const cached = await (await s.cache.match(SCOPE + "grind-data.js")).text();
+    add("data_cross_origin_not_cached", body === "cross-origin-stand" && cached === "cached-stand",
+      JSON.stringify({ body, cached }));
+  }
+  {
+    const s = createSandbox();
+    s.put("grind-data.js", "cached-stand");
+    s.setFetch(async (request) => reply(200, "opaque-stand", {
+      contentType: "text/javascript", url: rawKey(request), type: "opaque"
+    }));
+    const response = await s.dispatch(dataRequest("grind-data.js"));
+    const body = await response.text();
+    const cached = await (await s.cache.match(SCOPE + "grind-data.js")).text();
+    add("data_opaque_not_cached", body === "opaque-stand" && cached === "cached-stand",
+      JSON.stringify({ body, cached }));
+  }
+  {
+    const s = createSandbox();
+    s.put("grind-data.js", "cached-stand");
+    s.setFetch(async (request) => reply(200, "<html>login</html>", {
+      contentType: "text/html", url: rawKey(request)
+    }));
+    const response = await s.dispatch(dataRequest("grind-data.js"));
+    const body = await response.text();
+    const cached = await (await s.cache.match(SCOPE + "grind-data.js")).text();
+    add("data_wrong_type_not_cached", body === "<html>login</html>" && cached === "cached-stand",
+      JSON.stringify({ body, cached }));
+  }
+  {
+    const s = createSandbox();
+    s.setPutError(new Error("QuotaExceededError"));
+    s.setFetch(async (request) => reply(200, "fresh-data", {
+      contentType: "text/javascript", url: rawKey(request)
+    }));
+    const response = await s.dispatch(dataRequest("grind-data.js"));
+    const body = await response.text();
+    add("data_put_failure_still_returns", body === "fresh-data" && response.status === 200 &&
+      !s.has("grind-data.js"), JSON.stringify({ body, status: response.status, cached: s.has("grind-data.js") }));
+  }
+  {
+    const s = createSandbox();
     s.put("tree.html", "cached-tree");
     s.put("index.html", "cached-index");
     s.setFetch(async () => reply(503, "bad gateway"));
@@ -5601,12 +5771,25 @@ function reply(status, body) {
   {
     const s = createSandbox();
     s.put("tree.html", "old-tree");
-    s.setFetch(async () => reply(200, "new-tree"));
+    s.setFetch(async (request) => reply(200, "new-tree", {
+      contentType: "text/html", url: rawKey(request)
+    }));
     const response = await s.dispatch(navRequest("tree.html"));
     const body = await response.text();
     const cached = await (await s.cache.match(SCOPE + "tree.html")).text();
     add("nav_ok_refresh", body === "new-tree" && cached === "new-tree",
       JSON.stringify({ body, cached }));
+  }
+  {
+    const s = createSandbox();
+    s.setPutError(new Error("QuotaExceededError"));
+    s.setFetch(async (request) => reply(200, "new-tree", {
+      contentType: "text/html", url: rawKey(request)
+    }));
+    const response = await s.dispatch(navRequest("tree.html"));
+    const body = await response.text();
+    add("nav_put_failure_still_returns", body === "new-tree" && response.status === 200 &&
+      !s.has("tree.html"), JSON.stringify({ body, status: response.status, cached: s.has("tree.html") }));
   }
   {
     const s = createSandbox();
@@ -5634,7 +5817,9 @@ function reply(status, body) {
   {
     const s = createSandbox();
     s.put("tree.js", "old-code");
-    s.setFetch(async () => reply(200, "new-code"));
+    s.setFetch(async (request) => reply(200, "new-code", {
+      contentType: "text/javascript", url: rawKey(request)
+    }));
     const response = await s.dispatch(codeRequest("tree.js?v=2026-12-19.1"));
     const body = await response.text();
     const cached = await (await s.cache.match(SCOPE + "tree.js")).text();
@@ -5643,11 +5828,55 @@ function reply(status, body) {
   }
   {
     const s = createSandbox();
+    s.setPutError(new Error("QuotaExceededError"));
+    s.setFetch(async (request) => reply(200, "new-code", {
+      contentType: "text/javascript", url: rawKey(request)
+    }));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-19.1"));
+    const body = await response.text();
+    add("code_put_failure_still_returns", body === "new-code" && response.status === 200 &&
+      !s.has("tree.js"), JSON.stringify({ body, status: response.status, cached: s.has("tree.js") }));
+  }
+  {
+    const s = createSandbox();
     s.put("style.css", "cached-css");
     s.setFetch(async () => { throw new TypeError("offline"); });
     const response = await s.dispatch(codeRequest("style.css?v=2026-12-19.1"));
     add("code_offline_cached", (await response.text()) === "cached-css" && response.status === 200,
       "Offline-Cache mit ?v=-Query");
+  }
+  {
+    const s = createSandbox();
+    s.setFetch(async (request) => reply(200, "new-icon", {
+      contentType: "image/png", url: rawKey(request)
+    }));
+    const response = await s.dispatch(staticRequest("icons/icon-192.png"));
+    const body = await response.text();
+    const cached = await (await s.cache.match(SCOPE + "icons/icon-192.png")).text();
+    add("swr_ok_caches", body === "new-icon" && cached === "new-icon",
+      JSON.stringify({ body, cached }));
+  }
+  {
+    const s = createSandbox();
+    s.setPutError(new Error("QuotaExceededError"));
+    s.setFetch(async (request) => reply(200, "new-icon", {
+      contentType: "image/png", url: rawKey(request)
+    }));
+    const response = await s.dispatch(staticRequest("icons/icon-192.png"));
+    const body = await response.text();
+    add("swr_put_failure_still_returns", body === "new-icon" && response.status === 200 &&
+      !s.has("icons/icon-192.png"),
+      JSON.stringify({ body, status: response.status, cached: s.has("icons/icon-192.png") }));
+  }
+  {
+    const s = createSandbox();
+    s.setFetch(async (request) => reply(200, "redirected-icon", {
+      contentType: "image/png", url: rawKey(request), redirected: true
+    }));
+    const response = await s.dispatch(staticRequest("icons/icon-192.png"));
+    const body = await response.text();
+    add("swr_redirected_not_cached", body === "redirected-icon" && !s.has("icons/icon-192.png"),
+      JSON.stringify({ body, cached: s.has("icons/icon-192.png") }));
   }
   {
     const s = createSandbox();
@@ -5663,6 +5892,7 @@ function reply(status, body) {
   }
   console.log(JSON.stringify({ results }));
 })();
+
 `;
   let swProbe = { results: [] };
   try {
@@ -5694,6 +5924,17 @@ function reply(status, body) {
   swOk("code_503_miss", "Worker: JS/CSS 503 ohne Cache wird durchgereicht");
   swOk("code_ok_refresh", "Worker: JS/CSS network-first aktualisiert den Cache");
   swOk("code_offline_cached", "Worker: JS/CSS offline nutzt den gecachten Code (?v=-Query)");
+  swOk("data_partial_206_not_cached", "Worker: 206-Partialresponse wird nicht gecacht");
+  swOk("data_redirected_not_cached", "Worker: Redirected Response wird nicht gecacht");
+  swOk("data_cross_origin_not_cached", "Worker: Cross-Origin-Response wird nicht gecacht");
+  swOk("data_opaque_not_cached", "Worker: Opaque-Response wird nicht gecacht");
+  swOk("data_wrong_type_not_cached", "Worker: falscher Content-Type wird nicht gecacht");
+  swOk("data_put_failure_still_returns", "Worker: cache.put-Fehler liefert Daten-Netzwerkantwort trotzdem");
+  swOk("nav_put_failure_still_returns", "Worker: cache.put-Fehler liefert Navigationsantwort trotzdem");
+  swOk("code_put_failure_still_returns", "Worker: cache.put-Fehler liefert Code-Netzwerkantwort trotzdem");
+  swOk("swr_ok_caches", "Worker: SWR-Asset wird bei gültiger Antwort aktualisiert");
+  swOk("swr_put_failure_still_returns", "Worker: cache.put-Fehler liefert SWR-Netzwerkantwort trotzdem");
+  swOk("swr_redirected_not_cached", "Worker: SWR cached keine Redirected Response");
   swOk("offline_fallback", "Worker: Offline-Fallback für Navigation und Daten bleibt erhalten");
 
   if (!FILTER_NORM) console.log(`\n${pwaChecks} PWA-Checks · ${pwaFailures} Fehler`);
@@ -5950,17 +6191,27 @@ let uiFailures = 0;
     "info-line + info-soft-strong + PATH-Pille + Legende"
   );
   uiOk(
-    "CSP: script-src 'self' ohne unsafe-inline",
+    "CSP: script-src/style-src 'self' ohne unsafe-inline, keine Inline-Style-Attribute",
     (() => {
       const match = nginxConf.match(/Content-Security-Policy "([^"]+)"/);
       if (!match) return false;
-      const script = match[1]
-        .split(";")
-        .map((part) => part.trim())
-        .find((part) => part.startsWith("script-src"));
-      return script === "script-src 'self'";
+      const directives = match[1].split(";").map((part) => part.trim());
+      const script = directives.find((part) => part.startsWith("script-src"));
+      const style = directives.find((part) => part.startsWith("style-src"));
+      const inlineStyleHits = [];
+      for (const [file, source] of pageSources) {
+        if (/<style\b/i.test(source)) inlineStyleHits.push(`${file}:<style>`);
+        for (const hit of source.matchAll(/\sstyle\s*=/gi)) inlineStyleHits.push(`${file}:${hit[0].trim()}`);
+        if (/setAttribute\(\s*["']style["']/i.test(source)) inlineStyleHits.push(`${file}:setAttribute(style)`);
+        if (/\.style\s*\.cssText\s*=/.test(source)) inlineStyleHits.push(`${file}:cssText`);
+      }
+      return (
+        script === "script-src 'self'" &&
+        style === "style-src 'self'" &&
+        inlineStyleHits.length === 0
+      );
     })(),
-    "script-src 'self'"
+    "script-src/style-src 'self', keine Inline-Styles"
   );
   uiOk(
     "grind.html: Meta-Refresh und externer Redirect, kein Inline-Script",
