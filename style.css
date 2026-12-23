@@ -1155,11 +1155,44 @@ html[data-connection="offline"] .offline-hint {
     padding-bottom: 0.35rem;
   }
 
+  /* Keep the compact actions on one row; the profile select has a preferred
+   * 6.75rem width but shrinks when wider font metrics need the room. */
+  .header-actions {
+    flex-wrap: nowrap;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .header-profile {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
   .header-profile .select-input {
     width: 6.75rem;
+    min-width: 0;
+    max-width: 100%;
   }
 
   #updateBadge {
     display: none;
+  }
+}
+
+/* Very narrow phones: keep the one-row actions by tightening spacing and
+ * padding so the shrinkable profile select never pushes controls off-screen. */
+@media (max-width: 360px) {
+  .header-actions {
+    gap: 0.2rem;
+  }
+
+  .header-profile .select-input {
+    padding-left: 0.35rem;
+    padding-right: 1.45rem;
+    background-position: right 0.4rem center;
+  }
+
+  .header-actions > a.button {
+    padding-inline: 0.45rem;
   }
 }

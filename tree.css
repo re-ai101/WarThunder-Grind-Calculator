@@ -913,7 +913,11 @@
   color: var(--accent);
   font-size: 0.75rem;
   font-weight: 650;
-  white-space: nowrap;
+  line-height: 1.2;
+  /* Keep the full title readable across wider system fonts: it stays on one
+   * line when it fits and wraps as a last resort instead of overflowing the
+   * sticky header/grid horizontally. */
+  overflow-wrap: anywhere;
 }
 
 .tree-extras-cell {

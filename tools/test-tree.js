@@ -6389,6 +6389,12 @@ let uiFailures = 0;
     "Dock opens planDetails/settingsDialog; Bottom-Sheet-CSS + kompakter Header"
   );
   uiOk(
+    "Mobil (390px): Header-Aktionen bleiben einzeilig, Profil-Select schrumpft bei breiten Fonts",
+    /@media \(max-width: 520px\)\s*\{[\s\S]*?\.header-actions\s*\{[\s\S]*?flex-wrap:\s*nowrap;[\s\S]*?min-width:\s*0;[\s\S]*?max-width:\s*100%;/.test(styleCss) &&
+      /@media \(max-width: 520px\)\s*\{[\s\S]*?\.header-profile \.select-input\s*\{[\s\S]*?width:\s*6\.75rem;[\s\S]*?min-width:\s*0;/.test(styleCss),
+    "nowrap + shrinkbares Select (6.75rem bevorzugt) gegen Font-Metrik-Wrap"
+  );
+  uiOk(
     "Hilfe-Dialog: Kartensteuerung, Legende und Activity erreichbar",
     /id="helpOpen"[^>]*aria-haspopup="dialog"/.test(treePage) &&
       /id="helpDialog"/.test(treePage) &&

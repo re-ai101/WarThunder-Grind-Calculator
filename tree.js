@@ -1901,7 +1901,7 @@
     const grid = $("#treeGrid");
     const hasExtras = grid ? grid.dataset.extras === "1" : true;
     return `58px repeat(${lines}, minmax(160px, 1fr))${
-      hasExtras && !extrasCollapsed ? " clamp(200px, 15vw, 220px)" : ""
+      hasExtras && !extrasCollapsed ? " clamp(230px, 16vw, 234px)" : ""
     }`;
   }
 
