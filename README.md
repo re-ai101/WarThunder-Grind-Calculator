@@ -63,6 +63,10 @@ No build step, package installation or server process is required.
 
 ### Using the planner
 
+- Switch nations with the horizontal tab strip above the tree (the active nation
+  has a blue underline). Click a tab or use `Left`/`Right`/`Home`/`End` on the
+  focused tabs; choose the tree type with the **Type** select next to them. On
+  narrow screens the tab strip scrolls horizontally.
 - Click a researchable card to cycle **open → researched → purchased → open**.
   Right-click a card, press `P`, or use **Add target** to add or remove it from
   the target list. Click the pin on a card to do the same.
@@ -274,7 +278,7 @@ origins. The manifest uses `start_url: "./tree.html"`, `scope: "./"`,
 
 On `file://`, neither the manifest nor the service worker is activated.
 
-Service worker behavior (`sw.js`, cache `wt-pwa-2026-12-19.1`):
+Service worker behavior (`sw.js`, cache `wt-pwa-2026-12-27.1`):
 
 - Precaches the app shell, icons and current `grind-data.js`/`site-summary.js`.
 - **Navigation, data and JS/CSS/manifest assets:** network-first. Cached
@@ -289,14 +293,14 @@ Service worker behavior (`sw.js`, cache `wt-pwa-2026-12-19.1`):
 - Deletes old `wt-pwa-*` caches and activates with `skipWaiting()` and
   `clients.claim()` without forcing a reload.
 
-The current runtime asset version is `2026-12-19.1`. When changing runtime
+The current runtime asset version is `2026-12-27.1`. When changing runtime
 assets, update the `?v=…` queries in the HTML files together with
 `CACHE_VERSION` in `sw.js` and `APP_VERSION` in `Dockerfile`.
 
 ## Docker / Podman
 
 The image is based on digest-pinned `nginx:1.30.8-alpine` and adds `python3`,
-`ca-certificates` and `su-exec`; `APP_VERSION` is `2026-12-19.1`. It contains
+`ca-certificates` and `su-exec`; `APP_VERSION` is `2026-12-27.1`. It contains
 the static site, PWA files, icons, `README.md` and the updater modules.
 `AGENTS.md` is not included.
 

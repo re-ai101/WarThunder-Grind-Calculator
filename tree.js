@@ -1254,29 +1254,54 @@
     }, 4600);
   }
 
-  /* Rebuilding select options must not lose keyboard focus. */
-  function rebuildSelectOptions(sel, entries, value, labelFor) {
-    if (!sel) return;
-    const focused = document.activeElement === sel;
-    sel.innerHTML = "";
-    for (const [key] of entries) {
-      const opt = document.createElement("option");
-      opt.value = key;
-      opt.textContent = labelFor(key);
-      sel.appendChild(opt);
-    }
-    sel.value = value;
-    if (focused) sel.focus({ preventScroll: true });
+  /* Keep the active nation tab inside the horizontally scrollable strip
+     without scrolling the page. */
+  function keepNationTabVisible(strip, btn) {
+    if (!strip || !btn || strip.scrollWidth <= strip.clientWidth + 1) return;
+    const sr = strip.getBoundingClientRect();
+    const br = btn.getBoundingClientRect();
+    if (!sr.width || !br.width) return;
+    const pad = 8;
+    if (br.left < sr.left + pad) strip.scrollLeft -= sr.left + pad - br.left;
+    else if (br.right > sr.right - pad) strip.scrollLeft += br.right - (sr.right - pad);
   }
 
-  /* One compact tree switcher replaces the old nation/type button rails:
-     a nation select and a type select, with unavailable naval types disabled
-     and explained by their title. */
-  function buildTreeSelectors() {
+  /* Nation tab strip: built once and updated in place, so switching never
+     rebuilds the buttons or drops keyboard focus. The active tab gets
+     aria-pressed="true" and the blue underline. */
+  function buildNationTabs() {
+    const strip = $("#nationTabs");
+    if (!strip) return;
     const nations = NATIONS.filter(([key]) =>
       TYPES.some(([type]) => !!dataFor(treeKey(key, type)))
     );
-    rebuildSelectOptions($("#treeNation"), nations, ui.nation, nationLabel);
+    if (strip.querySelectorAll("[data-nation]").length !== nations.length) {
+      strip.innerHTML = "";
+      for (const [key] of nations) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "nation-tab";
+        btn.dataset.nation = key;
+        btn.textContent = nationLabel(key);
+        btn.setAttribute("aria-pressed", "false");
+        strip.appendChild(btn);
+      }
+    }
+    let activeBtn = null;
+    for (const btn of strip.querySelectorAll("[data-nation]")) {
+      const active = btn.dataset.nation === ui.nation;
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+      btn.classList.toggle("is-active", active);
+      if (active) activeBtn = btn;
+    }
+    if (activeBtn) keepNationTabVisible(strip, activeBtn);
+  }
+
+  /* One compact tree switcher: a horizontal nation tab strip and a type
+     select, with unavailable naval types disabled and explained by their
+     title. */
+  function buildTreeSelectors() {
+    buildNationTabs();
     const typeSel = $("#treeType");
     if (!typeSel) return;
     const focused = document.activeElement === typeSel;
@@ -4963,19 +4988,35 @@
 
     const nationTabs = $("#nationTabs");
     if (nationTabs) {
+      const activateNationTab = (btn, focus) => {
+        if (!btn || btn.disabled) return;
+        if (focus) btn.focus({ preventScroll: true });
+        if (btn.dataset.nation !== ui.nation) switchTree(btn.dataset.nation, ui.type);
+        else keepNationTabVisible(nationTabs, btn);
+      };
       nationTabs.addEventListener("click", (e) => {
         const btn = e.target.closest("[data-nation]");
-        if (!btn || btn.disabled) return;
-        switchTree(btn.dataset.nation, ui.type);
+        if (!btn || !nationTabs.contains(btn)) return;
+        activateNationTab(btn, true);
       });
-    }
-
-    const typeButtons = $("#typeButtons");
-    if (typeButtons) {
-      typeButtons.addEventListener("click", (e) => {
-        const btn = e.target.closest("[data-type]");
-        if (!btn || btn.disabled) return;
-        switchTree(ui.nation, btn.dataset.type);
+      nationTabs.addEventListener("keydown", (e) => {
+        const btn = e.target.closest("[data-nation]");
+        if (!btn || !nationTabs.contains(btn)) return;
+        const buttons = [...nationTabs.querySelectorAll("[data-nation]")];
+        const index = buttons.indexOf(btn);
+        if (index < 0) return;
+        let next = null;
+        if (e.key === "ArrowRight") next = buttons[(index + 1) % buttons.length];
+        else if (e.key === "ArrowLeft") next = buttons[(index - 1 + buttons.length) % buttons.length];
+        else if (e.key === "Home") next = buttons[0];
+        else if (e.key === "End") next = buttons[buttons.length - 1];
+        if (!next) return;
+        e.preventDefault();
+        activateNationTab(next, true);
+      });
+      window.addEventListener("resize", () => {
+        const active = nationTabs.querySelector('[aria-pressed="true"]');
+        if (active) keepNationTabVisible(nationTabs, active);
       });
     }
 
@@ -5012,10 +5053,6 @@
       extrasToggle.addEventListener("click", () => setExtrasCollapsed(!extrasCollapsed));
     }
 
-    const treeNation = $("#treeNation");
-    if (treeNation) {
-      treeNation.addEventListener("change", () => switchTree(treeNation.value, ui.type));
-    }
     const treeType = $("#treeType");
     if (treeType) {
       treeType.addEventListener("change", () => {

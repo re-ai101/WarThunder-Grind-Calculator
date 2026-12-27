@@ -5408,11 +5408,11 @@ function pngSize(file) {
     "isCacheableResponse + putCachedResponse"
   );
   pwaOk(
-    "HTML: versionierte Asset-Queries ?v=2026-12-19.1",
+    "HTML: versionierte Asset-Queries ?v=2026-12-27.1",
     ["index.html", "tree.html", "grind.html"].every((file) =>
-      /\?v=2026-12-19\.1/.test(fs.readFileSync(path.join(ROOT, file), "utf8"))
+      /\?v=2026-12-27\.1/.test(fs.readFileSync(path.join(ROOT, file), "utf8"))
     ),
-    "?v=2026-12-19.1"
+    "?v=2026-12-27.1"
   );
   pwaOk(
     "Worker: alte Caches werden gelöscht",
@@ -5795,7 +5795,7 @@ function reply(status, body, options) {
     const s = createSandbox();
     s.put("tree.js", "cached-code");
     s.setFetch(async () => reply(503, "proxy error"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-19.1"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-27.1"));
     add("code_503_cached", (await response.text()) === "cached-code" && response.status === 200,
       "5xx fuer JS/CSS nutzt den Cache");
   }
@@ -5803,14 +5803,14 @@ function reply(status, body, options) {
     const s = createSandbox();
     s.put("tree.js", "cached-code");
     s.setFetch(async () => reply(404, "not found"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-19.1"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-27.1"));
     add("code_404_passthrough", (await response.text()) === "not found" && response.status === 404,
       "4xx bleibt die Netzwerkantwort");
   }
   {
     const s = createSandbox();
     s.setFetch(async () => reply(503, "network-503"));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-19.1"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-27.1"));
     add("code_503_miss", (await response.text()) === "network-503" && response.status === 503,
       "5xx ohne Cache wird durchgereicht");
   }
@@ -5820,7 +5820,7 @@ function reply(status, body, options) {
     s.setFetch(async (request) => reply(200, "new-code", {
       contentType: "text/javascript", url: rawKey(request)
     }));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-19.1"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-27.1"));
     const body = await response.text();
     const cached = await (await s.cache.match(SCOPE + "tree.js")).text();
     add("code_ok_refresh", body === "new-code" && cached === "new-code",
@@ -5832,7 +5832,7 @@ function reply(status, body, options) {
     s.setFetch(async (request) => reply(200, "new-code", {
       contentType: "text/javascript", url: rawKey(request)
     }));
-    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-19.1"));
+    const response = await s.dispatch(codeRequest("tree.js?v=2026-12-27.1"));
     const body = await response.text();
     add("code_put_failure_still_returns", body === "new-code" && response.status === 200 &&
       !s.has("tree.js"), JSON.stringify({ body, status: response.status, cached: s.has("tree.js") }));
@@ -5841,7 +5841,7 @@ function reply(status, body, options) {
     const s = createSandbox();
     s.put("style.css", "cached-css");
     s.setFetch(async () => { throw new TypeError("offline"); });
-    const response = await s.dispatch(codeRequest("style.css?v=2026-12-19.1"));
+    const response = await s.dispatch(codeRequest("style.css?v=2026-12-27.1"));
     add("code_offline_cached", (await response.text()) === "cached-css" && response.status === 200,
       "Offline-Cache mit ?v=-Query");
   }
@@ -6071,6 +6071,7 @@ let uiFailures = 0;
   const semantic = [
     "button", "panel", "tag", "notice", "app-dialog", "text-input",
     "select-input", "check-input", "tree-topbar", "tree-switcher",
+    "nation-tabs", "nation-tab",
     "tree-overview", "summary-strip", "summary-stat", "tree-board",
     "tree-filter-bar", "plan-details", "plan-tab", "plan-breakdown",
     "settings-dialog", "help-panel", "mobile-dock", "tree-extras-head",
@@ -6122,8 +6123,8 @@ let uiFailures = 0;
     /"\.\/style\.css"/.test(swSource) &&
       /"\.\/tree\.css"/.test(swSource) &&
       !/assets\/app\.css/.test(swSource) &&
-      /const CACHE_VERSION = "2026-12-19\.1"/.test(swSource),
-    "CACHE_VERSION 2026-12-19.1"
+      /const CACHE_VERSION = "2026-12-27\.1"/.test(swSource),
+    "CACHE_VERSION 2026-12-27.1"
   );
 
   /* Small landing-page summary: index.html must not load the full data file. */
@@ -6169,14 +6170,16 @@ let uiFailures = 0;
     inlineScripts.concat(inlineHandlers).join(", ") || "0 inline"
   );
   uiOk(
-    "Steuerelemente: aria-pressed-Gruppen fuer Objective/Filter, Tablist nur fuer Plan-Karten",
+    "Steuerelemente: aria-pressed-Gruppen fuer Nation/Objective/Filter, Tablist nur fuer Plan-Karten",
     /id="objective"[^>]*role="group"/.test(treePage) &&
       /id="kindFilter"[^>]*role="group"/.test(treePage) &&
+      /id="nationTabs"[^>]*role="group"[^>]*aria-label="Nation"/.test(treePage) &&
       /\.segmented button\[aria-pressed="true"\]/.test(treeCss) &&
       /\.filter-button\[aria-pressed="true"\]/.test(treeCss) &&
+      /\.nation-tab\[aria-pressed="true"\]::after/.test(treeCss) &&
       /class="plan-tabs" role="tablist" aria-label="Plan and details"/.test(treePage) &&
       (treePage.match(/role="tablist"/g) || []).length === 1,
-    "objective/kindFilter als aria-pressed-Gruppen + eine Plan-Tablist (Fokus/ARIA im Browser-Smoke)"
+    "nationTabs/objective/kindFilter als aria-pressed-Gruppen + eine Plan-Tablist (Fokus/ARIA im Browser-Smoke)"
   );
   uiOk(
     "Zielpfad: Info-Kante, getoente Flaeche, gefuellte PATH-Pille und Legende",
@@ -6276,16 +6279,30 @@ let uiFailures = 0;
     "nur Ziel-/Pfad-/Gate-Badges, keine Tag-Wolke auf normalen Karten"
   );
   uiOk(
-    "Topbar & Sidebar entfernt: Nation/Typ als Selects, Plan-settings-Button, kein Sidebar-Markup",
-    /id="treeNation"[^>]*aria-label="Nation"/.test(treePage) &&
+    "Topbar & Sidebar entfernt: Nation-Tab-Leiste + Typ-Select, Plan-settings-Button, kein Sidebar-Markup",
+    /<div class="nation-tabs" id="nationTabs" role="group" aria-label="Nation"><\/div>/.test(treePage) &&
+      !/id="treeNation"/.test(treePage) &&
       /id="treeType"[^>]*aria-label="Type"/.test(treePage) &&
       /id="settingsOpen"[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"[^>]*aria-controls="settingsDialog"/.test(treePage) &&
-      !/id="treeControls"|id="controlsToggle"|id="nationTabs"|id="typeButtons"|id="moreToggle"|id="moreFields"|class="tree-sidebar/.test(treePage) &&
+      !/id="treeControls"|id="controlsToggle"|id="typeButtons"|id="moreToggle"|id="moreFields"|class="tree-sidebar/.test(treePage) &&
       /\.tree-topbar\s*\{/.test(treeCss) &&
+      /\.nation-tabs\s*\{[\s\S]*?display:\s*flex;[\s\S]*?overflow-x:\s*auto;/.test(treeCss) &&
+      /\.nation-tab\s*\{[\s\S]*?min-height:\s*2rem;[\s\S]*?font-size:\s*0\.8125rem;/.test(treeCss) &&
+      /\.nation-tab\[aria-pressed="true"\]\s*\{[\s\S]*?color:\s*var\(--text\);/.test(treeCss) &&
+      /\.nation-tab\[aria-pressed="true"\]::after\s*\{[\s\S]*?background:\s*var\(--accent\);/.test(treeCss) &&
       !/\.tree-sidebar|\.tree-controls|\.tree-controls-toggle|\.tree-toolbar/.test(treeCss) &&
+      /function buildNationTabs/.test(treeJs) &&
+      /strip\.querySelectorAll\("\[data-nation\]"\)\.length !== nations\.length/.test(treeJs) &&
+      /btn\.dataset\.nation = key/.test(treeJs) &&
+      /btn\.setAttribute\("aria-pressed", active \? "true" : "false"\)/.test(treeJs) &&
       /function buildTreeSelectors/.test(treeJs) &&
-      !/buildNationTabs|buildTypeButtons|controlsToggle|moreToggle|sidePlanBody|renderSidebarPlan/.test(treeJs),
-    "treeNation/treeType + Plan settings; alte Sidebar/Controls-Bar entfernt"
+      /nationTabs\.addEventListener\("click"/.test(treeJs) &&
+      /nationTabs\.addEventListener\("keydown"/.test(treeJs) &&
+      /e\.key === "ArrowRight"[\s\S]{0,160}e\.key === "ArrowLeft"[\s\S]{0,160}e\.key === "Home"[\s\S]{0,160}e\.key === "End"/.test(treeJs) &&
+      /btn\.focus\(\{ preventScroll: true \}\)/.test(treeJs) &&
+      /keepNationTabVisible/.test(treeJs) &&
+      !/treeNation|#treeNation|buildTypeButtons|typeButtons|controlsToggle|moreToggle|sidePlanBody|renderSidebarPlan/.test(treeJs),
+    "nationTabs/treeType + Plan settings; alte Sidebar/Controls-Bar entfernt"
   );
   uiOk(
     "Plan settings drawer: Dialog-ARIA, Fokus/Escape und alle Aktionen im Drawer",
@@ -6476,13 +6493,17 @@ let uiFailures = 0;
     ".skip-link:focus (DOM/Fokus/Ziel im Browser-Smoke)"
   );
   uiOk(
-    "Mobil: Topbar-Selects kompakt, Filterleiste ueber dem Grid, keine doppelten Board-Selects",
-    /id="treeNation"/.test(treePage) &&
+    "Mobil: Nation-Tab-Leiste scrollt in der Leiste, Typ-Select kompakt, Filterleiste ueber dem Grid",
+    /id="nationTabs"/.test(treePage) &&
+      !/id="treeNation"/.test(treePage) &&
       /id="treeType"/.test(treePage) &&
       !/id="boardNationSelect"|id="boardTypeSelect"|id="typeSelectMobile"/.test(treePage) &&
+      /@media \(max-width: 820px\)[\s\S]*?\.tree-switcher\s*\{[\s\S]*?flex-wrap:\s*nowrap;/.test(treeCss) &&
+      /@media \(max-width: 820px\)[\s\S]*?\.nation-tabs\s*\{[\s\S]*?flex:\s*1 1 auto;[\s\S]*?min-width:\s*0;/.test(treeCss) &&
       /@media \(max-width: 820px\)[\s\S]*?\.topbar-select \.field-label\s*\{\s*display:\s*none;/.test(treeCss) &&
+      /@media \(max-width: 820px\)[\s\S]*?\.topbar-select \.select-input\s*\{[\s\S]*?max-width:\s*6\.5rem;/.test(treeCss) &&
       /@media \(max-width: 820px\)[\s\S]*?\.tree-filter-bar \.tree-search\s*\{[\s\S]*?flex:\s*1 1 100%;/.test(treeCss),
-    "treeNation/treeType + .tree-filter-bar (Fokus/Switch im Browser-Smoke)"
+    "nationTabs/treeType + .tree-filter-bar (Fokus/Switch im Browser-Smoke)"
   );
   uiOk(
     "Touch-Ziele >= 24px und Fokus-Sichtbarkeit (dim, file-btn)",

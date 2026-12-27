@@ -464,7 +464,11 @@ async function main() {
           return true;
         };
         window.__wtSetNation = function (value) {
-          return window.__wtSetSelect("#treeNation", value);
+          const btn = [...document.querySelectorAll("#nationTabs [data-nation]")]
+            .find((el) => el.dataset.nation === String(value));
+          if (!btn) return false;
+          btn.click();
+          return true;
         };
         window.__wtSetType = function (value) {
           return window.__wtSetSelect("#treeType", value);
@@ -995,7 +999,7 @@ async function main() {
         panels,
         objectiveInOverview: !!document.querySelector('.tree-overview #objective'),
         targetBarInOverview: !!document.querySelector('.tree-overview #targetBar'),
-        topbarSelectsVisible: visible('#treeNation') && visible('#treeType') && visible('#settingsOpen'),
+        topbarSelectsVisible: visible('#nationTabs') && visible('#treeType') && visible('#settingsOpen'),
         searchAboveGrid:
           !!document.querySelector('.tree-filter-bar #search') &&
           document.querySelector('#search').getBoundingClientRect().bottom <=
@@ -1035,6 +1039,69 @@ async function main() {
         topbarBottom: desktopLayout.topbarBottom,
         summaryTop: desktopLayout.summaryTop,
       })})`
+    );
+    const desktopNationTabs = await evaluate(`(() => {
+      const strip = document.querySelector('#nationTabs');
+      const buttons = [...strip.querySelectorAll('[data-nation]')];
+      const pressed = buttons.filter((b) => b.getAttribute('aria-pressed') === 'true');
+      const active = pressed[0] || null;
+      const sr = strip.getBoundingClientRect();
+      const ar = active ? active.getBoundingClientRect() : null;
+      const underline = active ? getComputedStyle(active, '::after') : null;
+      const inactive = buttons.find((b) => b !== active);
+      const inactiveStyle = inactive ? getComputedStyle(inactive) : null;
+      return {
+        count: buttons.length,
+        labels: buttons.map((b) => b.textContent.trim()).join(','),
+        nations: buttons.map((b) => b.dataset.nation).join(','),
+        roles: strip.getAttribute('role'),
+        groupLabel: strip.getAttribute('aria-label'),
+        active: active ? active.dataset.nation : '',
+        activeMatchesUi: !!active && active.dataset.nation === window.WT_TREE_APP.ui.nation,
+        pressedCount: pressed.length,
+        tabListCount: document.querySelectorAll('[role="tablist"]').length,
+        tabListOnlyPlan: document.querySelectorAll('[role="tablist"]').length === 1 &&
+          document.querySelectorAll('.plan-tabs[role="tablist"]').length === 1,
+        legacyNationSelect: !!document.querySelector('#treeNation'),
+        visible: sr.width > 0 && sr.height > 0,
+        allInsideStrip: buttons.every((b) => {
+          const r = b.getBoundingClientRect();
+          return r.width > 0 && r.left >= sr.left - 1 && r.right <= sr.right + 1;
+        }),
+        activeInsideStrip: !!ar && ar.left >= sr.left - 1 && ar.right <= sr.right + 1 &&
+          ar.top >= sr.top - 1 && ar.bottom <= sr.bottom + 1,
+        overflowX: getComputedStyle(strip).overflowX,
+        stripScrollable: strip.scrollWidth > strip.clientWidth + 1,
+        minHeight: Math.round(Math.min(...buttons.map((b) => b.getBoundingClientRect().height))),
+        underline: underline ? {
+          content: underline.content,
+          height: parseFloat(underline.height),
+          background: underline.backgroundColor,
+        } : null,
+        inactiveColor: inactiveStyle ? inactiveStyle.color : '',
+        pageOverflow: document.documentElement.scrollWidth > innerWidth + 1,
+      };
+    })()`);
+    check(
+      desktopNationTabs.count === 10 &&
+        desktopNationTabs.labels === "USA,Germany,USSR,Great Britain,Japan,China,Italy,France,Sweden,Israel" &&
+        desktopNationTabs.nations === "usa,germany,ussr,britain,japan,china,italy,france,sweden,israel" &&
+        desktopNationTabs.roles === "group" && desktopNationTabs.groupLabel === "Nation" &&
+        desktopNationTabs.active === "sweden" && desktopNationTabs.activeMatchesUi &&
+        desktopNationTabs.pressedCount === 1 && desktopNationTabs.tabListOnlyPlan &&
+        !desktopNationTabs.legacyNationSelect,
+      `desktop nation tabs are ${JSON.stringify(desktopNationTabs)}`
+    );
+    check(
+      desktopNationTabs.visible && desktopNationTabs.allInsideStrip &&
+        desktopNationTabs.activeInsideStrip && desktopNationTabs.overflowX === "auto" &&
+        !desktopNationTabs.stripScrollable && desktopNationTabs.minHeight >= 24 &&
+        desktopNationTabs.underline && desktopNationTabs.underline.content !== "none" &&
+        desktopNationTabs.underline.height >= 2 &&
+        desktopNationTabs.underline.background === "rgb(122, 167, 255)" &&
+        desktopNationTabs.inactiveColor === "rgb(184, 193, 204)" &&
+        !desktopNationTabs.pageOverflow,
+      `desktop nation tab strip styling is ${JSON.stringify(desktopNationTabs)}`
     );
     check(
       Math.abs(desktopLayout.boardLeft - desktopLayout.workspaceLeft) <= 1 &&
@@ -1556,7 +1623,11 @@ async function main() {
         boatsDisabled: opt('boats') ? opt('boats').disabled : true,
         helicoptersDisabled: opt('helicopters') ? opt('helicopters').disabled : true,
         disabled: opts.filter((o) => o.disabled).map((o) => o.value),
-        nationOptions: [...document.querySelector('#treeNation').options].length,
+        nationTabs: document.querySelectorAll('#nationTabs [data-nation]').length,
+        activeNationTab: (document.querySelector('#nationTabs [data-nation][aria-pressed="true"]') || {}).dataset
+          ? document.querySelector('#nationTabs [data-nation][aria-pressed="true"]').dataset.nation
+          : '',
+        legacyNationSelect: !!document.querySelector('#treeNation'),
       };
     })()`);
     check(
@@ -1569,7 +1640,10 @@ async function main() {
       navalButtons.disabled.length === 0,
       `disabled type options are ${JSON.stringify(navalButtons.disabled)}, expected none`
     );
-    check(navalButtons.nationOptions === 10, `nation select has ${navalButtons.nationOptions} options instead of 10`);
+    check(
+      navalButtons.nationTabs === 10 && navalButtons.activeNationTab === "usa" && !navalButtons.legacyNationSelect,
+      `nation tab strip has ${navalButtons.nationTabs} tabs (active '${navalButtons.activeNationTab}', legacy select ${navalButtons.legacyNationSelect})`
+    );
 
     await evaluate(`window.__wtSetType("ships")`);
     await waitFor(`document.querySelector('#boardTitle').textContent.includes('Bluewater')`, "Bluewater tree");
@@ -1756,9 +1830,18 @@ async function main() {
         boatsTitle: opt('boats') ? opt('boats').title : '',
         researchable: document.querySelectorAll('#treeGrid .node-wrap:not(.is-extra)').length,
         expectedResearchable: window.WT_TREES.china.aviation.fullTree.count,
+        activeTab: (document.querySelector('#nationTabs [data-nation][aria-pressed="true"]') || {}).dataset
+          ? document.querySelector('#nationTabs [data-nation][aria-pressed="true"]').dataset.nation
+          : '',
+        pressedTabs: document.querySelectorAll('#nationTabs [data-nation][aria-pressed="true"]').length,
+        boardNation: window.WT_TREE_APP.ui.nation,
       };
     })()`);
     check(/China · Aviation/.test(china.title) && china.typeValue === "aviation", `China fallback title is '${china.title}' (${china.typeValue})`);
+    check(
+      china.activeTab === "china" && china.pressedTabs === 1 && china.boardNation === "china",
+      `China fallback did not update the nation tab: ${JSON.stringify(china)}`
+    );
     check(china.shipsDisabled && china.boatsDisabled, "China naval type options are not disabled");
     check(
       /Bluewater is not available for China\./.test(china.shipsTitle) &&
@@ -2709,7 +2792,95 @@ async function main() {
       `PASS  keyboard    ${tabStops.gridCards + tabStops.extrasCards} cards · ${tabStops.grid}+${tabStops.extras} tab stops · arrows/Home/End/Enter/P/Escape · focus restored`
     );
 
-    /* Compact tree selects keep focus across a rebuild; the kind filter in
+    /* Nation tab strip: clicking and arrow/Home/End keys switch the tree,
+       keep focus on the active tab and never scroll the page. */
+    const nationTabKeys = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      window.scrollTo(0, 0);
+      const strip = document.querySelector('#nationTabs');
+      const tab = (nation) => document.querySelector('#nationTabs [data-nation="' + nation + '"]');
+      const active = () => [...document.querySelectorAll('#nationTabs [aria-pressed="true"]')].map((b) => b.dataset.nation);
+      const usa = tab('usa');
+      usa.focus();
+      usa.click();
+      await wait(300);
+      const click = {
+        focused: document.activeElement === usa,
+        pressed: usa.getAttribute('aria-pressed'),
+        active: active().join(','),
+        nation: window.WT_TREE_APP.ui.nation,
+        title: document.querySelector('#boardTitle').textContent.trim(),
+        scrollY: window.scrollY,
+      };
+      const arrow = (el, key) => el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      arrow(usa, 'ArrowRight');
+      await wait(300);
+      const germany = tab('germany');
+      const right = {
+        focused: document.activeElement === germany,
+        pressed: germany.getAttribute('aria-pressed'),
+        active: active().join(','),
+        nation: window.WT_TREE_APP.ui.nation,
+        title: document.querySelector('#boardTitle').textContent.trim(),
+        scrollY: window.scrollY,
+      };
+      arrow(germany, 'ArrowLeft');
+      await wait(300);
+      const left = {
+        focused: document.activeElement === usa,
+        pressed: usa.getAttribute('aria-pressed'),
+        active: active().join(','),
+        nation: window.WT_TREE_APP.ui.nation,
+        scrollY: window.scrollY,
+      };
+      arrow(usa, 'End');
+      await wait(300);
+      const israel = tab('israel');
+      const end = {
+        focused: document.activeElement === israel,
+        pressed: israel.getAttribute('aria-pressed'),
+        active: active().join(','),
+        nation: window.WT_TREE_APP.ui.nation,
+        scrollY: window.scrollY,
+      };
+      arrow(israel, 'Home');
+      await wait(300);
+      const home = {
+        focused: document.activeElement === usa,
+        pressed: usa.getAttribute('aria-pressed'),
+        active: active().join(','),
+        nation: window.WT_TREE_APP.ui.nation,
+        scrollY: window.scrollY,
+      };
+      return { stripRole: strip.getAttribute('role'), click, right, left, end, home };
+    })()`);
+    check(
+      nationTabKeys.stripRole === "group" &&
+        nationTabKeys.click.focused && nationTabKeys.click.pressed === "true" &&
+        nationTabKeys.click.active === "usa" && nationTabKeys.click.nation === "usa" &&
+        /USA/.test(nationTabKeys.click.title) && nationTabKeys.click.scrollY === 0,
+      `nation tab click did not switch/keep focus: ${JSON.stringify(nationTabKeys.click)}`
+    );
+    check(
+      nationTabKeys.right.focused && nationTabKeys.right.pressed === "true" &&
+        nationTabKeys.right.active === "germany" && nationTabKeys.right.nation === "germany" &&
+        /Germany/.test(nationTabKeys.right.title) && nationTabKeys.right.scrollY === 0 &&
+        nationTabKeys.left.focused && nationTabKeys.left.pressed === "true" &&
+        nationTabKeys.left.active === "usa" && nationTabKeys.left.nation === "usa" &&
+        nationTabKeys.left.scrollY === 0,
+      `nation tab ArrowRight/Left failed: ${JSON.stringify({ right: nationTabKeys.right, left: nationTabKeys.left })}`
+    );
+    check(
+      nationTabKeys.end.focused && nationTabKeys.end.pressed === "true" &&
+        nationTabKeys.end.active === "israel" && nationTabKeys.end.nation === "israel" &&
+        nationTabKeys.end.scrollY === 0 &&
+        nationTabKeys.home.focused && nationTabKeys.home.pressed === "true" &&
+        nationTabKeys.home.active === "usa" && nationTabKeys.home.nation === "usa" &&
+        nationTabKeys.home.scrollY === 0,
+      `nation tab Home/End failed: ${JSON.stringify({ end: nationTabKeys.end, home: nationTabKeys.home })}`
+    );
+
+    /* Compact tree controls keep focus across a rebuild; the kind filter in
        the Plan settings drawer is an aria-pressed control group and restores
        focus to the chosen filter after re-rendering. */
     const controlFocus = await evaluate(`(async () => {
@@ -2721,9 +2892,13 @@ async function main() {
         el.dispatchEvent(new Event('change', { bubbles: true }));
         return el;
       };
-      const nation = change('#treeNation', 'germany');
+      const germanyTab = document.querySelector('#nationTabs [data-nation="germany"]');
+      germanyTab.focus();
+      germanyTab.click();
       await wait(300);
-      const nationFocus = document.activeElement === nation && nation.value === 'germany';
+      const nationFocus = document.activeElement === germanyTab &&
+        germanyTab.getAttribute('aria-pressed') === 'true' &&
+        window.WT_TREE_APP.ui.nation === 'germany';
       const type = change('#treeType', 'army');
       await wait(300);
       const typeFocus = document.activeElement === type && type.value === 'army';
@@ -2746,8 +2921,11 @@ async function main() {
       dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
       await wait(150);
       const dialogClosed = !dialog.open && document.activeElement === settingsBtn;
-      const usa = change('#treeNation', 'usa');
+      const usa = document.querySelector('#nationTabs [data-nation="usa"]');
+      usa.focus();
+      usa.click();
       await wait(300);
+      const nationBack = document.activeElement === usa && usa.getAttribute('aria-pressed') === 'true';
       const aviation = change('#treeType', 'aviation');
       await wait(300);
       return {
@@ -2757,18 +2935,18 @@ async function main() {
         filterPressed,
         filterGroup,
         dialogClosed,
-        nationBack: document.activeElement === usa && usa.value === 'usa',
+        nationBack,
         typeBack: document.activeElement === aviation && aviation.value === 'aviation',
         isBody: document.activeElement === document.body,
       };
     })()`);
-    check(controlFocus.nationFocus, `nation select lost focus: ${JSON.stringify(controlFocus)}`);
+    check(controlFocus.nationFocus, `nation tab lost focus or did not update aria-pressed: ${JSON.stringify(controlFocus)}`);
     check(controlFocus.typeFocus, `type select lost focus: ${JSON.stringify(controlFocus)}`);
     check(controlFocus.filterFocus && controlFocus.filterPressed === "true" && controlFocus.filterGroup === "group", `filter switch lost focus or pressed state: ${JSON.stringify(controlFocus)}`);
     check(controlFocus.dialogClosed, `settings dialog did not close on cancel or lost focus: ${JSON.stringify(controlFocus)}`);
-    check(controlFocus.typeBack && !controlFocus.isBody, `focus did not return to the selected controls: ${JSON.stringify(controlFocus)}`);
+    check(controlFocus.nationBack && controlFocus.typeBack && !controlFocus.isBody, `focus did not return to the selected controls: ${JSON.stringify(controlFocus)}`);
     assertClean("tree.html control focus");
-    console.log(`PASS  controls    tree selects keep keyboard focus · kind filter aria-pressed group · settings cancel restores focus · ${controlFocus.typeBack}`);
+    console.log(`PASS  controls    nation tabs + type select keep keyboard focus · kind filter aria-pressed group · settings cancel restores focus · ${controlFocus.typeBack}`);
 
     // 2d) A failing localStorage write must not keep claiming "Saved locally".
     resetPhase("tree.html storage error");
@@ -3005,7 +3183,16 @@ async function main() {
         title: document.title,
         boardCaption: text("#boardTitle"),
         subtitle: text("#pageSubtitle"),
-        nation: (document.querySelector('#treeNation').selectedOptions[0] || {}).textContent ? document.querySelector('#treeNation').selectedOptions[0].textContent.trim() : '',
+        nation: (() => {
+          const active = document.querySelector('#nationTabs [data-nation][aria-pressed="true"]');
+          return active ? active.textContent.trim() : '';
+        })(),
+        nationTabCount: document.querySelectorAll('#nationTabs [data-nation]').length,
+        nationTabActive: (() => {
+          const active = document.querySelector('#nationTabs [data-nation][aria-pressed="true"]');
+          return active ? active.dataset.nation : '';
+        })(),
+        legacyNationSelect: !!document.querySelector('#treeNation'),
         status: text('.node[data-id="saab_jas39e"] .node-status'),
         legend: text('#helpDialog .legend'),
         typeLabel: (document.querySelector('#treeType').selectedOptions[0] || {}).textContent ? document.querySelector('#treeType').selectedOptions[0].textContent.trim() : '',
@@ -3038,7 +3225,12 @@ async function main() {
     check(first.title === "Research Tree — Sweden Aviation | War Thunder", `EN tree title is '${first.title}'`);
     check(first.boardCaption === "Research Tree · Sweden · Aviation", `EN board title is '${first.boardCaption}'`);
     check(first.subtitle === "Sweden · Aviation · Ownership, research & target plan", `EN subtitle is '${first.subtitle}'`);
-    check(first.nation === "Sweden" && first.typeLabel === "Aviation", `EN tree switcher is '${first.nation} / ${first.typeLabel}'`);
+    check(
+      first.nation === "Sweden" && first.typeLabel === "Aviation" &&
+        first.nationTabCount === 10 && first.nationTabActive === "sweden" &&
+        !first.legacyNationSelect,
+      `EN tree switcher is '${first.nation} / ${first.typeLabel}' (${first.nationTabCount} tabs, active '${first.nationTabActive}')`
+    );
     check(/^open$/i.test(first.status), `EN status is '${first.status}'`);
     check(/open/.test(first.legend) && /researched/.test(first.legend) && /purchased/.test(first.legend), `EN legend is '${first.legend}'`);
     check(first.search === "Search: name, BR, rank …", `EN search placeholder is '${first.search}'`);
@@ -3650,6 +3842,11 @@ async function main() {
         search: document.querySelector('#search').value,
         uiSearch: window.WT_TREE_APP.ui.search,
         filter: window.WT_TREE_APP.ui.filter,
+        activeTab: (() => {
+          const tab = document.querySelector('#nationTabs [data-nation][aria-pressed="true"]');
+          return tab ? tab.dataset.nation : '';
+        })(),
+        pressedTabs: document.querySelectorAll('#nationTabs [data-nation][aria-pressed="true"]').length,
         dim: document.querySelectorAll('#treeGrid .node-wrap.dim').length,
         dimOpacity: (() => {
           const wrap = document.querySelector('#treeGrid .node-wrap');
@@ -3662,6 +3859,7 @@ async function main() {
       hashView.active === "usa:aviation" &&
         hashView.payloadTree === "usa:aviation" &&
         hashView.targets.includes("f_15ex") &&
+        hashView.activeTab === "usa" && hashView.pressedTabs === 1 &&
         /Shared link/.test(hashView.profileName) &&
         hashView.storeActive === "default" &&
         hashView.defaultStatus === 1,
@@ -5313,9 +5511,10 @@ async function main() {
         summaryStats: document.querySelectorAll('.summary-strip .summary-stat').length,
         summaryVisible: visible(document.querySelector('.summary-strip')),
         topbarSelects: {
-          nation: visible(document.querySelector('#treeNation')),
+          nation: visible(document.querySelector('#nationTabs')),
           type: visible(document.querySelector('#treeType')),
           settingsHidden: !visible(document.querySelector('#settingsOpen')),
+          legacyNationSelect: !!document.querySelector('#treeNation'),
         },
         overviewAboveBoard: Math.round(document.querySelector('.tree-overview').getBoundingClientRect().top + scrollY) < Math.round(boardRect.top + scrollY),
         objectiveVisible: visible(document.querySelector('#objective')) && !!document.querySelector('.tree-overview #objective'),
@@ -5385,8 +5584,9 @@ async function main() {
     check(mobile.summaryBottom <= mobile.viewportHeight, `mobile: summary ends at ${mobile.summaryBottom}px, below the ${mobile.viewportHeight}px viewport`);
     check(mobile.summaryStats === 3 && mobile.summaryVisible, `mobile: summary strip has ${mobile.summaryStats} stats (visible ${mobile.summaryVisible})`);
     check(
-      mobile.topbarSelects.nation && mobile.topbarSelects.type && mobile.topbarSelects.settingsHidden,
-      `mobile: tree switcher/selects are ${JSON.stringify(mobile.topbarSelects)}`
+      mobile.topbarSelects.nation && mobile.topbarSelects.type &&
+        mobile.topbarSelects.settingsHidden && !mobile.topbarSelects.legacyNationSelect,
+      `mobile: tree nation tabs/type select are ${JSON.stringify(mobile.topbarSelects)}`
     );
     check(
       mobile.overviewAboveBoard && mobile.objectiveVisible && mobile.targetBarVisible,
@@ -5722,8 +5922,50 @@ async function main() {
       skip.click();
       await wait(80);
       const skipTarget = document.activeElement ? document.activeElement.id : "";
-      const nation = document.querySelector('#treeNation');
+      const nationTabs = document.querySelector('#nationTabs');
+      const tabButtons = [...nationTabs.querySelectorAll('[data-nation]')];
       const type = document.querySelector('#treeType');
+      const stripBox = () => nationTabs.getBoundingClientRect();
+      const activeTab = () => tabButtons.find((b) => b.getAttribute('aria-pressed') === 'true');
+      const stripStart = stripBox();
+      const activeStart = activeTab();
+      const activeStartRect = activeStart ? activeStart.getBoundingClientRect() : null;
+      const strip = {
+        count: tabButtons.length,
+        labels: tabButtons.map((b) => b.textContent.trim()).join(','),
+        overflowX: getComputedStyle(nationTabs).overflowX,
+        scrollable: nationTabs.scrollWidth > nationTabs.clientWidth + 1,
+        activeBefore: activeStart ? activeStart.dataset.nation : '',
+        activeBeforeVisible: !!activeStartRect && activeStartRect.width > 0 &&
+          activeStartRect.left >= stripStart.left - 1 && activeStartRect.right <= stripStart.right + 1,
+        docScroll: document.documentElement.scrollWidth,
+        minHeight: Math.round(Math.min(...tabButtons.map((b) => b.getBoundingClientRect().height))),
+      };
+      const switchTab = async (nation) => {
+        const btn = tabButtons.find((b) => b.dataset.nation === nation);
+        btn.focus({ preventScroll: true });
+        btn.click();
+        await wait(150);
+        const sr = stripBox();
+        const br = btn.getBoundingClientRect();
+        const active = activeTab();
+        return {
+          focused: document.activeElement === btn && btn.getAttribute('aria-pressed') === 'true',
+          switched: window.WT_TREE_APP.ui.nation === nation,
+          visible: btn.getAttribute('aria-pressed') === 'true' && br.width > 0 &&
+            br.left >= sr.left - 1 && br.right <= sr.right + 1,
+          active: active ? active.dataset.nation : '',
+        };
+      };
+      nationTabs.scrollLeft = nationTabs.scrollWidth;
+      const lastTab = tabButtons[tabButtons.length - 1];
+      const lastRect = lastTab.getBoundingClientRect();
+      const lastStrip = stripBox();
+      strip.lastReachable = lastRect.width > 0 &&
+        lastRect.left >= lastStrip.left - 1 && lastRect.right <= lastStrip.right + 1;
+      strip.usa = await switchTab('usa');
+      strip.sweden = await switchTab('sweden');
+      strip.docScrollAfter = document.documentElement.scrollWidth;
       const change = async (el, value) => {
         el.focus();
         el.value = value;
@@ -5731,9 +5973,6 @@ async function main() {
         await wait(150);
         return document.activeElement === el && el.value === value;
       };
-      const nationFocus = await change(nation, 'usa');
-      const nationSwitched = window.WT_TREE_APP.ui.nation === 'usa';
-      await change(nation, 'sweden');
       const typeFocus = await change(type, 'army');
       const typeSwitched = window.WT_TREE_APP.ui.type === 'army' && window.WT_TREE_APP.ui.nation === 'sweden';
       await change(type, 'aviation');
@@ -5781,8 +6020,7 @@ async function main() {
         isFirst,
         visibleOnFocus,
         skipTarget,
-        nationFocus,
-        nationSwitched,
+        strip,
         typeFocus,
         typeSwitched,
         restored,
@@ -5798,9 +6036,29 @@ async function main() {
       `mobile skip link failed: ${JSON.stringify(mobileA11y)}`
     );
     check(
-      mobileA11y.nationFocus && mobileA11y.nationSwitched &&
-        mobileA11y.typeFocus && mobileA11y.typeSwitched && mobileA11y.restored,
-      `mobile tree selects lost focus or did not switch: ${JSON.stringify(mobileA11y)}`
+      mobileA11y.strip.count === 10 &&
+        mobileA11y.strip.labels === "USA,Germany,USSR,Great Britain,Japan,China,Italy,France,Sweden,Israel" &&
+        mobileA11y.strip.activeBefore === "sweden" &&
+        mobileA11y.strip.activeBeforeVisible &&
+        mobileA11y.strip.overflowX === "auto" &&
+        mobileA11y.strip.scrollable &&
+        mobileA11y.strip.lastReachable &&
+        mobileA11y.strip.minHeight >= 24 &&
+        mobileA11y.strip.docScroll <= 390 &&
+        mobileA11y.strip.docScrollAfter <= 390 &&
+        mobileA11y.strip.usa.focused && mobileA11y.strip.usa.switched &&
+        mobileA11y.strip.usa.active === "usa" && mobileA11y.strip.usa.visible &&
+        mobileA11y.strip.sweden.focused && mobileA11y.strip.sweden.switched &&
+        mobileA11y.strip.sweden.active === "sweden" && mobileA11y.strip.sweden.visible,
+      `mobile nation tab strip is ${JSON.stringify(mobileA11y.strip)}`
+    );
+    check(
+      mobileA11y.typeFocus && mobileA11y.typeSwitched && mobileA11y.restored,
+      `mobile type select lost focus or did not switch: ${JSON.stringify({
+        typeFocus: mobileA11y.typeFocus,
+        typeSwitched: mobileA11y.typeSwitched,
+        restored: mobileA11y.restored,
+      })}`
     );
     check(
       mobileA11y.interactive > 0 && mobileA11y.smallTargets.length === 0,
@@ -5895,10 +6153,22 @@ async function main() {
         const rect = (el) => el.getBoundingClientRect();
         const gr = rect(grid);
         const sr = rect(scroll);
+        const topTabs = document.querySelector('#nationTabs');
+        const topBar = document.querySelector('.tree-topbar');
+        const topTabsRect = topTabs.getBoundingClientRect();
+        const topBarRect = topBar.getBoundingClientRect();
         return {
           viewport: innerWidth,
           docScroll: document.documentElement.scrollWidth,
           pageHScroll: document.documentElement.scrollWidth > innerWidth + 1,
+          topbarTabs: {
+            visible: topTabsRect.width > 0 && topTabsRect.height > 0,
+            count: topTabs.querySelectorAll('[data-nation]').length,
+            overflowOnStrip: topTabs.scrollWidth > topTabs.clientWidth + 1,
+            scrollWidth: topTabs.scrollWidth,
+            clientWidth: topTabs.clientWidth,
+            topbarHeight: Math.round(topBarRect.height),
+          },
           boardWidth: Math.round(rect(board).width),
           scrollClient: scroll.clientWidth,
           scrollWidth: scroll.scrollWidth,
@@ -6019,6 +6289,12 @@ async function main() {
         max: width1440Collapsed.maxCardHeight,
         equal: width1440Collapsed.rowsEqual,
       })}`
+    );
+    check(
+      width1440Collapsed.topbarTabs.visible && width1440Collapsed.topbarTabs.count === 10 &&
+        !width1440Collapsed.topbarTabs.overflowOnStrip &&
+        width1440Collapsed.topbarTabs.topbarHeight <= 44,
+      `1440: nation tab strip does not fit the single topbar row: ${JSON.stringify(width1440Collapsed.topbarTabs)}`
     );
     check(
       width1440Collapsed.cardHeight === width1440Collapsed.wrapHeight &&
@@ -6153,6 +6429,12 @@ async function main() {
           lines: stateCollapsed.lineWidths,
         })})`
       );
+      check(
+        stateCollapsed.topbarTabs.visible && stateCollapsed.topbarTabs.count === 10 &&
+          !stateCollapsed.topbarTabs.overflowOnStrip &&
+          stateCollapsed.topbarTabs.topbarHeight <= 44,
+        `${width}: nation tab strip does not fit the single topbar row: ${JSON.stringify(stateCollapsed.topbarTabs)}`
+      );
       assertFullHeightTree(stateCollapsed, `${width} default (USA collapsed)`, {
         minGridHeight: 4000,
         cards: 134,
@@ -6236,6 +6518,12 @@ async function main() {
       !width1280Collapsed.pageHScroll && !width1280Collapsed.innerScroll,
       `1280 default: page/tree scrolls horizontally (doc ${width1280Collapsed.docScroll}, tree ${width1280Collapsed.scrollWidth}/${width1280Collapsed.scrollClient})`
     );
+    check(
+      width1280Collapsed.topbarTabs.visible && width1280Collapsed.topbarTabs.count === 10 &&
+        !width1280Collapsed.topbarTabs.overflowOnStrip &&
+        width1280Collapsed.topbarTabs.topbarHeight <= 44,
+      `1280: nation tab strip does not fit the single topbar row: ${JSON.stringify(width1280Collapsed.topbarTabs)}`
+    );
     assertFullHeightTree(width1280Collapsed, "1280 default (USA collapsed)", {
       minGridHeight: 4000,
       cards: 134,
@@ -6250,6 +6538,12 @@ async function main() {
     check(
       width390.rowsEqual && width390.maxCardHeight <= 220,
       `390: card heights are not equal per rank row (${JSON.stringify(width390.rowStats)})`
+    );
+    check(
+      width390.topbarTabs.visible && width390.topbarTabs.count === 10 &&
+        width390.topbarTabs.overflowOnStrip &&
+        width390.topbarTabs.scrollWidth > width390.topbarTabs.clientWidth,
+      `390: nation tab strip is not contained/scrollable: ${JSON.stringify(width390.topbarTabs)}`
     );
     check(
       width390.firstCard && width390.firstCard.top <= 520 && width390.nameClamp === "2" && width390.nameTitle.length > 0,
@@ -6704,6 +6998,11 @@ async function main() {
         hash: location.hash,
         targetChips: document.querySelectorAll('#targetBar .target-chip').length,
         isTargetClass: card ? card.classList.contains('target') : null,
+        activeTab: (() => {
+          const tab = document.querySelector('#nationTabs [data-nation][aria-pressed="true"]');
+          return tab ? tab.dataset.nation : '';
+        })(),
+        pressedTabs: document.querySelectorAll('#nationTabs [data-nation][aria-pressed="true"]').length,
         toast: document.querySelector('#toastBox').textContent.replace(/\\s+/g, ' ').trim(),
       };
     })()`);
@@ -6711,6 +7010,10 @@ async function main() {
     check(
       fletcherReveal.nation === "usa" && fletcherReveal.type === "ships" && /USA · Bluewater/.test(fletcherReveal.board),
       `Fletcher opened ${fletcherReveal.nation}:${fletcherReveal.type} (${fletcherReveal.board})`
+    );
+    check(
+      fletcherReveal.activeTab === "usa" && fletcherReveal.pressedTabs === 1,
+      `global search reveal did not sync the nation tab: active '${fletcherReveal.activeTab}' (${fletcherReveal.pressedTabs} pressed)`
     );
     check(fletcherReveal.tabindex === "0", `Fletcher card tabindex is '${fletcherReveal.tabindex}'`);
     check(
@@ -6753,12 +7056,17 @@ async function main() {
       targets: window.WT_TREE_APP.targetIds(),
       profile: document.querySelector('#profileSelect').value,
       storedTree: JSON.parse(localStorage.getItem('wt-tree-profiles-v1')).profiles.default.payload.tree,
+      activeTab: (() => {
+        const tab = document.querySelector('#nationTabs [data-nation][aria-pressed="true"]');
+        return tab ? tab.dataset.nation : '';
+      })(),
     }))()`);
     check(
       localAfterSearch.active === "sweden:aviation" &&
         localAfterSearch.profile === "default" &&
         localAfterSearch.targets.includes("saab_jas39e") &&
-        localAfterSearch.storedTree === "sweden:aviation",
+        localAfterSearch.storedTree === "sweden:aviation" &&
+        localAfterSearch.activeTab === "sweden",
       `local tree UI after search reveal is ${JSON.stringify(localAfterSearch)}`
     );
 
@@ -6790,10 +7098,19 @@ async function main() {
         highlight: !!wrap && wrap.classList.contains('search-reveal'),
         board: document.querySelector('#boardTitle').textContent.trim(),
         filter: window.WT_TREE_APP.ui.filter,
+        activeTab: (() => {
+          const tab = document.querySelector('#nationTabs [data-nation][aria-pressed="true"]');
+          return tab ? tab.dataset.nation : '';
+        })(),
+        pressedTabs: document.querySelectorAll('#nationTabs [data-nation][aria-pressed="true"]').length,
       };
     })()`);
     check(jasReveal.focused && jasReveal.highlight, `JAS39E reveal is ${JSON.stringify(jasReveal)}`);
     check(/Sweden · Aviation/.test(jasReveal.board), `JAS39E opened '${jasReveal.board}'`);
+    check(
+      jasReveal.activeTab === "sweden" && jasReveal.pressedTabs === 1,
+      `JAS39E reveal did not sync the nation tab: active '${jasReveal.activeTab}' (${jasReveal.pressedTabs} pressed)`
+    );
 
     // An extras result is found even when the local filter hides extras; opening
     // it resets the filter and focuses the card in the extras column.
@@ -7326,7 +7643,7 @@ async function main() {
         hasApp: typeof window.WT_TREE_APP !== "undefined",
         cards: document.querySelectorAll('#treeGrid .node-wrap').length,
         script,
-        versioned: script.includes("tree.js?v=2026-12-19.1"),
+        versioned: script.includes("tree.js?v=2026-12-27.1"),
       };
     })()`);
     check(
