@@ -4585,6 +4585,996 @@ async function main() {
     await waitFor(treeReadyI18n, "clean tree after profile import checks");
     console.log(`PASS  profile import · one bad item creates nothing · oversized >16 MiB rejected · blocked storage reports failure · duplicate flood ${duplicateFlood.size} B in ${Math.round(duplicateFlood.elapsedMs)} ms · prototype ids rejected`);
 
+    // Profile import conflict: import an exported default profile whose name
+    // already exists -> comparison panel BEFORE any store mutation, cancel /
+    // Escape, override, identical re-import, create new, custom profile, blocked
+    // storage retry and 390px containment.
+    resetPhase("profile import conflict");
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "tree before profile conflict checks");
+    await evaluate(`(() => {
+      localStorage.removeItem("wt-tree-profiles-v1");
+      localStorage.removeItem("wt-tree-profile-v1");
+      localStorage.removeItem("wt-tree-v1");
+      localStorage.removeItem("wt-tree-estimate-v1");
+      localStorage.removeItem("wt-lang-v1");
+    })()`);
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "clean tree for profile conflict checks");
+    await evaluate(`(() => {
+      window.__wtImportText = (text, filename) => {
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([text], filename || 'profile.json', { type: 'application/json' }));
+        const input = document.querySelector('#profileImport');
+        input.files = transfer.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      };
+      return true;
+    })()`);
+    const baselineSetup = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const card = (id) => document.querySelector('#treeGrid .node[data-id="' + id + '"]');
+      const clickCard = async (id, times) => {
+        for (let i = 0; i < times; i++) {
+          const el = card(id);
+          if (!el) throw new Error('missing card ' + id);
+          el.click();
+          await wait(40);
+        }
+      };
+      const pin = async (id) => {
+        const btn = document.querySelector('#treeGrid .node-wrap[data-id="' + id + '"] .pinbtn');
+        if (!btn) throw new Error('missing pin ' + id);
+        btn.click();
+        await wait(60);
+      };
+      await clickCard('gladiator_j8a', 2);
+      await clickCard('fokker_d21_serie3_finland', 1);
+      await pin('saab_jas39a');
+      const crew = document.querySelector('#crew');
+      if (!crew.checked) { crew.click(); await wait(60); }
+      const start = document.querySelector('#startRank');
+      start.value = '2';
+      start.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(120);
+      for (const [sel, value] of [['#avgRp', '12000'], ['#avgSl', '40000']]) {
+        const input = document.querySelector(sel);
+        input.value = value;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      await wait(150);
+      const store = JSON.parse(localStorage.getItem('wt-tree-profiles-v1'));
+      const p = store.profiles.default.payload;
+      return {
+        status: p.s,
+        targetIds: p.trees['sweden:aviation'].ids,
+        startRank: p.trees['sweden:aviation'].r,
+        objective: p.trees['sweden:aviation'].o,
+        crew: p.c,
+        estimate: JSON.parse(localStorage.getItem('wt-tree-estimate-v1') || '{}'),
+        profileCount: Object.keys(store.profiles).length,
+        active: store.active,
+        selected: document.querySelector('#profileSelect').value,
+      };
+    })()`);
+    check(
+      baselineSetup.status.gladiator_j8a === 2 &&
+        baselineSetup.status.fokker_d21_serie3_finland === 1 &&
+        baselineSetup.targetIds.length === 2 &&
+        baselineSetup.targetIds.includes("saab_jas39e") &&
+        baselineSetup.targetIds.includes("saab_jas39a") &&
+        baselineSetup.startRank === 2 &&
+        baselineSetup.objective === "rp" &&
+        baselineSetup.crew === 1 &&
+        baselineSetup.estimate.rp === "12000" &&
+        baselineSetup.estimate.sl === "40000" &&
+        baselineSetup.profileCount === 1 &&
+        baselineSetup.active === "default" &&
+        baselineSetup.selected === "default",
+      `baseline profile setup is ${JSON.stringify(baselineSetup)}`
+    );
+    const baselineText = await evaluate(`(async () => {
+      const blobs = [];
+      const original = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (blob) => { blobs.push(blob); return original(blob); };
+      try {
+        document.querySelector('#profileExport').click();
+        for (let i = 0; i < 100 && !blobs.length; i++) await new Promise((r) => setTimeout(r, 20));
+        if (!blobs.length) throw new Error('no export blob');
+        return await blobs[0].text();
+      } finally {
+        URL.createObjectURL = original;
+      }
+    })()`);
+    const baselineExport = JSON.parse(baselineText);
+    check(
+      baselineExport.format === "wt-tree-profile" &&
+        baselineExport.name === "default" &&
+        baselineExport.owned.includes("gladiator_j8a") &&
+        baselineExport.researched.includes("fokker_d21_serie3_finland") &&
+        baselineExport.targets["sweden:aviation"] &&
+        baselineExport.targets["sweden:aviation"].targetIds.length === 2 &&
+        baselineExport.targets["sweden:aviation"].targetIds.includes("saab_jas39e") &&
+        baselineExport.targets["sweden:aviation"].targetIds.includes("saab_jas39a") &&
+        baselineExport.targets["sweden:aviation"].startRank === 2 &&
+        baselineExport.crew === true &&
+        baselineExport.avgRp === 12000 &&
+        baselineExport.avgSl === 40000,
+      `baseline export is ${JSON.stringify(baselineExport)}`
+    );
+    const modifiedState = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const card = (id) => document.querySelector('#treeGrid .node[data-id="' + id + '"]');
+      const clickCard = async (id, times) => {
+        for (let i = 0; i < times; i++) {
+          const el = card(id);
+          if (!el) throw new Error('missing card ' + id);
+          el.click();
+          await wait(40);
+        }
+      };
+      const pin = async (id) => {
+        const btn = document.querySelector('#treeGrid .node-wrap[data-id="' + id + '"] .pinbtn');
+        if (!btn) throw new Error('missing pin ' + id);
+        btn.click();
+        await wait(60);
+      };
+      await clickCard('gladiator_j8a', 1);
+      await clickCard('saab_b17bs', 2);
+      await clickCard('he_115a_2_sweden', 2);
+      await clickCard('fokker_d21_serie3_finland', 2);
+      await clickCard('saab_b18a', 1);
+      await pin('saab_jas39a');
+      await pin('saab_jas39c');
+      const crew = document.querySelector('#crew');
+      if (crew.checked) { crew.click(); await wait(60); }
+      document.querySelector('[data-obj="sl"]').click();
+      await wait(80);
+      const start = document.querySelector('#startRank');
+      start.value = '1';
+      start.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(120);
+      for (const [sel, value] of [['#avgRp', '5000'], ['#avgSl', '']]) {
+        const input = document.querySelector(sel);
+        input.value = value;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      await wait(150);
+      const storeRaw = localStorage.getItem('wt-tree-profiles-v1');
+      const store = JSON.parse(storeRaw);
+      const p = store.profiles.default.payload;
+      return {
+        status: p.s,
+        targetIds: p.trees['sweden:aviation'].ids,
+        startRank: p.trees['sweden:aviation'].r,
+        objective: p.trees['sweden:aviation'].o,
+        crew: p.c,
+        estimate: JSON.parse(localStorage.getItem('wt-tree-estimate-v1') || '{}'),
+        storeRaw,
+        profileCount: Object.keys(store.profiles).length,
+        modalOpen: document.querySelector('#profileModal').open,
+      };
+    })()`);
+    check(
+      !modifiedState.status.gladiator_j8a &&
+        !modifiedState.status.fokker_d21_serie3_finland &&
+        modifiedState.status.saab_b17bs === 2 &&
+        modifiedState.status.he_115a_2_sweden === 2 &&
+        modifiedState.status.saab_b18a === 1 &&
+        modifiedState.targetIds.length === 2 &&
+        modifiedState.targetIds.includes("saab_jas39e") &&
+        modifiedState.targetIds.includes("saab_jas39c") &&
+        !modifiedState.targetIds.includes("saab_jas39a") &&
+        modifiedState.startRank === 1 &&
+        modifiedState.objective === "sl" &&
+        modifiedState.crew === 0 &&
+        modifiedState.estimate.rp === "5000" &&
+        (modifiedState.estimate.sl === "" || modifiedState.estimate.sl == null) &&
+        modifiedState.profileCount === 1 &&
+        !modifiedState.modalOpen,
+      `modified default profile is ${JSON.stringify(modifiedState)}`
+    );
+    const beforeConflictRaw = modifiedState.storeRaw;
+
+    /* First conflict import without an open dialog: the panel/modal must open
+       by itself and the store must stay byte-identical. */
+    await evaluate(`window.__wtImportText(${JSON.stringify(baselineText)}, 'baseline-default.json'); true`);
+    await waitFor(
+      `document.querySelector('#profileModal').open && !document.querySelector('#importConflict').hidden && /already exists as profile/.test(document.querySelector('#importConflictTitle').textContent)`,
+      "profile import conflict panel"
+    );
+    const conflictState = await evaluate(`(() => {
+      const panel = document.querySelector('#importConflict');
+      const title = document.querySelector('#importConflictTitle');
+      const intro = document.querySelector('#importConflictIntro');
+      const diff = document.querySelector('#importConflictDiff');
+      const modal = document.querySelector('#profileModal');
+      const box = modal.querySelector('.dialog-panel');
+      const overrideBtn = document.querySelector('#importConflictOverride');
+      const newBtn = document.querySelector('#importConflictNew');
+      const cancelBtn = document.querySelector('#importConflictCancel');
+      const storeRaw = localStorage.getItem('wt-tree-profiles-v1');
+      const parse = (value) => {
+        const m = String(value || '').match(/rgba?\\(([^)]+)\\)/);
+        if (!m) return null;
+        const parts = m[1].split(',').map((v) => parseFloat(v));
+        return { r: parts[0], g: parts[1], b: parts[2], a: parts.length > 3 ? parts[3] : 1 };
+      };
+      const luminance = (c) => {
+        const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+        return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+      };
+      const ratio = (a, b) => {
+        const la = luminance(a), lb = luminance(b);
+        return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+      };
+      const effectiveBg = (el) => {
+        const chain = [];
+        for (let node = el; node && node.nodeType === 1; node = node.parentElement) chain.push(node);
+        let bg = { r: 29, g: 35, b: 42 };
+        for (const node of chain.reverse()) {
+          const c = parse(getComputedStyle(node).backgroundColor);
+          if (!c || c.a === 0) continue;
+          bg = { r: c.r * c.a + bg.r * (1 - c.a), g: c.g * c.a + bg.g * (1 - c.a), b: c.b * c.a + bg.b * (1 - c.a) };
+        }
+        return bg;
+      };
+      const contrastSelectors = [
+        '#importConflictTitle', '#importConflictIntro',
+        '.import-diff-heading', '.import-diff-flow', '.import-diff-label', '.import-diff-values',
+        '.import-diff-delta.is-add', '.import-diff-delta.is-remove', '.import-diff-group-title.is-add',
+        '.import-diff-group-title.is-remove', '.import-diff-sign.is-add', '.import-diff-sign.is-remove',
+        '.import-diff-meta li', '.import-diff-list li',
+      ];
+      const contrastBad = [];
+      for (const selector of contrastSelectors) {
+        const el = panel.querySelector(selector) || (selector.startsWith('#') ? document.querySelector(selector) : null);
+        if (!el) continue;
+        const fg = parse(getComputedStyle(el).color);
+        const bg = effectiveBg(el);
+        if (!fg) continue;
+        const value = ratio(fg, bg);
+        if (value < 4.5) contrastBad.push({ selector, ratio: Math.round(value * 100) / 100 });
+      }
+      const smallFonts = [...panel.querySelectorAll('*')]
+        .filter((el) => el.offsetParent !== null && (el.textContent || '').trim())
+        .map((el) => ({ tag: el.tagName.toLowerCase(), id: el.id || '', cls: String(el.className || '').slice(0, 40), size: parseFloat(getComputedStyle(el).fontSize) }))
+        .filter((entry) => entry.size < 11.99);
+      const panelRect = panel.getBoundingClientRect();
+      const boxRect = box.getBoundingClientRect();
+      return {
+        modalOpen: modal.open,
+        panelHidden: panel.hidden,
+        panelVisible: getComputedStyle(panel).display !== 'none' && panelRect.width > 0 && panelRect.height > 0,
+        title: title.textContent,
+        intro: intro.textContent,
+        overrideLabel: overrideBtn.textContent.trim(),
+        newLabel: newBtn.textContent.trim(),
+        cancelLabel: cancelBtn.textContent.trim(),
+        focusId: document.activeElement ? document.activeElement.id : '',
+        diffText: diff.textContent.replace(/\\s+/g, ' ').trim(),
+        groupCount: diff.querySelectorAll('.import-diff-group').length,
+        diffScroll: { scrollHeight: diff.scrollHeight, clientHeight: diff.clientHeight, scrollWidth: diff.scrollWidth, clientWidth: diff.clientWidth, overflowY: getComputedStyle(diff).overflowY },
+        storeRaw,
+        storeUnchanged: storeRaw === ${JSON.stringify(beforeConflictRaw)},
+        profileCount: document.querySelectorAll('#profileSelect option').length,
+        panelInsideDialog: panelRect.left >= boxRect.left - 1 && panelRect.right <= boxRect.right + 1,
+        contrastBad,
+        smallFonts,
+      };
+    })()`);
+    const conflictText = conflictState.diffText;
+    check(
+      conflictState.modalOpen && !conflictState.panelHidden && conflictState.panelVisible &&
+        conflictState.title.includes("Imported profile “default” already exists as profile “default”.") &&
+        /Compare the current profile/.test(conflictState.intro) &&
+        conflictState.overrideLabel === "Override default" &&
+        conflictState.newLabel === "Create new profile" &&
+        conflictState.cancelLabel === "Cancel" &&
+        conflictState.focusId === "importConflictTitle" &&
+        conflictState.panelInsideDialog,
+      `conflict panel state is ${JSON.stringify({ ...conflictState, diffText: undefined })}`
+    );
+    check(
+      conflictState.storeUnchanged && conflictState.profileCount === 1,
+      `conflict import mutated the store or profile count: ${JSON.stringify({ storeUnchanged: conflictState.storeUnchanged, profileCount: conflictState.profileCount })}`
+    );
+    check(
+      conflictText.includes("Purchased") && conflictText.includes("2 → 1 (-1)") &&
+        conflictText.includes("Researched") && conflictText.includes("1 → 1 (0)") &&
+        conflictText.includes("Targets") && conflictText.includes("2 → 2 (0)") &&
+        conflictText.includes("+ Newly owned (1)") && conflictText.includes("J8A") &&
+        conflictText.includes("- No longer owned (2)") && conflictText.includes("S17BS") && conflictText.includes("T 2") &&
+        conflictText.includes("+ Newly researched (1)") && conflictText.includes("Fokker D.XXI-3") &&
+        conflictText.includes("- Research removed (1)") && conflictText.includes("B18A") &&
+        conflictText.includes("+ Targets added (1)") && conflictText.includes("JAS39A · Sweden · Aviation") &&
+        conflictText.includes("- Targets removed (1)") && conflictText.includes("JAS39C · Sweden · Aviation") &&
+        conflictText.includes("Objective: Min. SL → Min. RP") &&
+        conflictText.includes("Start rank: I → II") &&
+        conflictText.includes("Crew training:") && conflictText.includes("Off → On") &&
+        conflictText.includes("Estimate inputs · Avg. RP per match:") && conflictText.includes("5,000 → 12,000") &&
+        conflictText.includes("Estimate inputs · Avg. SL per match:") && conflictText.includes("not set → 40,000") &&
+        conflictState.groupCount === 7,
+      `conflict diff text is ${JSON.stringify(conflictText)}`
+    );
+    check(
+      conflictState.diffScroll.overflowY === "auto" &&
+        conflictState.diffScroll.scrollWidth <= conflictState.diffScroll.clientWidth + 1 &&
+        conflictState.contrastBad.length === 0 &&
+        conflictState.smallFonts.length === 0,
+      `conflict diff layout/contrast/fonts: ${JSON.stringify({ scroll: conflictState.diffScroll, contrastBad: conflictState.contrastBad, smallFonts: conflictState.smallFonts.slice(0, 5) })}`
+    );
+    shots.push(await screenshot("profile-import-conflict"));
+
+    const cancelState = await evaluate(`(() => {
+      const panel = document.querySelector('#importConflict');
+      const input = document.querySelector('#profileImport');
+      document.querySelector('#importConflictCancel').click();
+      const storeRaw = localStorage.getItem('wt-tree-profiles-v1');
+      return {
+        panelHidden: panel.hidden,
+        title: document.querySelector('#importConflictTitle').textContent,
+        diffHtml: document.querySelector('#importConflictDiff').innerHTML,
+        modalOpen: document.querySelector('#profileModal').open,
+        storeUnchanged: storeRaw === ${JSON.stringify(beforeConflictRaw)},
+        inputValue: input.value,
+        focusId: document.activeElement ? document.activeElement.id : '',
+        message: document.querySelector('#profileMessage').textContent,
+      };
+    })()`);
+    check(
+      cancelState.panelHidden && cancelState.title === "" && cancelState.diffHtml === "" &&
+        cancelState.modalOpen && cancelState.storeUnchanged && cancelState.inputValue === "" &&
+        cancelState.focusId === "profileImport" && cancelState.message === "",
+      `cancel conflict state is ${JSON.stringify(cancelState)}`
+    );
+
+    /* Escape (dialog cancel event) cancels the pending conflict without
+       mutating the store and keeps the dialog open for another choice. */
+    await evaluate(`window.__wtImportText(${JSON.stringify(baselineText)}, 'baseline-escape.json'); true`);
+    await waitFor(`!document.querySelector('#importConflict').hidden`, "conflict panel before Escape");
+    const escapeState = await evaluate(`(() => {
+      const modal = document.querySelector('#profileModal');
+      const event = new Event('cancel', { cancelable: true });
+      modal.dispatchEvent(event);
+      const storeRaw = localStorage.getItem('wt-tree-profiles-v1');
+      return {
+        prevented: event.defaultPrevented,
+        modalOpen: modal.open,
+        panelHidden: document.querySelector('#importConflict').hidden,
+        storeUnchanged: storeRaw === ${JSON.stringify(beforeConflictRaw)},
+        inputValue: document.querySelector('#profileImport').value,
+      };
+    })()`);
+    check(
+      escapeState.prevented && escapeState.modalOpen && escapeState.panelHidden &&
+        escapeState.storeUnchanged && escapeState.inputValue === "",
+      `Escape did not cancel the conflict cleanly: ${JSON.stringify(escapeState)}`
+    );
+
+    /* Override the default profile from the conflict panel. */
+    await evaluate(`window.__wtImportText(${JSON.stringify(baselineText)}, 'baseline-override.json'); true`);
+    await waitFor(`!document.querySelector('#importConflict').hidden`, "conflict panel before override");
+    await evaluate(`document.querySelector('#importConflictOverride').click()`);
+    await waitFor(
+      `document.querySelector('#importConflict').hidden && /^Overrode profile/.test(document.querySelector('#profileMessage').textContent)`,
+      "override default profile"
+    );
+    const overrideState = await evaluate(`(() => {
+      const store = JSON.parse(localStorage.getItem('wt-tree-profiles-v1'));
+      const keys = Object.keys(store.profiles);
+      const entry = store.profiles.default;
+      const p = entry.payload;
+      const names = [...document.querySelectorAll('#profileSelect option')].map((o) => o.textContent.trim());
+      const objBtn = document.querySelector('[data-obj="rp"]');
+      return {
+        storeRaw: localStorage.getItem('wt-tree-profiles-v1'),
+        profileCount: keys.length,
+        profileKeys: keys,
+        active: store.active,
+        entryName: entry.name,
+        selected: document.querySelector('#profileSelect').value,
+        names,
+        uiProfileId: window.WT_TREE_APP.ui.profileId,
+        uiProfileName: window.WT_TREE_APP.ui.profileName,
+        panelHidden: document.querySelector('#importConflict').hidden,
+        message: document.querySelector('#profileMessage').textContent,
+        messageClass: document.querySelector('#profileMessage').className,
+        toast: document.querySelector('#toastBox').textContent.replace(/\\s+/g, ' ').trim(),
+        status: p.s,
+        targetIds: p.trees['sweden:aviation'].ids,
+        startRank: p.trees['sweden:aviation'].r,
+        objective: p.trees['sweden:aviation'].o,
+        crew: p.c,
+        crewChecked: document.querySelector('#crew').checked,
+        startSelect: document.querySelector('#startRank').value,
+        objectivePressed: objBtn ? objBtn.getAttribute('aria-pressed') : '',
+        avgRp: document.querySelector('#avgRp').value,
+        avgSl: document.querySelector('#avgSl').value,
+        estimateStore: localStorage.getItem('wt-tree-estimate-v1'),
+        undoDepth: window.WT_TREE_APP.undoDepth(),
+        hash: location.hash,
+        modalOpen: document.querySelector('#profileModal').open,
+      };
+    })()`);
+    check(
+      overrideState.profileCount === 1 && overrideState.profileKeys.join(",") === "default" &&
+        overrideState.active === "default" && overrideState.entryName === "default" &&
+        overrideState.selected === "default" && overrideState.names.join("|") === "default" &&
+        overrideState.uiProfileId === "default" && overrideState.uiProfileName === "default" &&
+        overrideState.panelHidden && overrideState.modalOpen &&
+        overrideState.message === "Overrode profile “default”." &&
+        /\bok\b/.test(overrideState.messageClass) &&
+        overrideState.toast === "Profile overridden: default." &&
+        overrideState.status.gladiator_j8a === 2 &&
+        overrideState.status.fokker_d21_serie3_finland === 1 &&
+        !overrideState.status.saab_b17bs &&
+        !overrideState.status.he_115a_2_sweden &&
+        !overrideState.status.saab_b18a &&
+        overrideState.targetIds.length === 2 &&
+        overrideState.targetIds.includes("saab_jas39e") &&
+        overrideState.targetIds.includes("saab_jas39a") &&
+        overrideState.startRank === 2 && overrideState.objective === "rp" &&
+        overrideState.crew === 1 && overrideState.crewChecked === true &&
+        overrideState.startSelect === "2" && overrideState.objectivePressed === "true" &&
+        overrideState.avgRp === "12000" && overrideState.avgSl === "40000" &&
+        overrideState.estimateStore === '{"rp":"12000","sl":"40000"}' &&
+        overrideState.undoDepth === 0 && overrideState.hash === "",
+      `override default state is ${JSON.stringify(overrideState)}`
+    );
+    const afterOverrideRaw = overrideState.storeRaw;
+
+    /* Identical repeat import: visible no-differences state, still offers all
+       three choices, no automatic mutation. */
+    await evaluate(`window.__wtImportText(${JSON.stringify(baselineText)}, 'baseline-identical.json'); true`);
+    await waitFor(`!document.querySelector('#importConflict').hidden`, "conflict panel for identical re-import");
+    const identicalState = await evaluate(`(() => {
+      const panel = document.querySelector('#importConflict');
+      const diff = document.querySelector('#importConflictDiff');
+      return {
+        title: document.querySelector('#importConflictTitle').textContent,
+        diffText: diff.textContent.replace(/\\s+/g, ' ').trim(),
+        hasNone: !!diff.querySelector('.import-diff-none'),
+        overrideVisible: document.querySelector('#importConflictOverride').offsetParent !== null,
+        newVisible: document.querySelector('#importConflictNew').offsetParent !== null,
+        cancelVisible: document.querySelector('#importConflictCancel').offsetParent !== null,
+        storeUnchanged: localStorage.getItem('wt-tree-profiles-v1') === ${JSON.stringify(afterOverrideRaw)},
+        profileCount: document.querySelectorAll('#profileSelect option').length,
+      };
+    })()`);
+    check(
+      /No differences/.test(identicalState.diffText) && identicalState.hasNone &&
+        identicalState.overrideVisible && identicalState.newVisible && identicalState.cancelVisible &&
+        identicalState.storeUnchanged && identicalState.profileCount === 1,
+      `identical re-import state is ${JSON.stringify(identicalState)}`
+    );
+    shots.push(await screenshot("profile-import-identical"));
+    await evaluate(`document.querySelector('#importConflictCancel').click()`);
+    await waitFor(`document.querySelector('#importConflict').hidden`, "cancel identical re-import");
+
+    /* Create new profile from the conflict: suffixed new profile, default kept. */
+    await evaluate(`window.__wtImportText(${JSON.stringify(baselineText)}, 'baseline-create-new.json'); true`);
+    await waitFor(`!document.querySelector('#importConflict').hidden`, "conflict panel before create new");
+    await evaluate(`document.querySelector('#importConflictNew').click()`);
+    await waitFor(
+      `document.querySelector('#importConflict').hidden && document.querySelector('#profileSelect option:checked').textContent.trim() === 'default (Import)' && /^Imported:/.test(document.querySelector('#profileMessage').textContent)`,
+      "create new profile from conflict"
+    );
+    const createNewState = await evaluate(`(() => {
+      const store = JSON.parse(localStorage.getItem('wt-tree-profiles-v1'));
+      const keys = Object.keys(store.profiles);
+      const createdId = keys.find((id) => id !== 'default');
+      const created = createdId ? store.profiles[createdId] : null;
+      const def = store.profiles.default;
+      return {
+        storeRaw: localStorage.getItem('wt-tree-profiles-v1'),
+        profileCount: keys.length,
+        profileKeys: keys,
+        createdId,
+        createdName: created ? created.name : '',
+        createdStatus: created && created.payload ? created.payload.s : null,
+        createdCrew: created && created.payload ? created.payload.c : null,
+        createdTargets: created && created.payload ? created.payload.trees['sweden:aviation'] : null,
+        defaultRaw: JSON.stringify(def.payload),
+        active: store.active,
+        selected: document.querySelector('#profileSelect').value,
+        names: [...document.querySelectorAll('#profileSelect option')].map((o) => o.textContent.trim()),
+        uiProfileId: window.WT_TREE_APP.ui.profileId,
+        panelHidden: document.querySelector('#importConflict').hidden,
+        message: document.querySelector('#profileMessage').textContent,
+        toast: document.querySelector('#toastBox').textContent.replace(/\\s+/g, ' ').trim(),
+      };
+    })()`);
+    const defaultPayloadRaw = JSON.stringify(JSON.parse(afterOverrideRaw).profiles.default.payload);
+    check(
+      createNewState.profileCount === 2 && createNewState.profileKeys.includes("default") &&
+        createNewState.createdId && createNewState.createdId !== "default" &&
+        createNewState.createdName === "default (Import)" &&
+        createNewState.createdStatus.gladiator_j8a === 2 &&
+        createNewState.createdStatus.fokker_d21_serie3_finland === 1 &&
+        createNewState.createdCrew === 1 &&
+        createNewState.createdTargets && createNewState.createdTargets.ids.length === 2 &&
+        createNewState.createdTargets.r === 2 &&
+        createNewState.defaultRaw === defaultPayloadRaw &&
+        createNewState.active === createNewState.createdId &&
+        createNewState.selected === createNewState.createdId &&
+        createNewState.names.join("|") === "default|default (Import)" &&
+        createNewState.uiProfileId === createNewState.createdId &&
+        createNewState.panelHidden &&
+        /^Imported:/.test(createNewState.message) && createNewState.message.includes("default (Import)") &&
+        createNewState.toast === "Profile imported: default (Import).",
+      `create-new from conflict is ${JSON.stringify(createNewState)}`
+    );
+    const customId = createNewState.createdId;
+
+    /* Custom existing profile conflict (case-insensitive name match). */
+    const customText = JSON.stringify({
+      format: "wt-tree-profile",
+      version: 1,
+      name: "DEFAULT (IMPORT)",
+      owned: ["saab_jas39a"],
+      researched: [],
+      targets: {},
+      objective: "rp",
+      crew: false,
+      avgRp: null,
+      avgSl: null,
+    });
+    const beforeCustomRaw = createNewState.storeRaw;
+    await evaluate(`window.__wtImportText(${JSON.stringify(customText)}, 'custom-conflict.json'); true`);
+    await waitFor(
+      `!document.querySelector('#importConflict').hidden && /default \\(Import\\)/i.test(document.querySelector('#importConflictTitle').textContent)`,
+      "custom profile conflict panel"
+    );
+    const customConflictState = await evaluate(`(() => {
+      const title = document.querySelector('#importConflictTitle').textContent;
+      const diff = document.querySelector('#importConflictDiff').textContent.replace(/\\s+/g, ' ').trim();
+      return {
+        title,
+        overrideLabel: document.querySelector('#importConflictOverride').textContent.trim(),
+        diff,
+        storeUnchanged: localStorage.getItem('wt-tree-profiles-v1') === ${JSON.stringify(beforeCustomRaw)},
+        profileCount: document.querySelectorAll('#profileSelect option').length,
+      };
+    })()`);
+    check(
+      customConflictState.title.includes("Imported profile “DEFAULT (IMPORT)” already exists as profile “default (Import)”.") &&
+        customConflictState.overrideLabel === "Override default (Import)" &&
+        customConflictState.diff.includes("Newly owned") && customConflictState.diff.includes("JAS39A") &&
+        customConflictState.diff.includes("No longer owned") && customConflictState.diff.includes("J8A") &&
+        customConflictState.storeUnchanged && customConflictState.profileCount === 2,
+      `custom conflict state is ${JSON.stringify(customConflictState)}`
+    );
+    await evaluate(`document.querySelector('#importConflictOverride').click()`);
+    await waitFor(
+      `document.querySelector('#importConflict').hidden && /^Overrode profile/.test(document.querySelector('#profileMessage').textContent)`,
+      "override custom profile"
+    );
+    const customOverrideState = await evaluate(`(() => {
+      const store = JSON.parse(localStorage.getItem('wt-tree-profiles-v1'));
+      const entry = store.profiles[${JSON.stringify(customId)}];
+      return {
+        storeRaw: localStorage.getItem('wt-tree-profiles-v1'),
+        profileCount: Object.keys(store.profiles).length,
+        entryId: ${JSON.stringify(customId)},
+        entryName: entry ? entry.name : '',
+        status: entry && entry.payload ? entry.payload.s : null,
+        active: store.active,
+        selected: document.querySelector('#profileSelect').value,
+        uiProfileId: window.WT_TREE_APP.ui.profileId,
+        defaultRaw: JSON.stringify(store.profiles.default.payload),
+        panelHidden: document.querySelector('#importConflict').hidden,
+        message: document.querySelector('#profileMessage').textContent,
+        toast: document.querySelector('#toastBox').textContent.replace(/\\s+/g, ' ').trim(),
+      };
+    })()`);
+    check(
+      customOverrideState.profileCount === 2 &&
+        customOverrideState.entryName === "default (Import)" &&
+        customOverrideState.status.saab_jas39a === 2 &&
+        Object.keys(customOverrideState.status).length === 1 &&
+        customOverrideState.active === customId &&
+        customOverrideState.selected === customId &&
+        customOverrideState.uiProfileId === customId &&
+        customOverrideState.defaultRaw === defaultPayloadRaw &&
+        customOverrideState.panelHidden &&
+        customOverrideState.message === "Overrode profile “default (Import)”." &&
+        customOverrideState.toast === "Profile overridden: default (Import).",
+      `custom override state is ${JSON.stringify(customOverrideState)}`
+    );
+    const beforeBlockedRaw = customOverrideState.storeRaw;
+
+    /* Blocked-storage override: nothing changes, the panel stays visible for
+       retry/cancel, then a retry succeeds once storage works again. */
+    const blockedText = JSON.stringify({
+      format: "wt-tree-profile",
+      version: 1,
+      name: "default (import)",
+      owned: ["saab_b17bs"],
+      researched: [],
+      targets: {},
+      objective: "rp",
+      crew: false,
+      avgRp: null,
+      avgSl: null,
+    });
+    await evaluate(`window.__wtImportText(${JSON.stringify(blockedText)}, 'blocked-override.json'); true`);
+    await waitFor(`!document.querySelector('#importConflict').hidden`, "conflict panel before blocked override");
+    const blockedOverride = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const originalSetItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function () { throw new DOMException('quota', 'QuotaExceededError'); };
+      try {
+        document.querySelector('#profileMessage').textContent = '';
+        document.querySelector('#importConflictOverride').click();
+        for (let i = 0; i < 100; i++) {
+          if (/storage is full or blocked/i.test(document.querySelector('#profileMessage').textContent)) break;
+          await wait(20);
+        }
+        const storeRaw = localStorage.getItem('wt-tree-profiles-v1');
+        const store = JSON.parse(storeRaw);
+        const entry = store.profiles[${JSON.stringify(customId)}];
+        const panel = document.querySelector('#importConflict');
+        const result = {
+          panelHidden: panel.hidden,
+          panelVisible: getComputedStyle(panel).display !== 'none' && panel.getBoundingClientRect().height > 0,
+          message: document.querySelector('#profileMessage').textContent,
+          messageClass: document.querySelector('#profileMessage').className,
+          overrideLabel: document.querySelector('#importConflictOverride').textContent.trim(),
+          storeUnchanged: storeRaw === ${JSON.stringify(beforeBlockedRaw)},
+          status: entry && entry.payload ? entry.payload.s : null,
+          active: store.active,
+          profileCount: Object.keys(store.profiles).length,
+        };
+        return result;
+      } finally {
+        Storage.prototype.setItem = originalSetItem;
+      }
+    })()`);
+    check(
+      !blockedOverride.panelHidden && blockedOverride.panelVisible &&
+        blockedOverride.message === "Profile import: browser storage is full or blocked; nothing was imported." &&
+        /\berror\b/.test(blockedOverride.messageClass) &&
+        blockedOverride.overrideLabel === "Override default (Import)" &&
+        blockedOverride.storeUnchanged &&
+        blockedOverride.status.saab_jas39a === 2 &&
+        blockedOverride.active === customId && blockedOverride.profileCount === 2,
+      `blocked override state is ${JSON.stringify(blockedOverride)}`
+    );
+    await evaluate(`document.querySelector('#importConflictOverride').click()`);
+    await waitFor(
+      `document.querySelector('#importConflict').hidden && /^Overrode profile/.test(document.querySelector('#profileMessage').textContent)`,
+      "retry override after storage restored"
+    );
+    const retryState = await evaluate(`(() => {
+      const store = JSON.parse(localStorage.getItem('wt-tree-profiles-v1'));
+      const entry = store.profiles[${JSON.stringify(customId)}];
+      return {
+        profileCount: Object.keys(store.profiles).length,
+        name: entry ? entry.name : '',
+        status: entry && entry.payload ? entry.payload.s : null,
+        active: store.active,
+        defaultRaw: JSON.stringify(store.profiles.default.payload),
+      };
+    })()`);
+    check(
+      retryState.profileCount === 2 && retryState.name === "default (Import)" &&
+        retryState.status.saab_b17bs === 2 && Object.keys(retryState.status).length === 1 &&
+        retryState.active === customId && retryState.defaultRaw === defaultPayloadRaw,
+      `retry override state is ${JSON.stringify(retryState)}`
+    );
+
+    /* A huge diff stays bounded in the DOM, scrolls and ends with "+N more". */
+    const bigDiffCount = await evaluate(`(() => {
+      const ids = [];
+      for (const types of Object.values(window.WT_TREES)) {
+        for (const data of Object.values(types)) {
+          for (const segment of data.segments || []) {
+            for (const node of [...(segment.main || []), ...(segment.optional || [])]) {
+              if (node && node.id && ids.length < 90) ids.push(node.id);
+            }
+          }
+        }
+      }
+      window.__wtImportText(JSON.stringify({
+        format: 'wt-tree-profile',
+        version: 1,
+        name: 'default',
+        owned: ids,
+        researched: [],
+        targets: {},
+        objective: 'rp',
+        crew: false,
+        avgRp: null,
+        avgSl: null,
+      }), 'big-diff.json');
+      return ids.length;
+    })()`);
+    await waitFor(
+      `!document.querySelector('#importConflict').hidden && /already exists as profile/.test(document.querySelector('#importConflictTitle').textContent)`,
+      "big diff conflict panel"
+    );
+    const boundedDiff = await evaluate(`(() => {
+      const diff = document.querySelector('#importConflictDiff');
+      const more = diff.querySelector('.import-diff-more');
+      return {
+        rows: diff.querySelectorAll('.import-diff-list li').length,
+        moreText: more ? more.textContent.trim() : '',
+        overflowY: getComputedStyle(diff).overflowY,
+        scrollHeight: diff.scrollHeight,
+        clientHeight: diff.clientHeight,
+      };
+    })()`);
+    const storeBeforeBig = await evaluate(`localStorage.getItem('wt-tree-profiles-v1')`);
+    check(
+      bigDiffCount === 90 &&
+        boundedDiff.rows >= 60 && boundedDiff.rows <= 62 &&
+        /^\+\d[\d,]* more$/.test(boundedDiff.moreText) &&
+        boundedDiff.overflowY === 'auto' &&
+        boundedDiff.scrollHeight > boundedDiff.clientHeight,
+      `big diff is not bounded/scrollable: ${JSON.stringify({ bigDiffCount, ...boundedDiff })}`
+    );
+    await evaluate(`document.querySelector('#importConflictCancel').click()`);
+    await waitFor(`document.querySelector('#importConflict').hidden`, "cancel big diff conflict");
+
+    /* 390px: the conflict panel scrolls/contains inside the profile dialog and
+       the page has no horizontal overflow. */
+    await evaluate(`(() => {
+      if (!document.querySelector('#profileModal').open) document.querySelector('#profileManage').click();
+      return true;
+    })()`);
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 1,
+      mobile: true,
+    });
+    await delay(350);
+    const mobileConflictText = JSON.stringify({
+      format: "wt-tree-profile",
+      version: 1,
+      name: "default",
+      owned: ["saab_jas39e", "saab_jas39a", "saab_b17b"],
+      researched: ["saab_b18a"],
+      targets: {
+        "sweden:aviation": {
+          targetIds: ["saab_jas39e", "saab_jas39a"],
+          objective: "sl",
+          startRank: 3,
+        },
+      },
+      objective: "sl",
+      crew: true,
+      avgRp: 9000,
+      avgSl: 30000,
+    });
+    await evaluate(`window.__wtImportText(${JSON.stringify(mobileConflictText)}, 'mobile-conflict.json'); true`);
+    await waitFor(
+      `document.querySelector('#profileModal').open && !document.querySelector('#importConflict').hidden && /already exists as profile/.test(document.querySelector('#importConflictTitle').textContent)`,
+      "mobile conflict panel"
+    );
+    const mobileConflict = await evaluate(`(() => {
+      const modal = document.querySelector('#profileModal');
+      const box = modal.querySelector('.dialog-panel');
+      const body = modal.querySelector('.dialog-body');
+      const panel = document.querySelector('#importConflict');
+      const diff = document.querySelector('#importConflictDiff');
+      const title = document.querySelector('#importConflictTitle');
+      const boxRect = box.getBoundingClientRect();
+      const panelRect = panel.getBoundingClientRect();
+      const bodyRect = body.getBoundingClientRect();
+      const buttons = [...panel.querySelectorAll('button')].map((btn) => {
+        const rect = btn.getBoundingClientRect();
+        return {
+          id: btn.id,
+          text: btn.textContent.trim(),
+          width: Math.round(rect.width * 10) / 10,
+          height: Math.round(rect.height * 10) / 10,
+          left: Math.round(rect.left * 10) / 10,
+          right: Math.round(rect.right * 10) / 10,
+        };
+      });
+      const smallFonts = [...panel.querySelectorAll('*')]
+        .filter((el) => el.offsetParent !== null && (el.textContent || '').trim())
+        .map((el) => ({ tag: el.tagName.toLowerCase(), size: parseFloat(getComputedStyle(el).fontSize) }))
+        .filter((entry) => entry.size < 11.99);
+      return {
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        docScroll: document.documentElement.scrollWidth,
+        modalOpen: modal.open,
+        dialog: {
+          left: Math.round(boxRect.left * 10) / 10,
+          right: Math.round(boxRect.right * 10) / 10,
+          width: Math.round(boxRect.width * 10) / 10,
+          top: Math.round(boxRect.top * 10) / 10,
+          bottom: Math.round(boxRect.bottom * 10) / 10,
+        },
+        panel: {
+          left: Math.round(panelRect.left * 10) / 10,
+          right: Math.round(panelRect.right * 10) / 10,
+          width: Math.round(panelRect.width * 10) / 10,
+        },
+        panelInsideDialog: panelRect.left >= boxRect.left - 1 && panelRect.right <= boxRect.right + 1,
+        panelInsideBodyWidth: panelRect.left >= bodyRect.left - 1 && panelRect.right <= bodyRect.right + 1,
+        bodyScrollable: body.scrollHeight > body.clientHeight && getComputedStyle(body).overflowY === 'auto',
+        diffOverflowY: getComputedStyle(diff).overflowY,
+        diffContained: diff.scrollWidth <= diff.clientWidth + 1,
+        diffRectWidth: Math.round(diff.getBoundingClientRect().width * 10) / 10,
+        titleVisible: title.getBoundingClientRect().width > 0 && title.getBoundingClientRect().height > 0,
+        smallFonts,
+        buttons,
+        buttonsContained: buttons.every((b) => b.width > 0 && b.height >= 24 && b.left >= panelRect.left - 1 && b.right <= panelRect.right + 1),
+      };
+    })()`);
+    check(
+      mobileConflict.modalOpen && mobileConflict.docScroll <= 390 &&
+        mobileConflict.dialog.left >= 0 && mobileConflict.dialog.right <= 390.5 &&
+        mobileConflict.dialog.width >= 360 && mobileConflict.dialog.width <= 390 &&
+        mobileConflict.panelInsideDialog && mobileConflict.panelInsideBodyWidth &&
+        mobileConflict.diffOverflowY === 'auto' && mobileConflict.diffContained &&
+        mobileConflict.titleVisible && mobileConflict.smallFonts.length === 0 &&
+        mobileConflict.buttonsContained && mobileConflict.buttons.length === 3 &&
+        mobileConflict.bodyScrollable,
+      `mobile conflict layout is ${JSON.stringify(mobileConflict)}`
+    );
+    shots.push(await screenshot("profile-import-conflict-mobile"));
+    const mobileActionsReachable = await evaluate(`(() => {
+      const overrideBtn = document.querySelector('#importConflictOverride');
+      overrideBtn.scrollIntoView({ block: 'end' });
+      const rect = overrideBtn.getBoundingClientRect();
+      const modal = document.querySelector('#profileModal');
+      const panel = document.querySelector('#importConflict');
+      const storeRaw = localStorage.getItem('wt-tree-profiles-v1');
+      return {
+        top: Math.round(rect.top * 10) / 10,
+        bottom: Math.round(rect.bottom * 10) / 10,
+        viewportHeight: window.innerHeight,
+        reachable: rect.top >= 0 && rect.bottom <= window.innerHeight + 1 && rect.width > 0 && rect.height >= 24,
+        modalOpen: modal.open,
+        panelVisible: !panel.hidden,
+      };
+    })()`);
+    check(
+      mobileActionsReachable.reachable && mobileActionsReachable.modalOpen && mobileActionsReachable.panelVisible,
+      `mobile conflict actions are not reachable: ${JSON.stringify(mobileActionsReachable)}`
+    );
+    await evaluate(`document.querySelector('#importConflictCancel').click()`);
+    await waitFor(`document.querySelector('#importConflict').hidden`, "cancel mobile conflict");
+    await evaluate(`document.querySelector('#profileClose').click()`);
+    await waitFor(`!document.querySelector('#profileModal').open`, "close profile dialog after mobile conflict");
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1440,
+      height: 1000,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await delay(250);
+
+    /* Override must not be blocked by the 50-profile cap; other profiles stay. */
+    const fill50 = await evaluate(`(() => {
+      const store = JSON.parse(localStorage.getItem('wt-tree-profiles-v1'));
+      let i = 1;
+      while (Object.keys(store.profiles).length < 50 && i < 200) {
+        const id = 'cap-' + i;
+        if (!store.profiles[id]) store.profiles[id] = { name: 'Cap ' + i, payload: null };
+        i += 1;
+      }
+      localStorage.setItem('wt-tree-profiles-v1', JSON.stringify(store));
+      return Object.keys(store.profiles).length;
+    })()`);
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "tree with 50 profiles for override");
+    await evaluate(`(() => {
+      window.__wtImportText = (text, filename) => {
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([text], filename || 'profile.json', { type: 'application/json' }));
+        const input = document.querySelector('#profileImport');
+        input.files = transfer.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      };
+      if (!document.querySelector('#profileModal').open) document.querySelector('#profileManage').click();
+      return true;
+    })()`);
+    await waitFor(`document.querySelector('#profileModal').open && document.querySelectorAll('#profileSelect option').length === 50`, "50 profiles loaded");
+    const capOverrideText = JSON.stringify({
+      format: "wt-tree-profile",
+      version: 1,
+      name: "default",
+      owned: ["saab_jas39e", "saab_jas39a"],
+      researched: ["saab_b18a"],
+      targets: {
+        "sweden:aviation": {
+          targetIds: ["saab_jas39e"],
+          objective: "sl",
+          startRank: 2,
+        },
+      },
+      objective: "sl",
+      crew: true,
+      avgRp: 7000,
+      avgSl: 20000,
+    });
+    const beforeCapRaw = await evaluate(`localStorage.getItem('wt-tree-profiles-v1')`);
+    await evaluate(`window.__wtImportText(${JSON.stringify(capOverrideText)}, 'cap-conflict.json'); true`);
+    await waitFor(
+      `!document.querySelector('#importConflict').hidden && /already exists as profile/.test(document.querySelector('#importConflictTitle').textContent)`,
+      "conflict panel at 50 profiles"
+    );
+    const capConflict = await evaluate(`(() => ({
+      title: document.querySelector('#importConflictTitle').textContent,
+      storeUnchanged: localStorage.getItem('wt-tree-profiles-v1') === ${JSON.stringify(beforeCapRaw)},
+      profileCount: document.querySelectorAll('#profileSelect option').length,
+    }))()`);
+    check(
+      capConflict.title.includes("Imported profile “default” already exists as profile “default”.") &&
+        capConflict.storeUnchanged && capConflict.profileCount === 50,
+      `50-profile conflict state is ${JSON.stringify(capConflict)}`
+    );
+    await evaluate(`document.querySelector('#importConflictOverride').click()`);
+    await waitFor(
+      `document.querySelector('#importConflict').hidden && /^Overrode profile/.test(document.querySelector('#profileMessage').textContent)`,
+      "override default at 50 profiles"
+    );
+    const capState = await evaluate(`(() => {
+      const store = JSON.parse(localStorage.getItem('wt-tree-profiles-v1'));
+      const keys = Object.keys(store.profiles);
+      const def = store.profiles.default;
+      const others = keys.filter((id) => id !== 'default');
+      const customEntry = store.profiles[${JSON.stringify(customId)}];
+      return {
+        profileCount: keys.length,
+        optionCount: document.querySelectorAll('#profileSelect option').length,
+        defaultStatus: def.payload.s,
+        defaultCrew: def.payload.c,
+        defaultStart: def.payload.trees['sweden:aviation'].r,
+        defaultObjective: def.payload.trees['sweden:aviation'].o,
+        defaultTargets: def.payload.trees['sweden:aviation'].ids,
+        otherProfilesSaved: others.filter((id) => id !== ${JSON.stringify(customId)}).every((id) => store.profiles[id].payload === null) &&
+          !!customEntry && customEntry.name === 'default (Import)' &&
+          !!customEntry.payload && customEntry.payload.s && customEntry.payload.s.saab_b17bs === 2,
+        active: store.active,
+        selected: document.querySelector('#profileSelect').value,
+        panelHidden: document.querySelector('#importConflict').hidden,
+        message: document.querySelector('#profileMessage').textContent,
+        avgRp: document.querySelector('#avgRp').value,
+        avgSl: document.querySelector('#avgSl').value,
+        crewChecked: document.querySelector('#crew').checked,
+      };
+    })()`);
+    check(
+      fill50 === 50 && capState.profileCount === 50 && capState.optionCount === 50 &&
+        capState.defaultStatus.saab_jas39e === 2 && capState.defaultStatus.saab_jas39a === 2 &&
+        capState.defaultStatus.saab_b18a === 1 && capState.defaultCrew === 1 &&
+        capState.defaultStart === 2 && capState.defaultObjective === "sl" &&
+        capState.defaultTargets.length === 1 && capState.defaultTargets[0] === "saab_jas39e" &&
+        capState.otherProfilesSaved && capState.active === "default" &&
+        capState.selected === "default" && capState.panelHidden &&
+        capState.message === "Overrode profile “default”." &&
+        capState.avgRp === "7000" && capState.avgSl === "20000" && capState.crewChecked === true,
+      `50-profile override state is ${JSON.stringify(capState)}`
+    );
+    await evaluate(`document.querySelector('#profileClose').click()`);
+    await waitFor(`!document.querySelector('#profileModal').open`, "close profile dialog after cap override");
+
+    assertClean("profile import conflict");
+    await evaluate(`(() => {
+      localStorage.removeItem("wt-tree-profiles-v1");
+      localStorage.removeItem("wt-tree-profile-v1");
+      localStorage.removeItem("wt-tree-v1");
+      localStorage.removeItem("wt-tree-estimate-v1");
+      localStorage.removeItem("wt-lang-v1");
+    })()`);
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "clean tree after profile conflict checks");
+    console.log("PASS  profile import conflict · panel before mutation · diff counts/names/settings · cancel/Escape · override default · identical no-diff · create new suffixed · custom conflict · blocked override retry · 390px containment");
+
     // Full backup restore: 18 and 50 full profiles, file > 1 MiB (raised from 1 MiB
     // to 16 MiB), restore replaces the store after confirmation, export-all on a
     // fresh install imports again.
@@ -7643,7 +8633,7 @@ async function main() {
         hasApp: typeof window.WT_TREE_APP !== "undefined",
         cards: document.querySelectorAll('#treeGrid .node-wrap').length,
         script,
-        versioned: script.includes("tree.js?v=2026-12-27.1"),
+        versioned: script.includes("tree.js?v=2026-12-27.2"),
       };
     })()`);
     check(

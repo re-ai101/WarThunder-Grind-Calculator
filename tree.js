@@ -295,6 +295,8 @@
   let planSheetWasModal = false;
   let gridResizeObserver = null;
   let shareViewUnsaved = false;
+  let pendingImportConflict = null;
+  let vehicleNameMap = null;
 
   function normalizeTargetIds(ids, key) {
     const valid = nodeIds.get(key);
@@ -1080,6 +1082,26 @@
           store.active = created[created.length - 1].id;
         }
         return { created, active: store.active };
+      });
+    },
+
+    /* Replace ONLY the payload of an existing non-scratch local profile with
+       a validated imported payload, keeping its id, name and isDefault and
+       making it active. One atomic store write: a failed write leaves the old
+       store untouched (the 50-profile cap never applies to an override). */
+    overrideLocalProfile(id, importedPayload) {
+      if (isUnsafeProfileKey(id)) return { ok: false, result: null };
+      return this.updateLocalStore((store) => {
+        const entry = ownProfileEntry(store.profiles, id);
+        if (!entry || this.isScratchEntry(id, entry)) throw i18nError("err.profileNotFound");
+        entry.payload = importedPayload;
+        store.active = id;
+        return {
+          id,
+          name: entry.name || (id === DEFAULT_PROFILE_ID ? "default" : id),
+          isDefault: id === DEFAULT_PROFILE_ID,
+          scratch: false,
+        };
       });
     },
 
@@ -4261,16 +4283,357 @@
       .join("");
   }
 
-  function openProfileModal() {
+  function profileConflictTarget(name) {
+    const wanted = String(name || "").trim().toLowerCase();
+    if (!wanted) return null;
+    const store = ProgressStore.readStore();
+    for (const [id, entry] of Object.entries(store.profiles)) {
+      if (!entry || ProgressStore.isScratchEntry(id, entry)) continue;
+      const existingName = String(entry.name || (id === DEFAULT_PROFILE_ID ? "default" : id)).trim();
+      if (existingName.toLowerCase() !== wanted) continue;
+      return { id, name: existingName, isDefault: id === DEFAULT_PROFILE_ID, scratch: false };
+    }
+    return null;
+  }
+
+  /* Vehicle names for the diff are resolved lazily from WT_TREES the first
+     time a conflict comparison is shown; only the bounded list is rendered. */
+  function vehicleNameFor(id) {
+    if (!vehicleNameMap) {
+      vehicleNameMap = new Map();
+      for (const data of treeData.values()) {
+        for (const segment of data.segments || []) {
+          for (const node of [...(segment.main || []), ...(segment.optional || [])]) {
+            if (node && typeof node.id === "string" && typeof node.name === "string") {
+              vehicleNameMap.set(node.id, node.name);
+            }
+          }
+        }
+        for (const extra of data.extras || []) {
+          if (extra && typeof extra.id === "string" && typeof extra.name === "string") {
+            vehicleNameMap.set(extra.id, extra.name);
+          }
+        }
+      }
+    }
+    return vehicleNameMap.get(id) || id;
+  }
+
+  function diffProfileState(raw) {
+    const state = { status: {}, targets: {}, crew: !!(raw && raw.c) };
+    if (raw && raw.s && typeof raw.s === "object" && !Array.isArray(raw.s)) {
+      for (const [id, value] of Object.entries(raw.s)) {
+        if (!allNodeIds.has(id)) continue;
+        const level = Math.max(0, Math.min(2, Number(value) | 0));
+        if (level > 0) state.status[id] = level;
+      }
+    }
+    const extracted = window.WTTreeCore.payloadTargets(raw || {});
+    for (const [key, value] of Object.entries(extracted)) {
+      if (!splitKey(key) || !dataFor(key)) continue;
+      const ids = normalizeTargetIds(value.ids, key);
+      state.targets[key] = {
+        ids,
+        o: value.objective === "sl" ? "sl" : "rp",
+        r: normalizeStartRank(value.startRank, key, ids),
+      };
+    }
+    return state;
+  }
+
+  function targetTotal(targets) {
+    let total = 0;
+    for (const target of Object.values(targets)) total += target.ids.length;
+    return total;
+  }
+
+  function countsForState(state) {
+    let owned = 0;
+    let researched = 0;
+    for (const level of Object.values(state.status)) {
+      if (level === 2) owned += 1;
+      else if (level === 1) researched += 1;
+    }
+    return { owned, researched, targets: targetTotal(state.targets) };
+  }
+
+  function treeDiffLabel(key) {
+    const parts = splitKey(key);
+    if (!parts) return key;
+    return `${nationLabel(parts.nation)} · ${typeLabel(parts.type)}`;
+  }
+
+  function objectiveDiffLabel(value) {
+    return value === "sl" ? t("tree.objective.sl") : t("tree.objective.rp");
+  }
+
+  function onOffLabel(value) {
+    return value ? t("imp.diffOn") : t("imp.diffOff");
+  }
+
+  function normalizeEstimateValue(value) {
+    if (value == null) return "";
+    const text = String(value).trim();
+    if (!text) return "";
+    const number = Number(text);
+    return Number.isFinite(number) && number >= 0 ? String(number) : text;
+  }
+
+  function estimateDiffDisplay(value) {
+    const normalized = normalizeEstimateValue(value);
+    if (!normalized) return t("imp.diffNotSet");
+    const number = Number(normalized);
+    return Number.isFinite(number) ? fmt(number) : normalized;
+  }
+
+  function computeImportDiff(existing, imported) {
+    const before = diffProfileState(ProgressStore.readLocal(existing.id));
+    const after = diffProfileState(imported.payload);
+    const statusIds = new Set([...Object.keys(before.status), ...Object.keys(after.status)]);
+    const addedOwned = [];
+    const removedOwned = [];
+    const addedResearched = [];
+    const removedResearched = [];
+    for (const id of statusIds) {
+      const oldLevel = before.status[id] || 0;
+      const newLevel = after.status[id] || 0;
+      if (newLevel === 2 && oldLevel !== 2) addedOwned.push(id);
+      if (oldLevel === 2 && newLevel !== 2) removedOwned.push(id);
+      if (newLevel === 1 && oldLevel !== 1) addedResearched.push(id);
+      if (oldLevel === 1 && newLevel !== 1) removedResearched.push(id);
+    }
+    addedOwned.sort();
+    removedOwned.sort();
+    addedResearched.sort();
+    removedResearched.sort();
+    const treeKeys = [...new Set([...Object.keys(before.targets), ...Object.keys(after.targets)])].sort();
+    const addedTargets = [];
+    const removedTargets = [];
+    const targetSettings = [];
+    for (const key of treeKeys) {
+      const oldTree = before.targets[key] || { ids: [], o: "rp", r: 1 };
+      const newTree = after.targets[key] || { ids: [], o: "rp", r: 1 };
+      const label = treeDiffLabel(key);
+      for (const id of newTree.ids) {
+        if (!oldTree.ids.includes(id)) addedTargets.push({ id, tree: label });
+      }
+      for (const id of oldTree.ids) {
+        if (!newTree.ids.includes(id)) removedTargets.push({ id, tree: label });
+      }
+      if (!oldTree.ids.length && !newTree.ids.length) continue;
+      const changes = [];
+      if (oldTree.o !== newTree.o) {
+        changes.push(`${t("imp.diffObjective")}: ${objectiveDiffLabel(oldTree.o)} → ${objectiveDiffLabel(newTree.o)}`);
+      }
+      if (oldTree.r !== newTree.r) {
+        changes.push(`${t("imp.diffStartRank")}: ${roman(oldTree.r)} → ${roman(newTree.r)}`);
+      }
+      if (changes.length) targetSettings.push({ label, text: changes.join(" · ") });
+    }
+    const estimateChanges = [];
+    if (normalizeEstimateValue(ui.avgRp) !== normalizeEstimateValue(imported.avgRp)) {
+      estimateChanges.push({
+        label: t("imp.diffRp"),
+        from: estimateDiffDisplay(ui.avgRp),
+        to: estimateDiffDisplay(imported.avgRp),
+      });
+    }
+    if (normalizeEstimateValue(ui.avgSl) !== normalizeEstimateValue(imported.avgSl)) {
+      estimateChanges.push({
+        label: t("imp.diffSl"),
+        from: estimateDiffDisplay(ui.avgSl),
+        to: estimateDiffDisplay(imported.avgSl),
+      });
+    }
+    const counts = { before: countsForState(before), after: countsForState(after) };
+    const crewChanged = before.crew !== !!imported.crew;
+    const identical =
+      counts.before.owned === counts.after.owned &&
+      counts.before.researched === counts.after.researched &&
+      counts.before.targets === counts.after.targets &&
+      !addedOwned.length &&
+      !removedOwned.length &&
+      !addedResearched.length &&
+      !removedResearched.length &&
+      !addedTargets.length &&
+      !removedTargets.length &&
+      !targetSettings.length &&
+      !crewChanged &&
+      !estimateChanges.length;
+    return {
+      counts,
+      addedOwned,
+      removedOwned,
+      addedResearched,
+      removedResearched,
+      addedTargets,
+      removedTargets,
+      targetSettings,
+      crewBefore: before.crew,
+      crewAfter: !!imported.crew,
+      crewChanged,
+      estimateChanges,
+      identical,
+    };
+  }
+
+  function importCountDeltaHtml(before, after) {
+    const delta = after - before;
+    const tone = delta > 0 ? "is-add" : delta < 0 ? "is-remove" : "is-same";
+    const sign = delta > 0 ? `+${fmt(delta)}` : delta < 0 ? `-${fmt(Math.abs(delta))}` : "0";
+    return `${fmt(before)} → ${fmt(after)} <b class="import-diff-delta ${tone}">(${sign})</b>`;
+  }
+
+  function buildImportDiffHtml(diff) {
+    const parts = [];
+    parts.push(`<h4 class="import-diff-heading">${esc(t("imp.diffHeading"))}</h4>`);
+    parts.push(`<p class="import-diff-flow">${esc(t("imp.diffFlow"))}</p>`);
+    parts.push(
+      `<ul class="import-diff-counts">` +
+        `<li><span class="import-diff-label">${esc(t("imp.diffPurchased"))}</span><span class="import-diff-values">${importCountDeltaHtml(diff.counts.before.owned, diff.counts.after.owned)}</span></li>` +
+        `<li><span class="import-diff-label">${esc(t("imp.diffResearched"))}</span><span class="import-diff-values">${importCountDeltaHtml(diff.counts.before.researched, diff.counts.after.researched)}</span></li>` +
+        `<li><span class="import-diff-label">${esc(t("imp.diffTargets"))}</span><span class="import-diff-values">${importCountDeltaHtml(diff.counts.before.targets, diff.counts.after.targets)}</span></li>` +
+      `</ul>`
+    );
+    if (diff.identical) {
+      parts.push(`<p class="import-diff-none">${esc(t("imp.diffNone"))}</p>`);
+      return parts.join("");
+    }
+    const metaRows = [];
+    if (diff.crewChanged) {
+      metaRows.push(
+        `<li><b>${esc(t("imp.diffCrew"))}:</b> <span>${esc(onOffLabel(diff.crewBefore))} → ${esc(onOffLabel(diff.crewAfter))}</span></li>`
+      );
+    }
+    for (const item of diff.estimateChanges) {
+      metaRows.push(
+        `<li><b>${esc(t("imp.diffEstimate"))} · ${esc(item.label)}:</b> <span>${esc(item.from)} → ${esc(item.to)}</span></li>`
+      );
+    }
+    if (metaRows.length) parts.push(`<ul class="import-diff-meta">${metaRows.join("")}</ul>`);
+
+    const DIFF_ITEM_LIMIT = 60;
+    let remaining = DIFF_ITEM_LIMIT;
+    let omitted = 0;
+    const take = (list) => {
+      const shown = list.slice(0, Math.max(0, remaining));
+      remaining -= shown.length;
+      omitted += list.length - shown.length;
+      return shown;
+    };
+    const groups = [
+      {
+        tone: "add",
+        title: t("imp.diffAddedOwned"),
+        total: diff.addedOwned.length,
+        items: take(diff.addedOwned).map((id) => vehicleNameFor(id)),
+      },
+      {
+        tone: "remove",
+        title: t("imp.diffRemovedOwned"),
+        total: diff.removedOwned.length,
+        items: take(diff.removedOwned).map((id) => vehicleNameFor(id)),
+      },
+      {
+        tone: "add",
+        title: t("imp.diffAddedResearched"),
+        total: diff.addedResearched.length,
+        items: take(diff.addedResearched).map((id) => vehicleNameFor(id)),
+      },
+      {
+        tone: "remove",
+        title: t("imp.diffRemovedResearched"),
+        total: diff.removedResearched.length,
+        items: take(diff.removedResearched).map((id) => vehicleNameFor(id)),
+      },
+      {
+        tone: "add",
+        title: t("imp.diffAddedTargets"),
+        total: diff.addedTargets.length,
+        items: take(diff.addedTargets).map((entry) => `${vehicleNameFor(entry.id)} · ${entry.tree}`),
+      },
+      {
+        tone: "remove",
+        title: t("imp.diffRemovedTargets"),
+        total: diff.removedTargets.length,
+        items: take(diff.removedTargets).map((entry) => `${vehicleNameFor(entry.id)} · ${entry.tree}`),
+      },
+    ];
+    for (const group of groups) {
+      if (!group.total) continue;
+      const sign = group.tone === "add" ? "+" : "-";
+      const rows = group.items
+        .map(
+          (name) =>
+            `<li><span class="import-diff-sign is-${group.tone}">${sign}</span><span>${esc(name)}</span></li>`
+        )
+        .join("");
+      parts.push(
+        `<div class="import-diff-group"><h5 class="import-diff-group-title is-${group.tone}">${sign} ${esc(group.title)} (${fmt(group.total)})</h5><ul class="import-diff-list">${rows}</ul></div>`
+      );
+    }
+    if (diff.targetSettings.length) {
+      const rows = diff.targetSettings
+        .map((entry) => `<li><b>${esc(entry.label)}</b><span>${esc(entry.text)}</span></li>`)
+        .join("");
+      parts.push(
+        `<div class="import-diff-group"><h5 class="import-diff-group-title">${esc(t("imp.diffTargetSettings"))}</h5><ul class="import-diff-list">${rows}</ul></div>`
+      );
+    }
+    if (omitted > 0) {
+      parts.push(`<p class="import-diff-more">${esc(t("imp.diffMore", { n: fmt(omitted) }))}</p>`);
+    }
+    return parts.join("");
+  }
+
+  function clearPendingImportConflict(resetInput) {
+    pendingImportConflict = null;
+    const panel = $("#importConflict");
+    if (panel) panel.hidden = true;
+    const title = $("#importConflictTitle");
+    if (title) title.textContent = "";
+    const intro = $("#importConflictIntro");
+    if (intro) intro.textContent = "";
+    const diffBox = $("#importConflictDiff");
+    if (diffBox) diffBox.innerHTML = "";
+    if (resetInput) {
+      const input = $("#profileImport");
+      if (input) input.value = "";
+    }
+  }
+
+  function cancelPendingImportConflict() {
+    if (!pendingImportConflict) return;
+    clearPendingImportConflict(true);
+    setProfileMessage("");
+    const input = $("#profileImport");
+    if (input && typeof input.focus === "function") input.focus({ preventScroll: true });
+  }
+
+  function renderImportConflictPanel() {
+    const state = pendingImportConflict;
+    if (!state) return;
+    const existing = state.existing;
+    const imported = state.imported;
+    const title = $("#importConflictTitle");
+    if (title) title.textContent = t("imp.conflictTitle", { name: imported.name, existing: existing.name });
+    const intro = $("#importConflictIntro");
+    if (intro) intro.textContent = t("imp.conflictIntro");
+    const overrideBtn = $("#importConflictOverride");
+    if (overrideBtn) overrideBtn.textContent = t("imp.conflictOverride", { name: existing.name });
+    const newBtn = $("#importConflictNew");
+    if (newBtn) newBtn.textContent = t("imp.conflictNew");
+    const cancelBtn = $("#importConflictCancel");
+    if (cancelBtn) cancelBtn.textContent = t("imp.conflictCancel");
+    const diffBox = $("#importConflictDiff");
+    if (diffBox) diffBox.innerHTML = buildImportDiffHtml(computeImportDiff(existing, imported));
+    const panel = $("#importConflict");
+    if (panel) panel.hidden = false;
+  }
+
+  function showProfileModal() {
     const modal = $("#profileModal");
     if (!modal) return;
-    setProfileMessage("");
-    const input = $("#profileNameInput");
-    if (input) {
-      input.value = "";
-      input.placeholder = t("profile.namePlaceholderNamed", { name: ui.profileName });
-    }
-    renderProfileList();
     if (typeof modal.showModal === "function") {
       if (!modal.open) modal.showModal();
     } else {
@@ -4278,7 +4641,39 @@
     }
   }
 
+  function ensureProfileModalOpen() {
+    const modal = $("#profileModal");
+    if (!modal || modal.open) return;
+    const input = $("#profileNameInput");
+    if (input) input.placeholder = t("profile.namePlaceholderNamed", { name: ui.profileName });
+    renderProfileList();
+    showProfileModal();
+  }
+
+  function showImportConflict(existing, imported) {
+    pendingImportConflict = { existing, imported };
+    renderImportConflictPanel();
+    ensureProfileModalOpen();
+    const title = $("#importConflictTitle");
+    if (title && typeof title.focus === "function") title.focus();
+  }
+
+  function openProfileModal() {
+    const modal = $("#profileModal");
+    if (!modal) return;
+    clearPendingImportConflict(true);
+    setProfileMessage("");
+    const input = $("#profileNameInput");
+    if (input) {
+      input.value = "";
+      input.placeholder = t("profile.namePlaceholderNamed", { name: ui.profileName });
+    }
+    renderProfileList();
+    showProfileModal();
+  }
+
   function closeProfileModal() {
+    clearPendingImportConflict(true);
     const modal = $("#profileModal");
     if (!modal) return;
     if (typeof modal.close === "function") {
@@ -4711,93 +5106,7 @@
     };
   }
 
-  async function importProfileData(data) {
-    const restore = !!(data && data.format === "wt-tree-profiles" && Array.isArray(data.profiles));
-    const items =
-      data && Array.isArray(data.profiles)
-        ? data.profiles
-        : [data];
-    if (!items.length) throw i18nError("imp.noProfiles");
-    if (items.length > 50) throw i18nError("imp.tooManyProfiles");
-    const userProfiles = ui.profiles.filter((profile) => !profile.scratch);
-    if (!restore && userProfiles.length + items.length > 50) {
-      throw i18nError("imp.tooManyTotal");
-    }
-    /* Validate every item first: a bad second profile must not leave anything
-     * behind and a full backup must never partially replace the store. */
-    const validated = [];
-    for (const item of items) {
-      const raw =
-        item && item.progress && typeof item.progress === "object"
-          ? { ...item, ...item.progress }
-          : item;
-      const fallbackName =
-        (item && typeof item.name === "string" && item.name) ||
-        (raw && typeof raw.name === "string" && raw.name) ||
-        t("imp.importName");
-      const imported = validateImportedProgress(raw, fallbackName);
-      validated.push({ item, raw, imported });
-    }
-    let prepared = [];
-    let defaultEntry = null;
-    if (restore) {
-      const explicitDefault = validated.find(
-        (entry) => entry.item && entry.item.id === DEFAULT_PROFILE_ID
-      );
-      defaultEntry =
-        explicitDefault ||
-        validated.find((entry) => entry.imported.name.toLowerCase() === DEFAULT_PROFILE_ID) ||
-        null;
-      const rest = validated.filter((entry) => entry !== defaultEntry);
-      const usedNames = new Set(["default"]);
-      if (defaultEntry) {
-        const defaultName = defaultEntry.imported.name;
-        usedNames.add(defaultName.toLowerCase());
-        prepared.push({
-          name: defaultName,
-          imported: defaultEntry.imported,
-          isDefault: true,
-          preferredId: DEFAULT_PROFILE_ID,
-        });
-      } else {
-        const emptyDefault = validateImportedProgress({ name: "default" }, "default");
-        prepared.push({
-          name: "default",
-          imported: emptyDefault,
-          isDefault: true,
-          preferredId: DEFAULT_PROFILE_ID,
-        });
-      }
-      for (const entry of rest) {
-        const name = uniqueProfileName(entry.imported.name, [...usedNames]);
-        usedNames.add(name.toLowerCase());
-        prepared.push({
-          name,
-          imported: entry.imported,
-          isDefault: false,
-          preferredId: entry.item && typeof entry.item.id === "string" ? entry.item.id : null,
-        });
-      }
-      if (prepared.length > 50) throw i18nError("imp.tooManyProfiles");
-    } else {
-      const takenNames = ui.profiles.map((profile) => profile.name);
-      takenNames.push("default");
-      for (const entry of validated) {
-        const name = uniqueProfileName(entry.imported.name, takenNames);
-        takenNames.push(name);
-        prepared.push({ name, imported: entry.imported, isDefault: false, preferredId: null });
-      }
-    }
-    if (restore) {
-      const prompt = t("imp.confirmRestore", { count: fmt(prepared.length) });
-      if (typeof window.confirm === "function" && !window.confirm(prompt)) return;
-    }
-    let outcome;
-    try {
-      outcome = ProgressStore.importProfiles(prepared, { restore });
-    } catch (err) {
-      throw err;
-    }
+  async function finalizeImportedProfiles(outcome, prepared, restore) {
     if (!outcome || !outcome.ok) throw i18nError("imp.storageFailed");
     const result = outcome.result;
     const created = result.created || [];
@@ -4844,13 +5153,177 @@
     }
   }
 
+  async function importProfileData(data) {
+    clearPendingImportConflict(true);
+    const restore = !!(data && data.format === "wt-tree-profiles" && Array.isArray(data.profiles));
+    const items =
+      data && Array.isArray(data.profiles)
+        ? data.profiles
+        : [data];
+    if (!items.length) throw i18nError("imp.noProfiles");
+    if (items.length > 50) throw i18nError("imp.tooManyProfiles");
+    /* Validate every item first: a bad second profile must not leave anything
+     * behind and a full backup must never partially replace the store. */
+    const validated = [];
+    for (const item of items) {
+      const raw =
+        item && item.progress && typeof item.progress === "object"
+          ? { ...item, ...item.progress }
+          : item;
+      const fallbackName =
+        (item && typeof item.name === "string" && item.name) ||
+        (raw && typeof raw.name === "string" && raw.name) ||
+        t("imp.importName");
+      const imported = validateImportedProgress(raw, fallbackName);
+      validated.push({ item, raw, imported });
+    }
+    /* A single-profile import whose name matches an existing local profile
+       never mutates the store: show the comparison panel and wait for the
+       visitor to choose override, create-new or cancel. Scratch profiles are
+       excluded and full backup restores keep their own confirmation flow. */
+    if (!restore && validated.length === 1) {
+      const conflict = profileConflictTarget(validated[0].imported.name);
+      if (conflict) {
+        showImportConflict(conflict, validated[0].imported);
+        return;
+      }
+    }
+    const currentProfiles = ProgressStore.listLocalProfiles();
+    const userProfiles = currentProfiles.filter((profile) => !profile.scratch);
+    if (!restore && userProfiles.length + items.length > 50) {
+      throw i18nError("imp.tooManyTotal");
+    }
+    let prepared = [];
+    let defaultEntry = null;
+    if (restore) {
+      const explicitDefault = validated.find(
+        (entry) => entry.item && entry.item.id === DEFAULT_PROFILE_ID
+      );
+      defaultEntry =
+        explicitDefault ||
+        validated.find((entry) => entry.imported.name.toLowerCase() === DEFAULT_PROFILE_ID) ||
+        null;
+      const rest = validated.filter((entry) => entry !== defaultEntry);
+      const usedNames = new Set(["default"]);
+      if (defaultEntry) {
+        const defaultName = defaultEntry.imported.name;
+        usedNames.add(defaultName.toLowerCase());
+        prepared.push({
+          name: defaultName,
+          imported: defaultEntry.imported,
+          isDefault: true,
+          preferredId: DEFAULT_PROFILE_ID,
+        });
+      } else {
+        const emptyDefault = validateImportedProgress({ name: "default" }, "default");
+        prepared.push({
+          name: "default",
+          imported: emptyDefault,
+          isDefault: true,
+          preferredId: DEFAULT_PROFILE_ID,
+        });
+      }
+      for (const entry of rest) {
+        const name = uniqueProfileName(entry.imported.name, [...usedNames]);
+        usedNames.add(name.toLowerCase());
+        prepared.push({
+          name,
+          imported: entry.imported,
+          isDefault: false,
+          preferredId: entry.item && typeof entry.item.id === "string" ? entry.item.id : null,
+        });
+      }
+      if (prepared.length > 50) throw i18nError("imp.tooManyProfiles");
+    } else {
+      const takenNames = currentProfiles.map((profile) => profile.name);
+      takenNames.push("default");
+      for (const entry of validated) {
+        const name = uniqueProfileName(entry.imported.name, takenNames);
+        takenNames.push(name);
+        prepared.push({ name, imported: entry.imported, isDefault: false, preferredId: null });
+      }
+    }
+    if (restore) {
+      const prompt = t("imp.confirmRestore", { count: fmt(prepared.length) });
+      if (typeof window.confirm === "function" && !window.confirm(prompt)) return;
+    }
+    const outcome = ProgressStore.importProfiles(prepared, { restore });
+    await finalizeImportedProfiles(outcome, prepared, restore);
+  }
+
+  async function handleImportOverride() {
+    const state = pendingImportConflict;
+    if (!state || ui.profileBusy) return;
+    ui.profileBusy = true;
+    try {
+      const outcome = ProgressStore.overrideLocalProfile(state.existing.id, state.imported.payload);
+      if (!outcome || !outcome.ok) throw i18nError("imp.storageFailed");
+      const result = outcome.result;
+      const targetName = (result && result.name) || state.existing.name;
+      clearPendingImportConflict(true);
+      try {
+        localStorage.removeItem(PROFILE_KEY);
+      } catch (err) {
+        /* ignore unavailable storage */
+      }
+      ui.profileId = result.id;
+      ui.profileName = targetName;
+      await refreshProfiles();
+      const loaded = await ProgressStore.load();
+      applyProfileLoaded(loaded, true, false);
+      ui.avgRp = state.imported.avgRp;
+      ui.avgSl = state.imported.avgSl;
+      ui.crew = state.imported.crew;
+      const crew = $("#crew");
+      if (crew) crew.checked = ui.crew;
+      applyEstimateInputs();
+      saveEstimate();
+      renderAll();
+      clearUndo();
+      setProfileMessage(t("imp.overrode", { name: ui.profileName }), "ok");
+      toast(callMessage("imp.overrideToast", { name: ui.profileName }), "info");
+    } catch (err) {
+      setProfileMessage(errorText(err, "imp.failed"), "error");
+    } finally {
+      ui.profileBusy = false;
+      const input = $("#profileImport");
+      if (input) input.value = "";
+    }
+  }
+
+  async function handleImportCreateNew() {
+    const state = pendingImportConflict;
+    if (!state || ui.profileBusy) return;
+    ui.profileBusy = true;
+    try {
+      const current = ProgressStore.listLocalProfiles();
+      const userCount = current.filter((profile) => !profile.scratch).length;
+      if (userCount + 1 > 50) throw i18nError("imp.tooManyTotal");
+      const takenNames = current.map((profile) => profile.name);
+      takenNames.push("default");
+      const name = uniqueProfileName(state.imported.name, takenNames);
+      const prepared = [{ name, imported: state.imported, isDefault: false, preferredId: null }];
+      const outcome = ProgressStore.importProfiles(prepared, { restore: false });
+      if (!outcome || !outcome.ok) throw i18nError("imp.storageFailed");
+      clearPendingImportConflict(true);
+      await finalizeImportedProfiles(outcome, prepared, false);
+    } catch (err) {
+      setProfileMessage(errorText(err, "imp.failed"), "error");
+    } finally {
+      ui.profileBusy = false;
+      const input = $("#profileImport");
+      if (input) input.value = "";
+    }
+  }
+
   async function handleImportFile(file) {
     if (!file) return;
+    if (ui.profileBusy) return;
+    clearPendingImportConflict(true);
     if (file.size > MAX_IMPORT_BYTES) {
       setProfileMessage(t("imp.tooLarge"), "error");
       return;
     }
-    if (ui.profileBusy) return;
     ui.profileBusy = true;
     try {
       const text = await file.text();
@@ -4899,7 +5372,21 @@
           handleDeleteProfile(deleteBtn.dataset.profileDelete);
         }
       });
+      modal.addEventListener("cancel", (e) => {
+        if (!pendingImportConflict) return;
+        e.preventDefault();
+        cancelPendingImportConflict();
+      });
+      modal.addEventListener("close", () => {
+        clearPendingImportConflict(true);
+      });
     }
+    const overrideBtn = $("#importConflictOverride");
+    if (overrideBtn) overrideBtn.addEventListener("click", handleImportOverride);
+    const newProfileBtn = $("#importConflictNew");
+    if (newProfileBtn) newProfileBtn.addEventListener("click", handleImportCreateNew);
+    const cancelImportBtn = $("#importConflictCancel");
+    if (cancelImportBtn) cancelImportBtn.addEventListener("click", cancelPendingImportConflict);
     const create = $("#profileCreate");
     if (create) create.addEventListener("click", handleCreateProfile);
     const rename = $("#profileRename");

@@ -9,11 +9,11 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>Research Tree — All Nations | War Thunder</title>
 <meta name="description" content="All research trees with target plans, minimum RP or SL, start rank, rank gates and remaining costs; progress stays in your browser.">
-<link rel="stylesheet" href="style.css?v=2026-12-27.1">
-<link rel="stylesheet" href="tree.css?v=2026-12-27.1">
-<script src="i18n.js?v=2026-12-27.1"></script>
-<script src="grind-data.js?v=2026-12-27.1"></script>
-<script src="tree-core.js?v=2026-12-27.1"></script>
+<link rel="stylesheet" href="style.css?v=2026-12-27.2">
+<link rel="stylesheet" href="tree.css?v=2026-12-27.2">
+<script src="i18n.js?v=2026-12-27.2"></script>
+<script src="grind-data.js?v=2026-12-27.2"></script>
+<script src="tree-core.js?v=2026-12-27.2"></script>
 </head>
 <body>
 <a class="skip-link" href="#boardTitle">Skip to tree</a>
@@ -340,11 +340,21 @@
     <div class="dialog-head">
       <div>
         <h2 id="profileTitle" class="dialog-title">Profiles</h2>
-        <p class="dialog-subtitle">Each profile stores ownership, research, targets and optimisation separately. <b>default</b> is kept; a single-profile import creates a new profile and a full profiles file replaces all profiles after confirmation.</p>
+        <p class="dialog-subtitle">Each profile stores ownership, research, targets and optimisation separately. <b>default</b> is kept; a single-profile import with an existing name lets you compare the differences and either override that profile or create a new one, and a full profiles file replaces all profiles after confirmation.</p>
       </div>
       <button class="button button--ghost button--sm button--icon dialog-close" id="profileClose" type="button" aria-label="Close profiles">×</button>
     </div>
     <div class="dialog-body">
+      <section class="import-conflict" id="importConflict" aria-labelledby="importConflictTitle" aria-describedby="importConflictIntro" hidden>
+        <h3 class="import-conflict-title" id="importConflictTitle" tabindex="-1"></h3>
+        <p class="import-conflict-intro" id="importConflictIntro"></p>
+        <div class="import-conflict-diff" id="importConflictDiff"></div>
+        <div class="import-conflict-actions">
+          <button class="button button--primary button--sm" id="importConflictOverride" type="button">Override profile</button>
+          <button class="button button--outline button--sm" id="importConflictNew" type="button">Create new profile</button>
+          <button class="button button--ghost button--sm" id="importConflictCancel" type="button">Cancel</button>
+        </div>
+      </section>
       <div class="profile-list" id="profileList" aria-live="polite"></div>
       <div class="profile-form">
         <label class="field"><span class="field-label">Profile name</span>
@@ -365,7 +375,7 @@
       <p class="profile-message" id="profileMessage" role="status"></p>
     </div>
     <div class="dialog-foot">
-      <span class="muted">The JSON import is validated; no code is executed. Profile imports create new profiles and suffix name conflicts; full profiles files restore the saved profile list after confirmation.</span>
+      <span class="muted">The JSON import is validated; no code is executed. A matching single-profile import shows the differences and offers to override it or create a new profile with a suffixed name; full profiles files restore the saved profile list after confirmation.</span>
       <button class="button button--primary button--sm" id="profileClose2" type="button">Close</button>
     </div>
   </div>
@@ -399,7 +409,7 @@
 
 <div class="flash-stack" id="toast" role="status" aria-live="polite"><div id="toastBox" class="flash"></div></div>
 
-<script src="pwa.js?v=2026-12-27.1"></script>
-<script src="tree.js?v=2026-12-27.1"></script>
+<script src="pwa.js?v=2026-12-27.2"></script>
+<script src="tree.js?v=2026-12-27.2"></script>
 </body>
 </html>

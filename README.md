@@ -28,7 +28,8 @@ refresh this stand automatically from the War Thunder Datamine.
   (`Ctrl`/`Cmd`+`K`, or `/` outside a text field) to search by vehicle name,
   nation, type, rank, BR or line across all trees.
 - **Profiles and backups** — manage several local profiles and export/import
-  them as JSON.
+  them as JSON; importing a name that already exists shows the differences
+  first and lets you override that profile or create a new one.
 - **Share links** — copy a link containing status, targets, objectives and
   start ranks without uploading anything.
 - **Spending and match estimate** — view spent RP/SL across trees and estimate
@@ -243,8 +244,15 @@ uploads progress, targets or profiles.
   all profiles** downloads a full `wt-tree-profiles` backup, excluding scratch
   share views.
 - Imports are validated as JSON without code execution, limited to 16 MiB,
-  and written atomically. Additive imports create new profiles with conflict
-  suffixes; a full backup replaces the profile store only after confirmation.
+  and written atomically. A single-profile import whose name matches an
+  existing local profile (case-insensitive, including `default`, excluding
+  scratch share views) opens a comparison panel first: counts, changed
+  vehicles by name and target/objective/start-rank/crew/estimate differences.
+  Choose **Override** (replaces only that profile's payload, keeps its
+  id/name/`default` status, works at the 50-profile limit), **Create new
+  profile** (suffixes the name, original untouched) or **Cancel**. Other
+  additive imports create new profiles with conflict suffixes; a full backup
+  replaces the profile store only after confirmation.
 - Unknown vehicle IDs are ignored, IDs are de-duplicated and capped, and
   target lists are limited to 16 per tree and 128 overall.
 
@@ -278,7 +286,7 @@ origins. The manifest uses `start_url: "./tree.html"`, `scope: "./"`,
 
 On `file://`, neither the manifest nor the service worker is activated.
 
-Service worker behavior (`sw.js`, cache `wt-pwa-2026-12-27.1`):
+Service worker behavior (`sw.js`, cache `wt-pwa-2026-12-27.2`):
 
 - Precaches the app shell, icons and current `grind-data.js`/`site-summary.js`.
 - **Navigation, data and JS/CSS/manifest assets:** network-first. Cached
@@ -293,14 +301,14 @@ Service worker behavior (`sw.js`, cache `wt-pwa-2026-12-27.1`):
 - Deletes old `wt-pwa-*` caches and activates with `skipWaiting()` and
   `clients.claim()` without forcing a reload.
 
-The current runtime asset version is `2026-12-27.1`. When changing runtime
+The current runtime asset version is `2026-12-27.2`. When changing runtime
 assets, update the `?v=…` queries in the HTML files together with
 `CACHE_VERSION` in `sw.js` and `APP_VERSION` in `Dockerfile`.
 
 ## Docker / Podman
 
 The image is based on digest-pinned `nginx:1.30.8-alpine` and adds `python3`,
-`ca-certificates` and `su-exec`; `APP_VERSION` is `2026-12-27.1`. It contains
+`ca-certificates` and `su-exec`; `APP_VERSION` is `2026-12-27.2`. It contains
 the static site, PWA files, icons, `README.md` and the updater modules.
 `AGENTS.md` is not included.
 
