@@ -1843,6 +1843,10 @@
     card.focus();
   }
 
+  /* Capture the focused tree card together with its viewport anchor. The
+     anchor is restored after the whole render finishes, so a clicked or
+     keyboard-toggled card stays in place even when rows above change height
+     (for example while the Extras column is open). */
   function captureCardFocus() {
     const el = document.activeElement;
     if (!el || !el.closest) return null;
@@ -1850,10 +1854,30 @@
     if (!host) return null;
     const group = cardGroupFor(el);
     const pin = el.closest(".pinbtn");
-    if (pin) return { group, id: pin.dataset.pin, target: "pin" };
-    const card = el.closest(".node");
-    if (card) return { group, id: card.dataset.id, target: "node" };
-    return null;
+    const card =
+      el.closest(".node") ||
+      (pin && pin.closest(".node-wrap") && pin.closest(".node-wrap").querySelector(".node"));
+    let saved;
+    if (pin) saved = { group, id: pin.dataset.pin, target: "pin" };
+    else if (card) saved = { group, id: card.dataset.id, target: "node" };
+    else return null;
+    const rect = (card || el).getBoundingClientRect();
+    const viewH = window.innerHeight || document.documentElement.clientHeight || 0;
+    saved.top = rect.top;
+    saved.visible = rect.bottom > 0 && rect.top < viewH;
+    return saved;
+  }
+
+  /* Correct the page scroll once at the end of renderAll so the card that was
+     focused before the render sits at the same viewport Y again. Row heights
+     above the card can change after a status change, and Chromium's focus
+     scroll-chasing would otherwise move the page away from the card. */
+  function restoreCardScrollAnchor(anchor) {
+    if (!anchor || !anchor.visible || !Number.isFinite(anchor.top)) return;
+    const card = groupCards(anchor.group).find((entry) => entry.dataset.id === anchor.id);
+    if (!card) return;
+    const delta = card.getBoundingClientRect().top - anchor.top;
+    if (Math.abs(delta) > 0.5) window.scrollBy(0, delta);
   }
 
   function restoreCardFocus(saved) {
@@ -2056,7 +2080,6 @@
     grid.innerHTML = parts.join("");
     applyRoving("grid", focusBefore && focusBefore.group === "grid" ? focusBefore.id : null);
     applyRoving("extras", focusBefore && focusBefore.group === "extras" ? focusBefore.id : null);
-    restoreCardFocus(focusBefore);
     const toggle = $("#extrasToggle");
     const count = $("#extrasToggleCount");
     if (count) count.textContent = fmt(core.extras.length);
@@ -2066,8 +2089,13 @@
     }
     if (core.extras.length) setExtrasCollapsed(extrasCollapsed);
     else setExtrasCollapsed(false, false);
+    /* Restore focus only after setExtrasCollapsed/equalizeRowCardHeights has
+       finalized the row heights; focusing earlier let Chromium scroll-chase
+       the card while the cells were still resizing. */
+    restoreCardFocus(focusBefore);
     extrasPanelDirty = true;
     renderExtrasPanel(core, planInfo);
+    return focusBefore;
   }
 
   function setExtrasCollapsed(collapsed, persist) {
@@ -3889,7 +3917,7 @@
     const planInfo = window.WTTreeCore.planCardInfo(res, targetIds, status, core.byId);
     ui.lastResult = res;
     ui.lastPlanInfo = planInfo;
-    renderTree(res, planInfo);
+    const focusAnchor = renderTree(res, planInfo);
     renderSummary(res, planInfo);
     renderEstimate(res);
     renderTargetBar(res);
@@ -3906,6 +3934,7 @@
     renderSpentLine();
     const spentModal = $("#spentModal");
     if (spentModal && spentModal.open) renderSpentTable();
+    restoreCardScrollAnchor(focusAnchor);
   }
 
   function targetSummaryText(core, targets) {

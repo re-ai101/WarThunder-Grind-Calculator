@@ -7747,6 +7747,203 @@ async function main() {
       `PASS  scroll      ${scrollPrep.name} click scrollY ${clickBefore.scrollY} -> ${clickAfter.scrollY} (${clickDelta}px) · ${keyPrep.name} Enter scrollY ${keyBefore.scrollY} -> ${keyAfter.scrollY} (${keyDelta}px) · focus restored`
     );
 
+    /* Row-height reflow scroll anchor: a status click rebuilds the grid and
+       re-equalizes row heights. With the Extras column open the rows above
+       a clicked card can change height drastically; the card must stay at its
+       viewport position instead of the page jumping into the plan/bottom.
+       Collapsed rows can still shift the card by a smaller amount at 1366. */
+    resetPhase("tree scroll anchor reflow");
+    await evaluate(`(() => {
+      localStorage.removeItem("wt-tree-profiles-v1");
+      localStorage.removeItem("wt-tree-profile-v1");
+      localStorage.removeItem("wt-tree-v1");
+      localStorage.removeItem("wt-tree-estimate-v1");
+      localStorage.removeItem("wt-lang-v1");
+    })()`);
+    await navigate("about:blank");
+    await navigate(`${baseUrl}/tree.html`);
+    await waitFor(treeReadyI18n, "tree before scroll anchor");
+    await evaluate(`window.__wtSetNation("germany")`);
+    await waitFor(
+      `document.querySelector('#boardTitle').textContent.includes('Germany') && document.querySelectorAll('#treeGrid .node-wrap').length > 0`,
+      "Germany tree for scroll anchor"
+    );
+    await evaluate(`window.__wtSetType("army")`);
+    await waitFor(
+      `document.querySelector('#boardTitle').textContent.includes('Ground') && window.WT_TREE_APP.ui.type === 'army' && !!document.querySelector('#treeGrid .node[data-id="germ_sk105_a2"]')`,
+      "Germany Army for scroll anchor"
+    );
+    await setExtrasOpen(true, "Germany extras open for scroll anchor");
+    const jaPzSnapshot = () => evaluate(`(() => {
+      const card = document.querySelector('#treeGrid .node[data-id="germ_sk105_a2"]');
+      if (!card) return { error: 'card missing' };
+      const r = card.getBoundingClientRect();
+      const active = document.activeElement && document.activeElement.closest ? document.activeElement.closest('.node') : null;
+      return {
+        scrollY: window.scrollY,
+        top: r.top,
+        bottom: r.bottom,
+        left: r.left,
+        right: r.right,
+        x: r.left + r.width / 2,
+        y: r.top + r.height / 2,
+        status: window.WT_TREE_APP.status()[card.dataset.id] || 0,
+        focusedId: active ? active.dataset.id : '',
+      };
+    })()`);
+    const mouseClickAt = async (x, y) => {
+      await cdp.send("Input.dispatchMouseEvent", {
+        type: "mousePressed",
+        x,
+        y,
+        button: "left",
+        clickCount: 1,
+      });
+      await cdp.send("Input.dispatchMouseEvent", {
+        type: "mouseReleased",
+        x,
+        y,
+        button: "left",
+        clickCount: 1,
+      });
+    };
+    const scrollJaPzToTop = () => evaluate(`(() => {
+      const card = document.querySelector('#treeGrid .node[data-id="germ_sk105_a2"]');
+      if (!card) return { error: 'card missing' };
+      const r = card.getBoundingClientRect();
+      window.scrollTo(0, Math.max(0, window.scrollY + r.top - 350));
+      return { id: card.dataset.id, name: card.getAttribute('aria-label') || 'JaPz.K A2' };
+    })()`);
+    const jaPzScroll = await scrollJaPzToTop();
+    check(!jaPzScroll.error, `scroll anchor: no JaPz.K A2 card found (${JSON.stringify(jaPzScroll)})`);
+    await delay(300);
+    const extrasBefore1 = await jaPzSnapshot();
+    check(
+      !extrasBefore1.error && extrasBefore1.status === 0 && extrasBefore1.scrollY > 0 &&
+        extrasBefore1.top > 0 && extrasBefore1.top < 1000 && extrasBefore1.y > 0 && extrasBefore1.y < 1000,
+      `scroll anchor extras: JaPz.K A2 is not positioned/clean before click 1: ${JSON.stringify(extrasBefore1)}`
+    );
+    await mouseClickAt(extrasBefore1.x, extrasBefore1.y);
+    await waitFor(
+      `(window.WT_TREE_APP.status()["germ_sk105_a2"] || 0) === 1`,
+      "scroll anchor extras click 1 status"
+    );
+    await delay(250);
+    const extrasAfter1 = await jaPzSnapshot();
+    const extrasDeltaTop1 = extrasAfter1.top - extrasBefore1.top;
+    const extrasDeltaScroll1 = extrasAfter1.scrollY - extrasBefore1.scrollY;
+    check(
+      Math.abs(extrasDeltaTop1) <= 1,
+      `scroll anchor extras: click 1 moved JaPz.K A2 by ${extrasDeltaTop1.toFixed(1)}px (card top ${extrasBefore1.top.toFixed(1)} -> ${extrasAfter1.top.toFixed(1)}, scroll ${extrasBefore1.scrollY} -> ${extrasAfter1.scrollY})`
+    );
+    check(
+      extrasAfter1.top >= 0 && extrasAfter1.top < 1000 && extrasAfter1.bottom > 0,
+      `scroll anchor extras: click 1 pushed JaPz.K A2 out of the viewport (top ${extrasAfter1.top.toFixed(1)}, bottom ${extrasAfter1.bottom.toFixed(1)})`
+    );
+    check(
+      Math.abs(extrasDeltaScroll1) < 500,
+      `scroll anchor extras: click 1 jumped the page scroll by ${extrasDeltaScroll1}px (${extrasBefore1.scrollY} -> ${extrasAfter1.scrollY})`
+    );
+    check(
+      extrasAfter1.status === 1 && extrasAfter1.focusedId === "germ_sk105_a2",
+      `scroll anchor extras: click 1 did not reach status 1 with focus restored (${JSON.stringify({
+        status: extrasAfter1.status,
+        focused: extrasAfter1.focusedId,
+      })})`
+    );
+    await mouseClickAt(extrasAfter1.x, extrasAfter1.y);
+    await waitFor(
+      `(window.WT_TREE_APP.status()["germ_sk105_a2"] || 0) === 2`,
+      "scroll anchor extras click 2 status"
+    );
+    await delay(250);
+    const extrasAfter2 = await jaPzSnapshot();
+    const extrasDeltaTop2 = extrasAfter2.top - extrasAfter1.top;
+    const extrasDeltaScroll2 = extrasAfter2.scrollY - extrasAfter1.scrollY;
+    check(
+      Math.abs(extrasDeltaTop2) <= 1 && Math.abs(extrasAfter2.top - extrasBefore1.top) <= 1,
+      `scroll anchor extras: click 2 moved JaPz.K A2 by ${extrasDeltaTop2.toFixed(1)}px (card top ${extrasAfter1.top.toFixed(1)} -> ${extrasAfter2.top.toFixed(1)}, start ${extrasBefore1.top.toFixed(1)})`
+    );
+    check(
+      extrasAfter2.top >= 0 && extrasAfter2.top < 1000 && extrasAfter2.bottom > 0,
+      `scroll anchor extras: click 2 pushed JaPz.K A2 out of the viewport (top ${extrasAfter2.top.toFixed(1)}, bottom ${extrasAfter2.bottom.toFixed(1)})`
+    );
+    check(
+      Math.abs(extrasDeltaScroll2) < 500,
+      `scroll anchor extras: click 2 jumped the page scroll by ${extrasDeltaScroll2}px (${extrasAfter1.scrollY} -> ${extrasAfter2.scrollY})`
+    );
+    check(
+      extrasAfter2.status === 2 && extrasAfter2.focusedId === "germ_sk105_a2",
+      `scroll anchor extras: click 2 did not reach status 2 with focus restored (${JSON.stringify({
+        status: extrasAfter2.status,
+        focused: extrasAfter2.focusedId,
+      })})`
+    );
+    shots.push(await screenshot("tree-scroll-anchor-extras", `window.scrollTo(0, ${Math.round(extrasAfter2.scrollY)})`));
+    const extrasUndo = await evaluate(`(() => {
+      const btn = document.querySelector('#undoBtn');
+      for (let i = 0; i < 2; i += 1) {
+        if (!btn || btn.disabled) break;
+        btn.click();
+      }
+      return window.WT_TREE_APP.status()["germ_sk105_a2"] || 0;
+    })()`);
+    check(extrasUndo === 0, `scroll anchor extras: Undo cleanup left JaPz.K A2 at status ${extrasUndo}`);
+
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1366, height: 768, deviceScaleFactor: 1, mobile: false });
+    await delay(250);
+    await setExtrasOpen(false, "Germany extras collapsed at 1366 for scroll anchor");
+    const collapsedScroll = await scrollJaPzToTop();
+    check(!collapsedScroll.error, `scroll anchor collapsed: no JaPz.K A2 card found (${JSON.stringify(collapsedScroll)})`);
+    await delay(300);
+    const collapsedBefore = await jaPzSnapshot();
+    check(
+      !collapsedBefore.error && collapsedBefore.status === 0 && collapsedBefore.scrollY > 0 &&
+        collapsedBefore.top > 0 && collapsedBefore.top < 768 && collapsedBefore.y > 0 && collapsedBefore.y < 768,
+      `scroll anchor collapsed: JaPz.K A2 is not positioned/clean before click: ${JSON.stringify(collapsedBefore)}`
+    );
+    await mouseClickAt(collapsedBefore.x, collapsedBefore.y);
+    await waitFor(
+      `(window.WT_TREE_APP.status()["germ_sk105_a2"] || 0) === 1`,
+      "scroll anchor collapsed click status"
+    );
+    await delay(250);
+    const collapsedAfter = await jaPzSnapshot();
+    const collapsedDeltaTop = collapsedAfter.top - collapsedBefore.top;
+    const collapsedDeltaScroll = collapsedAfter.scrollY - collapsedBefore.scrollY;
+    check(
+      Math.abs(collapsedDeltaTop) <= 1,
+      `scroll anchor collapsed: click moved JaPz.K A2 by ${collapsedDeltaTop.toFixed(1)}px (card top ${collapsedBefore.top.toFixed(1)} -> ${collapsedAfter.top.toFixed(1)}, scroll ${collapsedBefore.scrollY} -> ${collapsedAfter.scrollY})`
+    );
+    check(
+      collapsedAfter.top >= 0 && collapsedAfter.top < 768 && collapsedAfter.bottom > 0,
+      `scroll anchor collapsed: click pushed JaPz.K A2 out of the viewport (top ${collapsedAfter.top.toFixed(1)}, bottom ${collapsedAfter.bottom.toFixed(1)})`
+    );
+    check(
+      Math.abs(collapsedDeltaScroll) < 500,
+      `scroll anchor collapsed: click jumped the page scroll by ${collapsedDeltaScroll}px (${collapsedBefore.scrollY} -> ${collapsedAfter.scrollY})`
+    );
+    check(
+      collapsedAfter.status === 1 && collapsedAfter.focusedId === "germ_sk105_a2",
+      `scroll anchor collapsed: click did not reach status 1 with focus restored (${JSON.stringify({
+        status: collapsedAfter.status,
+        focused: collapsedAfter.focusedId,
+      })})`
+    );
+    shots.push(await screenshot("tree-scroll-anchor-1366-collapsed", `window.scrollTo(0, ${Math.round(collapsedAfter.scrollY)})`));
+    const collapsedUndo = await evaluate(`(() => {
+      const btn = document.querySelector('#undoBtn');
+      if (btn && !btn.disabled) btn.click();
+      return window.WT_TREE_APP.status()["germ_sk105_a2"] || 0;
+    })()`);
+    check(collapsedUndo === 0, `scroll anchor collapsed: Undo cleanup left JaPz.K A2 at status ${collapsedUndo}`);
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+    await delay(250);
+    assertClean("tree scroll anchor reflow");
+    console.log(
+      `PASS  scroll anchor  JaPz.K A2 extras open 1440: click1 top ${extrasBefore1.top.toFixed(1)}->${extrasAfter1.top.toFixed(1)} scroll ${extrasBefore1.scrollY}->${extrasAfter1.scrollY} (${extrasDeltaScroll1}px); click2 top ${extrasAfter1.top.toFixed(1)}->${extrasAfter2.top.toFixed(1)} scroll ${extrasAfter1.scrollY}->${extrasAfter2.scrollY} (${extrasDeltaScroll2}px); 1366 collapsed top ${collapsedBefore.top.toFixed(1)}->${collapsedAfter.top.toFixed(1)} scroll ${collapsedBefore.scrollY}->${collapsedAfter.scrollY} (${collapsedDeltaScroll}px) · focus restored`
+    );
+
     // global vehicle search across all 44 trees
     resetPhase("global search");
     await navigate(`${baseUrl}/tree.html`);
@@ -8633,7 +8830,7 @@ async function main() {
         hasApp: typeof window.WT_TREE_APP !== "undefined",
         cards: document.querySelectorAll('#treeGrid .node-wrap').length,
         script,
-        versioned: script.includes("tree.js?v=2026-12-27.2"),
+        versioned: script.includes("tree.js?v=2026-12-28.1"),
       };
     })()`);
     check(
